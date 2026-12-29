@@ -190,8 +190,9 @@ systemd: motoservice.service
 ```
 
 - **Version bundles are self-contained:** a Node runtime, the bundled server, the native addon, the built web assets and the APK, in `versions/<version>/`. The last 2–3 versions are kept.
-- **Ports:**
+- **Ports and address:**
   - By default 8443 (HTTPS) and 8088 (bootstrap HTTP). They are configurable, and all are ≥ 1024, so the service never needs root.
+  - The server listens on all interfaces by default. The `listen` setting (`--listen` in `install.sh`) restricts the listeners and the DNS-SD advertisement to one LAN address. That is needed on a host with other networks, such as the VPN interface on the test server.
   - `install.sh` refuses ports that are already in use, which matters on a shared host such as the test server.
 - **The server never depends on the host's timezone, locale or user session.** The workshop timezone is a setting.
 
@@ -203,7 +204,7 @@ systemd: motoservice.service
 | Logs | journald (`journalctl -u motoservice`) |
 | Runs as | system user `motoservice`, under systemd sandboxing (`ProtectSystem=strict`, `ReadWritePaths` limited to data and `versions/`) |
 | Start | at boot, `Restart=always` |
-| First install | `sudo ./install.sh` from the tarball: checks the distro, systemd and free ports; creates the user and directories; offers a ufw/firewalld rule; prints the setup address and code |
+| First install | `sudo ./install.sh` from the tarball: checks the distro, systemd and free ports; creates the user and directories; opens the ports in ufw/firewalld only with `--open-firewall`; prints the setup address and code. It never prompts: every answer is a flag (`--listen`, `--https-port`, `--bootstrap-port`, `--channel`, `--feed-token-file`), so it runs unattended over ssh and when an image is built |
 
 **First run**
 1. The server generates the workshop CA and a one-time setup code.
