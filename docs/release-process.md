@@ -98,13 +98,13 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
 - It is derived from SemVer: `major·10⁷ + minor·10⁵ + patch·10³ + (canary ? N : 999)`, with N ≤ 998.
 - Canary builds of `X.Y.Z` therefore sort before `X.Y.Z`, and codes always increase.
 
-**Keys** (GitHub Actions secrets; never in the repository)
+**Keys and tokens** (never in the repository; the signing keys are GitHub Actions secrets)
 
 | Key | Used by | Protection |
 |---|---|---|
 | canary manifest key | `canary.yml` | signs only `canary.json` |
-| stable manifest key | `promote.yml`, `rollout.yml` | a secret of the `stable` environment. GitHub Free can't require a reviewer there, so the gate is who starts the workflow (§5) |
-| feed token | the test server, production images | a fine-grained token with read-only access to this repository's contents, in `/etc/motoservice/feed-token` (mode 0600); replaced through the update channel before it expires |
+| stable manifest key | `promote.yml`, `rollout.yml` | a secret of the `stable` environment, which only `main` can use (a deployment branch policy), so a workflow on a PR branch can't read it. Only these two workflows name that environment, and a change to that needs the owner's approval. GitHub Free can't require a reviewer there, so the gate is who starts the workflow (§5) |
+| feed token | the test server, production images | a fine-grained token with read-only access to this repository's contents, in `/var/lib/motoservice/feed-token` (mode 0600). Its planned replacement travels in the signed manifests; after a leak, every server is re-keyed by hand (architecture §8, Feed token) |
 | APK signing keystore | `canary.yml`, `promote.yml` | one key for every channel. The owner keeps an offline backup: if it is lost, every phone must uninstall and reinstall the app |
 
 - **Verification:** servers refuse a manifest that doesn't verify against the public keys built into them.
@@ -146,6 +146,7 @@ It is triggered by hand (`workflow_dispatch`) in the `stable` environment. Input
 ### `rollout.yml`: run by hand, in the `stable` environment
 
 - Changes `rolloutPercent`, or sets `paused: true` to stop a rollout.
+- Re-signs `stable.json` with a replacement feed token, without a new release (architecture §8, Feed token).
 - Problems are fixed forward with `X.Y.(Z+1)`. A published release is never silently replaced.
 
 ## 6. Update behaviour in the field
