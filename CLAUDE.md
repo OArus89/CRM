@@ -47,7 +47,10 @@ Key points:
   - Once per machine: `pnpm --filter @motoservice/e2e exec playwright install --only-shell chromium`.
   - Tests take UI text from `@motoservice/i18n`, never as literals.
 - `pnpm api:generate`: rewrites `packages/contracts/openapi.json` and the TypeScript client types (`packages/contracts/src/openapi.gen.ts`) from the routes. Run it after changing a route or schema; CI fails when either is stale.
-- **Coming in Phase 0 steps 3–5:** the other commands in `docs/architecture.md` §16 (`bundle`, `package:linux`, and the Kotlin client in `api:generate`).
+- `pnpm bundle`: builds the web client, then the linux-x64 server bundle in `dist/bundle/` and the launcher in `dist/launcher/` (architecture §6).
+  - `MOTOSERVICE_VERSION` sets the version; the default is `0.0.0-dev`.
+  - The Node runtime is downloaded once and checked against the SHA-256 in `packaging/node-runtime.json`.
+- **Coming in Phase 0 steps 3–5:** the other commands in `docs/architecture.md` §16 (`package:linux`, and the Kotlin client in `api:generate`).
 
 **TypeScript conventions** (`tsconfig.base.json`):
 - Packages export their TypeScript source (`"exports": "./src/index.ts"`). Nothing is compiled per package: Vitest, Vite and the server bundler read the source directly.
@@ -130,7 +133,7 @@ These apply to every module. Breaking one is a bug even if the UI appears to wor
 
 **Portable server code**
 - **Linux in production, Windows in development:** the server ships for Linux, but development and CI also run it on Windows.
-- **Host layer:** OS-specific code (paths, service hooks, shell commands, `process.platform`) lives only in `apps/server/src/host/` and `packaging/`. Lint enforces this.
+- **Host layer:** OS-specific code (paths, service hooks, shell commands, `process.platform`) lives only in `apps/server/src/host/`, the launcher (`apps/launcher`) and `packaging/`. Lint enforces this.
 - **Paths:** always `node:path`. Never assume a case-sensitive or a case-insensitive file system. Text files use LF line endings.
 - **No host dependencies:** never depend on the host's timezone or locale. The workshop timezone is a setting.
 

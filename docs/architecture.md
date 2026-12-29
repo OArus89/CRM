@@ -189,7 +189,22 @@ systemd: motoservice.service
           owns the database, attachments, TLS material, backups and the update check
 ```
 
-- **Version bundles are self-contained:** a Node runtime, the bundled server, the native addon, the built web assets and the APK, in `versions/<version>/`. The last 2–3 versions are kept.
+- **Version bundles are self-contained.** Each lives in `versions/<version>/`, and the last 2–3 versions are kept. A bundle holds:
+  - `node/`: Node's official build, pinned and checked by SHA-256 in `packaging/node-runtime.json`;
+  - `server/main.mjs`: the server and its dependencies in one file, built by esbuild with the version built in;
+  - `web/`: the built web client;
+  - `bundle.json`: the version, platform, Node version and commit.
+
+  The native addon and the APK join it once they exist.
+- **The launcher** (`apps/launcher`):
+  - **State:** `state.json` names the `current` version, the `previous` one, a `pending` one to try next, and the versions that `failed`.
+  - **Start:** it starts a version with that version's own `node/bin/node`, passing `MOTOSERVICE_PROFILE=linux` and the paths. It then waits for the IPC message `motoservice:ready`: 120 s by default, set by `MOTOSERVICE_READY_TIMEOUT_MS`.
+  - **Pending version:** it gets three attempts.
+    - If one gets ready, it becomes current.
+    - If none does, the launcher marks it failed, never tries it again automatically, and starts the current version again.
+  - **Current version:** never rolled back automatically. When it can't start or it stops, the launcher exits and systemd starts it again.
+  - **Restart:** the server exits with code 75 to be started again, for instance into an update it staged.
+  - **Launcher gone:** the server stops when the launcher goes away and the IPC channel closes.
 - **Ports and address:**
   - By default 8443 (HTTPS) and 8088 (bootstrap HTTP). They are configurable, and all are ≥ 1024, so the service never needs root.
   - The server listens on all interfaces by default. The `listen` setting (`--listen` in `install.sh`) restricts the listeners and the DNS-SD advertisement to one LAN address. That is needed on a host with other networks, such as the VPN interface on the test server.
@@ -586,7 +601,7 @@ docs/                 English documentation: spec, architecture, ADRs, module do
 | `pnpm test:e2e` | Playwright against a built server |
 | `pnpm db:generate` | generate a new migration from the Drizzle schema |
 | `pnpm api:generate` | export `openapi.json` from the routes and regenerate the TypeScript and Kotlin clients |
-| `pnpm bundle` | the Linux server bundle (runtime + server + addon + web assets + APK) |
+| `pnpm bundle` | the Linux server bundle in `dist/bundle/` (Node runtime + server + web assets; later the addon and the APK) and the launcher in `dist/launcher/` |
 | `pnpm package:linux` | the release tarball with `install.sh` |
 | `./gradlew test` (in `apps/android`; `gradlew.bat` on Windows) | Android unit tests |
 | `./gradlew connectedCheck` | instrumented tests on a running emulator or device |

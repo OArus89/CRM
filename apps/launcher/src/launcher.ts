@@ -1,0 +1,187 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import path from 'node:path';
+import { isReadyMessage, RESTART_EXIT_CODE } from './protocol.ts';
+import { readState, updateState } from './state.ts';
+
+export type LauncherOptions = {
+  /** /opt/motoservice: holds versions/<version>/. */
+  readonly installDir: string;
+  /** /var/lib/motoservice: holds state.json, and is passed to the server. */
+  readonly dataDir: string;
+  /** /etc/motoservice/config.json, passed to the server. */
+  readonly configFile: string;
+  /** How long a server may take to report ready. */
+  readonly readyTimeoutMs: number;
+  /** How many times a pending version is tried before it is rolled back. */
+  readonly attempts: number;
+  /** How long a server that is told to stop gets before it is killed. */
+  readonly stopGraceMs: number;
+  /** Aborted when systemd stops the service. */
+  readonly signal: AbortSignal;
+  readonly log: (message: string) => void;
+  /** A version's Node runtime: by default its own, node/bin/node. Tests use their own. */
+  readonly runtime?: (bundleDir: string) => string;
+  /** Whether servers write to the launcher's output (journald). Tests turn this off. */
+  readonly inheritOutput?: boolean;
+};
+
+type Exit = { readonly code: number | null; readonly signal: NodeJS.Signals | null };
+
+type Started =
+  | { readonly ready: true; readonly exited: Promise<Exit> }
+  | { readonly ready: false; readonly reason: string };
+
+/**
+ * Starts the current version and supervises it (architecture §6, §8). A pending version gets
+ * `attempts` tries to become ready. If it never does, it is marked failed and the current version
+ * starts again; otherwise it becomes current. Resolves to the launcher's exit code: 0 after a
+ * stop, 1 when the current version can't start or stops on its own, so that systemd restarts it.
+ *
+ * Rollback never applies to the current version: once a version has served requests, going back
+ * could lose data (architecture §8, step 7).
+ */
+export async function runLauncher(options: LauncherOptions): Promise<number> {
+  const { dataDir, signal, log } = options;
+  while (!signal.aborted) {
+    let state = await readState(dataDir);
+    const stale = state.pending;
+    if (stale !== undefined && (stale === state.current || state.failed.includes(stale))) {
+      state = await updateState(dataDir, (fresh) => ({ ...fresh, pending: undefined }));
+    }
+
+    let exited: Promise<Exit>;
+    const candidate = state.pending;
+    if (candidate !== undefined) {
+      const started = await startWithAttempts(options, candidate);
+      if (signal.aborted) return stopped(started);
+      if (!started.ready) {
+        state = await updateState(dataDir, (fresh) => ({
+          ...fresh,
+          pending: undefined,
+          failed: [...fresh.failed, candidate],
+        }));
+        log(
+          `Rolled back: ${candidate} never became ready (${started.reason}). Starting ${state.current}`,
+        );
+        continue;
+      }
+      await updateState(dataDir, (fresh) => ({
+        ...fresh,
+        previous: fresh.current,
+        current: candidate,
+        pending: fresh.pending === candidate ? undefined : fresh.pending,
+      }));
+      log(`${candidate} is ready and is now the current version`);
+      exited = started.exited;
+    } else {
+      const started = await start(options, state.current);
+      if (signal.aborted) return stopped(started);
+      if (!started.ready) {
+        log(`${state.current} did not start: ${started.reason}`);
+        return 1;
+      }
+      log(`${state.current} is ready`);
+      exited = started.exited;
+    }
+
+    const exit = await exited;
+    if (signal.aborted) return 0;
+    if (exit.code === RESTART_EXIT_CODE) {
+      log('The server asked to be started again');
+      continue;
+    }
+    log(`The server stopped on its own (${describe(exit)})`);
+    return 1;
+  }
+  return 0;
+}
+
+/** After a stop request: waits until the server has exited, so systemd never has to kill it. */
+async function stopped(started: Started): Promise<number> {
+  if (started.ready) await started.exited;
+  return 0;
+}
+
+async function startWithAttempts(options: LauncherOptions, version: string): Promise<Started> {
+  let reason = 'not tried';
+  for (let attempt = 1; attempt <= options.attempts && !options.signal.aborted; attempt += 1) {
+    const started = await start(options, version);
+    if (started.ready) return started;
+    reason = started.reason;
+    options.log(`Attempt ${attempt} of ${options.attempts}: ${version} ${reason}`);
+  }
+  return { ready: false, reason };
+}
+
+/** Starts one server and resolves once it is ready, or once it has exited without getting ready. */
+function start(options: LauncherOptions, version: string): Promise<Started> {
+  const bundleDir = path.join(options.installDir, 'versions', version);
+  const runtime = options.runtime?.(bundleDir) ?? path.join(bundleDir, 'node', 'bin', 'node');
+  const output = options.inheritOutput === false ? 'ignore' : 'inherit';
+  const child = spawn(
+    runtime,
+    ['--enable-source-maps', path.join(bundleDir, 'server', 'main.mjs')],
+    {
+      cwd: options.installDir,
+      env: {
+        ...process.env,
+        MOTOSERVICE_PROFILE: 'linux',
+        MOTOSERVICE_BUNDLE_DIR: bundleDir,
+        MOTOSERVICE_DATA_DIR: options.dataDir,
+        MOTOSERVICE_CONFIG: options.configFile,
+      },
+      stdio: ['ignore', output, output, 'ipc'],
+    },
+  );
+
+  let failure: string | undefined;
+  const exited = new Promise<Exit>((resolve) => {
+    child.once('exit', (code, signal) => resolve({ code, signal }));
+    child.once('error', (error) => {
+      failure ??= `could not be started: ${error.message}`;
+      // Without a process there is no exit event to wait for.
+      if (child.pid === undefined) resolve({ code: null, signal: null });
+    });
+  });
+
+  // The server lives until it exits, so stopping the launcher stops it.
+  const stopOnAbort = () => stopChild(child, options.stopGraceMs);
+  options.signal.addEventListener('abort', stopOnAbort, { once: true });
+  void exited.then(() => options.signal.removeEventListener('abort', stopOnAbort));
+  if (options.signal.aborted) stopOnAbort();
+
+  return new Promise<Started>((resolve) => {
+    const timer = setTimeout(() => {
+      failure ??= `was not ready within ${options.readyTimeoutMs} ms`;
+      stopChild(child, options.stopGraceMs);
+    }, options.readyTimeoutMs);
+    const onMessage = (message: unknown) => {
+      if (!isReadyMessage(message)) return;
+      clearTimeout(timer);
+      child.off('message', onMessage);
+      resolve({ ready: true, exited });
+    };
+    child.on('message', onMessage);
+    void exited.then((exit) => {
+      clearTimeout(timer);
+      resolve({
+        ready: false,
+        reason: failure ?? `exited (${describe(exit)}) before it was ready`,
+      });
+    });
+  });
+}
+
+/** SIGTERM, then SIGKILL if the server is still running after the grace period. */
+function stopChild(child: ChildProcess, graceMs: number): void {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  child.kill('SIGTERM');
+  const kill = setTimeout(() => child.kill('SIGKILL'), graceMs);
+  kill.unref();
+  child.once('exit', () => clearTimeout(kill));
+}
+
+function describe(exit: Exit): string {
+  if (exit.signal !== null) return `signal ${exit.signal}`;
+  return exit.code === null ? 'no exit code' : `code ${exit.code}`;
+}

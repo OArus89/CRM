@@ -33,6 +33,7 @@ jobs:
               - 'apps/server/**'
               - 'apps/web/**'
               - 'apps/launcher/**'
+              - 'packaging/**'
               - 'packages/**'
               - 'e2e/**'
               - 'scripts/**'

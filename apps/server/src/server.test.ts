@@ -35,7 +35,7 @@ const profile = (dataDir: string): HostProfile => ({
   name: 'development',
   dataDir,
   webDir: path.join(dataDir, 'no-web-client'),
-  config: { httpsPort: 0, bootstrapPort: 0, listen: '127.0.0.1' },
+  config: { httpsPort: 0, bootstrapPort: 0, listen: '127.0.0.1', channel: 'stable' },
 });
 
 const start = (dataDir: string) =>

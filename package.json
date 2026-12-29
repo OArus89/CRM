@@ -16,6 +16,7 @@
     "prepare": "node scripts/setup-git-hooks.mjs",
     "dev": "pnpm --parallel --filter @motoservice/server --filter @motoservice/web run dev",
     "build": "pnpm -r --if-present run build",
+    "bundle": "pnpm build && node packaging/build-bundle.ts",
     "api:generate": "node packages/api/src/export-openapi.ts && openapi-typescript packages/contracts/openapi.json --output packages/contracts/src/openapi.gen.ts",
     "lint": "eslint . && node scripts/check-cyrillic.mjs",
     "typecheck": "tsc -b",
@@ -27,6 +28,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-react": "^7.37.5",
@@ -34,6 +36,7 @@
     "globals": "^17.15.1",
     "openapi-typescript": "^7.13.0",
     "prettier": "^3.10.3",
+    "tar": "^8.2.3",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.77.0",
     "vitest": "^5.1.2"
