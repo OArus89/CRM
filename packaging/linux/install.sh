@@ -324,7 +324,7 @@ start_and_wait() {
     fi
     # The launcher exits when no version starts, and systemd starts it again 5 s later: seen
     # at the exit, so that the service can be stopped first and one install is one launcher run.
-    active= sub= now_restarts=
+    active='' sub='' now_restarts=''
     while IFS='=' read -r key value; do
       case $key in
         ActiveState) active=$value ;;
