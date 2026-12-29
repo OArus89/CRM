@@ -12,7 +12,7 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
 - **One branch per issue:** `<type>/<issue>-<slug>`, for example `feat/42-work-order-status-history`.
 - **PR titles** follow Conventional Commits: `feat:`, `fix:`, `perf:`, `refactor:`, `test:`, `docs:`, `chore:`, with `!` marking a breaking change. PRs are squash-merged, so the PR title becomes the commit message, which drives the version bump and the changelog.
 - **PR body:** lists the requirement IDs it implements (`Implements WO-001, WO-004`) and closes its issue.
-- **Merge requirements:** green CI, a reviewer-agent pass, and the owner's approval.
+- **Merge requirements:** green CI, and a reviewer-agent pass with its findings fixed. The lead agent then squash-merges (owner decision, 2026-12-29).
 - **Access:**
   - The development PC pushes over SSH with a repository deploy key: host alias `github-crm` in `~/.ssh/config`, remote `git@github-crm:OArus89/CRM.git`.
   - CI uses the built-in `GITHUB_TOKEN`.
@@ -52,7 +52,7 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
 | Channel | Audience | Versions | Published |
 |---|---|---|---|
 | canary | the test server on `ladoga-staging` and test phones; later, a pilot workshop that opts in | `X.Y.Z-canary.N` as a GitHub prerelease + `canary.json` | automatically after every merge to `main` |
-| stable | every customer server (the default), through the customer feed (O3) | `X.Y.Z` as a GitHub release + `stable.json` | when the owner promotes a canary |
+| stable | every customer server (the default) | `X.Y.Z` as a GitHub release + `stable.json` | when the owner promotes a canary |
 
 - **Who sets the channel:** the channel is set on the server (Settings → Обновления, owner only).
 - **Clients follow the server:** the web UI and the APK of the same release ship inside the server bundle, so browsers and phones have no channel of their own.
@@ -86,28 +86,30 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
 
 **Channel manifests:**
 - Each is an asset of a rolling release: `canary.json` on the `channel-canary` release, `stable.json` on `channel-stable`. Only the release workflows update them, under one shared `concurrency` group.
-- Test servers read them through the `github` feed. The customer feed (O3) will serve the same signed files.
+- Every server reads them through the `github` feed with a read-only token: the test server on canary, production images on stable (O3).
 - **Contents:**
   - the version and minimum version for a direct upgrade;
   - per-platform URLs, sizes and SHA-256;
   - `rolloutPercent` and `paused`;
   - the Russian «Что нового» text;
+  - optionally `feedToken`, a replacement for the read-only feed token (architecture §8, Feed token);
   - an Ed25519 signature.
 
 **Android versionCode**
 - It is derived from SemVer: `major·10⁷ + minor·10⁵ + patch·10³ + (canary ? N : 999)`, with N ≤ 998.
 - Canary builds of `X.Y.Z` therefore sort before `X.Y.Z`, and codes always increase.
 
-**Keys** (GitHub Actions secrets; never in the repository)
+**Keys and tokens** (never in the repository; the signing keys are GitHub Actions secrets)
 
 | Key | Used by | Protection |
 |---|---|---|
 | canary manifest key | `canary.yml` | signs only `canary.json` |
-| stable manifest key | `promote.yml`, `rollout.yml` | available only inside the `stable` environment, which requires the owner's approval |
+| stable manifest key | `promote.yml`, `rollout.yml` | a secret of the `stable` environment, which only `main` can use (a deployment branch policy), so a workflow on a PR branch can't read it. Only these two workflows name that environment, and a change to that needs the owner's approval. GitHub Free can't require a reviewer there, so the gate is who starts the workflow (§5) |
+| feed token | the test server, production images | a fine-grained token with read-only access to this repository's contents, in `/var/lib/motoservice/feed-token` (mode 0600). Its planned replacement travels in the signed manifests; after a leak, every server is re-keyed by hand (architecture §8, Feed token) |
 | APK signing keystore | `canary.yml`, `promote.yml` | one key for every channel. The owner keeps an offline backup: if it is lost, every phone must uninstall and reinstall the app |
 
 - **Verification:** servers refuse a manifest that doesn't verify against the public keys built into them.
-- **Customer feed:** because manifests are signed, the same files can be copied to the customer feed (O3) without weakening security. Publishing there will need its own upload credential, stored as an Actions secret.
+- **Other hosts later:** because manifests are signed, the same files could also be served from our own HTTPS host without weakening security (architecture §18).
 
 ## 5. Pipelines
 
@@ -125,7 +127,9 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
 
 ### `promote.yml`: run by hand, gated by the owner
 
-It is triggered by hand (`workflow_dispatch`) in the `stable` environment, which requires the owner's approval. Input: a canary version.
+It is triggered by hand (`workflow_dispatch`) in the `stable` environment. Input: a canary version the owner tested on the test server.
+
+**The gate:** only the owner starts it, from the Actions tab, or an agent the owner told to in the conversation. GitHub Free can't require a reviewer on the `stable` environment of a private repository, and agents act through the owner's account, so this rule is the gate.
 
 1. **Checks:**
    - the canary has soaked for at least 3 days on the test server and phones (the owner may shorten this for a hotfix);
@@ -135,8 +139,7 @@ It is triggered by hand (`workflow_dispatch`) in the `stable` environment, which
 2. **Rebuild:** tag `vX.Y.Z` on the same commit and rebuild with the stable version. Canary artifacts can't simply be relabelled, because the version is embedded in them.
 3. **Publish:**
    - the release, with the English changelog;
-   - `stable.json` on `channel-stable`, with the Russian «Что нового»;
-   - a copy of the release on the customer feed, once O3 is set up.
+   - `stable.json` on `channel-stable`, with the Russian «Что нового». Production servers see it at their next check, within 4 hours.
 4. **Staged rollout:**
    - With several customers, a stable release starts at a lower `rolloutPercent`, and `rollout.yml` raises it, for example 20 → 50 → 100 over a few days.
    - While there are only a handful of installs, percentages are too coarse, so 100% with close watching is fine.
@@ -144,6 +147,7 @@ It is triggered by hand (`workflow_dispatch`) in the `stable` environment, which
 ### `rollout.yml`: run by hand, in the `stable` environment
 
 - Changes `rolloutPercent`, or sets `paused: true` to stop a rollout.
+- Re-signs `stable.json` with a replacement feed token, without a new release (architecture §8, Feed token).
 - Problems are fixed forward with `X.Y.(Z+1)`. A published release is never silently replaced.
 
 ## 6. Update behaviour in the field
@@ -180,7 +184,7 @@ It is triggered by hand (`workflow_dispatch`) in the `stable` environment, which
 
 Run against the canary test server and phones. CI can't cover real phones, real cameras or the Windows desktop experience.
 
-1. **Fresh install:** `install.sh` on a clean Ubuntu LTS virtual machine (for example a KVM guest on the test host, never the shared host itself), and the appliance image if one is used. The setup code works, and the owner is created.
+1. **Fresh install:** `install.sh` on a clean Ubuntu LTS virtual machine (for example a KVM guest on the test host, never the shared host itself), and the production image. The setup code works, and the owner is created.
 2. **PC** (Chrome and Edge on Windows): bootstrap page, CA import, pairing, installing the PWA, printing a work order and labels, a USB barcode scanner.
 3. **Phone:**
    - Install the APK and pair by QR.

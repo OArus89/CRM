@@ -13,7 +13,8 @@ This document defines how AI coding agents and the human owner build the product
 - **Humans decide:**
   - the open questions (spec §19, architecture §19);
   - ADRs;
-  - merges and promotion to stable;
+  - promotion to stable (merges are the lead's, after green CI and a reviewer pass);
+  - any workflow change that names the `stable` environment or uses its secrets;
   - anything that needs a physical phone, a PC browser, or a real server box;
   - any change on the test server (`ladoga-staging`) beyond MotoService's own unit, user, directories and ports.
 
@@ -21,8 +22,8 @@ This document defines how AI coding agents and the human owner build the product
 
 | Role | Who | Responsibilities |
 |---|---|---|
-| Owner | human | answers open decisions; approves merges and stable promotions; runs the manual checklist |
-| Lead | the main Claude Code session, working with the owner | feature specs, backlog, ADRs, contracts PRs, assigning issues, integrating results |
+| Owner | human | answers open decisions; tests canaries on the test server and decides stable promotions; runs the manual checklist; may review any PR |
+| Lead | the main Claude Code session, working with the owner | feature specs, backlog, ADRs, contracts PRs, assigning issues, integrating results, merging PRs |
 | Implementer: TypeScript | one Claude Code session or Orca worker per issue, in its own git worktree | server, API, web client |
 | Implementer: Android | the same, for `apps/android` | Kotlin/Compose app features against the generated client |
 | Reviewer | a separate agent that sees the diff and the issue, but not the implementer's reasoning | checks the diff against the CLAUDE.md invariants and the acceptance criteria (`/code-review`) |
@@ -54,7 +55,7 @@ This document defines how AI coding agents and the human owner build the product
    - Server use cases come first where a client depends on them.
    - Then web and Android issues run side by side against the merged contract.
    - Each issue is a vertical slice within its client: logic, UI, tests and docs.
-6. **Merge:** a reviewer pass, then green CI, then the owner's approval, then a squash merge. The canary build then ships automatically.
+6. **Merge:** a reviewer pass with its findings fixed, then green CI, then the lead's squash merge. The canary build then ships automatically, and the owner tests it on the test server.
 
 ## 4. Task contract
 
@@ -192,10 +193,11 @@ services (price list) ────────────┴─► work orders 
 - Work orders split into issues: core + status machine; items + totals; assignments; status history; print view.
 - The Android mobile workspace follows the work-order contract.
 - QA writes the E2E tests for spec scenarios A and B alongside.
+- **Production image** (O11): Ubuntu Server LTS with MotoService installed by `install.sh --channel stable --no-start`, plus the read-only feed token. The workshop CA, the setup code and the install ID are created on the customer's first boot, never in the image (architecture §6). The pilot runs on it.
 
 **Exit:**
 1. the spec §17 MVP criteria, as adapted for this edition;
-2. a pilot on a real server box with synthetic data;
+2. a pilot on a real server box installed from the production image, with synthetic data;
 3. the manual checklist;
 4. promotion to stable.
 

@@ -51,7 +51,7 @@ Key points:
 
 MotoService CRM is software for a 2–5 person motorcycle/powersports workshop.
 - **Business lines (seven):** repair, maintenance (ТО), parts sales, vehicle sales, seasonal storage, tuning, and tire service.
-- **Server:** a headless service on a Linux machine (x64, systemd) on the workshop LAN that holds all the data. It is either a vendor-prepared appliance or set up by the owner with `install.sh`.
+- **Server:** a headless service on a Linux machine (x64, systemd) on the workshop LAN that holds all the data. It ships as our prepared Ubuntu Server image (O11); `install.sh` builds that image and sets up the test server.
 - **Clients:**
   - Windows PCs run the full CRM in Chrome or Edge (PWA), with USB barcode scanners and browser printing.
   - Android phones run the native app for the mobile workspace: work orders, photos, and scanning barcodes, workshop QR labels and VIN labels.
@@ -192,7 +192,8 @@ Scanned workshop labels encode `MS1:<type>:<id>`, never a URL or an IP address. 
   - GitHub Free can't enforce this on a private repository, so the local pre-push hook in `.githooks/` does. Enable it with `git config core.hooksPath .githooks`.
   - Branch names: `<type>/<issue>-<slug>`.
   - PR titles are Conventional Commits, merged with squash. The PR body lists requirement IDs and closes the issue.
-  - Merging needs green CI, a reviewer-agent pass and the owner's approval.
+  - Merging needs green CI and a reviewer-agent pass with its findings fixed. Then the lead agent squash-merges; the owner may review any PR.
+  - **Exception:** a change to a workflow that names the `stable` environment or uses its secrets needs the owner's approval before it merges.
 - **Remote:** `git@github-crm:OArus89/CRM.git`. The `github-crm` alias in `~/.ssh/config` uses the repo deploy key `~/.ssh/crm_deploy`.
 - **CI (GitHub Actions):**
   - Static checks (including OpenAPI freshness and oasdiff), migrations, web E2E, Android (lint, unit tests, emulator tests) and Linux packaging run on `ubuntu-latest`.
@@ -200,8 +201,9 @@ Scanned workshop labels encode `MS1:<type>:<id>`, never a URL or an IP address. 
   - The repository is private, so Actions minutes are limited. Jobs use path filters behind one required aggregate check, `ci-ok`.
 - **Channels:**
   - Every merge to `main` publishes an `X.Y.Z-canary.N` prerelease and a signed `canary.json`.
-  - Stable `X.Y.Z` is a rebuild of a soaked canary, promoted by hand with the owner's approval, with a signed `stable.json`.
-  - Manifests are assets of the rolling `channel-canary` / `channel-stable` releases. Test servers read them through the GitHub API with a read-only token; the customer feed is open decision O3.
+  - Stable `X.Y.Z` is a rebuild of a canary that the owner tested on the test server, with a signed `stable.json`.
+  - **Never start a stable promotion (`promote.yml`, `rollout.yml`) unless the owner says so in the conversation.** GitHub Free can't require a reviewer on the `stable` environment, and agents act through the owner's GitHub account.
+  - Manifests are assets of the rolling `channel-canary` / `channel-stable` releases. Every server, test and production, reads them through the GitHub API with a read-only token (O3).
 - **Details:** `docs/release-process.md`.
 
 ## Test server
