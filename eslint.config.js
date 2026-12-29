@@ -65,8 +65,9 @@ export default defineConfig(
     },
   },
   {
-    // The host layer, packaging, and repository tooling (which never ships in the server).
-    files: ['apps/server/src/host/**', 'packaging/**', 'scripts/**'],
+    // The host layer, the launcher (which supervises the server process), packaging, and
+    // repository tooling (which never ships in the server).
+    files: ['apps/server/src/host/**', 'apps/launcher/**', 'packaging/**', 'scripts/**'],
     rules: {
       'no-restricted-syntax': 'off',
       'no-restricted-imports': 'off',

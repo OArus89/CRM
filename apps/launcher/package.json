@@ -1,0 +1,10 @@
+{
+  "name": "@motoservice/launcher",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The tiny, dependency-free launcher systemd runs: starts the current version, rolls back one that never gets ready",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run"
+  }
+}

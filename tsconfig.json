@@ -24,6 +24,12 @@
     },
     {
       "path": "./e2e"
+    },
+    {
+      "path": "./apps/launcher"
+    },
+    {
+      "path": "./packaging"
     }
   ]
 }
