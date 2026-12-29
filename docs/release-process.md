@@ -92,6 +92,7 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
   - per-platform URLs, sizes and SHA-256;
   - `rolloutPercent` and `paused`;
   - the Russian «Что нового» text;
+  - optionally `feedToken`, a replacement for the read-only feed token (architecture §8, Feed token);
   - an Ed25519 signature.
 
 **Android versionCode**

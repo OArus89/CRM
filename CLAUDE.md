@@ -193,6 +193,7 @@ Scanned workshop labels encode `MS1:<type>:<id>`, never a URL or an IP address. 
   - Branch names: `<type>/<issue>-<slug>`.
   - PR titles are Conventional Commits, merged with squash. The PR body lists requirement IDs and closes the issue.
   - Merging needs green CI and a reviewer-agent pass with its findings fixed. Then the lead agent squash-merges; the owner may review any PR.
+  - **Exception:** a change to a workflow that names the `stable` environment or uses its secrets needs the owner's approval before it merges.
 - **Remote:** `git@github-crm:OArus89/CRM.git`. The `github-crm` alias in `~/.ssh/config` uses the repo deploy key `~/.ssh/crm_deploy`.
 - **CI (GitHub Actions):**
   - Static checks (including OpenAPI freshness and oasdiff), migrations, web E2E, Android (lint, unit tests, emulator tests) and Linux packaging run on `ubuntu-latest`.

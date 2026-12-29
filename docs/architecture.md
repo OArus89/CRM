@@ -204,7 +204,7 @@ systemd: motoservice.service
 | Logs | journald (`journalctl -u motoservice`) |
 | Runs as | system user `motoservice`, under systemd sandboxing (`ProtectSystem=strict`, `ReadWritePaths` limited to data and `versions/`) |
 | Start | at boot, `Restart=always` |
-| First install | `sudo ./install.sh` from the tarball: checks the distro, systemd and free ports; creates the user and directories; opens the ports in ufw/firewalld only with `--open-firewall`; prints the setup address and code. It never prompts: every answer is a flag (`--listen`, `--https-port`, `--bootstrap-port`, `--channel`, `--feed-token-file`), so it runs unattended over ssh. `--no-start` installs without starting the service, for the production image |
+| First install | `sudo ./install.sh` from the tarball: checks the distro, systemd and free ports; creates the user and directories; opens the ports in ufw/firewalld only with `--open-firewall`; prints the setup address and code. It never prompts: every answer is a flag (`--listen`, `--https-port`, `--bootstrap-port`, `--channel`, `--feed-token-file`), so it runs unattended over ssh. `--no-start` enables the unit for the next boot without starting it, for the production image |
 
 **First run**
 1. The server generates the workshop CA and a one-time setup code.
@@ -212,9 +212,9 @@ systemd: motoservice.service
 3. The owner creates the workshop and the owner account (AUTH-005), sets the timezone and chooses a backup destination.
 
 **Production image** (O11)
-- It is built with `install.sh --channel stable --feed-token-file <file> --no-start`, so the service never runs inside the image.
+- It is built with `install.sh --channel stable --feed-token-file <file> --no-start` as the last step before capture, with no reboot in between, so the service never runs inside the image.
 - Everything unique to one server is created at its first start on the customer's machine: the workshop CA, the setup code and the install ID (which also picks the rollout bucket, §8). If the image carried them, every workshop would share one CA private key and one rollout bucket.
-- Before capture, the build clears the machine ID and the SSH host keys, and checks that the service never ran: no install ID, and nothing in `/var/lib/motoservice/` except the feed token.
+- `install.sh --no-start` creates only the user, the unit, the empty directories, the config and the feed token. Before capture, the build checks that nothing unique to a server exists: no install ID in `state.json`, no database, nothing in `tls/`. It also clears the machine ID and the SSH host keys.
 
 **Development:** `pnpm dev` runs the same server on the developer's machine (Windows or Linux), using the development profile of the host layer (data in a local folder, a development CA).
 
@@ -283,6 +283,7 @@ One fine-grained token, with read-only access to this repository's contents, shi
   - Every server stores it at its next check, whatever its rollout bucket and even while the channel is paused.
   - Anyone who can read a manifest already holds the current token, so this reveals nothing new.
   - The old token is left to expire.
+  - The updater handles `feedToken` from the first release that ships in a production image. A server still on an older release, whatever the reason, is re-keyed by hand.
 - **Expiry warning:** the server reads the token's expiry date from the GitHub API responses (`GitHub-Authentication-Token-Expiration`) and warns the owner 60 days ahead.
 - **Re-keying by hand:** the owner enters a new token in the server settings, or a technician replaces the file on the machine. This is the only way back for a server that stayed off past the expiry date.
 - **After a leak:** the replacement can't travel through the feed, because whoever holds the leaked token could read it there too.
@@ -410,7 +411,7 @@ Spec §2 and §12 assume a hosted backend with RLS. In this edition:
 - **Updates:**
   - Manifests are signed with Ed25519. The stable signing key is a secret of the `stable` environment: only `main` can use that environment, and only the promotion workflows name it (release-process §4).
   - The feed token is a fine-grained token with read-only access to this repository's contents, stored with mode 0600.
-  - One token ships in every production image (O3). Accepted risk: whoever extracts it can read the source code and its whole history, including the test-server notes. So the repository must never hold secrets; a scan of the history on 2026-12-29 found no keys or tokens.
+  - One token ships in every production image (O3). Accepted risk: whoever extracts it can read the source code and its whole history, including the test-server notes (the host alias, its LAN address and the sudo user's name, though no password). So the repository must never hold secrets; a scan of the history on 2026-12-29 found no keys or tokens.
   - Replacing the token, and what a leak means: §8, Feed token.
   - **APK signing key:**
     - It is generated once and stored as a GitHub Actions secret, plus an offline backup held by the owner.
@@ -650,3 +651,4 @@ docs/                 English documentation: spec, architecture, ADRs, module do
 | O10 | Minimum Android version | **Decided:** Android 8.0 (API 26) |
 | O11 | Who installs the server: a vendor-prepared appliance, or the owner on their own Linux machine? | **Decided:** we ship a prepared Ubuntu Server image; `install.sh` builds it and sets up the test server |
 | O12 | Spec §19 product questions | Still open except Q14; nothing is hardcoded that depends on them |
+| O13 | The Android application ID and the vendor domain behind it | Provisional: `ru.motoservice.crm`. A different ID is a different app, so it must be final before the first install outside our own test phones |
