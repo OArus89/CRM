@@ -15,6 +15,7 @@ readonly STATE=/var/lib/motoservice/state.json
 readonly CONFIG=/etc/motoservice/config.json
 readonly PENDING=/var/lib/motoservice/pending.json
 readonly UNIT=/etc/systemd/system/motoservice.service
+readonly TOKEN=/etc/motoservice/feed-token
 readonly CA=/var/lib/motoservice/tls/ca/ca.crt
 readonly DROP_IN=/etc/systemd/system/motoservice.service.d
 
@@ -114,8 +115,12 @@ refused "--no-start on an installed server" "MotoService is already installed he
   "$work/second/install.sh" --no-start
 
 echo "--- Upgrade"
-"$work/second/install.sh"
+printf 'ci-token-1\n' >"$work/token-1"
+printf 'ci-token-2\n' >"$work/token-2"
+"$work/second/install.sh" --feed-token-file "$work/token-1"
 expect "the API serves $v2" "$(served)" "$v2"
+expect "the feed token is root's, readable by the service" "$(stat -c '%U:%G %a' "$TOKEN")" \
+  "root:motoservice 640"
 expect "$v2 is current, after $v1" "$(jq -c '[.current, .previous]' "$STATE")" "[\"$v2\",\"$v1\"]"
 
 echo "--- An older release is refused"
@@ -157,7 +162,8 @@ jq '.version = "9.9.7"' "$work/second/bundle/bundle.json" >"$work/bad-launcher/b
 echo 'process.exit(1);' >"$work/bad-launcher/launcher/launcher.mjs"
 refused "a release whose launcher fails" \
   "MotoService 9.9.7 did not start (crashed), so $v2 runs again, with its launcher and settings" \
-  "$work/bad-launcher/install.sh"
+  "$work/bad-launcher/install.sh" --feed-token-file "$work/token-2"
+expect "the previous feed token is back" "$(cat "$TOKEN")" ci-token-1
 expect "the previous launcher is back" "$(sha256sum </opt/motoservice/launcher/launcher.mjs)" \
   "$(sha256sum <"$work/second/launcher/launcher.mjs")"
 expect "the API serves $v2" "$(served)" "$v2"
@@ -169,7 +175,9 @@ cp -R "$work/second" "$work/bad-unit"
 jq '.version = "9.9.6"' "$work/second/bundle/bundle.json" >"$work/bad-unit/bundle/bundle.json"
 sed -i '/^ExecStart=/d' "$work/bad-unit/motoservice.service"
 refused "a release whose unit systemd rejects" \
-  "stopped partway; putting back what the upgrade to 9.9.6 changed" "$work/bad-unit/install.sh"
+  "stopped partway; putting back what the upgrade to 9.9.6 changed" \
+  "$work/bad-unit/install.sh" --feed-token-file "$work/token-2"
+expect "the feed token is back too" "$(cat "$TOKEN")" ci-token-1
 wait_served "$v2"
 expect "the API serves $v2" "$(served)" "$v2"
 expect "the previous unit is back" "$(grep -c '^ExecStart=' "$UNIT")" 1
@@ -178,6 +186,7 @@ expect "nothing is left over" "$({
   find /opt/motoservice -maxdepth 1 \( -name '*.previous' -o -name '*.new' \
     -o -name '.staging.*' -o -name '.retired.*' \)
   find /etc/systemd/system -maxdepth 1 -name 'motoservice.service.*'
+  find /etc/motoservice -maxdepth 1 -name '*.previous'
 } | wc -l)" 0
 
 echo "--- A release that never gets ready is rolled back"

@@ -36,6 +36,13 @@ type Started =
 export const INCONCLUSIVE_RUNS = 3;
 
 /**
+ * Attempts at a version, and how long each may take to report ready unless
+ * MOTOSERVICE_READY_TIMEOUT_MS says otherwise. install.sh waits for both (a test compares them).
+ */
+export const START_ATTEMPTS = 3;
+export const DEFAULT_READY_TIMEOUT_MS = 120_000;
+
+/**
  * Starts the current version and supervises it (architecture §6, §8). A pending version gets
  * `attempts` tries to become ready; once it is, it becomes current. If it never does, the current
  * version starts in its place, and only if that one starts is the pending version marked failed.

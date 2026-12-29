@@ -21,8 +21,10 @@ readonly VERSION_PATTERN='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
 # The addresses a workshop certificate can cover: PERMITTED_IP_RANGES in packages/api, which a
 # test in apps/server compares with this list.
 readonly PRIVATE_RANGES='10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 127.0.0.0/8 ::1/128 fc00::/7'
-# Three attempts at the launcher's default ready timeout of 120 s, with room to spare.
-readonly START_TIMEOUT_S=600
+# The launcher's attempts at a version, and its default ready timeout (apps/launcher/src/launcher.ts,
+# which a test compares with these).
+readonly LAUNCHER_ATTEMPTS=3
+readonly DEFAULT_READY_TIMEOUT_MS=120000
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 readonly HERE
@@ -129,14 +131,21 @@ cleanup() {
   fi
 }
 
-# Puts back what an upgrade changed: the settings, the launcher, its runtime and the unit, and
-# asks for the previous version again.
+# Puts back what an upgrade changed: the settings, the feed token, the launcher, its runtime and
+# the unit, and asks for the previous version again.
 put_back_upgrade() {
   systemctl stop "$SERVICE"
   if [ -n "$previous_config" ]; then
     printf '%s\n' "$previous_config" | write_file "$CONFIG_FILE" root:motoservice 0640
   else
     rm -f "$CONFIG_FILE"
+  fi
+  if $feed_token_changed; then
+    if [ -e "$CONFIG_DIR/feed-token.previous" ]; then
+      mv -f "$CONFIG_DIR/feed-token.previous" "$CONFIG_DIR/feed-token"
+    else
+      rm -f "$CONFIG_DIR/feed-token"
+    fi
   fi
   put_back_release
   printf '{ "version": "%s" }\n' "$previous_version" | write_data_file pending.json
@@ -166,6 +175,7 @@ swap_in_release() {
 
 keep_new_release() {
   rm -rf "$INSTALL_DIR/runtime.previous" "$INSTALL_DIR/launcher.previous" "$UNIT_FILE.previous"
+  rm -f "$CONFIG_DIR/feed-token.previous"
 }
 
 put_back_release() {
@@ -249,11 +259,29 @@ request.on("error", () => {});
 # HOST and PORT: start_and_wait VERSION HOST PORT. Sets outcome to ready, rolled-back (VERSION
 # failed, and the launcher went back to $current), crashed (systemd had to start the launcher
 # again) or timeout.
+# How long start_and_wait waits for an outcome: the launcher's attempts at the pending version,
+# then as many at the current one in its place, at the ready timeout the unit gives the launcher,
+# and a minute to spare.
+start_timeout() {
+  local ready_ms=$DEFAULT_READY_TIMEOUT_MS assignment assignments
+  read -ra assignments <<<"$(systemctl show --property Environment --value "$SERVICE")"
+  for assignment in "${assignments[@]}"; do
+    case $assignment in
+      MOTOSERVICE_READY_TIMEOUT_MS=*) ready_ms=${assignment#*=} ;;
+    esac
+  done
+  # The launcher refuses a value that is not a positive integer, and exits at once.
+  if ! [[ $ready_ms =~ ^[1-9][0-9]{0,8}$ ]]; then
+    ready_ms=$DEFAULT_READY_TIMEOUT_MS
+  fi
+  echo $((2 * LAUNCHER_ATTEMPTS * ready_ms / 1000 + 60))
+}
+
 start_and_wait() {
   local version=$1 host=$2 port=$3 restarts deadline notice state
   systemctl restart "$SERVICE"
   restarts=$(systemctl show --property NRestarts --value "$SERVICE")
-  deadline=$((SECONDS + START_TIMEOUT_S))
+  deadline=$((SECONDS + $(start_timeout)))
   notice=$((SECONDS + 30))
   outcome=timeout
   while [ "$SECONDS" -lt "$deadline" ]; do
@@ -475,6 +503,7 @@ install -d -m 0750 -o root -g motoservice "$CONFIG_DIR"
 staging=
 retired=
 in_flight=false
+feed_token_changed=false
 previous_version=$current
 trap cleanup EXIT
 trap 'exit 129' HUP
@@ -496,6 +525,12 @@ console.log(JSON.stringify(next, null, 2));
 ' "$https_port" "$bootstrap_port" "$channel" "$listen")
 printf '%s\n' "$config" | write_file "$CONFIG_FILE" root:motoservice 0640
 if [ -n "$feed_token_file" ]; then
+  # Kept until the upgrade is through, in a folder only root can write.
+  rm -f "$CONFIG_DIR/feed-token.previous"
+  if [ -e "$CONFIG_DIR/feed-token" ]; then
+    cp -p "$CONFIG_DIR/feed-token" "$CONFIG_DIR/feed-token.previous"
+  fi
+  feed_token_changed=true
   write_file "$CONFIG_DIR/feed-token" root:motoservice 0640 <"$feed_token_file"
 fi
 
