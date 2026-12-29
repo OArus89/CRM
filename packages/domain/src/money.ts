@@ -50,19 +50,26 @@ export function sumMoney(amounts: Iterable<Money>): Money {
   return total;
 }
 
-// Digits, then at most two decimals after "." or ",".
-const DECIMAL_AMOUNT = /^(-)?(\d+)(?:[.,](\d{1,2}))?$/;
+// A space, or the no-break and narrow no-break spaces of ru-RU number formatting.
+const GROUP_SEPARATOR = /[ \u00A0\u202F]/g;
+
+// Plain digits, or digits grouped in threes by one separator ("1 234 567");
+// then at most two decimals after "." or ",".
+const DECIMAL_AMOUNT = /^(-)?(\d{1,3}(?:[ \u00A0\u202F]\d{3})+|\d+)(?:[.,](\d{1,2}))?$/;
 
 /**
  * Parses an amount in major units written as a decimal string, such as
- * "1234.5", "1 234,56" or "-10". Whitespace, including the no-break spaces of
- * ru-RU number formatting, may group thousands.
+ * "1234.5", "1 234,56" or "-10".
+ *
+ * Spaces are accepted only between groups of exactly three digits, so a typo
+ * such as "100 50" is rejected instead of becoming 10050.
  */
 export function parseMoney(input: string): Money {
-  const match = DECIMAL_AMOUNT.exec(input.replace(/\s/g, ''));
+  const match = DECIMAL_AMOUNT.exec(input.trim());
   if (!match) throw new InvalidMoneyError(`Not a money amount: "${input}"`);
 
-  const [, sign, whole = '', fraction = ''] = match;
+  const [, sign, groupedWhole = '', fraction = ''] = match;
+  const whole = groupedWhole.replace(GROUP_SEPARATOR, '');
   const minor = BigInt(whole) * MINOR_PER_MAJOR + BigInt(fraction.padEnd(2, '0'));
   const signed = sign ? -minor : minor;
   if (signed > MAX_SAFE || signed < MIN_SAFE) {

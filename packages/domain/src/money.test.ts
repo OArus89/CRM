@@ -51,6 +51,8 @@ describe('parseMoney', () => {
     ['1 234,56', 123_456],
     ['1\u202F234,56', 123_456],
     ['1\u00A0234', 123_400],
+    ['12 345 678,90', 1_234_567_890],
+    ['-1 000', -100_000],
     ['-10', -1_000],
     ['0.07', 7],
     ['  42 ', 4_200],
@@ -61,6 +63,15 @@ describe('parseMoney', () => {
 
   it.each(['', 'abc', '1.234', '1e3', '1.2.3', '--1', '.5', '1,', '+1', '0x10'])(
     'rejects %j',
+    (input) => {
+      expect(() => parseMoney(input)).toThrow(InvalidMoneyError);
+    },
+  );
+
+  // A space is a thousands separator only between groups of exactly three digits:
+  // anything else is a typo, never a silently larger amount.
+  it.each(['100 50', '1 23 4,56', '1234 567', '1  234', '12\n34', '12\t345', '- 10', '1 234 ,56'])(
+    'rejects misplaced whitespace in %j',
     (input) => {
       expect(() => parseMoney(input)).toThrow(InvalidMoneyError);
     },
