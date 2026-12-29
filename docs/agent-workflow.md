@@ -126,16 +126,18 @@ An implementer starts by reading CLAUDE.md, its issue, the module doc, and the s
    - Protecting `main`: a `prepare` script enables the pre-push hook from `.githooks/`. Branch protection too, if the account moves to GitHub Pro.
 2. **Server skeleton:**
    - Fastify over HTTPS with a certificate from a generated CA, the HTTP bootstrap page, `GET /api/v1/meta`, and the OpenAPI export with client generation.
+   - Configurable ports and listen address (architecture §6).
    - A web page served by the server, with a Playwright smoke test.
 3. **Linux bundle and installation:**
    - The self-contained bundle (Node runtime + server + addon + web assets) and the launcher.
-   - `install.sh` and the systemd unit.
+   - `install.sh`, which never prompts (every answer is a flag), and the systemd unit.
    - An install test on the CI runner.
 4. **Self-updater and canary:**
    - Signed manifests on the rolling `channel-canary` release, and prerelease publishing.
    - Update-path and rollback tests.
    - **Test server:**
-     - An agent runs `sudo ./install.sh` on `ladoga-staging` once, with ports 8443/8088 and the read-only feed token. Privileged commands go through `scripts/dev/test-server-sudo.ps1`, which takes the sudo password from Windows Credential Manager (CLAUDE.md, Test server). `install.sh` takes every answer as a flag, because that helper gives it no stdin.
+     - An agent runs `sudo ./install.sh` on `ladoga-staging` once: `--listen 192.168.1.236`, ports 8443/8088, and the read-only feed token.
+     - Privileged commands go through `scripts/dev/test-server-sudo.ps1`, which takes the sudo password from Windows Credential Manager (CLAUDE.md, Test server).
      - From then on the server follows canary by itself.
      - Agents never change anything on that host outside MotoService's own user, directories, unit and ports (release-process §3).
 5. **Android skeleton:**

@@ -211,13 +211,13 @@ Scanned workshop labels encode `MS1:<type>:<id>`, never a URL or an IP address. 
 - **Never touch anything outside MotoService's own user, directories, unit and ports.** Ladoga's services, containers, nginx and firewall rules are off limits.
 - **Privileged steps:** agents run them themselves, from Git Bash, through one helper:
   `pwsh -NoProfile -File scripts/dev/test-server-sudo.ps1 '<command>'`
-  - The owner's sudo password is in Windows Credential Manager on the development PC (target `ladoga-staging`). The helper writes it straight into ssh's stdin, and `sudo -k` consumes it. It never appears in any output.
+  - The owner's sudo password is in Windows Credential Manager on the development PC: a generic entry created with `cmdkey /generic:ladoga-staging /user:trakx /pass`. The helper writes it straight into ssh's stdin for `sudo -k -S`, so it never appears in any output.
   - Never read the password any other way, and never write it to a file, print it or log it.
-  - The command runs under `sh` with stdin from `/dev/null`, so it can't be interactive: give scripts such as `install.sh` their answers as flags. Copy files over with `scp` first.
+  - The command runs under `sh` after `exec </dev/null`, so it never sees the password and can't be interactive. Give scripts such as `install.sh` their answers as flags, and copy files over with `scp` first.
   - Use sudo only for MotoService's own unit, user and directories.
 - **Network:**
   - ufw is off on that host, so MotoService needs no firewall rules.
-  - The host has a WireGuard interface to Ladoga's VPS. So MotoService must listen on its LAN address only, through the listen-address setting (Phase 0 steps 2–4).
+  - The host has a WireGuard interface to Ladoga's VPS. So MotoService must listen on its LAN address only: `install.sh --listen 192.168.1.236` (architecture §6).
 - **Data:** synthetic only (spec §20).
 
 ## Testing
