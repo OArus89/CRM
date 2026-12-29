@@ -251,6 +251,10 @@ if [ -e "$DATA_DIR/state.json" ]; then
       fail "$version was installed before and never got ready, so the server went back to $current. Install a newer release"
       ;;
   esac
+  # Settings and a version left for the next start would not be tried first (see below).
+  if ! $start; then
+    fail "MotoService is already installed here; --no-start is only for preparing a machine image, so run install.sh without it"
+  fi
 fi
 
 previous_config=
@@ -326,7 +330,7 @@ done
 # Settings the server can't use would make the launcher blame the new version, so new network
 # settings are first tried with the current version, and taken back if it can't start.
 network_changed=false
-if $installed && $start && { [ "$https_port" != "$old_https_port" ] ||
+if $installed && { [ "$https_port" != "$old_https_port" ] ||
   [ "$bootstrap_port" != "$old_bootstrap_port" ] || [ "$listen" != "$had_listen" ]; }; then
   network_changed=true
 fi
@@ -375,8 +379,6 @@ fi
 # start is asked for in pending.json (architecture §6, The launcher).
 if ! $installed; then
   printf '{\n  "current": "%s",\n  "failed": []\n}\n' "$version" | write_data_file state.json
-elif ! $start; then
-  printf '{ "version": "%s" }\n' "$version" | write_data_file pending.json
 fi
 
 install -m 0644 -o root -g root "$HERE/motoservice.service" "$UNIT_FILE"
@@ -399,11 +401,7 @@ if $open_firewall; then
 fi
 
 if ! $start; then
-  if $running; then
-    step "MotoService keeps running its current version; $version starts at the next restart"
-  else
-    step "MotoService $version is installed and starts at the next boot"
-  fi
+  step "MotoService $version is installed and starts at the next boot"
   exit 0
 fi
 

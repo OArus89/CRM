@@ -33,9 +33,11 @@ type Started =
 
 /**
  * Starts the current version and supervises it (architecture §6, §8). A pending version gets
- * `attempts` tries to become ready. If it never does, it is marked failed and the current version
- * starts again; otherwise it becomes current. Resolves to the launcher's exit code: 0 after a
- * stop, 1 when the current version can't start or stops on its own, so that systemd restarts it.
+ * `attempts` tries to become ready; once it is, it becomes current. If it never does, the current
+ * version starts in its place, and only if that one starts is the pending version marked failed:
+ * when neither starts, the machine is at fault (an address not up yet, a port taken), so the
+ * request stays pending for the next start. Resolves to the launcher's exit code: 0 after a stop,
+ * 1 when the current version can't start or stops on its own, so that systemd restarts it.
  *
  * Rollback never applies to the current version: once a version has served requests, going back
  * could lose data (architecture §8, step 7).
@@ -50,22 +52,32 @@ export async function runLauncher(options: LauncherOptions): Promise<number> {
     if (candidate !== undefined) {
       const started = await startWithAttempts(options, candidate);
       if (signal.aborted) return stopped(started);
-      if (!started.ready) {
-        // Once the server has a database, rolling back must also restore the backup the pending
-        // version made before migrating (architecture §8, step 6): #20.
-        await updateState(dataDir, (fresh) => ({ ...fresh, failed: [...fresh.failed, candidate] }));
+      if (started.ready) {
+        await updateState(dataDir, (fresh) => ({
+          ...fresh,
+          previous: fresh.current,
+          current: candidate,
+        }));
+        log(`${candidate} is ready and is now the current version`);
+        exited = started.exited;
+      } else {
+        // Once the server has a database, the backup the pending version made before migrating
+        // must be restored before this start (architecture §8, step 6): #20.
         log(
-          `Rolled back: ${candidate} never became ready (${started.reason}). Starting ${state.current}`,
+          `${candidate} never became ready (${started.reason}). Starting ${state.current} in its place`,
         );
-        continue;
+        const fallback = await start(options, state.current);
+        if (signal.aborted) return stopped(fallback);
+        if (!fallback.ready) {
+          log(
+            `${state.current} did not start either (${fallback.reason}): the machine is at fault, and ${candidate} stays pending`,
+          );
+          return 1;
+        }
+        await updateState(dataDir, (fresh) => ({ ...fresh, failed: [...fresh.failed, candidate] }));
+        log(`Rolled back to ${state.current}; ${candidate} is marked failed`);
+        exited = fallback.exited;
       }
-      await updateState(dataDir, (fresh) => ({
-        ...fresh,
-        previous: fresh.current,
-        current: candidate,
-      }));
-      log(`${candidate} is ready and is now the current version`);
-      exited = started.exited;
     } else {
       const started = await start(options, state.current);
       if (signal.aborted) return stopped(started);

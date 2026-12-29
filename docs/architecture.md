@@ -205,7 +205,8 @@ systemd: motoservice.service
   - **Start:** it starts a version with that version's own `node/bin/node`, passing `MOTOSERVICE_PROFILE=linux` and the paths. It then waits for the IPC message `motoservice:ready`: 120 s by default, set by `MOTOSERVICE_READY_TIMEOUT_MS`.
   - **Pending version:** it gets three attempts. A version that reports ready only after its time is up still counts as failed.
     - If one gets ready, it becomes current.
-    - If none does, the launcher marks it failed, never tries it again automatically, and starts the current version again.
+    - If none does, the launcher starts the current version in its place. Only if that one starts is the pending version marked failed, and then it is never tried again automatically.
+    - If neither starts, the machine is at fault, not the release (an address not up yet at boot, a port taken). The launcher exits, and systemd starts it again later with the request still pending.
   - **Current version:** never rolled back automatically. When it can't start or it stops, the launcher exits and systemd starts it again.
   - **Restart:** the server exits with code 75 to be started again, for instance into an update it staged.
   - **Launcher gone:** the server stops when the launcher goes away and the IPC channel closes.
@@ -223,7 +224,7 @@ systemd: motoservice.service
 | Logs | journald (`journalctl -u motoservice`) |
 | Runs as | system user `motoservice`, under systemd sandboxing (`ProtectSystem=strict`, `ReadWritePaths` limited to data and `versions/`) |
 | Start | at boot, `Restart=always` |
-| First install | `sudo ./install.sh` from the tarball: checks the distro, systemd and free ports; creates the user and directories; opens the ports in ufw/firewalld only with `--open-firewall`; prints the setup address and code. It never prompts: every answer is a flag (`--listen`, `--https-port`, `--bootstrap-port`, `--channel`, `--feed-token-file`), so it runs unattended over ssh. `--no-start` enables the unit for the next boot without starting it, for the production image |
+| First install | `sudo ./install.sh` from the tarball: checks the distro, systemd and free ports; creates the user and directories; opens the ports in ufw/firewalld only with `--open-firewall`; prints the setup address and code. It never prompts: every answer is a flag (`--listen`, `--https-port`, `--bootstrap-port`, `--channel`, `--feed-token-file`), so it runs unattended over ssh. `--no-start` enables the unit for the next boot without starting it, for the production image; it is refused where MotoService is already installed, because nothing would be tried first |
 | Upgrade by hand | `sudo ./install.sh` from a newer tarball: adds the version, asks the launcher for it in `pending.json`, restarts the service and reports whether the version got ready or was rolled back. Settings from the earlier install are kept unless a flag changes them. New network settings are first tried with the current version and taken back if it can't start with them, so a release is never blamed for them. It refuses a version that failed before |
 
 **First run**
@@ -326,7 +327,7 @@ One fine-grained token, with read-only access to this repository's contents, shi
    - It then migrates in one transaction (SQLite DDL is transactional), runs the integrity checks, and reports "ready" to the launcher.
 6. **Outcome:**
    - **Ready:** the launcher marks the version current.
-   - **Not ready after several attempts:** the launcher restores the pre-migration backup, starts the previous version, and marks the new one failed so it isn't retried automatically. The owner sees what happened. (The restore arrives with the first migrations: #20.)
+   - **Not ready after several attempts:** the launcher restores the pre-migration backup and starts the previous version. Once that one is ready, it marks the new one failed so it isn't retried automatically; if the previous version can't start either, the machine is at fault and the new one stays pending (§6, The launcher). The owner sees what happened. (The restore arrives with the first migrations: #20.)
 7. **Rolling back later is never automatic.** Once a version has served requests, going back means losing data written since the update. Only the owner can do it, after an explicit warning. Normally a fix is released forward instead.
 8. **Schema guard:** an older server never opens a newer database.
 

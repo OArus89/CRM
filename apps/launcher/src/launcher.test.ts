@@ -171,17 +171,34 @@ describe('runLauncher', () => {
     );
     const { controller, logs, result } = launch(dirs, { readyTimeoutMs: 300, attempts: 2 });
 
-    await until(logged(logs, '1.0.0 is ready'), 'the previous version');
+    await until(logged(logs, 'Rolled back to 1.0.0; 1.0.1 is marked failed'), 'the rollback');
     controller.abort();
     await result;
 
     expect(logs).toEqual([
       `Attempt 1 of 2: 1.0.1 ${reason}`,
       `Attempt 2 of 2: 1.0.1 ${reason}`,
-      `Rolled back: 1.0.1 never became ready (${reason}). Starting 1.0.0`,
-      '1.0.0 is ready',
+      `1.0.1 never became ready (${reason}). Starting 1.0.0 in its place`,
+      'Rolled back to 1.0.0; 1.0.1 is marked failed',
     ]);
     expect(await stateOf(dirs)).toEqual({ current: '1.0.0', failed: ['1.0.1'] });
+  });
+
+  it('blames no version when the current one does not start either', async () => {
+    const dirs = await setup(
+      { '1.0.0': 'crashes', '1.0.1': 'crashes' },
+      { current: '1.0.0' },
+      JSON.stringify({ version: '1.0.1' }),
+    );
+    const { logs, result } = launch(dirs, { attempts: 1 });
+
+    expect(await result).toBe(1);
+    expect(logs).toEqual([
+      'Attempt 1 of 1: 1.0.1 exited (code 3) before it was ready',
+      '1.0.1 never became ready (exited (code 3) before it was ready). Starting 1.0.0 in its place',
+      '1.0.0 did not start either (exited (code 3) before it was ready): the machine is at fault, and 1.0.1 stays pending',
+    ]);
+    expect(await stateOf(dirs)).toEqual({ current: '1.0.0' });
   });
 
   it('rolls back a pending version that is not installed', async () => {
@@ -192,7 +209,7 @@ describe('runLauncher', () => {
     );
     const { controller, logs, result } = launch(dirs, { attempts: 1 });
 
-    await until(logged(logs, '1.0.0 is ready'), 'the previous version');
+    await until(logged(logs, 'Rolled back to 1.0.0; 1.0.1 is marked failed'), 'the rollback');
     controller.abort();
     await result;
 

@@ -106,6 +106,9 @@ expect "the service runs as motoservice" \
   "$(ps -o user:32= -p "$(systemctl show --property MainPID --value motoservice)")" motoservice
 systemd-analyze security motoservice --no-pager | tail -n 1
 
+refused "--no-start on an installed server" "MotoService is already installed here" \
+  "$work/second/install.sh" --no-start
+
 echo "--- Upgrade"
 "$work/second/install.sh"
 expect "the API serves $v2" "$(served)" "$v2"
