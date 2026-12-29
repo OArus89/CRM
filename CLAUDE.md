@@ -33,7 +33,11 @@ Key points:
   - One package: `pnpm --filter @motoservice/domain test`.
   - One file or pattern: `pnpm --filter @motoservice/domain test money`. Don't put `--` before the pattern: pnpm passes it through, and Vitest then ignores the pattern.
 - `pnpm format` / `pnpm format:check`: Prettier for code and config. Markdown isn't formatted.
-- **Coming in Phase 0 steps 2–5:** the other commands in `docs/architecture.md` §16 (`dev`, `build`, `api:generate`, `bundle`, `package:linux`, the Gradle tasks).
+- **Android** (`apps/android`): the Gradle wrapper, with JDK 21 and the Android SDK. On the development PC they are in `D:\tools`, so in Git Bash prefix the commands with `JAVA_HOME=/d/tools/jdk-21 ANDROID_HOME=D:/tools/android-sdk`.
+  - What CI runs: `./gradlew lint testDebugUnitTest assembleDebug ktlintCheck detekt`.
+  - One test class: `./gradlew testDebugUnitTest --tests '*AppVersionTest'`. `./gradlew ktlintFormat` fixes formatting.
+  - Kotlin has no string-literal lint like the web's, so `pnpm lint`'s Cyrillic check is what keeps UI text in `strings.xml`.
+- **Coming in Phase 0 steps 2–5:** the other commands in `docs/architecture.md` §16 (`dev`, `build`, `api:generate`, `bundle`, `package:linux`).
 
 **TypeScript conventions** (`tsconfig.base.json`):
 - Packages export their TypeScript source (`"exports": "./src/index.ts"`). Nothing is compiled per package: Vitest, Vite and the server bundler read the source directly.

@@ -1,0 +1,14 @@
+# Overrides on top of detekt's default configuration (buildUponDefaultConfig).
+naming:
+  FunctionNaming:
+    # Composable functions are nouns in PascalCase.
+    ignoreAnnotated: ['Composable']
+
+style:
+  MagicNumber:
+    # Colours and dimensions in theme and property declarations are named by their property.
+    ignorePropertyDeclaration: true
+    ignoreCompanionObjectPropertyDeclaration: true
+  UnusedPrivateMember:
+    # Compose previews are used by the IDE, not by code.
+    ignoreAnnotated: ['Preview']
