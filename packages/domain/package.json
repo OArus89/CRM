@@ -1,0 +1,13 @@
+{
+  "name": "@motoservice/domain",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Pure business rules with no IO: money, quantities, status machines, code parsing",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run"
+  }
+}

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-There is no code yet. The repository holds:
+Phase 0, the walking skeleton, is in progress: the R0 milestone in GitHub Issues tracks it (build order in `docs/agent-workflow.md` §7). So far the repository holds the TypeScript tooling and `packages/domain`. Documents:
 - `motoservice-prd-technical-spec-v1.md`: the product and technical spec, in Russian. It is the source of truth for business rules. Cite its section and requirement IDs when implementing (e.g. §9.4, `WO-003`).
 - `docs/architecture.md`: the platform decisions (§2), stack, decisions D1–D9, process model, TLS and pairing, the update mechanism, data and security model, the Android app, scanning, the spec deviations (§17) and the open decisions (§19).
 - `docs/release-process.md`: the Git workflow, CI jobs, canary and stable channels, signed update feed, keys, manual checklist, migrations.
@@ -17,10 +17,29 @@ Key points:
   - a native Android app for the mobile workspace and camera scanning.
 
   It replaces the cloud stack proposed in spec §8.
-- **Commands:** none exist yet. Phase 0 must implement the commands listed in `docs/architecture.md` §16; replace this line with them once it does.
 - **Open decisions** (spec §19, architecture §19): ask the owner or keep the behaviour configurable. Never pick an answer silently.
 - **Private repository:** `github.com/OArus89/CRM`. Still never commit secrets, signing keys, tokens or real customer/workshop data; all test data is synthetic.
 - **Customers:** plan for several customer workshops, each running its own server.
+
+## Commands
+
+- **Use pnpm only, never npm or npx.**
+  - `devEngines` in `package.json` makes pnpm download Node.js 26 LTS (the server's runtime) for every script, whatever Node is installed globally.
+  - npm rejects that setting, so npm and npx commands fail in this repository. Run tools with `pnpm exec <tool>`.
+- `pnpm install`: also points git at `.githooks/` (the `prepare` script).
+- `pnpm lint`: ESLint, then `scripts/check-cyrillic.mjs`, which fails on Cyrillic outside the string catalogs and test fixtures.
+- `pnpm typecheck`: `tsc -b` over the project references in `tsconfig.json`. Add every new package there.
+- `pnpm test`: Vitest across the workspace.
+  - One package: `pnpm --filter @motoservice/domain test`.
+  - One file or pattern: `pnpm --filter @motoservice/domain test money`. Don't put `--` before the pattern: pnpm passes it through, and Vitest then ignores the pattern.
+- `pnpm format` / `pnpm format:check`: Prettier for code and config. Markdown isn't formatted.
+- **Coming in Phase 0 steps 2–5:** the other commands in `docs/architecture.md` §16 (`dev`, `build`, `api:generate`, `bundle`, `package:linux`, the Gradle tasks).
+
+**TypeScript conventions** (`tsconfig.base.json`):
+- Packages export their TypeScript source (`"exports": "./src/index.ts"`). Nothing is compiled per package: Vitest, Vite and the server bundler read the source directly.
+- Relative imports carry the `.ts` extension (`NodeNext` resolution).
+- Only erasable syntax (`erasableSyntaxOnly`): no `enum`, no `namespace`, no constructor parameter properties. Node 26 can then run any file as is.
+- `noUncheckedIndexedAccess` is on, and `types` is empty unless a package opts in. `packages/domain` can't see Node APIs at all.
 
 ## Language rules
 

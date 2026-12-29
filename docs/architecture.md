@@ -558,7 +558,7 @@ docs/                 English documentation: spec, architecture, ADRs, module do
 | `pnpm build` | build all TypeScript packages and apps |
 | `pnpm lint` / `pnpm typecheck` | ESLint / `tsc -b` |
 | `pnpm test` | unit + integration tests (Vitest) |
-| `pnpm --filter <package> test -- <pattern>` | a single package or test |
+| `pnpm --filter <package> test <pattern>` | a single package or test file (no `--` before the pattern) |
 | `pnpm test:e2e` | Playwright against a built server |
 | `pnpm db:generate` | generate a new migration from the Drizzle schema |
 | `pnpm api:generate` | export `openapi.json` from the routes and regenerate the TypeScript and Kotlin clients |
