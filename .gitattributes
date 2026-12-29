@@ -10,3 +10,4 @@
 *.apk binary
 *.sqlite binary
 *.y4m binary
+*.jar binary

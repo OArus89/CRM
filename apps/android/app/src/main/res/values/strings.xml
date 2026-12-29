@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The only place for UI text in the app (CLAUDE.md, Language rules). -->
+<resources>
+    <string name="app_name" translatable="false">MotoService</string>
+    <string name="home_not_paired">Телефон ещё не подключён к серверу мастерской</string>
+    <string name="home_version">Версия %1$s</string>
+</resources>

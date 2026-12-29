@@ -21,6 +21,7 @@ jobs:
       pull-requests: read
     outputs:
       typescript: ${{ steps.filter.outputs.typescript }}
+      android: ${{ steps.filter.outputs.android }}
     steps:
       - uses: actions/checkout@v5
       - uses: dorny/paths-filter@v3
@@ -41,6 +42,10 @@ jobs:
               - 'eslint.config.js'
               - 'vitest.config.ts'
               - '.node-version'
+              - '.github/workflows/ci.yml'
+            android:
+              - 'apps/android/**'
+              - '.editorconfig'
               - '.github/workflows/ci.yml'
 
   static:
@@ -75,11 +80,34 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
 
+  android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      # Also verifies the Gradle wrapper's checksum.
+      - uses: gradle/actions/setup-gradle@v5
+      - run: ./gradlew lint testDebugUnitTest assembleDebug ktlintCheck detekt
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-reports
+          path: apps/android/app/build/reports/
+          retention-days: 7
+
   # The single check that decides whether a PR may merge. Path-skipped jobs count
   # as passed; failed or cancelled ones fail it.
   ci-ok:
     if: always()
-    needs: [changes, static, test]
+    needs: [changes, static, test, android]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed or was skipped

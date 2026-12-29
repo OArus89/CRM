@@ -26,3 +26,6 @@ feed-token
 Thumbs.db
 .idea/
 .vscode/
+
+# Kotlin compiler session data
+.kotlin/
