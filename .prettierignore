@@ -1,0 +1,7 @@
+# Markdown is written by hand (and the Russian spec is frozen): Prettier
+# would re-wrap and re-align it.
+*.md
+
+pnpm-lock.yaml
+apps/android/
+packages/contracts/openapi.json
