@@ -5,8 +5,9 @@ plugins {
     alias(libs.plugins.detekt)
 }
 
-// CI passes the release version (-PappVersion=1.4.0-canary.7); local builds are 0.0.0-dev.
-val appVersion: String = providers.gradleProperty("appVersion").getOrElse("0.0.0-dev")
+// CI passes the release version (-PappVersion=1.4.0-canary.7); local builds are development builds.
+val devVersionName = "0.0.0-dev"
+val appVersion: String = providers.gradleProperty("appVersion").getOrElse(devVersionName)
 
 android {
     // Provisional application ID: it must be final before the first install
@@ -62,11 +63,15 @@ detekt {
 
 /**
  * docs/release-process.md §4: major·10⁷ + minor·10⁵ + patch·10³ + (canary ? N : 999),
- * and 1 for development builds. AppVersion.kt implements the same formula, and its
- * unit test checks that the two agree.
+ * and 1 for the development build. Any other appVersion must be X.Y.Z or X.Y.Z-canary.N,
+ * so a malformed value fails the build instead of shipping version code 1. AppVersion.kt
+ * implements the same rules, and its unit test checks that the two agree.
  */
 fun versionCodeOf(version: String): Int {
-    val match = Regex("""(\d+\.\d+\.\d+)(?:-canary\.(\d+))?""").matchEntire(version) ?: return 1
+    if (version == devVersionName) return 1
+    val match =
+        Regex("""(\d+\.\d+\.\d+)(?:-canary\.(\d+))?""").matchEntire(version)
+            ?: throw GradleException("appVersion must be X.Y.Z or X.Y.Z-canary.N, not \"$version\"")
     val (core, canary) = match.destructured
     val (major, minor, patch) = core.split('.')
 

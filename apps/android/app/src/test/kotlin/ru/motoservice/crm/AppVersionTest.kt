@@ -1,6 +1,7 @@
 package ru.motoservice.crm
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -9,7 +10,7 @@ class AppVersionTest {
     fun stableAndCanaryCodes() {
         assertEquals(10_400_999, AppVersion.versionCodeOf("1.4.0"))
         assertEquals(10_400_007, AppVersion.versionCodeOf("1.4.0-canary.7"))
-        assertEquals(AppVersion.DEV_VERSION_CODE, AppVersion.versionCodeOf("0.0.0-dev"))
+        assertEquals(AppVersion.DEV_VERSION_CODE, AppVersion.versionCodeOf(AppVersion.DEV_VERSION_NAME))
     }
 
     @Test
@@ -24,13 +25,17 @@ class AppVersionTest {
         assertEquals(AppVersion.versionCodeOf(BuildConfig.VERSION_NAME), BuildConfig.VERSION_CODE)
     }
 
-    @Test(expected = IllegalArgumentException::class)
-    fun rejectsMinorAbove99() {
-        AppVersion.versionCodeOf("1.100.0")
+    @Test
+    fun rejectsOutOfRangeParts() {
+        for (name in listOf("210.0.0", "1.100.0", "1.4.100", "1.4.0-canary.0", "1.4.0-canary.999")) {
+            assertThrows(name, IllegalArgumentException::class.java) { AppVersion.versionCodeOf(name) }
+        }
     }
 
-    @Test(expected = IllegalArgumentException::class)
-    fun rejectsCanaryZero() {
-        AppVersion.versionCodeOf("1.4.0-canary.0")
+    @Test
+    fun rejectsNamesThatAreNotReleaseVersions() {
+        for (name in listOf("v1.4.0", "1.4.0-rc.1", "1.4.0\n", "1.4", "", "0.0.0-dev2")) {
+            assertThrows(name, IllegalArgumentException::class.java) { AppVersion.versionCodeOf(name) }
+        }
     }
 }

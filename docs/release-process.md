@@ -96,7 +96,8 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
   - an Ed25519 signature.
 
 **Android versionCode**
-- It is derived from SemVer: `major·10⁷ + minor·10⁵ + patch·10³ + (canary ? N : 999)`, with N ≤ 998.
+- It is derived from SemVer: `major·10⁷ + minor·10⁵ + patch·10³ + (canary ? N : 999)`, with N ≤ 998. N therefore counts the canaries of one version, never runs of a workflow (§5).
+- The build fails on any other version string, so a malformed version can never ship with a low code.
 - Canary builds of `X.Y.Z` therefore sort before `X.Y.Z`, and codes always increase.
 
 **Keys and tokens** (never in the repository; the signing keys are GitHub Actions secrets)
@@ -115,7 +116,9 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
 
 ### `canary.yml`: on push to `main`, after `ci.yml` passes
 
-1. **Version:** the next SemVer computed from the Conventional Commits since the last stable tag, plus `-canary.<run number>`.
+1. **Version:** the next SemVer computed from the Conventional Commits since the last stable tag, plus `-canary.N`.
+   - N is one more than the highest existing `vX.Y.Z-canary.*` tag of that version, starting at 1. A workflow run number never resets, so it can't be used.
+   - The version code allows N ≤ 998 (§4). If a version ever reaches that, the workflow fails and asks for a stable release first.
 2. **Build:** the web client, the server, and a release-signed APK, assembled into the server bundle and tarball.
 3. **Update-path test:**
    - Install the latest stable release as a systemd service.

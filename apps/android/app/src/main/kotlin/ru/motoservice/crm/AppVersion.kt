@@ -7,6 +7,7 @@ package ru.motoservice.crm
  * that the two agree.
  */
 object AppVersion {
+    const val DEV_VERSION_NAME = "0.0.0-dev"
     const val DEV_VERSION_CODE = 1
 
     private const val MAJOR_WEIGHT = 10_000_000
@@ -20,11 +21,13 @@ object AppVersion {
 
     /**
      * major·10⁷ + minor·10⁵ + patch·10³ + (canary ? N : 999). A stable release
-     * sorts after all of its canaries. Anything else, such as "0.0.0-dev", is a
-     * development build with code [DEV_VERSION_CODE].
+     * sorts after all of its canaries. The development build [DEV_VERSION_NAME]
+     * has code [DEV_VERSION_CODE]; any other name must be X.Y.Z or X.Y.Z-canary.N.
      */
     fun versionCodeOf(versionName: String): Int {
-        val match = versionPattern.matchEntire(versionName) ?: return DEV_VERSION_CODE
+        if (versionName == DEV_VERSION_NAME) return DEV_VERSION_CODE
+        val match = versionPattern.matchEntire(versionName)
+        require(match != null) { "Not a release version: \"$versionName\"" }
         val (core, canary) = match.destructured
         val (major, minor, patch) = core.split('.')
         val suffix = if (canary.isEmpty()) STABLE_SUFFIX else numberIn(canaryRange, canary, versionName)
