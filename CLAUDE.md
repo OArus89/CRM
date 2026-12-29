@@ -209,9 +209,15 @@ Scanned workshop labels encode `MS1:<type>:<id>`, never a URL or an IP address. 
 `ladoga-staging` (an ssh alias on the development PC) is the prototype and canary server. It runs Ubuntu 24.04 LTS and is shared with Ladoga's staging environment.
 - **Ports:** MotoService runs there as its own systemd service and user, on ports 8443 and 8088. Ladoga uses ports 80, 8080 and 5050.
 - **Never touch anything outside MotoService's own user, directories, unit and ports.** Ladoga's services, containers, nginx and firewall rules are off limits.
-- **Privileged steps:** agents run them themselves, with the owner's sudo password read from `~/.ssh/ladoga_sudo` and piped in: `ssh ladoga-staging 'sudo -S -p "" <command>' < ~/.ssh/ladoga_sudo`.
-  - Never print, log or commit the password.
-  - Use sudo only for MotoService's own unit, user, directories and firewall ports.
+- **Privileged steps:** agents run them themselves.
+  - The owner's sudo password is in Windows Credential Manager on the development PC (target `ladoga-staging`). `scripts/dev/read-credential.ps1` pipes it straight into sudo:
+    `pwsh -NoProfile -File scripts/dev/read-credential.ps1 ladoga-staging | ssh ladoga-staging 'sudo -S -p "" <command>'`
+  - The password fills the remote command's stdin, so that command can't read stdin itself. Copy files over with `scp` first.
+  - Never write the password to a file, print it or log it.
+  - Use sudo only for MotoService's own unit, user and directories.
+- **Network:**
+  - ufw is off on that host, so MotoService needs no firewall rules.
+  - The host has a WireGuard interface to Ladoga's VPS, so MotoService listens on its LAN address only.
 - **Data:** synthetic only (spec §20).
 
 ## Testing

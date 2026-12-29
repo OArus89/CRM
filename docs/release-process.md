@@ -43,6 +43,8 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
 - **Cancel and cache:** `concurrency` with `cancel-in-progress` on PR workflows, plus dependency and Gradle caches.
 - **Heavy checks once:** update path, rollback and app compatibility run once per merge (canary pipeline), not on every PR push.
 
+**If hosted jobs stop starting,** check Settings → Billing first. A billing problem blocked them for this account in October 2026; they ran again by December 2026.
+
 **If the quota still runs short:** a self-hosted runner on the test host can take over the Linux jobs (`ladoga-staging` has KVM for the Android emulator). That needs the owner's approval, and the runner must be resource-limited so it doesn't disturb Ladoga staging.
 
 ## 3. Channels
@@ -63,8 +65,12 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
 - It follows the canary channel through the `github` feed, with a read-only fine-grained token.
 - Synthetic data only (spec §20).
 - **Never touch anything outside MotoService's own user, directories, unit and ports.** Ladoga's services, containers, nginx and firewall rules are off limits.
-- **Privileged steps** (`sudo ./install.sh`, firewall rules for 8443/8088, the `motoservice` unit) are run by agents themselves.
-  - The owner's sudo password is kept in `~/.ssh/ladoga_sudo` on the development PC and piped to `sudo -S`. It is never printed, logged or committed.
+- **Privileged steps** (`sudo ./install.sh`, the `motoservice` unit) are run by agents themselves.
+  - The owner's sudo password is kept in Windows Credential Manager on the development PC (target `ladoga-staging`).
+  - `scripts/dev/read-credential.ps1` pipes it straight into `sudo -S` over ssh. It is never written to a file, printed or logged.
+- **Network:**
+  - ufw is off on that host.
+  - The host also has a WireGuard interface to Ladoga's VPS, so MotoService listens on the LAN address only.
 
 ## 4. Artifacts, versions and signing
 

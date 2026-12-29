@@ -135,7 +135,7 @@ An implementer starts by reading CLAUDE.md, its issue, the module doc, and the s
    - Signed manifests on the rolling `channel-canary` release, and prerelease publishing.
    - Update-path and rollback tests.
    - **Test server:**
-     - An agent runs `sudo ./install.sh` on `ladoga-staging` once, with ports 8443/8088 and the read-only feed token. The sudo password is piped from `~/.ssh/ladoga_sudo`.
+     - An agent runs `sudo ./install.sh` on `ladoga-staging` once, with ports 8443/8088 and the read-only feed token. The sudo password comes from Windows Credential Manager through `scripts/dev/read-credential.ps1` (CLAUDE.md, Test server).
      - From then on the server follows canary by itself.
      - Agents never change anything on that host outside MotoService's own user, directories, unit and ports (release-process §3).
 5. **Android skeleton:**
