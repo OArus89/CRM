@@ -4,7 +4,10 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
 
 ## 1. Git workflow
 
-- **Trunk-based:** `main` is always releasable. It is protected: changes arrive only through PRs, status checks are required, history stays linear, and force-pushes are blocked.
+- **Trunk-based:** `main` is always releasable. Changes arrive only through PRs with a linear history, and nobody force-pushes.
+  - GitHub can't enforce this on a private repository on the Free plan: branch protection and rulesets need GitHub Pro.
+  - Until then, convention and the local pre-push hook in `.githooks/` enforce it (`git config core.hooksPath .githooks`). The hook refuses direct pushes to `main`.
+  - With GitHub Pro, turn on branch protection: PR required, `ci-ok` required, linear history, no force-push.
 - **One monorepo:** the server, the web client and the Android app live in the same repository, under the same rules.
 - **One branch per issue:** `<type>/<issue>-<slug>`, for example `feat/42-work-order-status-history`.
 - **PR titles** follow Conventional Commits: `feat:`, `fix:`, `perf:`, `refactor:`, `test:`, `docs:`, `chore:`, with `!` marking a breaking change. PRs are squash-merged, so the PR title becomes the commit message, which drives the version bump and the changelog.
