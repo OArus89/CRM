@@ -1,0 +1,18 @@
+{
+  "name": "@motoservice/server",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The runnable server: composition root, host layer, listeners",
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/main.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@motoservice/api": "workspace:*",
+    "@motoservice/contracts": "workspace:*",
+    "@motoservice/i18n": "workspace:*",
+    "fastify": "^5.12.10",
+    "zod": "^4.6.7"
+  }
+}

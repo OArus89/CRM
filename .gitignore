@@ -29,3 +29,6 @@ Thumbs.db
 
 # Kotlin compiler session data
 .kotlin/
+
+# Development server data (pnpm dev): database, TLS material
+.data/
