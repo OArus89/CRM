@@ -196,9 +196,47 @@ describe('runLauncher', () => {
     expect(logs).toEqual([
       'Attempt 1 of 1: 1.0.1 exited (code 3) before it was ready',
       '1.0.1 never became ready (exited (code 3) before it was ready). Starting 1.0.0 in its place',
-      '1.0.0 did not start either (exited (code 3) before it was ready): the machine is at fault, and 1.0.1 stays pending',
+      'Attempt 1 of 1: 1.0.0 exited (code 3) before it was ready',
+      '1.0.0 did not start either (exited (code 3) before it was ready), so the machine may be at fault: 1.0.1 stays pending (1 of 3)',
     ]);
-    expect(await stateOf(dirs)).toEqual({ current: '1.0.0' });
+    expect(await stateOf(dirs)).toEqual({
+      current: '1.0.0',
+      failed: [],
+      inconclusive: { version: '1.0.1', runs: 1 },
+    });
+  });
+
+  it('blames the pending version after three runs in a row where neither version starts', async () => {
+    const dirs = await setup(
+      { '1.0.0': 'crashes', '1.0.1': 'crashes' },
+      { current: '1.0.0' },
+      JSON.stringify({ version: '1.0.1' }),
+    );
+    for (let run = 1; run < 3; run += 1) {
+      expect(await launch(dirs, { attempts: 1 }).result).toBe(1);
+    }
+    const { logs, result } = launch(dirs, { attempts: 1 });
+
+    expect(await result).toBe(1);
+    expect(logs.at(-1)).toBe(
+      '1.0.0 did not start either (exited (code 3) before it was ready); after 3 such runs, 1.0.1 is marked failed',
+    );
+    expect(await stateOf(dirs)).toEqual({ current: '1.0.0', failed: ['1.0.1'] });
+  });
+
+  it('forgets a doubtful run once the request is withdrawn and the current version starts', async () => {
+    const dirs = await setup(
+      { '1.0.0': 'ready', '1.0.1': 'crashes' },
+      { current: '1.0.0', failed: [], inconclusive: { version: '1.0.1', runs: 2 } },
+      JSON.stringify({ version: '1.0.0' }),
+    );
+    const { controller, logs, result } = launch(dirs);
+
+    await until(logged(logs, '1.0.0 is ready'), 'ready');
+    controller.abort();
+
+    expect(await result).toBe(0);
+    expect(await stateOf(dirs)).toEqual({ current: '1.0.0', failed: [] });
   });
 
   it('rolls back a pending version that is not installed', async () => {

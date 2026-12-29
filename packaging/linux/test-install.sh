@@ -1,8 +1,9 @@
 #!/bin/bash
 # CI only: installs two releases on this machine's systemd and checks the image install, the first
-# start, an upgrade, a repair, changed network settings, undoing a release whose launcher fails,
-# the rollback of a release that never gets ready, and a clean stop (architecture §6). It changes
-# the machine, so run it as root on a disposable one:
+# start, an upgrade, refusing an older release, a repair, changed network settings, undoing a
+# release whose launcher fails or whose unit systemd rejects, the rollback of a release that never
+# gets ready, keeping a release that became current, going back by hand, and a clean stop
+# (architecture §6). It changes the machine, so run it as root on a disposable one:
 #   test-install.sh FIRST.tar.gz SECOND.tar.gz
 set -euo pipefail
 
@@ -13,6 +14,7 @@ fi
 readonly STATE=/var/lib/motoservice/state.json
 readonly CONFIG=/etc/motoservice/config.json
 readonly PENDING=/var/lib/motoservice/pending.json
+readonly UNIT=/etc/systemd/system/motoservice.service
 readonly CA=/var/lib/motoservice/tls/ca/ca.crt
 readonly DROP_IN=/etc/systemd/system/motoservice.service.d
 
@@ -116,6 +118,9 @@ echo "--- Upgrade"
 expect "the API serves $v2" "$(served)" "$v2"
 expect "$v2 is current, after $v1" "$(jq -c '[.current, .previous]' "$STATE")" "[\"$v2\",\"$v1\"]"
 
+echo "--- An older release is refused"
+refused "$v1 over $v2" "this release, $v1, is older than the installed $v2" "$work/first/install.sh"
+
 echo "--- Installing a release again repairs its version folder"
 echo 'this is not JavaScript' >"/opt/motoservice/versions/$v2/server/main.mjs"
 "$work/second/install.sh"
@@ -151,13 +156,29 @@ cp -R "$work/second" "$work/bad-launcher"
 jq '.version = "9.9.7"' "$work/second/bundle/bundle.json" >"$work/bad-launcher/bundle/bundle.json"
 echo 'process.exit(1);' >"$work/bad-launcher/launcher/launcher.mjs"
 refused "a release whose launcher fails" \
-  "MotoService 9.9.7 did not start (crashed), so $v2 runs again with its launcher" \
+  "MotoService 9.9.7 did not start (crashed), so $v2 runs again, with its launcher and settings" \
   "$work/bad-launcher/install.sh"
 expect "the previous launcher is back" "$(sha256sum </opt/motoservice/launcher/launcher.mjs)" \
   "$(sha256sum <"$work/second/launcher/launcher.mjs")"
 expect "the API serves $v2" "$(served)" "$v2"
 expect "the request for 9.9.7 is withdrawn" "$(jq -r .version "$PENDING")" "$v2"
 expect "9.9.7 is not blamed" "$(jq -r '.failed | length' "$STATE")" 0
+
+echo "--- An upgrade that stops partway is undone"
+cp -R "$work/second" "$work/bad-unit"
+jq '.version = "9.9.6"' "$work/second/bundle/bundle.json" >"$work/bad-unit/bundle/bundle.json"
+sed -i '/^ExecStart=/d' "$work/bad-unit/motoservice.service"
+refused "a release whose unit systemd rejects" \
+  "stopped partway; putting back what the upgrade to 9.9.6 changed" "$work/bad-unit/install.sh"
+wait_served "$v2"
+expect "the API serves $v2" "$(served)" "$v2"
+expect "the previous unit is back" "$(grep -c '^ExecStart=' "$UNIT")" 1
+expect "the request for 9.9.6 is withdrawn" "$(jq -r .version "$PENDING")" "$v2"
+expect "nothing is left over" "$({
+  find /opt/motoservice -maxdepth 1 \( -name '*.previous' -o -name '*.new' \
+    -o -name '.staging.*' -o -name '.retired.*' \)
+  find /etc/systemd/system -maxdepth 1 -name 'motoservice.service.*'
+} | wc -l)" 0
 
 echo "--- A release that never gets ready is rolled back"
 cp -R "$work/second" "$work/broken"
@@ -178,6 +199,25 @@ refused "a release that failed before" "was installed before and never got ready
   "$work/broken/install.sh"
 rm -rf "$DROP_IN"
 systemctl daemon-reload
+
+echo "--- A release that became current and then stops stays current"
+cp -R "$work/second" "$work/short-lived"
+jq '.version = "9.9.5"' "$work/second/bundle/bundle.json" >"$work/short-lived/bundle/bundle.json"
+cat >"$work/short-lived/bundle/server/main.mjs" <<'SCRIPT'
+process.send({ type: 'motoservice:ready', version: '9.9.5' });
+setTimeout(() => process.exit(1), 1000);
+SCRIPT
+refused "a release that stops after it became current" \
+  "MotoService 9.9.5 became current and then stopped" "$work/short-lived/install.sh"
+expect "9.9.5 is current" "$(jq -r .current "$STATE")" 9.9.5
+expect "9.9.5 is not blamed" "$(jq -r '.failed | join(" ")' "$STATE")" "$v3"
+
+echo "--- Going back by hand"
+refused "going back without --downgrade" "run install.sh with --downgrade to go back anyway" \
+  "$work/second/install.sh"
+"$work/second/install.sh" --downgrade
+expect "the API serves $v2" "$(served)" "$v2"
+expect "$v2 is current, after 9.9.5" "$(jq -c '[.current, .previous]' "$STATE")" "[\"$v2\",\"9.9.5\"]"
 
 echo "--- Stop and start"
 systemctl stop motoservice

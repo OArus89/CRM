@@ -12,6 +12,11 @@ export type LauncherState = {
   readonly previous?: string | undefined;
   /** Versions that never became ready, which are never tried again automatically. */
   readonly failed: readonly string[];
+  /**
+   * A pending version, and how many launcher runs in a row ended with neither it nor the current
+   * version ready (see runLauncher).
+   */
+  readonly inconclusive?: { readonly version: string; readonly runs: number } | undefined;
 };
 
 export const STATE_FILE = 'state.json';
@@ -42,6 +47,7 @@ export async function updateState(
   const next = change(parseState(document, dataDir));
   const written: Record<string, unknown> = { ...document, ...next, failed: [...next.failed] };
   if (next.previous === undefined) delete written.previous;
+  if (next.inconclusive === undefined) delete written.inconclusive;
   await writeDurably(path.join(dataDir, STATE_FILE), `${JSON.stringify(written, null, 2)}\n`);
   return next;
 }
@@ -100,7 +106,17 @@ function parseState(document: Record<string, unknown>, dataDir: string): Launche
         ? undefined
         : version('previous', document.previous),
     failed: failed.map((value) => version('failed', value)),
+    inconclusive: parseInconclusive(document.inconclusive),
   };
+}
+
+/** Only a count, so a malformed value is dropped rather than refused. */
+function parseInconclusive(value: unknown): LauncherState['inconclusive'] {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { version, runs } = value as Record<string, unknown>;
+  return typeof version === 'string' && VERSION.test(version) && Number.isSafeInteger(runs)
+    ? { version, runs: Number(runs) }
+    : undefined;
 }
 
 /** Old or new content after a crash or power loss, never a torn file. */

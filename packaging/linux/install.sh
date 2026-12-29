@@ -43,6 +43,8 @@ Options:
   --feed-token-file FILE   read-only token for the update feed
   --open-firewall          open both ports in ufw or firewalld
   --no-start               enable the service for the next boot without starting it
+  --downgrade              install a release older than the installed one, which can lose
+                           data written since the installed one started
   -h, --help               show this help
 USAGE
 }
@@ -100,8 +102,10 @@ place_version() {
     mv -T "$target" "$retired/version"
   fi
   mv -T "$staging" "$target"
+  staging=
   if [ -n "$retired" ]; then
     rm -rf -- "$retired"
+    retired=
   fi
 }
 
@@ -112,6 +116,30 @@ cleanup() {
   if [ -n "$retired" ]; then
     rm -rf -- "$retired"
   fi
+  # Stopped partway through an upgrade, by a failed command, a signal or a lost ssh session:
+  # what the upgrade changed goes back, and the previous version starts again. Nothing may
+  # interrupt that, and an output that went away must not stop it.
+  if $in_flight; then
+    trap '' HUP INT TERM PIPE
+    set +e
+    echo "install.sh: stopped partway; putting back what the upgrade to $version changed" >&2
+    put_back_upgrade
+    systemctl restart "$SERVICE"
+    echo "install.sh: $previous_version is starting again. Its log: journalctl -u motoservice" >&2
+  fi
+}
+
+# Puts back what an upgrade changed: the settings, the launcher, its runtime and the unit, and
+# asks for the previous version again.
+put_back_upgrade() {
+  systemctl stop "$SERVICE"
+  if [ -n "$previous_config" ]; then
+    printf '%s\n' "$previous_config" | write_file "$CONFIG_FILE" root:motoservice 0640
+  else
+    rm -f "$CONFIG_FILE"
+  fi
+  put_back_release
+  printf '{ "version": "%s" }\n' "$previous_version" | write_data_file pending.json
 }
 
 # Puts a root-owned copy of SOURCE at TARGET, in a folder only root can write, and keeps what was
@@ -143,6 +171,7 @@ keep_new_release() {
 put_back_release() {
   local path
   for path in "$INSTALL_DIR/runtime" "$INSTALL_DIR/launcher" "$UNIT_FILE"; do
+    rm -rf "$path.new"
     if [ -e "$path.previous" ]; then
       rm -rf "$path"
       mv -T "$path.previous" "$path"
@@ -158,6 +187,38 @@ import { json } from "node:stream/consumers";
 const state = await json(process.stdin);
 console.log(`${state.current},${(state.failed ?? []).join(" ")}`);
 '
+}
+
+# Prints -1, 0 or 1 as version A is older than, the same as or newer than B, by SemVer
+# precedence: compare_versions A B
+compare_versions() {
+  js '
+const [a, b] = process.argv.slice(1).map((version) => {
+  const [core, pre] = version.split(/-(.*)/s);
+  return { core: core.split(".").map(Number), pre: pre ? pre.split(".") : [] };
+});
+const numeric = /^\d+$/;
+function compare() {
+  for (let i = 0; i < 3; i += 1) {
+    if (a.core[i] !== b.core[i]) return Math.sign(a.core[i] - b.core[i]);
+  }
+  if (a.pre.length === 0 || b.pre.length === 0) return Math.sign(b.pre.length - a.pre.length);
+  for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i += 1) {
+    const [x, y] = [a.pre[i], b.pre[i]];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    if (numeric.test(x) && numeric.test(y)) {
+      if (Number(x) !== Number(y)) return Math.sign(Number(x) - Number(y));
+    } else if (numeric.test(x) || numeric.test(y)) {
+      return numeric.test(x) ? -1 : 1;
+    } else if (x !== y) {
+      return x < y ? -1 : 1;
+    }
+  }
+  return 0;
+}
+console.log(compare());
+' "$1" "$2"
 }
 
 # The version the server answers with on HOST and PORT, or nothing while it doesn't answer:
@@ -229,6 +290,7 @@ opt_channel=
 feed_token_file=
 open_firewall=false
 start=true
+downgrade=false
 while [ $# -gt 0 ]; do
   case $1 in
     --listen | --https-port | --bootstrap-port | --channel | --feed-token-file)
@@ -250,6 +312,10 @@ while [ $# -gt 0 ]; do
       ;;
     --no-start)
       start=false
+      shift
+      ;;
+    --downgrade)
+      downgrade=true
       shift
       ;;
     -h | --help)
@@ -291,12 +357,20 @@ IFS=, read -r version platform <<<"$release"
 [ "$platform" = linux-x64 ] || fail "this release is for $platform, not linux-x64"
 
 installed=false
+order=0
 current=
 failed=
 if [ -e "$DATA_DIR/state.json" ]; then
   installed=true
   state=$(read_state) || fail "cannot read $DATA_DIR/state.json (see the error above)"
   IFS=, read -r current failed <<<"$state"
+  order=$(compare_versions "$version" "$current")
+  if [ "$order" -lt 0 ]; then
+    if ! $downgrade; then
+      fail "this release, $version, is older than the installed $current. Going back can lose data written since $current started (architecture §8): install $current or a newer release, or run install.sh with --downgrade to go back anyway"
+    fi
+    echo "install.sh: going back from $current to $version; data written since $current started can be lost (architecture §8)" >&2
+  fi
   case " $failed " in
     *" $version "*)
       fail "$version was installed before and never got ready, so the server went back to $current. Install a newer release"
@@ -400,8 +474,17 @@ install -d -m 0750 -o root -g motoservice "$CONFIG_DIR"
 
 staging=
 retired=
+in_flight=false
+previous_version=$current
 trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 141' PIPE
 place_version
+
+# From here on, a failed upgrade puts back what it changed.
+in_flight=$installed
 
 config=$(printf '%s' "$previous_config" | js '
 import { text } from "node:stream/consumers";
@@ -452,8 +535,6 @@ if ! $installed; then
     fail "MotoService $version did not start. Its log: journalctl -u motoservice"
   fi
 else
-  previous_version=$current
-
   # 1. New network settings, tried with the current version and launcher: settings the server
   #    can't use would otherwise make the launcher blame the new version.
   if $network_changed; then
@@ -463,11 +544,8 @@ else
     if [ "$outcome" != ready ]; then
       tried=$outcome
       step "Putting the previous settings back"
-      if [ -n "$previous_config" ]; then
-        printf '%s\n' "$previous_config" | write_file "$CONFIG_FILE" root:motoservice 0640
-      else
-        rm -f "$CONFIG_FILE"
-      fi
+      put_back_upgrade
+      in_flight=false
       start_and_wait "$previous_version" "${had_listen:-127.0.0.1}" "$old_https_port"
       if [ "$outcome" = ready ]; then
         fail "$previous_version did not start with the new network settings ($tried), so the previous ones are back and it runs with them. Its log: journalctl -u motoservice"
@@ -477,7 +555,8 @@ else
   fi
 
   # 2. The release: its launcher, runtime and unit, tried together with its version. If that
-  #    fails, what it replaced comes back, and the request for the version is withdrawn.
+  #    fails, what the upgrade changed comes back, settings included, and the request for the
+  #    version is withdrawn.
   swap_in_release
   systemctl enable --quiet "$SERVICE"
   printf '{ "version": "%s" }\n' "$version" | write_data_file pending.json
@@ -486,24 +565,42 @@ else
   start_and_wait "$version" "$probe_host" "$https_port"
   if [ "$outcome" = ready ]; then
     keep_new_release
+    in_flight=false
   else
     tried=$outcome
-    step "Putting back what $version replaced"
-    systemctl stop "$SERVICE"
-    put_back_release
-    printf '{ "version": "%s" }\n' "$previous_version" | write_data_file pending.json
-    start_and_wait "$previous_version" "$probe_host" "$https_port"
+    if state=$(read_state); then
+      IFS=, read -r current failed <<<"$state"
+    fi
+    if [ "$version" != "$previous_version" ] && [ "$current" = "$version" ]; then
+      # The launcher made it current, so it may have served requests: going back now could lose
+      # data written since, which only the owner may decide (architecture §8, step 7).
+      keep_new_release
+      in_flight=false
+      journalctl -u "$SERVICE" -n 30 --no-pager >&2 || true
+      back="go back to $previous_version with its install.sh"
+      if [ "$order" -gt 0 ]; then
+        back="$back --downgrade"
+      fi
+      if [ "$tried" = crashed ]; then
+        fail "MotoService $version became current and then stopped, and systemd keeps starting it. Install a fixed release, or $back. Its log: journalctl -u motoservice"
+      fi
+      fail "MotoService $version became current but does not answer on $probe_host port $https_port. Install a fixed release, or $back. Its log: journalctl -u motoservice"
+    fi
+    step "Putting back what the upgrade to $version changed"
+    put_back_upgrade
+    in_flight=false
+    start_and_wait "$previous_version" "${had_listen:-127.0.0.1}" "$old_https_port"
     if [ "$tried" = rolled-back ]; then
       if [ "$outcome" = ready ]; then
-        fail "$version never got ready, so the server went back to $previous_version and its launcher. Its log: journalctl -u motoservice"
+        fail "$version never got ready, so the server went back to $previous_version, with its launcher and settings. Its log: journalctl -u motoservice"
       fi
-      fail "$version never got ready, and $previous_version did not start again with its launcher. Its log: journalctl -u motoservice"
+      fail "$version never got ready, and $previous_version did not start again with its launcher and settings. Its log: journalctl -u motoservice"
     fi
     journalctl -u "$SERVICE" -n 30 --no-pager >&2 || true
     if [ "$outcome" = ready ]; then
-      fail "MotoService $version did not start ($tried), so $previous_version runs again with its launcher. $version is not marked failed: install it again once its log shows why. Its log: journalctl -u motoservice"
+      fail "MotoService $version did not start ($tried), so $previous_version runs again, with its launcher and settings. $version is not marked failed: install it again once its log shows why. Its log: journalctl -u motoservice"
     fi
-    fail "MotoService $version did not start ($tried), nor $previous_version with its launcher: the machine may be at fault. Its log: journalctl -u motoservice"
+    fail "MotoService $version did not start ($tried), nor $previous_version with its launcher and settings: the machine may be at fault. Its log: journalctl -u motoservice"
   fi
 fi
 

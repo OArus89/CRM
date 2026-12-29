@@ -31,13 +31,19 @@ type Started =
   | { readonly ready: true; readonly exited: Promise<Exit> }
   | { readonly ready: false; readonly reason: string };
 
+/** Launcher runs in a row with neither the pending nor the current version ready, before the
+ * pending version is blamed anyway. */
+export const INCONCLUSIVE_RUNS = 3;
+
 /**
  * Starts the current version and supervises it (architecture §6, §8). A pending version gets
  * `attempts` tries to become ready; once it is, it becomes current. If it never does, the current
- * version starts in its place, and only if that one starts is the pending version marked failed:
- * when neither starts, the machine is at fault (an address not up yet, a port taken), so the
- * request stays pending for the next start. Resolves to the launcher's exit code: 0 after a stop,
- * 1 when the current version can't start or stops on its own, so that systemd restarts it.
+ * version starts in its place, and only if that one starts is the pending version marked failed.
+ * When neither starts, the machine may be at fault (an address not up yet, a port taken), so the
+ * request stays pending for the next run; after INCONCLUSIVE_RUNS such runs in a row, the pending
+ * version is marked failed anyway, so that an update can't keep the server down. Resolves to the
+ * launcher's exit code: 0 after a stop, 1 when the current version can't start or stops on its
+ * own, so that systemd restarts it.
  *
  * Rollback never applies to the current version: once a version has served requests, going back
  * could lose data (architecture §8, step 7).
@@ -57,6 +63,7 @@ export async function runLauncher(options: LauncherOptions): Promise<number> {
           ...fresh,
           previous: fresh.current,
           current: candidate,
+          inconclusive: undefined,
         }));
         log(`${candidate} is ready and is now the current version`);
         exited = started.exited;
@@ -68,15 +75,35 @@ export async function runLauncher(options: LauncherOptions): Promise<number> {
         log(
           `${candidate} never became ready (${started.reason}). Starting ${state.current} in its place`,
         );
-        const fallback = await start(options, state.current);
+        const fallback = await startWithAttempts(options, state.current);
         if (signal.aborted) return stopped(fallback);
         if (!fallback.ready) {
-          log(
-            `${state.current} did not start either (${fallback.reason}): the machine is at fault, and ${candidate} stays pending`,
-          );
+          const runs = state.inconclusive?.version === candidate ? state.inconclusive.runs + 1 : 1;
+          if (runs < INCONCLUSIVE_RUNS) {
+            await updateState(dataDir, (fresh) => ({
+              ...fresh,
+              inconclusive: { version: candidate, runs },
+            }));
+            log(
+              `${state.current} did not start either (${fallback.reason}), so the machine may be at fault: ${candidate} stays pending (${runs} of ${INCONCLUSIVE_RUNS})`,
+            );
+          } else {
+            await updateState(dataDir, (fresh) => ({
+              ...fresh,
+              failed: [...fresh.failed, candidate],
+              inconclusive: undefined,
+            }));
+            log(
+              `${state.current} did not start either (${fallback.reason}); after ${INCONCLUSIVE_RUNS} such runs, ${candidate} is marked failed`,
+            );
+          }
           return 1;
         }
-        await updateState(dataDir, (fresh) => ({ ...fresh, failed: [...fresh.failed, candidate] }));
+        await updateState(dataDir, (fresh) => ({
+          ...fresh,
+          failed: [...fresh.failed, candidate],
+          inconclusive: undefined,
+        }));
         log(`Rolled back to ${state.current}; ${candidate} is marked failed`);
         exited = fallback.exited;
       }
@@ -88,6 +115,10 @@ export async function runLauncher(options: LauncherOptions): Promise<number> {
         return 1;
       }
       log(`${state.current} is ready`);
+      // A request withdrawn while it was in doubt: its count starts again if it comes back.
+      if (state.inconclusive !== undefined) {
+        await updateState(dataDir, (fresh) => ({ ...fresh, inconclusive: undefined }));
+      }
       exited = started.exited;
     }
 
