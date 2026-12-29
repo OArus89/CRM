@@ -1,0 +1,29 @@
+import { z } from 'zod';
+
+/**
+ * Error codes the server sends today. The response schema keeps `code` a plain string, so a newer
+ * server can add codes without breaking older clients: a client treats an unknown code like
+ * `INTERNAL`.
+ */
+export const ERROR_CODES = [
+  'BAD_REQUEST',
+  'VALIDATION_FAILED',
+  'UNAUTHENTICATED',
+  'NOT_FOUND',
+  'INTERNAL',
+] as const;
+
+export type ErrorCode = (typeof ERROR_CODES)[number];
+
+export const errorResponse = z
+  .object({
+    error: z.object({
+      code: z.string().describe(`A machine-readable code, such as ${ERROR_CODES.join(', ')}`),
+      message: z
+        .string()
+        .describe('An English description for developers. Clients never show it as UI text.'),
+    }),
+  })
+  .meta({ id: 'Error' });
+
+export type ErrorResponse = z.infer<typeof errorResponse>;

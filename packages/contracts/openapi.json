@@ -1,0 +1,107 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "MotoService API",
+    "description": "The REST API of a MotoService workshop server. Generated from the routes' zod schemas: never edit it by hand.",
+    "version": "1"
+  },
+  "components": {
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, NOT_FOUND, INTERNAL"
+              },
+              "message": {
+                "type": "string",
+                "description": "An English description for developers. Clients never show it as UI text."
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "Meta": {
+        "type": "object",
+        "properties": {
+          "serverVersion": {
+            "type": "string",
+            "description": "The server release, such as 1.4.0 or 1.4.0-canary.7; 0.0.0-dev in development"
+          },
+          "apiVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ],
+            "description": "The REST API major version"
+          },
+          "minAppVersionCode": {
+            "type": "integer",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "maximum": 9007199254740991,
+            "description": "Android apps with a lower version code must update before they can work"
+          },
+          "latestAppVersionCode": {
+            "nullable": true,
+            "description": "The version code of the APK this server offers; null when it has none",
+            "type": "integer",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "serverVersion",
+          "apiVersion",
+          "minAppVersionCode",
+          "latestAppVersionCode"
+        ]
+      }
+    }
+  },
+  "paths": {
+    "/api/v1/meta": {
+      "get": {
+        "operationId": "getMeta",
+        "summary": "The server release and the Android app versions it supports",
+        "tags": [
+          "meta"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Meta"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

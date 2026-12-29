@@ -1,0 +1,55 @@
+import type os from 'node:os';
+import { describe, expect, it } from 'vitest';
+import { httpsUrls, serverNames } from './server-names.ts';
+
+const nic = (address: string, internal = false): os.NetworkInterfaceInfo =>
+  ({
+    address,
+    internal,
+    family: address.includes(':') ? 'IPv6' : 'IPv4',
+  }) as os.NetworkInterfaceInfo;
+
+const INTERFACES = {
+  lo: [nic('127.0.0.1', true), nic('::1', true)],
+  eth0: [nic('192.168.1.236'), nic('fe80::1'), nic('fd00::5')],
+  wan: [nic('203.0.113.7')],
+};
+
+describe('serverNames', () => {
+  it('covers loopback, private addresses and the host name on every interface', () => {
+    expect(serverNames(undefined, INTERFACES, 'Workshop-PC')).toEqual({
+      dnsNames: ['localhost', 'workshop-pc.local'],
+      ipAddresses: ['127.0.0.1', '::1', '192.168.1.236', 'fd00::5'],
+    });
+  });
+
+  it('covers only the listen address when one is set', () => {
+    expect(serverNames('192.168.1.236', INTERFACES, 'workshop')).toEqual({
+      dnsNames: ['workshop.local'],
+      ipAddresses: ['192.168.1.236'],
+    });
+  });
+
+  it('refuses a public listen address', () => {
+    expect(() => serverNames('203.0.113.7', INTERFACES, 'workshop')).toThrow('203.0.113.7');
+  });
+
+  it('leaves out a host name that is not a DNS label', () => {
+    expect(serverNames('192.168.1.236', INTERFACES, 'my_pc').dnsNames).toEqual([]);
+  });
+});
+
+describe('httpsUrls', () => {
+  it('shows LAN addresses, with IPv6 in brackets', () => {
+    const names = { dnsNames: ['localhost', 'shop.local'], ipAddresses: ['127.0.0.1', 'fd00::5'] };
+
+    expect(httpsUrls(names, 8443)).toEqual(['https://[fd00::5]:8443/', 'https://shop.local:8443/']);
+  });
+
+  it('falls back to loopback when there is nothing else', () => {
+    expect(httpsUrls({ dnsNames: ['localhost'], ipAddresses: ['127.0.0.1'] }, 8443)).toEqual([
+      'https://127.0.0.1:8443/',
+      'https://localhost:8443/',
+    ]);
+  });
+});

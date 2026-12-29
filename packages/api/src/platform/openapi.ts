@@ -1,0 +1,78 @@
+import swagger from '@fastify/swagger';
+import { API_VERSION } from '@motoservice/contracts';
+import type { FastifyInstance } from 'fastify';
+import {
+  createJsonSchemaTransform,
+  createJsonSchemaTransformObject,
+} from 'fastify-type-provider-zod';
+
+/**
+ * Responses never promise `additionalProperties: false`: `/api/v1` only grows, so a newer server
+ * may send fields an older client doesn't know, and clients must ignore them.
+ */
+const zodToJsonConfig = {
+  override: ({ jsonSchema }: { jsonSchema: { additionalProperties?: unknown } }) => {
+    if (jsonSchema.additionalProperties === false) delete jsonSchema.additionalProperties;
+  },
+};
+
+const transformComponents = createJsonSchemaTransformObject({ zodToJsonConfig });
+
+/** Collects the routes registered after it into an OpenAPI 3.0 document. */
+export async function registerOpenApi(app: FastifyInstance): Promise<void> {
+  await app.register(swagger, {
+    openapi: {
+      // 3.0 rather than 3.1: the Kotlin client generator supports it fully.
+      openapi: '3.0.3',
+      info: {
+        title: 'MotoService API',
+        description:
+          "The REST API of a MotoService workshop server. Generated from the routes' zod schemas: never edit it by hand.",
+        // The API version, not the server release, so the committed file changes only with the API.
+        version: String(API_VERSION),
+      },
+    },
+    transform: createJsonSchemaTransform({ zodToJsonConfig }),
+    // The type provider emits a request ("…Input") and a response variant of every named schema;
+    // keep only the ones a route refers to.
+    transformObject: (document) => withoutUnusedSchemas(transformComponents(document)),
+  });
+}
+
+/** The OpenAPI document exactly as committed in `packages/contracts/openapi.json`. */
+export function openApiJson(app: FastifyInstance): string {
+  return `${JSON.stringify(app.swagger(), null, 2)}\n`;
+}
+
+type Document = ReturnType<ReturnType<typeof createJsonSchemaTransformObject>>;
+
+const SCHEMA_REF = '#/components/schemas/';
+
+/** The parts of an OpenAPI 3 document this file touches. */
+type OpenApi3 = { paths?: unknown; components?: { schemas?: Record<string, unknown> } };
+
+function withoutUnusedSchemas(document: Document): Document {
+  const openApi = document as OpenApi3;
+  const schemas = openApi.components?.schemas ?? {};
+  const used = new Set<string>();
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      node.forEach(visit);
+    } else if (typeof node === 'object' && node !== null) {
+      for (const [key, value] of Object.entries(node)) {
+        if (key === '$ref' && typeof value === 'string' && value.startsWith(SCHEMA_REF)) {
+          const name = value.slice(SCHEMA_REF.length);
+          if (!used.has(name)) {
+            used.add(name);
+            visit(schemas[name]);
+          }
+        } else {
+          visit(value);
+        }
+      }
+    }
+  };
+  visit(openApi.paths);
+  const kept = Object.fromEntries(Object.entries(schemas).filter(([name]) => used.has(name)));
+  return { ...openApi, components: { ...openApi.components, schemas: kept } } as Document;
+}
