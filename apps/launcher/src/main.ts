@@ -1,6 +1,11 @@
 // The launcher (architecture §6): systemd runs it with its own Node runtime. It starts the current
 // server version, and rolls back a newly installed one that never gets ready.
-import { DEFAULT_READY_TIMEOUT_MS, runLauncher, START_ATTEMPTS } from './launcher.ts';
+import {
+  DEFAULT_READY_TIMEOUT_MS,
+  runLauncher,
+  START_ATTEMPTS,
+  STOP_GRACE_MS,
+} from './launcher.ts';
 
 const env = process.env;
 
@@ -25,7 +30,7 @@ try {
     configFile: env.MOTOSERVICE_CONFIG || '/etc/motoservice/config.json',
     readyTimeoutMs: positiveInteger('MOTOSERVICE_READY_TIMEOUT_MS', DEFAULT_READY_TIMEOUT_MS),
     attempts: START_ATTEMPTS,
-    stopGraceMs: 10_000,
+    stopGraceMs: STOP_GRACE_MS,
     signal: controller.signal,
     log: (message) => console.log(`[launcher] ${message}`),
   });

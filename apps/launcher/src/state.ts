@@ -13,10 +13,11 @@ export type LauncherState = {
   /** Versions that never became ready, which are never tried again automatically. */
   readonly failed: readonly string[];
   /**
-   * A pending version, and how many launcher runs in a row ended with neither it nor the current
-   * version ready (see runLauncher).
+   * A pending version, how many launcher runs in a row ended with neither it nor the current
+   * version ready, and when the first of them did, in epoch milliseconds (see runLauncher).
    */
-  readonly inconclusive?: { readonly version: string; readonly runs: number } | undefined;
+  readonly inconclusive?:
+    { readonly version: string; readonly runs: number; readonly since: number } | undefined;
 };
 
 export const STATE_FILE = 'state.json';
@@ -113,9 +114,12 @@ function parseState(document: Record<string, unknown>, dataDir: string): Launche
 /** Only a count, so a malformed value is dropped rather than refused. */
 function parseInconclusive(value: unknown): LauncherState['inconclusive'] {
   if (typeof value !== 'object' || value === null) return undefined;
-  const { version, runs } = value as Record<string, unknown>;
-  return typeof version === 'string' && VERSION.test(version) && Number.isSafeInteger(runs)
-    ? { version, runs: Number(runs) }
+  const { version, runs, since } = value as Record<string, unknown>;
+  return typeof version === 'string' &&
+    VERSION.test(version) &&
+    Number.isSafeInteger(runs) &&
+    Number.isSafeInteger(since)
+    ? { version, runs: Number(runs), since: Number(since) }
     : undefined;
 }
 

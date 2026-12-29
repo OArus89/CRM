@@ -23,6 +23,8 @@ export type LauncherOptions = {
   readonly runtime?: (bundleDir: string) => string;
   /** Whether servers write to the launcher's output (journald). Tests turn this off. */
   readonly inheritOutput?: boolean;
+  /** The time in epoch milliseconds. Tests set it. */
+  readonly now?: () => number;
 };
 
 type Exit = { readonly code: number | null; readonly signal: NodeJS.Signals | null };
@@ -31,24 +33,29 @@ type Started =
   | { readonly ready: true; readonly exited: Promise<Exit> }
   | { readonly ready: false; readonly reason: string };
 
-/** Launcher runs in a row with neither the pending nor the current version ready, before the
- * pending version is blamed anyway. */
+/** Launcher runs in a row with neither the pending nor the current version ready, and the time
+ * they must span, before the pending version is blamed anyway. */
 export const INCONCLUSIVE_RUNS = 3;
+export const INCONCLUSIVE_WINDOW_MS = 30 * 60_000;
 
 /**
- * Attempts at a version, and how long each may take to report ready unless
- * MOTOSERVICE_READY_TIMEOUT_MS says otherwise. install.sh waits for both (a test compares them).
+ * Attempts at a version; how long each may take to report ready unless
+ * MOTOSERVICE_READY_TIMEOUT_MS says otherwise; and how long a server told to stop gets before it
+ * is killed. install.sh waits for all of them (a test compares its copies).
  */
 export const START_ATTEMPTS = 3;
 export const DEFAULT_READY_TIMEOUT_MS = 120_000;
+export const STOP_GRACE_MS = 10_000;
 
 /**
  * Starts the current version and supervises it (architecture §6, §8). A pending version gets
  * `attempts` tries to become ready; once it is, it becomes current. If it never does, the current
  * version starts in its place, and only if that one starts is the pending version marked failed.
  * When neither starts, the machine may be at fault (an address not up yet, a port taken), so the
- * request stays pending for the next run; after INCONCLUSIVE_RUNS such runs in a row, the pending
- * version is marked failed anyway, so that an update can't keep the server down. Resolves to the
+ * request stays pending for the next run. After INCONCLUSIVE_RUNS such runs in a row over at
+ * least INCONCLUSIVE_WINDOW_MS, the pending version is marked failed anyway, so that an update
+ * can't keep the server down; systemd restarts the launcher within seconds, so the window keeps a
+ * slow network at boot from using up the runs. Resolves to the
  * launcher's exit code: 0 after a stop, 1 when the current version can't start or stops on its
  * own, so that systemd restarts it.
  *
@@ -85,14 +92,20 @@ export async function runLauncher(options: LauncherOptions): Promise<number> {
         const fallback = await startWithAttempts(options, state.current);
         if (signal.aborted) return stopped(fallback);
         if (!fallback.ready) {
-          const runs = state.inconclusive?.version === candidate ? state.inconclusive.runs + 1 : 1;
-          if (runs < INCONCLUSIVE_RUNS) {
+          const now = (options.now ?? Date.now)();
+          const earlier =
+            state.inconclusive?.version === candidate ? state.inconclusive : undefined;
+          const runs = (earlier?.runs ?? 0) + 1;
+          // A clock set back makes the window start again.
+          const since = earlier !== undefined && earlier.since <= now ? earlier.since : now;
+          const minutes = Math.floor((now - since) / 60_000);
+          if (runs < INCONCLUSIVE_RUNS || now - since < INCONCLUSIVE_WINDOW_MS) {
             await updateState(dataDir, (fresh) => ({
               ...fresh,
-              inconclusive: { version: candidate, runs },
+              inconclusive: { version: candidate, runs, since },
             }));
             log(
-              `${state.current} did not start either (${fallback.reason}), so the machine may be at fault: ${candidate} stays pending (${runs} of ${INCONCLUSIVE_RUNS})`,
+              `${state.current} did not start either (${fallback.reason}), so the machine may be at fault: ${candidate} stays pending (doubtful run ${runs} in ${minutes} min)`,
             );
           } else {
             await updateState(dataDir, (fresh) => ({
@@ -101,7 +114,7 @@ export async function runLauncher(options: LauncherOptions): Promise<number> {
               inconclusive: undefined,
             }));
             log(
-              `${state.current} did not start either (${fallback.reason}); after ${INCONCLUSIVE_RUNS} such runs, ${candidate} is marked failed`,
+              `${state.current} did not start either (${fallback.reason}); after ${runs} such runs in ${minutes} min, ${candidate} is marked failed`,
             );
           }
           return 1;

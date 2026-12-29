@@ -50,6 +50,9 @@ const SERVERS = {
 
 type Setup = { installDir: string; dataDir: string };
 
+/** A fixed time for the tests that count doubtful runs. */
+const T0 = Date.UTC(2026, 0, 1);
+
 let root: string | undefined;
 
 afterEach(async () => {
@@ -190,44 +193,62 @@ describe('runLauncher', () => {
       { current: '1.0.0' },
       JSON.stringify({ version: '1.0.1' }),
     );
-    const { logs, result } = launch(dirs, { attempts: 1 });
+    const { logs, result } = launch(dirs, { attempts: 1, now: () => T0 });
 
     expect(await result).toBe(1);
     expect(logs).toEqual([
       'Attempt 1 of 1: 1.0.1 exited (code 3) before it was ready',
       '1.0.1 never became ready (exited (code 3) before it was ready). Starting 1.0.0 in its place',
       'Attempt 1 of 1: 1.0.0 exited (code 3) before it was ready',
-      '1.0.0 did not start either (exited (code 3) before it was ready), so the machine may be at fault: 1.0.1 stays pending (1 of 3)',
+      '1.0.0 did not start either (exited (code 3) before it was ready), so the machine may be at fault: 1.0.1 stays pending (doubtful run 1 in 0 min)',
     ]);
     expect(await stateOf(dirs)).toEqual({
       current: '1.0.0',
       failed: [],
-      inconclusive: { version: '1.0.1', runs: 1 },
+      inconclusive: { version: '1.0.1', runs: 1, since: T0 },
     });
   });
 
-  it('blames the pending version after three runs in a row where neither version starts', async () => {
+  it('blames the pending version only after three doubtful runs over half an hour', async () => {
     const dirs = await setup(
       { '1.0.0': 'crashes', '1.0.1': 'crashes' },
       { current: '1.0.0' },
       JSON.stringify({ version: '1.0.1' }),
     );
-    for (let run = 1; run < 3; run += 1) {
-      expect(await launch(dirs, { attempts: 1 }).result).toBe(1);
+    // Runs seconds apart, as systemd restarts the launcher: a slow network at boot.
+    for (const minute of [0, 0, 0, 1, 2]) {
+      expect(await launch(dirs, { attempts: 1, now: () => T0 + minute * 60_000 }).result).toBe(1);
     }
-    const { logs, result } = launch(dirs, { attempts: 1 });
+    expect(await stateOf(dirs)).toMatchObject({ failed: [], inconclusive: { runs: 5, since: T0 } });
+
+    const { logs, result } = launch(dirs, { attempts: 1, now: () => T0 + 30 * 60_000 });
 
     expect(await result).toBe(1);
     expect(logs.at(-1)).toBe(
-      '1.0.0 did not start either (exited (code 3) before it was ready); after 3 such runs, 1.0.1 is marked failed',
+      '1.0.0 did not start either (exited (code 3) before it was ready); after 6 such runs in 30 min, 1.0.1 is marked failed',
     );
     expect(await stateOf(dirs)).toEqual({ current: '1.0.0', failed: ['1.0.1'] });
+  });
+
+  it('starts the window again when the clock was set back', async () => {
+    const dirs = await setup(
+      { '1.0.0': 'crashes', '1.0.1': 'crashes' },
+      { current: '1.0.0', failed: [], inconclusive: { version: '1.0.1', runs: 5, since: T0 } },
+      JSON.stringify({ version: '1.0.1' }),
+    );
+
+    expect(await launch(dirs, { attempts: 1, now: () => T0 - 60 * 60_000 }).result).toBe(1);
+    expect(await stateOf(dirs)).toEqual({
+      current: '1.0.0',
+      failed: [],
+      inconclusive: { version: '1.0.1', runs: 6, since: T0 - 60 * 60_000 },
+    });
   });
 
   it('forgets a doubtful run once the request is withdrawn and the current version starts', async () => {
     const dirs = await setup(
       { '1.0.0': 'ready', '1.0.1': 'crashes' },
-      { current: '1.0.0', failed: [], inconclusive: { version: '1.0.1', runs: 2 } },
+      { current: '1.0.0', failed: [], inconclusive: { version: '1.0.1', runs: 2, since: T0 } },
       JSON.stringify({ version: '1.0.0' }),
     );
     const { controller, logs, result } = launch(dirs);

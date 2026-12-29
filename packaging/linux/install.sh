@@ -21,10 +21,11 @@ readonly VERSION_PATTERN='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
 # The addresses a workshop certificate can cover: PERMITTED_IP_RANGES in packages/api, which a
 # test in apps/server compares with this list.
 readonly PRIVATE_RANGES='10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 127.0.0.0/8 ::1/128 fc00::/7'
-# The launcher's attempts at a version, and its default ready timeout (apps/launcher/src/launcher.ts,
-# which a test compares with these).
+# The launcher's attempts at a version, its default ready timeout, and the time a server told to
+# stop gets before it is killed (apps/launcher/src/launcher.ts, which a test compares with these).
 readonly LAUNCHER_ATTEMPTS=3
 readonly DEFAULT_READY_TIMEOUT_MS=120000
+readonly LAUNCHER_STOP_GRACE_MS=10000
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 readonly HERE
@@ -173,6 +174,10 @@ put_back_upgrade() {
 # Puts a root-owned copy of SOURCE at TARGET, in a folder only root can write, and keeps what was
 # there as TARGET.previous until keep_new_release or put_back_release: swap_in SOURCE TARGET
 swap_in() {
+  # An install that died between the two renames below left the only copy as TARGET.previous.
+  if [ ! -e "$2" ] && [ -e "$2.previous" ]; then
+    mv -T "$2.previous" "$2"
+  fi
   rm -rf "$2.new" "$2.previous"
   cp -R "$1" "$2.new"
   chown -R root:root "$2.new"
@@ -279,8 +284,8 @@ request.on("error", () => {});
 # failed, and the launcher went back to $current), crashed (systemd had to start the launcher
 # again) or timeout.
 # How long start_and_wait waits for an outcome: the launcher's attempts at the pending version,
-# then as many at the current one in its place, at the ready timeout the unit gives the launcher,
-# and a minute to spare.
+# then as many at the current one in its place, each at the ready timeout the unit gives the
+# launcher and then the stop grace, and a minute to spare.
 start_timeout() {
   local ready_ms=$DEFAULT_READY_TIMEOUT_MS assignment assignments
   read -ra assignments <<<"$(systemctl show --property Environment --value "$SERVICE")"
@@ -293,11 +298,11 @@ start_timeout() {
   if ! [[ $ready_ms =~ ^[1-9][0-9]{0,8}$ ]]; then
     ready_ms=$DEFAULT_READY_TIMEOUT_MS
   fi
-  echo $((2 * LAUNCHER_ATTEMPTS * ready_ms / 1000 + 60))
+  echo $((2 * LAUNCHER_ATTEMPTS * (ready_ms + LAUNCHER_STOP_GRACE_MS) / 1000 + 60))
 }
 
 start_and_wait() {
-  local version=$1 host=$2 port=$3 restarts deadline notice state
+  local version=$1 host=$2 port=$3 restarts deadline notice state active sub now_restarts key value
   systemctl restart "$SERVICE"
   restarts=$(systemctl show --property NRestarts --value "$SERVICE")
   deadline=$((SECONDS + $(start_timeout)))
@@ -317,8 +322,17 @@ start_and_wait() {
       outcome=ready
       return
     fi
-    # The launcher exits when the current version can't start, and systemd starts it again.
-    if [ "$(systemctl show --property NRestarts --value "$SERVICE")" != "$restarts" ]; then
+    # The launcher exits when no version starts, and systemd starts it again 5 s later: seen
+    # at the exit, so that the service can be stopped first and one install is one launcher run.
+    active= sub= now_restarts=
+    while IFS='=' read -r key value; do
+      case $key in
+        ActiveState) active=$value ;;
+        SubState) sub=$value ;;
+        NRestarts) now_restarts=$value ;;
+      esac
+    done < <(systemctl show --property ActiveState,SubState,NRestarts "$SERVICE")
+    if [ "$active" = failed ] || [[ $sub == auto-restart* ]] || [ "$now_restarts" != "$restarts" ]; then
       outcome=crashed
       return
     fi
@@ -518,6 +532,19 @@ install -d -m 0755 -o root -g root "$INSTALL_DIR"
 install -d -m 0755 -o motoservice -g motoservice "$INSTALL_DIR/versions"
 install -d -m 0750 -o motoservice -g motoservice "$DATA_DIR"
 install -d -m 0750 -o root -g motoservice "$CONFIG_DIR"
+
+# An install that died between moving a version folder aside and renaming its new copy in left
+# the old one in .retired.*: it goes back where it was, unless a copy took its place.
+for copy in "$INSTALL_DIR"/.retired.*/version; do
+  if [ -d "$copy" ] && name=$(js '
+import fs from "node:fs";
+console.log(JSON.parse(fs.readFileSync(process.argv[1], "utf8")).version);
+' "$copy/bundle.json" 2>/dev/null) && [[ $name =~ $VERSION_PATTERN ]] &&
+    [ ! -e "$INSTALL_DIR/versions/$name" ]; then
+    mv -T "$copy" "$INSTALL_DIR/versions/$name"
+  fi
+done
+rm -rf "$INSTALL_DIR"/.retired.* "$INSTALL_DIR"/.staging.*
 
 staging=
 retired=

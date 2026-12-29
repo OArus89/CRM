@@ -1,10 +1,10 @@
 #!/bin/bash
 # CI only: installs two releases on this machine's systemd and checks the image install, the first
 # start, an upgrade, refusing an older release, a repair, changed network settings, undoing a
-# release whose launcher fails or whose unit systemd rejects, the rollback of a release that never
-# gets ready, keeping a release that became current even when the install is stopped, going back
-# by hand, and a clean stop (architecture §6). It changes the machine, so run it as root on a
-# disposable one:
+# release whose launcher fails or whose unit systemd rejects, recovering what an install that died
+# left aside, the rollback of a release that never gets ready, keeping a release that became
+# current even when the install is stopped, going back by hand, and a clean stop (architecture §6).
+# It changes the machine, so run it as root on a disposable one:
 #   test-install.sh FIRST.tar.gz SECOND.tar.gz
 set -euo pipefail
 
@@ -180,6 +180,18 @@ expect "the previous launcher is back" "$(sha256sum </opt/motoservice/launcher/l
 expect "the API serves $v2" "$(served)" "$v2"
 expect "the request for 9.9.7 is withdrawn" "$(jq -r .version "$PENDING")" "$v2"
 expect "9.9.7 is not blamed" "$(jq -r '.failed | length' "$STATE")" 0
+
+echo "--- What an install that died between two renames left aside is put back"
+systemctl stop motoservice
+mv -T /opt/motoservice/launcher /opt/motoservice/launcher.previous
+mkdir /opt/motoservice/.retired.ci
+mv -T "/opt/motoservice/versions/$v2" /opt/motoservice/.retired.ci/version
+refused "a release whose launcher fails, after an install died" \
+  "MotoService 9.9.7 did not start (crashed), so $v2 runs again" "$work/bad-launcher/install.sh"
+expect "the launcher left aside is back" "$(sha256sum </opt/motoservice/launcher/launcher.mjs)" \
+  "$(sha256sum <"$work/second/launcher/launcher.mjs")"
+expect "the API serves $v2 from the folder left aside" "$(served)" "$v2"
+expect "nothing is left over" "$(leftovers)" 0
 
 echo "--- An upgrade that stops partway is undone"
 cp -R "$work/second" "$work/bad-unit"
