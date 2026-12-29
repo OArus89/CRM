@@ -2,46 +2,75 @@ import { open, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 /**
- * The launcher's part of state.json in the data directory (architecture §9). Other fields, such
- * as the install ID the server writes, are kept as they are.
+ * state.json in the data directory (architecture §9). install.sh writes the first one; after
+ * that only the launcher writes it, so no write can undo another.
  */
 export type LauncherState = {
   /** The version to start: the last one that became ready, or the one installed. */
   readonly current: string;
   /** The version before `current`. */
   readonly previous?: string | undefined;
-  /** A staged version to try at the next start, set by the updater or install.sh. */
-  readonly pending?: string | undefined;
   /** Versions that never became ready, which are never tried again automatically. */
   readonly failed: readonly string[];
 };
 
 export const STATE_FILE = 'state.json';
 
+/**
+ * `{ "version": "1.4.1" }`: a version to try at the next start, written by the updater or
+ * install.sh. The launcher only reads it. A request is spent once its version is current or has
+ * failed, so nobody has to remove it.
+ */
+export const PENDING_FILE = 'pending.json';
+
 /** A release version, which is also its directory name under versions/. */
 const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/;
 
-/** Reads state.json, applies `change` and writes the result, keeping fields it doesn't know. */
+export async function readState(dataDir: string): Promise<LauncherState> {
+  return parseState(await readDocument(path.join(dataDir, STATE_FILE)), dataDir);
+}
+
+/**
+ * Reads state.json, applies `change` and writes the result. Fields it doesn't know, which a newer
+ * launcher may have written, are kept.
+ */
 export async function updateState(
   dataDir: string,
   change: (state: LauncherState) => LauncherState,
 ): Promise<LauncherState> {
-  const document = await readDocument(dataDir);
+  const document = await readDocument(path.join(dataDir, STATE_FILE));
   const next = change(parseState(document, dataDir));
   const written: Record<string, unknown> = { ...document, ...next, failed: [...next.failed] };
-  for (const key of ['previous', 'pending'] as const) {
-    if (next[key] === undefined) delete written[key];
-  }
+  if (next.previous === undefined) delete written.previous;
   await writeDurably(path.join(dataDir, STATE_FILE), `${JSON.stringify(written, null, 2)}\n`);
   return next;
 }
 
-export async function readState(dataDir: string): Promise<LauncherState> {
-  return parseState(await readDocument(dataDir), dataDir);
+/** The version pending.json asks for, if any. A broken request is reported, never fatal. */
+export async function readPending(
+  dataDir: string,
+): Promise<{ readonly version?: string; readonly problem?: string }> {
+  const file = path.join(dataDir, PENDING_FILE);
+  let text: string;
+  try {
+    text = await readFile(file, 'utf8');
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return {};
+    throw error;
+  }
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (typeof parsed === 'object' && parsed !== null && 'version' in parsed) {
+      const { version } = parsed;
+      if (typeof version === 'string' && VERSION.test(version)) return { version };
+    }
+  } catch {
+    // Reported below.
+  }
+  return { problem: `${file} does not hold { "version": "<version>" }` };
 }
 
-async function readDocument(dataDir: string): Promise<Record<string, unknown>> {
-  const file = path.join(dataDir, STATE_FILE);
+async function readDocument(file: string): Promise<Record<string, unknown>> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(await readFile(file, 'utf8'));
@@ -62,14 +91,14 @@ function parseState(document: Record<string, unknown>, dataDir: string): Launche
     }
     return value;
   };
-  const optional = (key: 'previous' | 'pending') =>
-    document[key] === undefined || document[key] === null ? undefined : version(key, document[key]);
   const failed = document.failed ?? [];
   if (!Array.isArray(failed)) throw new Error(`${where}: failed is not a list`);
   return {
     current: version('current', document.current),
-    previous: optional('previous'),
-    pending: optional('pending'),
+    previous:
+      document.previous === undefined || document.previous === null
+        ? undefined
+        : version('previous', document.previous),
     failed: failed.map((value) => version('failed', value)),
   };
 }

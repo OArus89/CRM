@@ -180,7 +180,7 @@ Record any later decision in `docs/adr/NNNN-title.md`.
 ```
 systemd: motoservice.service
  └─ launcher       tiny, dependency-free, own pinned Node runtime; rarely updated
-     reads state.json → starts versions/<version>/ with that bundle's Node runtime
+     reads state.json and pending.json → starts versions/<version>/ with that bundle's Node runtime
      waits for "ready"; after an update, rolls back if the new version never gets ready
      └─ server     Fastify + better-sqlite3
           https://<lan>:<port>        web UI, /api/v1, /app (APK download)
@@ -197,9 +197,13 @@ systemd: motoservice.service
 
   The native addon and the APK join it once they exist.
 - **The launcher** (`apps/launcher`):
-  - **State:** `state.json` names the `current` version, the `previous` one, a `pending` one to try next, and the versions that `failed`.
+  - **State:** `state.json` names the `current` version, the `previous` one, and the versions that `failed`.
+    - `install.sh` writes the first one. After that only the launcher writes it, so no write can undo another.
+  - **Pending request:** `pending.json` (`{ "version": … }`) asks for a version to try at the next start. The updater or `install.sh` writes it; the launcher only reads it.
+    - A request is spent once its version is current or has failed, so nobody has to remove it.
+    - The launcher ignores a request it can't read, and says so.
   - **Start:** it starts a version with that version's own `node/bin/node`, passing `MOTOSERVICE_PROFILE=linux` and the paths. It then waits for the IPC message `motoservice:ready`: 120 s by default, set by `MOTOSERVICE_READY_TIMEOUT_MS`.
-  - **Pending version:** it gets three attempts.
+  - **Pending version:** it gets three attempts. A version that reports ready only after its time is up still counts as failed.
     - If one gets ready, it becomes current.
     - If none does, the launcher marks it failed, never tries it again automatically, and starts the current version again.
   - **Current version:** never rolled back automatically. When it can't start or it stops, the launcher exits and systemd starts it again.
@@ -229,7 +233,7 @@ systemd: motoservice.service
 **Production image** (O11)
 - It is built with `install.sh --channel stable --feed-token-file <file> --no-start` as the last step before capture, with no reboot in between, so the service never runs inside the image.
 - Everything unique to one server is created at its first start on the customer's machine: the workshop CA, the setup code and the install ID (which also picks the rollout bucket, §8). If the image carried them, every workshop would share one CA private key and one rollout bucket.
-- `install.sh --no-start` creates only the user, the unit, the empty directories, the config and the feed token. Before capture, the build checks that nothing unique to a server exists: no install ID in `state.json`, no database, nothing in `tls/`. It also clears the machine ID and the SSH host keys.
+- `install.sh --no-start` creates only the user, the unit, the empty directories, the config and the feed token. Before capture, the build checks that nothing unique to a server exists: no `install-id`, no database, nothing in `tls/`. It also clears the machine ID and the SSH host keys.
 
 **Development:** `pnpm dev` runs the same server on the developer's machine (Windows or Linux), using the development profile of the host layer (data in a local folder, a development CA).
 
@@ -315,13 +319,13 @@ One fine-grained token, with read-only access to this repository's contents, shi
 3. **Schedule:**
    - The owner is told in the UI and picks when to install: now, or at a set time (default 22:00).
    - Connected clients get a warning 5 minutes before the restart.
-4. **Switch:** the server records `pending = <new>` in `state.json` and exits with a restart code. The launcher then starts the new version.
+4. **Switch:** the server writes `pending.json` naming the new version and exits with code 75. The launcher then starts the new version (§6, The launcher).
 5. **Start-up of the new version:**
    - If migrations are pending, it **always makes a pre-migration backup first**, however it was installed.
    - It then migrates in one transaction (SQLite DDL is transactional), runs the integrity checks, and reports "ready" to the launcher.
 6. **Outcome:**
    - **Ready:** the launcher marks the version current.
-   - **Not ready after several attempts:** the launcher restores the pre-migration backup, starts the previous version, and marks the new one failed so it isn't retried automatically. The owner sees what happened.
+   - **Not ready after several attempts:** the launcher restores the pre-migration backup, starts the previous version, and marks the new one failed so it isn't retried automatically. The owner sees what happened. (The restore arrives with the first migrations: #20.)
 7. **Rolling back later is never automatic.** Once a version has served requests, going back means losing data written since the update. Only the owner can do it, after an explicit warning. Normally a fix is released forward instead.
 8. **Schema guard:** an older server never opens a newer database.
 
@@ -348,7 +352,9 @@ attachments/       files named by UUID; metadata lives in the `attachments` tabl
 tls/ca/            workshop CA; losing it means pairing every device again
 tls/server.*       server certificate and key, issued again whenever needed
 backups/           zipped backups with a manifest
-state.json         installed versions, pending update, install ID
+state.json         launcher state: the current, previous and failed versions
+pending.json       a version to try at the next start, from the updater or install.sh
+install-id         random ID made at the first start; picks the rollout bucket (§8)
 ```
 
 **Conventions**

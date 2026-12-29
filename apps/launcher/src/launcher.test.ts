@@ -16,15 +16,22 @@ const SERVERS = {
   readyThenCrashes: `
     process.send({ type: '${READY_MESSAGE_TYPE}' });
     setTimeout(() => process.exit(4), 100);`,
-  // Stages the version "1.0.1" as pending and asks to be started again, as the updater will.
+  // Stages the version "1.0.1" and asks to be started again, as the updater will.
   stagesUpdate: `
-    import { readFileSync, writeFileSync } from 'node:fs';
+    import { writeFileSync } from 'node:fs';
     import path from 'node:path';
     process.send({ type: '${READY_MESSAGE_TYPE}' });
-    const file = path.join(process.env.MOTOSERVICE_DATA_DIR, 'state.json');
-    const state = JSON.parse(readFileSync(file, 'utf8'));
-    writeFileSync(file, JSON.stringify({ ...state, pending: '1.0.1' }));
+    const file = path.join(process.env.MOTOSERVICE_DATA_DIR, 'pending.json');
+    writeFileSync(file, JSON.stringify({ version: '1.0.1' }));
     setTimeout(() => process.exit(${RESTART_EXIT_CODE}), 50);`,
+  // Reports ready only once it is told to stop: too late to count. On Windows a stop kills at
+  // once, so only Linux (CI) sees the late message.
+  readyWhenStopped: `
+    process.on('SIGTERM', () => {
+      process.send({ type: '${READY_MESSAGE_TYPE}' });
+      setTimeout(() => process.exit(0), 200);
+    });
+    setInterval(() => {}, 1000);`,
   reportsEnvironment: `
     import { writeFileSync } from 'node:fs';
     import path from 'node:path';
@@ -53,6 +60,7 @@ afterEach(async () => {
 async function setup(
   versions: Record<string, keyof typeof SERVERS>,
   state: Record<string, unknown>,
+  pending?: string,
 ): Promise<Setup> {
   root = await mkdtemp(path.join(os.tmpdir(), 'motoservice-launcher-'));
   const installDir = path.join(root, 'opt');
@@ -64,6 +72,7 @@ async function setup(
   }
   await mkdir(dataDir, { recursive: true });
   await writeFile(path.join(dataDir, 'state.json'), JSON.stringify(state));
+  if (pending !== undefined) await writeFile(path.join(dataDir, 'pending.json'), pending);
   return { installDir, dataDir };
 }
 
@@ -130,10 +139,11 @@ describe('runLauncher', () => {
     });
   });
 
-  it('makes a pending version current once it is ready, keeping fields it does not own', async () => {
+  it('makes a pending version current once it is ready, keeping fields it does not know', async () => {
     const dirs = await setup(
       { '1.0.0': 'ready', '1.0.1': 'ready' },
-      { current: '1.0.0', pending: '1.0.1', installId: 'abc' },
+      { current: '1.0.0', addedLater: 'abc' },
+      JSON.stringify({ version: '1.0.1' }),
     );
     const { controller, logs, result } = launch(dirs);
 
@@ -145,17 +155,19 @@ describe('runLauncher', () => {
       current: '1.0.1',
       previous: '1.0.0',
       failed: [],
-      installId: 'abc',
+      addedLater: 'abc',
     });
   });
 
   it.each([
     ['never gets ready', 'neverReady', 'was not ready within 300 ms'],
     ['crashes before it is ready', 'crashes', 'exited (code 3) before it was ready'],
+    ['reports ready only after its time is up', 'readyWhenStopped', 'was not ready within 300 ms'],
   ] as const)('rolls back a pending version that %s', async (_case, server, reason) => {
     const dirs = await setup(
       { '1.0.0': 'ready', '1.0.1': server },
-      { current: '1.0.0', pending: '1.0.1' },
+      { current: '1.0.0' },
+      JSON.stringify({ version: '1.0.1' }),
     );
     const { controller, logs, result } = launch(dirs, { readyTimeoutMs: 300, attempts: 2 });
 
@@ -173,7 +185,11 @@ describe('runLauncher', () => {
   });
 
   it('rolls back a pending version that is not installed', async () => {
-    const dirs = await setup({ '1.0.0': 'ready' }, { current: '1.0.0', pending: '1.0.1' });
+    const dirs = await setup(
+      { '1.0.0': 'ready' },
+      { current: '1.0.0' },
+      JSON.stringify({ version: '1.0.1' }),
+    );
     const { controller, logs, result } = launch(dirs, { attempts: 1 });
 
     await until(logged(logs, '1.0.0 is ready'), 'the previous version');
@@ -183,10 +199,14 @@ describe('runLauncher', () => {
     expect(await stateOf(dirs)).toEqual({ current: '1.0.0', failed: ['1.0.1'] });
   });
 
-  it('never tries a failed version again', async () => {
+  it.each([
+    ['failed before', { current: '1.0.0', failed: ['1.0.1'] }, '1.0.1'],
+    ['already current', { current: '1.0.0', failed: [] }, '1.0.0'],
+  ])('ignores a request for a version that %s', async (_case, state, requested) => {
     const dirs = await setup(
       { '1.0.0': 'ready', '1.0.1': 'neverReady' },
-      { current: '1.0.0', pending: '1.0.1', failed: ['1.0.1'] },
+      state,
+      JSON.stringify({ version: requested }),
     );
     const { controller, logs, result } = launch(dirs);
 
@@ -195,7 +215,21 @@ describe('runLauncher', () => {
     await result;
 
     expect(logs).toEqual(['1.0.0 is ready']);
-    expect(await stateOf(dirs)).toEqual({ current: '1.0.0', failed: ['1.0.1'] });
+    expect(await stateOf(dirs)).toEqual(state);
+  });
+
+  it('ignores a pending.json it cannot read, and starts the current version', async () => {
+    const dirs = await setup({ '1.0.0': 'ready' }, { current: '1.0.0' }, '{ "version": "../x" }');
+    const { controller, logs, result } = launch(dirs);
+
+    await until(logged(logs, '1.0.0 is ready'), 'ready');
+    controller.abort();
+    await result;
+
+    expect(logs).toEqual([
+      `Ignoring pending.json: ${path.join(dirs.dataDir, 'pending.json')} does not hold { "version": "<version>" }`,
+      '1.0.0 is ready',
+    ]);
   });
 
   it('never rolls back the current version, and leaves restarts to systemd', async () => {

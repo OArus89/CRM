@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
 import { isReadyMessage, RESTART_EXIT_CODE } from './protocol.ts';
-import { readState, updateState } from './state.ts';
+import { PENDING_FILE, readPending, readState, updateState, type LauncherState } from './state.ts';
 
 export type LauncherOptions = {
   /** /opt/motoservice: holds versions/<version>/. */
@@ -43,23 +43,17 @@ type Started =
 export async function runLauncher(options: LauncherOptions): Promise<number> {
   const { dataDir, signal, log } = options;
   while (!signal.aborted) {
-    let state = await readState(dataDir);
-    const stale = state.pending;
-    if (stale !== undefined && (stale === state.current || state.failed.includes(stale))) {
-      state = await updateState(dataDir, (fresh) => ({ ...fresh, pending: undefined }));
-    }
+    const state = await readState(dataDir);
+    const candidate = await pendingVersion(options, state);
 
     let exited: Promise<Exit>;
-    const candidate = state.pending;
     if (candidate !== undefined) {
       const started = await startWithAttempts(options, candidate);
       if (signal.aborted) return stopped(started);
       if (!started.ready) {
-        state = await updateState(dataDir, (fresh) => ({
-          ...fresh,
-          pending: undefined,
-          failed: [...fresh.failed, candidate],
-        }));
+        // Once the server has a database, rolling back must also restore the backup the pending
+        // version made before migrating (architecture §8, step 6): #20.
+        await updateState(dataDir, (fresh) => ({ ...fresh, failed: [...fresh.failed, candidate] }));
         log(
           `Rolled back: ${candidate} never became ready (${started.reason}). Starting ${state.current}`,
         );
@@ -69,7 +63,6 @@ export async function runLauncher(options: LauncherOptions): Promise<number> {
         ...fresh,
         previous: fresh.current,
         current: candidate,
-        pending: fresh.pending === candidate ? undefined : fresh.pending,
       }));
       log(`${candidate} is ready and is now the current version`);
       exited = started.exited;
@@ -94,6 +87,23 @@ export async function runLauncher(options: LauncherOptions): Promise<number> {
     return 1;
   }
   return 0;
+}
+
+/** The version pending.json asks for, unless that request is spent: current, or failed before. */
+async function pendingVersion(
+  options: LauncherOptions,
+  state: LauncherState,
+): Promise<string | undefined> {
+  const pending = await readPending(options.dataDir);
+  if (pending.problem !== undefined) {
+    options.log(`Ignoring ${PENDING_FILE}: ${pending.problem}`);
+    return undefined;
+  }
+  const { version } = pending;
+  if (version === undefined || version === state.current || state.failed.includes(version)) {
+    return undefined;
+  }
+  return version;
 }
 
 /** After a stop request: waits until the server has exited, so systemd never has to kill it. */
@@ -153,14 +163,16 @@ function start(options: LauncherOptions, version: string): Promise<Started> {
   return new Promise<Started>((resolve) => {
     const timer = setTimeout(() => {
       failure ??= `was not ready within ${options.readyTimeoutMs} ms`;
+      child.off('message', onMessage);
       stopChild(child, options.stopGraceMs);
     }, options.readyTimeoutMs);
-    const onMessage = (message: unknown) => {
-      if (!isReadyMessage(message)) return;
+    function onMessage(message: unknown): void {
+      // A server ruled failed stays failed, even if it reports ready while it is being stopped.
+      if (failure !== undefined || !isReadyMessage(message)) return;
       clearTimeout(timer);
       child.off('message', onMessage);
       resolve({ ready: true, exited });
-    };
+    }
     child.on('message', onMessage);
     void exited.then((exit) => {
       clearTimeout(timer);

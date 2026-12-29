@@ -114,10 +114,8 @@ describe.skipIf(process.platform === 'win32')('launcher bundle', () => {
     await addRuntime(broken);
 
     await mkdir(dataDir, { recursive: true });
-    await writeFile(
-      path.join(dataDir, 'state.json'),
-      JSON.stringify({ current: VERSION, pending: '9.8.8' }),
-    );
+    await writeFile(path.join(dataDir, 'state.json'), JSON.stringify({ current: VERSION }));
+    await writeFile(path.join(dataDir, 'pending.json'), JSON.stringify({ version: '9.8.8' }));
     await writeFile(configFile, JSON.stringify({ httpsPort, bootstrapPort, listen: '127.0.0.1' }));
 
     const launcher = spawn(process.execPath, [launcherBundle], {
