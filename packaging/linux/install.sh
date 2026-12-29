@@ -86,18 +86,69 @@ write_data_file() {
     sh "$DATA_DIR/$1"
 }
 
-# Replaces the folder TARGET, in a folder only root can write, with a root-owned copy of SOURCE:
-# replace_dir SOURCE TARGET
-replace_dir() {
-  rm -rf "$2.new" "$2.old"
+# Puts a fresh copy of the version at versions/<version>, which the service owns so that the
+# updater can remove old versions. The copy is prepared in a root-owned folder and renamed in; one
+# already there, perhaps damaged, is first moved where the service can't reach, then deleted.
+place_version() {
+  local target=$INSTALL_DIR/versions/$version
+  staging=$(mktemp -d "$INSTALL_DIR/.staging.XXXXXX")
+  cp -R "$HERE/bundle/." "$staging"
+  chmod -R u=rwX,go=rX "$staging"
+  chown -R motoservice:motoservice "$staging"
+  if [ -e "$target" ] || [ -L "$target" ]; then
+    retired=$(mktemp -d "$INSTALL_DIR/.retired.XXXXXX")
+    mv -T "$target" "$retired/version"
+  fi
+  mv -T "$staging" "$target"
+  if [ -n "$retired" ]; then
+    rm -rf -- "$retired"
+  fi
+}
+
+cleanup() {
+  if [ -n "$staging" ]; then
+    rm -rf -- "$staging"
+  fi
+  if [ -n "$retired" ]; then
+    rm -rf -- "$retired"
+  fi
+}
+
+# Puts a root-owned copy of SOURCE at TARGET, in a folder only root can write, and keeps what was
+# there as TARGET.previous until keep_new_release or put_back_release: swap_in SOURCE TARGET
+swap_in() {
+  rm -rf "$2.new" "$2.previous"
   cp -R "$1" "$2.new"
   chown -R root:root "$2.new"
   chmod -R u=rwX,go=rX "$2.new"
   if [ -e "$2" ]; then
-    mv "$2" "$2.old"
+    mv -T "$2" "$2.previous"
   fi
-  mv "$2.new" "$2"
-  rm -rf "$2.old"
+  mv -T "$2.new" "$2"
+}
+
+# What a release brings that root owns, so that the service can't change what supervises it: the
+# launcher, its runtime and the unit.
+swap_in_release() {
+  swap_in "$HERE/bundle/node" "$INSTALL_DIR/runtime"
+  swap_in "$HERE/launcher" "$INSTALL_DIR/launcher"
+  swap_in "$HERE/motoservice.service" "$UNIT_FILE"
+  systemctl daemon-reload
+}
+
+keep_new_release() {
+  rm -rf "$INSTALL_DIR/runtime.previous" "$INSTALL_DIR/launcher.previous" "$UNIT_FILE.previous"
+}
+
+put_back_release() {
+  local path
+  for path in "$INSTALL_DIR/runtime" "$INSTALL_DIR/launcher" "$UNIT_FILE"; do
+    if [ -e "$path.previous" ]; then
+      rm -rf "$path"
+      mv -T "$path.previous" "$path"
+    fi
+  done
+  systemctl daemon-reload
 }
 
 # "current,failed versions separated by spaces", from state.json.
@@ -347,20 +398,10 @@ install -d -m 0755 -o motoservice -g motoservice "$INSTALL_DIR/versions"
 install -d -m 0750 -o motoservice -g motoservice "$DATA_DIR"
 install -d -m 0750 -o root -g motoservice "$CONFIG_DIR"
 
-# A version folder belongs to the service, so that the updater can remove old versions.
 staging=
-trap '[ -z "$staging" ] || rm -rf -- "$staging"' EXIT
-target=$INSTALL_DIR/versions/$version
-if [ ! -e "$target" ]; then
-  staging=$(mktemp -d "$INSTALL_DIR/.staging.XXXXXX")
-  cp -R "$HERE/bundle/." "$staging"
-  chmod -R u=rwX,go=rX "$staging"
-  chown -R motoservice:motoservice "$staging"
-  mv -T "$staging" "$target"
-fi
-# The launcher and its runtime belong to root: the service can't change what supervises it.
-replace_dir "$HERE/bundle/node" "$INSTALL_DIR/runtime"
-replace_dir "$HERE/launcher" "$INSTALL_DIR/launcher"
+retired=
+trap cleanup EXIT
+place_version
 
 config=$(printf '%s' "$previous_config" | js '
 import { text } from "node:stream/consumers";
@@ -374,17 +415,6 @@ printf '%s\n' "$config" | write_file "$CONFIG_FILE" root:motoservice 0640
 if [ -n "$feed_token_file" ]; then
   write_file "$CONFIG_DIR/feed-token" root:motoservice 0640 <"$feed_token_file"
 fi
-
-# The first install writes state.json; after that only the launcher writes it, and the version to
-# start is asked for in pending.json (architecture §6, The launcher).
-if ! $installed; then
-  printf '{\n  "current": "%s",\n  "failed": []\n}\n' "$version" | write_data_file state.json
-fi
-
-install -m 0644 -o root -g root "$HERE/motoservice.service" "$UNIT_FILE"
-systemctl daemon-reload
-systemctl enable --quiet "$SERVICE"
-sync
 
 if $open_firewall; then
   if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
@@ -400,50 +430,82 @@ if $open_firewall; then
   fi
 fi
 
-if ! $start; then
-  step "MotoService $version is installed and starts at the next boot"
-  exit 0
-fi
-
-# --- Start, and wait until the launcher has decided ---
-
 probe_host=${listen:-127.0.0.1}
-if $network_changed; then
-  step "Trying the new network settings with $current"
-  printf '{ "version": "%s" }\n' "$current" | write_data_file pending.json
-  start_and_wait "$current" "$probe_host" "$https_port"
-  if [ "$outcome" != ready ]; then
-    tried=$outcome
-    step "Putting the previous settings back"
-    if [ -n "$previous_config" ]; then
-      printf '%s\n' "$previous_config" | write_file "$CONFIG_FILE" root:motoservice 0640
-    else
-      rm -f "$CONFIG_FILE"
-    fi
-    start_and_wait "$current" "${had_listen:-127.0.0.1}" "$old_https_port"
-    if [ "$outcome" = ready ]; then
-      fail "$current did not start with the new network settings ($tried), so the previous ones are back and it runs with them. Its log: journalctl -u motoservice"
-    fi
-    fail "$current did not start with the new network settings ($tried), nor with the previous ones put back. Its log: journalctl -u motoservice"
-  fi
-fi
-if ! { $network_changed && [ "$version" = "$current" ]; }; then
-  if $installed; then
-    printf '{ "version": "%s" }\n' "$version" | write_data_file pending.json
+
+if ! $installed; then
+  # A first install has nothing to try first or to go back to. It writes state.json; after that
+  # only the launcher writes it, and the version to start is asked for in pending.json
+  # (architecture §6, The launcher).
+  printf '{\n  "current": "%s",\n  "failed": []\n}\n' "$version" | write_data_file state.json
+  swap_in_release
+  keep_new_release
+  systemctl enable --quiet "$SERVICE"
+  sync
+  if ! $start; then
+    step "MotoService $version is installed and starts at the next boot"
+    exit 0
   fi
   step "Starting MotoService $version"
   start_and_wait "$version" "$probe_host" "$https_port"
-fi
-
-case $outcome in
-  rolled-back)
-    fail "$version never got ready, so the server went back to $current. Its log: journalctl -u motoservice"
-    ;;
-  crashed | timeout)
+  if [ "$outcome" != ready ]; then
     journalctl -u "$SERVICE" -n 30 --no-pager >&2 || true
     fail "MotoService $version did not start. Its log: journalctl -u motoservice"
-    ;;
-esac
+  fi
+else
+  previous_version=$current
+
+  # 1. New network settings, tried with the current version and launcher: settings the server
+  #    can't use would otherwise make the launcher blame the new version.
+  if $network_changed; then
+    step "Trying the new network settings with $previous_version"
+    printf '{ "version": "%s" }\n' "$previous_version" | write_data_file pending.json
+    start_and_wait "$previous_version" "$probe_host" "$https_port"
+    if [ "$outcome" != ready ]; then
+      tried=$outcome
+      step "Putting the previous settings back"
+      if [ -n "$previous_config" ]; then
+        printf '%s\n' "$previous_config" | write_file "$CONFIG_FILE" root:motoservice 0640
+      else
+        rm -f "$CONFIG_FILE"
+      fi
+      start_and_wait "$previous_version" "${had_listen:-127.0.0.1}" "$old_https_port"
+      if [ "$outcome" = ready ]; then
+        fail "$previous_version did not start with the new network settings ($tried), so the previous ones are back and it runs with them. Its log: journalctl -u motoservice"
+      fi
+      fail "$previous_version did not start with the new network settings ($tried), nor with the previous ones put back. Its log: journalctl -u motoservice"
+    fi
+  fi
+
+  # 2. The release: its launcher, runtime and unit, tried together with its version. If that
+  #    fails, what it replaced comes back, and the request for the version is withdrawn.
+  swap_in_release
+  systemctl enable --quiet "$SERVICE"
+  printf '{ "version": "%s" }\n' "$version" | write_data_file pending.json
+  sync
+  step "Starting MotoService $version"
+  start_and_wait "$version" "$probe_host" "$https_port"
+  if [ "$outcome" = ready ]; then
+    keep_new_release
+  else
+    tried=$outcome
+    step "Putting back what $version replaced"
+    systemctl stop "$SERVICE"
+    put_back_release
+    printf '{ "version": "%s" }\n' "$previous_version" | write_data_file pending.json
+    start_and_wait "$previous_version" "$probe_host" "$https_port"
+    if [ "$tried" = rolled-back ]; then
+      if [ "$outcome" = ready ]; then
+        fail "$version never got ready, so the server went back to $previous_version and its launcher. Its log: journalctl -u motoservice"
+      fi
+      fail "$version never got ready, and $previous_version did not start again with its launcher. Its log: journalctl -u motoservice"
+    fi
+    journalctl -u "$SERVICE" -n 30 --no-pager >&2 || true
+    if [ "$outcome" = ready ]; then
+      fail "MotoService $version did not start ($tried), so $previous_version runs again with its launcher. $version is not marked failed: install it again once its log shows why. Its log: journalctl -u motoservice"
+    fi
+    fail "MotoService $version did not start ($tried), nor $previous_version with its launcher: the machine may be at fault. Its log: journalctl -u motoservice"
+  fi
+fi
 
 fingerprint=$(read_data_file tls/ca/ca.crt | js '
 import { X509Certificate } from "node:crypto";

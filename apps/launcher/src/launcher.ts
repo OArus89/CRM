@@ -62,7 +62,9 @@ export async function runLauncher(options: LauncherOptions): Promise<number> {
         exited = started.exited;
       } else {
         // Once the server has a database, the backup the pending version made before migrating
-        // must be restored before this start (architecture §8, step 6): #20.
+        // must be restored before this start (architecture §8, step 6): #20. That restore keeps
+        // the comparison fair: a version that migrated the database would otherwise leave the
+        // current version unable to start, and would never be blamed.
         log(
           `${candidate} never became ready (${started.reason}). Starting ${state.current} in its place`,
         );

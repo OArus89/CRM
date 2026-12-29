@@ -1,7 +1,8 @@
 #!/bin/bash
 # CI only: installs two releases on this machine's systemd and checks the image install, the first
-# start, an upgrade, changed network settings, the rollback of a release that never gets ready,
-# and a clean stop (architecture §6). It changes the machine, so run it as root on a disposable one:
+# start, an upgrade, a repair, changed network settings, undoing a release whose launcher fails,
+# the rollback of a release that never gets ready, and a clean stop (architecture §6). It changes
+# the machine, so run it as root on a disposable one:
 #   test-install.sh FIRST.tar.gz SECOND.tar.gz
 set -euo pipefail
 
@@ -11,6 +12,7 @@ if [ $# -ne 2 ]; then
 fi
 readonly STATE=/var/lib/motoservice/state.json
 readonly CONFIG=/etc/motoservice/config.json
+readonly PENDING=/var/lib/motoservice/pending.json
 readonly CA=/var/lib/motoservice/tls/ca/ca.crt
 readonly DROP_IN=/etc/systemd/system/motoservice.service.d
 
@@ -114,6 +116,11 @@ echo "--- Upgrade"
 expect "the API serves $v2" "$(served)" "$v2"
 expect "$v2 is current, after $v1" "$(jq -c '[.current, .previous]' "$STATE")" "[\"$v2\",\"$v1\"]"
 
+echo "--- Installing a release again repairs its version folder"
+echo 'this is not JavaScript' >"/opt/motoservice/versions/$v2/server/main.mjs"
+"$work/second/install.sh"
+expect "the repaired $v2 serves" "$(served)" "$v2"
+
 echo "--- New network settings are tried with the current version first"
 "$work/second/install.sh" --bootstrap-port 8089
 expect "the bootstrap page moved to 8089" \
@@ -139,6 +146,19 @@ expect "the HTTPS port is 8443 again" "$(jq -r .httpsPort "$CONFIG")" 8443
 expect "the API serves $v2 on 8443" "$(served)" "$v2"
 expect "no version is blamed" "$(jq -r '.failed | length' "$STATE")" 0
 
+echo "--- A release whose launcher fails is undone"
+cp -R "$work/second" "$work/bad-launcher"
+jq '.version = "9.9.7"' "$work/second/bundle/bundle.json" >"$work/bad-launcher/bundle/bundle.json"
+echo 'process.exit(1);' >"$work/bad-launcher/launcher/launcher.mjs"
+refused "a release whose launcher fails" \
+  "MotoService 9.9.7 did not start (crashed), so $v2 runs again with its launcher" \
+  "$work/bad-launcher/install.sh"
+expect "the previous launcher is back" "$(sha256sum </opt/motoservice/launcher/launcher.mjs)" \
+  "$(sha256sum <"$work/second/launcher/launcher.mjs")"
+expect "the API serves $v2" "$(served)" "$v2"
+expect "the request for 9.9.7 is withdrawn" "$(jq -r .version "$PENDING")" "$v2"
+expect "9.9.7 is not blamed" "$(jq -r '.failed | length' "$STATE")" 0
+
 echo "--- A release that never gets ready is rolled back"
 cp -R "$work/second" "$work/broken"
 v3=9.9.9
@@ -153,6 +173,7 @@ expect "$v3 is marked failed" "$(jq -r '.failed | join(" ")' "$STATE")" "$v3"
 expect "$v2 is still current" "$(jq -r .current "$STATE")" "$v2"
 wait_served "$v2"
 expect "the API serves $v2 again" "$(served)" "$v2"
+expect "the request for $v3 is withdrawn" "$(jq -r .version "$PENDING")" "$v2"
 refused "a release that failed before" "was installed before and never got ready" \
   "$work/broken/install.sh"
 rm -rf "$DROP_IN"
