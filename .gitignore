@@ -1,0 +1,28 @@
+# Dependencies and build output
+node_modules/
+dist/
+build/
+.turbo/
+coverage/
+
+# Android / Gradle
+.gradle/
+local.properties
+*.apk
+*.aab
+
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.pem
+*.key
+feed-token
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

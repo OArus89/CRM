@@ -1,0 +1,228 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project status
+
+There is no code yet. The repository holds:
+- `motoservice-prd-technical-spec-v1.md`: the product and technical spec, in Russian. It is the source of truth for business rules. Cite its section and requirement IDs when implementing (e.g. §9.4, `WO-003`).
+- `docs/architecture.md`: the platform decisions (§2), stack, decisions D1–D9, process model, TLS and pairing, the update mechanism, data and security model, the Android app, scanning, the spec deviations (§17) and the open decisions (§19).
+- `docs/release-process.md`: the Git workflow, CI jobs, canary and stable channels, signed update feed, keys, manual checklist, migrations.
+- `docs/agent-workflow.md`: roles, the spec → issue → PR pipeline, definition of done, parallel-work rules, guardrails, build order.
+
+Key points:
+- **First edition:**
+  - a Linux server on the workshop LAN;
+  - the full CRM in a browser on Windows PCs;
+  - a native Android app for the mobile workspace and camera scanning.
+
+  It replaces the cloud stack proposed in spec §8.
+- **Commands:** none exist yet. Phase 0 must implement the commands listed in `docs/architecture.md` §16; replace this line with them once it does.
+- **Open decisions** (spec §19, architecture §19): ask the owner or keep the behaviour configurable. Never pick an answer silently.
+- **Private repository:** `github.com/OArus89/CRM`. Still never commit secrets, signing keys, tokens or real customer/workshop data; all test data is synthetic.
+- **Customers:** plan for several customer workshops, each running its own server.
+
+## Language rules
+
+- **Russian:** every user-facing UI string, and only in the string catalogs: `packages/i18n` (web) and `apps/android/app/src/main/res/values/strings.xml` (app).
+- **English:** everything else — code, identifiers, comments, commit messages, PRs, issues and documentation.
+- **Exceptions:** the frozen Russian spec, the in-app «Что нового» release notes, and Russian UI copy quoted in module docs.
+
+## Product
+
+MotoService CRM is software for a 2–5 person motorcycle/powersports workshop.
+- **Business lines (seven):** repair, maintenance (ТО), parts sales, vehicle sales, seasonal storage, tuning, and tire service.
+- **Server:** a headless service on a Linux machine (x64, systemd) on the workshop LAN that holds all the data. It is either a vendor-prepared appliance or set up by the owner with `install.sh`.
+- **Clients:**
+  - Windows PCs run the full CRM in Chrome or Edge (PWA), with USB barcode scanners and browser printing.
+  - Android phones run the native app for the mobile workspace: work orders, photos, and scanning barcodes, workshop QR labels and VIN labels.
+- **Network:** no cloud and no internet exposure.
+- **UI:** Russian, RUB by default, dark graphite/black with red accents.
+
+## Architecture in brief
+
+- **Server (`apps/server`, `packages/api`):**
+  - Node.js LTS ships inside each self-contained version bundle.
+  - Fastify serves REST under `/api/v1`, described by OpenAPI generated from the zod schemas. It also serves the web UI and the APK of the same release.
+  - SQLite through better-sqlite3 and Drizzle.
+  - Runs under systemd through a tiny launcher (`apps/launcher`) that starts the current version and rolls back a failed update.
+- **Web client (`apps/web`):** React, TanStack Router + Query, `openapi-fetch` with types generated from `openapi.json`, shadcn/ui.
+- **Android app (`apps/android`):** Kotlin, Jetpack Compose, CameraX + ML Kit (bundled model), OkHttp pinned to the workshop CA, an API client generated from `openapi.json`, Room, WorkManager.
+- **TLS:**
+  - The LAN uses HTTPS with a certificate authority the server generates for the workshop.
+  - PCs install the CA once from the bootstrap page.
+  - The app pins it when it scans the pairing QR.
+- **Updates:** the server updates itself from GitHub Releases through signed channel manifests (canary/stable). Browsers reload, and phones update the app from the server.
+- **Monorepo:** pnpm for TypeScript, Gradle for Android. Layout is in `docs/architecture.md` §16.
+  - `packages/domain` holds pure business rules.
+  - `packages/db` holds the schema and migrations.
+  - `packages/contracts` holds the zod schemas and the generated `openapi.json`.
+
+## Architectural invariants
+
+These apply to every module. Breaking one is a bug even if the UI appears to work.
+
+**Tenancy and security**
+- **Workshop ID:**
+  - Every business table has `workshop_id`, even though one install serves one workshop.
+  - Composite foreign keys `(workshop_id, id)` block references across workshops.
+  - A `workshop_id` sent by a client is never trusted.
+- **Authorization is enforced in the server, never only in a client.**
+  - Every API route declares `requires: [<permission codes>]`, or `public: true` for setup, pairing, login and meta. A route-walk test fails on any route without one.
+  - Finance and cost fields are removed from responses on the server when the caller lacks the permission.
+  - There is no RLS (SQLite). DB constraints and triggers enforce what they can.
+- **Access:**
+  - Permissions, not fixed roles. A user holds one or more permission sets; Owner, Receptionist, Mechanic, Seller/Storekeeper and Finance are presets.
+  - Every request needs a paired-device credential plus a user session, except the public routes. LAN traffic is HTTPS only.
+- **Android app:**
+  - It trusts only the pinned workshop CA for the server, never the system store, and never uses cleartext.
+  - The device credential is encrypted with an Android Keystore key, and the local cache is wiped on sign-out and when the device is revoked.
+- **Files:** served only through the authenticated API, after a permission and entity check. No public links.
+
+**API contract**
+- **Generated contract:** `packages/contracts/openapi.json` is generated from the route schemas and committed. It and the generated TypeScript and Kotlin clients are never edited by hand.
+- **Compatibility:**
+  - Changes to `/api/v1` are additive only, and oasdiff enforces this. A breaking change needs `/api/v2`, with v1 kept for at least one stable release.
+  - An older app must keep working with a newer server.
+
+**Server operations**
+- **Use cases:** the spec §11 operations (`create_work_order`, `change_work_order_status`, `approve_estimate`, `close_work_order`, `post_stock_receipt`, `post_sale`, `return_sale`, `register_payment`, `create_storage_contract`, `complete_storage_return`) are use cases in `packages/api`.
+- **Transactions:**
+  - Each mutation is one synchronous better-sqlite3 transaction.
+  - **Never `await` inside a transaction.** Async work started inside one finishes after the commit. Do file IO before or after.
+- **Idempotency:** postings take an `Idempotency-Key`, stored with the result in `operations`. A retry, including from the app's upload queue, returns the stored result and never double-posts.
+- **Optimistic concurrency:** updates carry the row `version` they read. A mismatch returns CONFLICT; never overwrite silently.
+- **The server is authoritative:** it computes all totals and balances and sets all timestamps. Clients never send totals.
+- **Pre-migration backup:** the server makes one at start-up whenever migrations are pending.
+
+**Portable server code**
+- **Linux in production, Windows in development:** the server ships for Linux, but development and CI also run it on Windows.
+- **Host layer:** OS-specific code (paths, service hooks, shell commands, `process.platform`) lives only in `apps/server/src/host/` and `packaging/`. Lint enforces this.
+- **Paths:** always `node:path`. Never assume a case-sensitive or a case-insensitive file system. Text files use LF line endings.
+- **No host dependencies:** never depend on the host's timezone or locale. The workshop timezone is a setting.
+
+**Document and ledger rules**
+- **No deletes:** posted or closed documents are never physically deleted. Returns, refunds and cancellations are separate documents, not edits or deletions of the original.
+- **Stock:**
+  - Stock changes only through `stock_movements`, and the balance is derived from posted movements.
+  - A correction is a document with a reason and an author.
+  - Insufficient stock blocks a sale from posting unless the owner explicitly enabled another mode.
+- **Payments:**
+  - Payments are a separate entity linked to a document. The paid amount is posted payments minus refunds.
+  - Closing a work order does not mean it is paid; debt is shown separately.
+- **Estimates:** the proposed estimate, the approved estimate (versioned in `work_order_approvals`) and the actual total are stored separately.
+- **Snapshots:** document lines copy the catalog name and price at the time of entry.
+- **Client–vehicle check:** a work order's vehicle must belong to its client. `create_work_order` checks this at insert time; it is not an FK, because ownership can change later.
+- **Readings:** mileage and engine hours are separate reading types with append-only history. A lower reading needs a special permission and a reason.
+- **Uniqueness:**
+  - A vehicle-for-sale unit can't be sold twice.
+  - A storage location can't exceed its capacity on overlapping dates.
+  - A duplicate VIN produces a warning.
+- **Archiving:** archiving a client or vehicle never breaks historical documents.
+
+**Types and schema**
+- **Money:** INTEGER minor units (kopecks) through the domain `Money` type; never floating point.
+- **Quantities and discounts:** quantities are INTEGER thousandths; discount percentages are basis points.
+- **Time:** INTEGER epoch milliseconds, UTC, displayed in `workshops.timezone`. Dates without a time are `YYYY-MM-DD`.
+- **Migrations:**
+  - The schema changes only through committed migrations.
+  - A migration shipped in any release, canary or stable, is never edited.
+  - The server refuses to open a database whose schema is newer than the server.
+- **Audit:**
+  - `audit_log` is append-only and written in the same transaction as the change.
+  - Changes to status, amount, payment or assignee record an author and a time.
+  - Don't copy full personal data into the audit log.
+
+**UI (both clients)**
+- Show success only after the server confirms. A network error must never look like a saved change, and the user's input is kept.
+- Strings come only from the catalogs. Lint enforces this with `react/jsx-no-literals` and Android `HardcodedText`.
+- The web works at about 360 px. The app uses large touch targets.
+- Web printing goes through print-view HTML pages and `window.print()`.
+
+## Domain model
+
+`docs/architecture.md` §9 and spec §10 give the logical schema and the table names to use (`work_orders`, `work_order_items`, `work_order_status_history`, `stock_movements`, `vehicle_stock`, `storage_contracts`, `payments`, `devices`, `audit_log`, etc.).
+
+Tuning, tire service and maintenance are **work order types**, not separate modules. Work order types are repair, maintenance, tuning, tire service, diagnostics and other.
+
+Status sets:
+- **Work order:** `draft → accepted → diagnostics → awaiting_approval → awaiting_parts → in_progress → quality_check → ready → closed`, plus `on_hold` and `cancelled`. Transitions are rule-checked in `change_work_order_status` and logged to `work_order_status_history`.
+- **Vehicle for sale** (`vehicle_stock`): `preparation`, `for_sale`, `reserved`, `sold`, `withdrawn`.
+- **Storage contract:** `planned`, `active`, `extended`, `ready_for_pickup`, `returned`, `cancelled`.
+- **Appointment:** awaiting confirmation, confirmed, arrived, completed, cancelled, no-show. The spec gives no status codes for these yet.
+
+Scanned workshop labels encode `MS1:<type>:<id>`, never a URL or an IP address. `POST /api/v1/scan/resolve` maps any scanned code to an entity.
+
+## Phasing
+
+- **Priorities:** requirements are tagged P0, P1 and P2.
+- **Seven business lines from the start:** all seven exist in the data model and the navigation, even where their features ship later.
+- **Releases (spec §16):**
+  - **R0:** foundation — the Phase 0 skeleton (Linux bundle, installer, self-updater, canary, Android skeleton with pairing and scanning), auth, devices, backups.
+  - **R1:** workshop core and the Android mobile workspace.
+  - **R2:** parts trade and product scanning in the app.
+  - **R3:** vehicle sales and storage.
+  - **R4:** automation.
+- **Build order and exit criteria:** `docs/agent-workflow.md` §7.
+- **Out of scope for v1:** accounting and tax, payroll, VIN decoding and OCR, a client portal, iOS, SaaS billing, offline mode (the app only queues uploads for retry), a Windows server, and internet access to the server.
+
+## Git, CI and releases
+
+- **Branches and PRs:**
+  - Trunk-based on `main` (protected).
+  - Branch names: `<type>/<issue>-<slug>`.
+  - PR titles are Conventional Commits, merged with squash. The PR body lists requirement IDs and closes the issue.
+  - Merging needs green CI, a reviewer-agent pass and the owner's approval.
+- **Remote:** `git@github-crm:OArus89/CRM.git`. The `github-crm` alias in `~/.ssh/config` uses the repo deploy key `~/.ssh/crm_deploy`.
+- **CI (GitHub Actions):**
+  - Static checks (including OpenAPI freshness and oasdiff), migrations, web E2E, Android (lint, unit tests, emulator tests) and Linux packaging run on `ubuntu-latest`.
+  - The TypeScript test suite also runs on `windows-latest`.
+  - The repository is private, so Actions minutes are limited. Jobs use path filters behind one required aggregate check, `ci-ok`.
+- **Channels:**
+  - Every merge to `main` publishes an `X.Y.Z-canary.N` prerelease and a signed `canary.json`.
+  - Stable `X.Y.Z` is a rebuild of a soaked canary, promoted by hand with the owner's approval, with a signed `stable.json`.
+  - Manifests are assets of the rolling `channel-canary` / `channel-stable` releases. Test servers read them through the GitHub API with a read-only token; the customer feed is open decision O3.
+- **Details:** `docs/release-process.md`.
+
+## Test server
+
+`ladoga-staging` (an ssh alias on the development PC) is the prototype and canary server. It runs Ubuntu 24.04 LTS and is shared with Ladoga's staging environment.
+- **Ports:** MotoService runs there as its own systemd service and user, on ports 8443 and 8088. Ladoga uses ports 80, 8080 and 5050.
+- **Never touch anything outside MotoService's own user, directories, unit and ports.** Ladoga's services, containers, nginx and firewall rules are off limits.
+- **Privileged steps:** agents run them themselves, with the owner's sudo password read from `~/.ssh/ladoga_sudo` and piped in: `ssh ladoga-staging 'sudo -S -p "" <command>' < ~/.ssh/ladoga_sudo`.
+  - Never print, log or commit the password.
+  - Use sudo only for MotoService's own unit, user, directories and firewall ports.
+- **Data:** synthetic only (spec §20).
+
+## Testing
+
+**Required test types:**
+- unit, integration and web E2E;
+- permission matrix (replaces the spec's RLS tests);
+- migration upgrade from every released schema;
+- backup/restore;
+- install, update and rollback (Linux);
+- Android unit, UI and instrumented tests, including ML Kit decoding on image fixtures and CA pinning;
+- API compatibility (oasdiff, plus the previous stable app against the new server).
+
+**Spec §15 critical cases** — each one needs a test:
+1. Without the finance permission, finance data can't be read through the UI or the API.
+2. Another workshop's data is never visible.
+3. A work order can't be created with another client's vehicle.
+4. Insufficient stock blocks a sale from posting.
+5. A retried request never double-posts a write-off or a payment.
+6. Archiving a client keeps its order history.
+7. A vehicle unit can't be sold twice.
+8. Storage capacity can't be exceeded on overlapping dates.
+9. A return creates correcting entries and leaves the original sale intact.
+10. A private file can't be reached through a guessed URL.
+11. A network error never shows as a successful save.
+12. A backup restores and passes an integrity check.
+
+**Added for this edition:**
+- An unpaired device is rejected by every route.
+- Concurrent edits produce a CONFLICT and never a silent overwrite.
+- A broken update bundle rolls back automatically.
+- The app refuses a server whose certificate doesn't chain to the pinned CA.
+
+Real-device checks (phone cameras including a budget model, PC browsers, fresh installs, app updates from the server) are manual and run before every stable promotion (`docs/release-process.md` §7).

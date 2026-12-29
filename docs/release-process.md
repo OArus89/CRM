@@ -1,0 +1,206 @@
+# Release process: Git, CI, canary and stable updates
+
+Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the CI, and the GitHub Releases that carry release bundles and signed channel manifests. The update mechanism and the feeds are described in [architecture.md](architecture.md) §8.
+
+## 1. Git workflow
+
+- **Trunk-based:** `main` is always releasable. It is protected: changes arrive only through PRs, status checks are required, history stays linear, and force-pushes are blocked.
+- **One monorepo:** the server, the web client and the Android app live in the same repository, under the same rules.
+- **One branch per issue:** `<type>/<issue>-<slug>`, for example `feat/42-work-order-status-history`.
+- **PR titles** follow Conventional Commits: `feat:`, `fix:`, `perf:`, `refactor:`, `test:`, `docs:`, `chore:`, with `!` marking a breaking change. PRs are squash-merged, so the PR title becomes the commit message, which drives the version bump and the changelog.
+- **PR body:** lists the requirement IDs it implements (`Implements WO-001, WO-004`) and closes its issue.
+- **Merge requirements:** green CI, a reviewer-agent pass, and the owner's approval.
+- **Access:**
+  - The development PC pushes over SSH with a repository deploy key: host alias `github-crm` in `~/.ssh/config`, remote `git@github-crm:OArus89/CRM.git`.
+  - CI uses the built-in `GITHUB_TOKEN`.
+- **The repository is private, but treat it as shared:**
+  - Never commit secrets, signing keys, tokens, real customer data or real workshop data.
+  - Test data and fixtures are synthetic.
+
+## 2. CI: `ci.yml` (every PR and every push to `main`)
+
+| Job | Runner | Checks |
+|---|---|---|
+| static | ubuntu-latest | lint, format, typecheck, the code-language check, shipped-migration immutability; `openapi.json` and the generated clients are up to date; oasdiff finds no breaking change to `/api/v1` against the latest stable release |
+| test | ubuntu-latest **and** windows-latest | Vitest: domain, use cases against real SQLite files, permission matrix, route permission declarations, optimistic-concurrency conflicts, launcher and updater logic. Windows runs because development happens on Windows |
+| migrations | ubuntu-latest | migrate an empty database; upgrade every database in `test-fixtures/db/` to the latest schema and run integrity checks; backup → restore round trip |
+| e2e | ubuntu-latest | Playwright (Chromium): the web client against a built server, at 1366 px and 360 px |
+| android | ubuntu-latest | Gradle: ktlint, detekt, Android Lint (`HardcodedText` as an error), unit tests. On an emulator: Compose UI tests, ML Kit decoding on fixture images, a pinning test (the app rejects a server with a different CA), and pairing + API smoke tests against a server started in the job |
+| package | ubuntu-latest | build the server bundle (web assets and a debug-signed APK included); run `install.sh` on the runner as a real systemd service; wait for readiness; HTTPS smoke test; uninstall |
+
+**Required checks:**
+- One aggregate job, `ci-ok`, is the only required check for merging.
+- It fails if any job it depends on failed, and treats path-skipped jobs as passed. Without it, a skipped required job would block the merge forever.
+
+**Minutes budget.** A private repository has a limited monthly quota of GitHub-hosted runner minutes, and Windows minutes count double (check the current quota under Settings → Billing). So CI is economical:
+- **Path filters:**
+  - the android job runs only when `apps/android/`, `packages/contracts/` or the workflows change;
+  - the e2e and package jobs run only when server or web code changes;
+  - the windows test job runs only when TypeScript changes.
+- **Cancel and cache:** `concurrency` with `cancel-in-progress` on PR workflows, plus dependency and Gradle caches.
+- **Heavy checks once:** update path, rollback and app compatibility run once per merge (canary pipeline), not on every PR push.
+
+**If the quota still runs short:** a self-hosted runner on the test host can take over the Linux jobs (`ladoga-staging` has KVM for the Android emulator). That needs the owner's approval, and the runner must be resource-limited so it doesn't disturb Ladoga staging.
+
+## 3. Channels
+
+| Channel | Audience | Versions | Published |
+|---|---|---|---|
+| canary | the test server on `ladoga-staging` and test phones; later, a pilot workshop that opts in | `X.Y.Z-canary.N` as a GitHub prerelease + `canary.json` | automatically after every merge to `main` |
+| stable | every customer server (the default), through the customer feed (O3) | `X.Y.Z` as a GitHub release + `stable.json` | when the owner promotes a canary |
+
+- **Who sets the channel:** the channel is set on the server (Settings → Обновления, owner only).
+- **Clients follow the server:** the web UI and the APK of the same release ship inside the server bundle, so browsers and phones have no channel of their own.
+- **Canary servers also get stable releases,** because `X.Y.Z` is newer than `X.Y.Z-canary.N` in SemVer.
+- **Leaving canary never downgrades:** the server waits for the next stable version newer than the one installed.
+
+**Test server: `ladoga-staging`**
+- An Ubuntu 24.04 LTS machine in the developer's LAN (4 cores, 15 GB RAM, KVM) that also hosts Ladoga's staging environment.
+- MotoService runs there as its own systemd service, under its own user, on ports 8443/8088. Ports 80, 8080 and 5050 belong to Ladoga.
+- It follows the canary channel through the `github` feed, with a read-only fine-grained token.
+- Synthetic data only (spec §20).
+- **Never touch anything outside MotoService's own user, directories, unit and ports.** Ladoga's services, containers, nginx and firewall rules are off limits.
+- **Privileged steps** (`sudo ./install.sh`, firewall rules for 8443/8088, the `motoservice` unit) are run by agents themselves.
+  - The owner's sudo password is kept in `~/.ssh/ladoga_sudo` on the development PC and piped to `sudo -S`. It is never printed, logged or committed.
+
+## 4. Artifacts, versions and signing
+
+**Per release, in GitHub Releases:**
+
+| Artifact | Use |
+|---|---|
+| `motoservice-server-<version>-linux-x64.tar.gz` | first install (`install.sh` inside) and update bundle |
+| `motoservice-server-<version>-linux-arm64.tar.gz` | once arm64 is enabled (O6) |
+| `motoservice-app-<version>.apk` | internal testing; customers get the same APK from their own server's bootstrap page |
+| `SHA256SUMS` | checksums of every artifact |
+
+**Channel manifests:**
+- Each is an asset of a rolling release: `canary.json` on the `channel-canary` release, `stable.json` on `channel-stable`. Only the release workflows update them, under one shared `concurrency` group.
+- Test servers read them through the `github` feed. The customer feed (O3) will serve the same signed files.
+- **Contents:**
+  - the version and minimum version for a direct upgrade;
+  - per-platform URLs, sizes and SHA-256;
+  - `rolloutPercent` and `paused`;
+  - the Russian «Что нового» text;
+  - an Ed25519 signature.
+
+**Android versionCode**
+- It is derived from SemVer: `major·10⁷ + minor·10⁵ + patch·10³ + (canary ? N : 999)`, with N ≤ 998.
+- Canary builds of `X.Y.Z` therefore sort before `X.Y.Z`, and codes always increase.
+
+**Keys** (GitHub Actions secrets; never in the repository)
+
+| Key | Used by | Protection |
+|---|---|---|
+| canary manifest key | `canary.yml` | signs only `canary.json` |
+| stable manifest key | `promote.yml`, `rollout.yml` | available only inside the `stable` environment, which requires the owner's approval |
+| APK signing keystore | `canary.yml`, `promote.yml` | one key for every channel. The owner keeps an offline backup: if it is lost, every phone must uninstall and reinstall the app |
+
+- **Verification:** servers refuse a manifest that doesn't verify against the public keys built into them.
+- **Customer feed:** because manifests are signed, the same files can be copied to the customer feed (O3) without weakening security. Publishing there will need its own upload credential, stored as an Actions secret.
+
+## 5. Pipelines
+
+### `canary.yml`: on push to `main`, after `ci.yml` passes
+
+1. **Version:** the next SemVer computed from the Conventional Commits since the last stable tag, plus `-canary.<run number>`.
+2. **Build:** the web client, the server, and a release-signed APK, assembled into the server bundle and tarball.
+3. **Update-path test:**
+   - Install the latest stable release as a systemd service.
+   - Point it at a local feed that holds this build, and let it update itself.
+   - Verify that the pre-migration backup was made, the migrations ran, the server reached readiness, and it reports the new version.
+   - **Rollback test:** feed it a deliberately broken bundle, and verify that the launcher restores the backup and returns to the previous version.
+4. **App compatibility test:** the previous stable APK on an emulator passes the API smoke suite against the new server, so phones that haven't updated keep working.
+5. **Publish:** a GitHub prerelease with commit-generated notes, then replace `canary.json` on the `channel-canary` release.
+
+### `promote.yml`: run by hand, gated by the owner
+
+It is triggered by hand (`workflow_dispatch`) in the `stable` environment, which requires the owner's approval. Input: a canary version.
+
+1. **Checks:**
+   - the canary has soaked for at least 3 days on the test server and phones (the owner may shorten this for a hotfix);
+   - no open issue is labelled `release-blocker`;
+   - CI is green on that commit;
+   - the manual checklist (§7) is recorded as passed.
+2. **Rebuild:** tag `vX.Y.Z` on the same commit and rebuild with the stable version. Canary artifacts can't simply be relabelled, because the version is embedded in them.
+3. **Publish:**
+   - the release, with the English changelog;
+   - `stable.json` on `channel-stable`, with the Russian «Что нового»;
+   - a copy of the release on the customer feed, once O3 is set up.
+4. **Staged rollout:**
+   - With several customers, a stable release starts at a lower `rolloutPercent`, and `rollout.yml` raises it, for example 20 → 50 → 100 over a few days.
+   - While there are only a handful of installs, percentages are too coarse, so 100% with close watching is fine.
+
+### `rollout.yml`: run by hand, in the `stable` environment
+
+- Changes `rolloutPercent`, or sets `paused: true` to stop a rollout.
+- Problems are fixed forward with `X.Y.(Z+1)`. A published release is never silently replaced.
+
+## 6. Update behaviour in the field
+
+### Server
+
+1. **Checking:** on start and every 4 hours; the bundle downloads in the background.
+2. **Installing:**
+   - It never restarts mid-work. The owner chooses to install now, or at a set time (default 22:00).
+   - Connected clients get a warning 5 minutes before the restart.
+3. **Start-up of the new version:**
+   - It makes a pre-migration backup.
+   - It migrates in one transaction, then runs the integrity checks and reports readiness.
+   - If the new version never gets ready, the launcher rolls back automatically (architecture §8).
+4. **Schema guard:** an older server never opens a newer database.
+
+### Clients
+
+- **Web:** browsers reload the UI at the next safe moment, never while a form has unsaved input.
+- **Android app:**
+  - The app offers the update from the server: «Доступно обновление».
+  - It blocks work only below the server's `minAppVersionCode`.
+  - The phones need no internet access.
+
+### Feedback
+
+- **No telemetry by default.**
+- **Problem reports:**
+  - «Сообщить о проблеме» in the web UI and in the app collects a diagnostics zip on the server: logs, versions and settings, with no database and no personal data. The owner downloads it from the UI.
+  - Customers have no access to the private repository. They send the zip to the vendor, who files the GitHub issue. Diagnostics never contain personal data anyway.
+- **Crash reports:** an opt-in option may come later, after a privacy review.
+
+## 7. Manual checklist (before every stable promotion)
+
+Run against the canary test server and phones. CI can't cover real phones, real cameras or the Windows desktop experience.
+
+1. **Fresh install:** `install.sh` on a clean Ubuntu LTS virtual machine (for example a KVM guest on the test host, never the shared host itself), and the appliance image if one is used. The setup code works, and the owner is created.
+2. **PC** (Chrome and Edge on Windows): bootstrap page, CA import, pairing, installing the PWA, printing a work order and labels, a USB barcode scanner.
+3. **Phone:**
+   - Install the APK and pair by QR.
+   - Sign in with a PIN and with a fingerprint.
+   - Revoking the device locks it out.
+4. **Scanning on at least two real phones, one of them a budget model:**
+   - product barcodes on real packaging, printed workshop QR labels, VIN stickers;
+   - low light with the torch;
+   - scanning feels instant.
+5. **Weak Wi-Fi:** queued photo uploads finish after the connection returns, with no duplicates. A Wi-Fi drop during a save gives no false success.
+6. **Server update:**
+   - The app offers its update and installs it from the server, and the web UI reloads.
+   - A phone that hasn't updated keeps working until it does.
+7. **Address change:** after the server's address changes, the app finds it again (DNS-SD) or re-pairs by QR.
+
+Record the result on the release issue.
+
+## 8. Migrations
+
+- **Forward-only.** Destructive changes (dropping or renaming a column) are split into expand → migrate → contract across at least two stable releases.
+- **Shipped migrations are frozen:** a migration shipped in any canary or stable release is never edited. CI compares the migration files with the latest release tag.
+- **Upgrade fixtures:** each stable release adds `test-fixtures/db/<version>.sqlite`, generated by a script from synthetic seed data. CI then tests upgrades from every released schema.
+
+## 9. Versioning and release notes
+
+- **Versions:**
+  - SemVer for the server, which also versions the web UI and the app.
+  - The schema version is the ID of the latest applied migration.
+  - «О программе» shows the app version and the schema version.
+- **Changelog:** `CHANGELOG.md`, in English, generated from Conventional Commits.
+- **«Что нового»:**
+  - The in-app notes are written in Russian at promotion time, from the changelog.
+  - They are user-facing UI content, so the English-only documentation rule doesn't apply to them.

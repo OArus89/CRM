@@ -1,0 +1,628 @@
+# Architecture: MotoService CRM, self-hosted edition
+
+**Status:** proposed, 2026-12-29.
+**Scope:** the first edition. A headless server on a Linux machine in the workshop holds all the data.
+- Windows PCs use the full CRM in a browser.
+- Staff phones use a native Android app for the mobile workspace, including camera scanning.
+
+**Relation to the spec:** this replaces the cloud stack proposed in spec §8 (Supabase, Vercel). The business requirements in `motoservice-prd-technical-spec-v1.md` still apply unless §17 lists a deviation.
+
+Related: [release-process.md](release-process.md) (Git, CI, canary and stable updates) and [agent-workflow.md](agent-workflow.md) (how agents build the product).
+
+## 1. Goals
+
+- A self-hosted client-server system on the workshop's local network. There is no cloud backend: the data lives on the server, and nothing is reachable from the internet.
+- **Server:**
+  - One headless service per workshop, on a Linux machine (x64, systemd).
+  - The typical hardware is a small always-on mini PC. Either the vendor prepares it as an appliance, or the owner sets it up with `install.sh` (O11).
+- **Clients:**
+  - **Windows PCs:** Chrome or Edge, installable as an app (PWA), with USB barcode scanners. They run the full CRM.
+  - **Android phones:** the native MotoService app for the mobile workspace: work orders, photos, and camera scanning of barcodes, workshop QR labels and VIN labels (§14).
+- The UI is in Russian. Code, identifiers, comments, commit messages and all project documentation are in English.
+- **Several customer workshops:** each one runs its own server with its own data. Updates reach every customer from a feed we control (§8, O3).
+- **Source and releases:**
+  - The source lives in the private repository `github.com/OArus89/CRM`, and CI tests every change.
+  - The server updates itself through a canary channel and a stable channel.
+  - The server carries the web UI and the Android app built from the same release, so every client follows the server's version without needing internet access.
+
+## 2. Platform decisions
+
+### 2.1 Server OS: Linux only in the first edition
+
+**Feasibility.**
+- The application code is portable: Node.js, Fastify, Drizzle and SQLite (through better-sqlite3, which has prebuilt binaries for every target), and the SQLite file format is identical across OSes.
+- Only packaging and lifecycle are OS-specific: service manager, installer, directories, firewall, and how files are replaced during an update.
+
+**Why Linux only:**
+- **Cost of Windows as well:**
+  - a second installer (Inno Setup);
+  - service integration (a WinSW wrapper, service accounts, ACLs);
+  - Windows-specific update handling (running files are locked);
+  - twice the install and update testing in CI.
+- **Better fit for a server:** it has to run around the clock. Linux has no forced update reboots and no sleep, supervises the service with systemd, and runs on cheap dedicated hardware.
+- **Smaller scope:** one packaging target roughly halves the installer, updater and CI work.
+
+**What Windows keeps:**
+- It is the main **client** platform (the browser on PCs).
+- It is the **development** platform. The server must run on Windows in development, so CI runs the TypeScript test suite on Windows too, and that keeps the code portable.
+
+**Deferred, not designed out:** a Windows server package (installer, service wrapper, Windows paths in the host layer) can be added later if customers need it (§18).
+
+### 2.2 Mobile client: native Android app
+
+| Option | Verdict |
+|---|---|
+| PWA in Chrome (earlier draft) | **Camera needs a trusted HTTPS origin.** Each phone would have to install the workshop CA in Android settings: several screens, security warnings, a mandatory screen lock. Browser camera control (focus, torch, resolution) is limited and varies by device. There is no reliable background upload queue |
+| Capacitor wrapper around the web UI | Native scanning through plugins, but the WebView must trust a CA that each workshop generates at runtime. That is possible only with workarounds: overriding WebView SSL errors, or a custom native HTTP bridge plus a locally bundled UI and a live-update mechanism. Two runtimes to debug |
+| **Native Kotlin app** | **Chosen.** See below |
+
+**Why the native app:**
+- **Scanning:** CameraX + ML Kit is fast, handles poor light with the torch, and with the bundled model needs no Google Play Services.
+- **TLS without settings:**
+  - OkHttp trusts only the pinned workshop CA, received by scanning a pairing QR code.
+  - Nothing is installed in Android settings.
+- **Uploads:** Room and WorkManager give a robust upload queue.
+- **Discovery:** DNS-SD finds the server again if its address changes.
+
+**Cost:**
+- The mobile screens are written in Kotlin/Compose and aren't shared with the web.
+- A language-neutral API contract is needed (D9).
+
+This is accepted because the app covers a focused mobile workspace, not the whole CRM. Spec §1.3 excluded native apps from v1; the owner changed that on 2026-12-29 (§17).
+
+## 3. Topology
+
+```
+                           Workshop LAN (staff Wi-Fi / Ethernet)
+┌─────────────── Server: Linux machine (mini PC / appliance) ───────────────┐
+│ MotoService Server — headless Node.js service under systemd                │
+│   REST API (/api/v1) + web UI + SQLite + attachments + backups             │
+│   self-updater; carries the Android APK of the same release                │
+│   https://<lan-ip>:<port> (workshop CA)    http://<lan-ip>:<boot> bootstrap│
+└────────────────────────────────────────────────────────────────────────────┘
+          ▲ HTTPS                                       ▲ HTTPS, pinned CA
+┌─────────┴─────────────────┐              ┌────────────┴─────────────────────┐
+│ Windows PC                │              │ Android phone                    │
+│ Chrome / Edge (PWA)       │              │ MotoService app (Kotlin)         │
+│ full CRM, USB scanner,    │              │ mobile workspace, ML Kit camera  │
+│ printing                  │              │ scanning, photos                 │
+└───────────────────────────┘              └──────────────────────────────────┘
+```
+
+**The server is the single source of versions.** It serves the web UI and hosts the APK built from the same release.
+- Browsers reload after a server update.
+- Phones are prompted to update the app from the server.
+
+## 4. Stack
+
+| Layer | Choice |
+|---|---|
+| Server runtime | Node.js LTS, bundled with the server (the host needs no Node install) |
+| API | REST under `/api/v1` on Fastify; zod schemas → OpenAPI 3 (`fastify-type-provider-zod`, `@fastify/swagger`); server-sent events for change notifications |
+| Database | SQLite in WAL mode through better-sqlite3 (Phase 0 also evaluates the built-in `node:sqlite`); Drizzle ORM; SQL migrations committed to the repo |
+| Web client | React, Vite, TanStack Router + Query, `openapi-fetch` with types generated by `openapi-typescript`, shadcn/ui (Radix + Tailwind), React Hook Form + zod, TanStack Table; PWA |
+| Android app | Kotlin, Jetpack Compose, CameraX + ML Kit Barcode Scanning (bundled model), OkHttp (pinned workshop CA, SSE), a client generated from OpenAPI (kotlinx.serialization), Room, WorkManager, Android Keystore |
+| Scanning | phones: CameraX + ML Kit in the app; PCs: keyboard-wedge USB/Bluetooth scanners |
+| Printing, PDF, labels | Print-optimized HTML pages with CSS `@page` sizes, printed through the browser on PCs (its dialog also saves to PDF) |
+| TLS | A name-constrained certificate authority generated by the server for each workshop |
+| Server packaging | tar.gz with `install.sh`, a systemd unit and the launcher; a Docker image later (O9) |
+| Updates | Our own self-updater: signed channel manifests + bundles, read from a feed (private GitHub Releases for our test servers; a customer feed on an HTTPS host we control, O3); the APK ships inside the server bundle |
+| Logging | pino → stdout → journald |
+| Monorepo | pnpm workspaces (TypeScript) + a Gradle project in `apps/android` |
+| Quality | ESLint + Prettier, Vitest, Playwright; ktlint, detekt, Android Lint, JUnit, Compose UI tests; oasdiff for API compatibility |
+| CI/CD | GitHub Actions: ubuntu-latest for everything, windows-latest for the TypeScript test suite, an Android emulator on ubuntu |
+
+## 5. Key decisions
+
+Record any later decision in `docs/adr/NNNN-title.md`.
+
+**D1. A headless Node.js server on Linux.**
+- The code is portable, and OS-specific code lives only in `apps/server/src/host/` and `packaging/` (§2.1).
+
+**D2. Two clients: the browser on PCs, and a native Android app on phones** (§2.2).
+- PCs get the full CRM, with nothing to install except the workshop CA.
+- Phones get the scanning-heavy mobile workspace.
+- Rejected:
+  - PWA camera scanning;
+  - a Capacitor wrapper;
+  - an Electron client on PCs (adds an artifact and an updater for little gain).
+
+**D3. SQLite, not PostgreSQL.**
+- It is a single file, with no database service to install or administer.
+- It has an online backup API and transactional DDL. With one writer process, it is ample for 2–5 staff plus their phones.
+- Rejected:
+  - a bundled PostgreSQL (more to administer on a small box);
+  - PGlite (too young for financial records).
+- Consequence: there is no RLS. §10 explains what replaces it.
+
+**D4. Exact integers for money and quantities.**
+- Money is stored as INTEGER minor units (kopecks). Quantities are INTEGER thousandths.
+- This meets spec §7 ("numeric/decimal, not float").
+
+**D5. The spec §11 operations are synchronous use cases, each running in one transaction.**
+- better-sqlite3 is synchronous, and the single server process is the only writer.
+- Every posting is therefore atomic and serialized, even when several clients act at once.
+
+**D6. Our own self-updater with release channels.**
+- The web UI and the APK ship inside the server bundle, so every client matches the server.
+- The transport (the feed) is untrusted: every manifest is signed, and every bundle is checked against the manifest. So the same files can come from the private GitHub Releases or from a customer feed on any HTTPS host (§8).
+- Rejected:
+  - an apt repository (per-distro packaging work);
+  - Docker only (not every box runs Docker; image tags come later, O9);
+  - an app store as the only channel (store review and availability; self-hosted distribution works without internet on phones; stores can be added later, O4).
+
+**D7. HTTPS on the LAN with a workshop-local CA.**
+- PCs install the CA once, through the bootstrap page.
+- The Android app pins the CA during QR pairing, with nothing in Android settings.
+- Plain HTTP serves only the bootstrap page.
+- Rejected:
+  - plain HTTP on the LAN (passwords in clear text on Wi-Fi);
+  - click-through certificate warnings (they train staff to ignore warnings);
+  - public-domain certificates (need DNS infrastructure we run; possible later, §18).
+
+**D8. Supported platforms:**
+- **Server:** Linux x64 with systemd. Ubuntu LTS and Debian stable are tested in CI. linux-arm64 follows after the Phase 0 spike (O6).
+- **PC clients:** Chrome and Edge on Windows 10/11.
+- **Phones:** Android 8.0+ (O10).
+- The Windows server is deferred (§18).
+
+**D9. REST + OpenAPI is the single API contract.**
+- Why:
+  - There are two clients in two languages, and both get generated, typed clients.
+  - The contract file (`packages/contracts/openapi.json`) is generated from the route schemas and committed, so every API change shows in PR diffs.
+  - CI checks it for breaking changes (oasdiff), because phones may lag behind the server.
+- Rejected:
+  - tRPC (TypeScript-only; Kotlin would call an untyped protocol);
+  - a separate mobile API (two transports to secure and test).
+
+## 6. Server process model and installation
+
+```
+systemd: motoservice.service
+ └─ launcher       tiny, dependency-free, own pinned Node runtime; rarely updated
+     reads state.json → starts versions/<version>/ with that bundle's Node runtime
+     waits for "ready"; after an update, rolls back if the new version never gets ready
+     └─ server     Fastify + better-sqlite3
+          https://<lan>:<port>        web UI, /api/v1, /app (APK download)
+          http://<lan>:<bootstrap>    bootstrap page: CA download, fingerprint, instructions, APK link
+          DNS-SD advertisement        _motoservice._tcp, so the app can find the server
+          owns the database, attachments, TLS material, backups and the update check
+```
+
+- **Version bundles are self-contained:** a Node runtime, the bundled server, the native addon, the built web assets and the APK, in `versions/<version>/`. The last 2–3 versions are kept.
+- **Ports:**
+  - By default 8443 (HTTPS) and 8088 (bootstrap HTTP). They are configurable, and all are ≥ 1024, so the service never needs root.
+  - `install.sh` refuses ports that are already in use, which matters on a shared host such as the test server.
+- **The server never depends on the host's timezone, locale or user session.** The workshop timezone is a setting.
+
+| | Linux |
+|---|---|
+| Program | `/opt/motoservice/` (launcher, runtime, versions) |
+| Data, TLS, backups | `/var/lib/motoservice/` |
+| Config | `/etc/motoservice/config.json` |
+| Logs | journald (`journalctl -u motoservice`) |
+| Runs as | system user `motoservice`, under systemd sandboxing (`ProtectSystem=strict`, `ReadWritePaths` limited to data and `versions/`) |
+| Start | at boot, `Restart=always` |
+| First install | `sudo ./install.sh` from the tarball: checks the distro, systemd and free ports; creates the user and directories; offers a ufw/firewalld rule; prints the setup address and code |
+
+**First run**
+1. The server generates the workshop CA and a one-time setup code.
+2. From a PC, the owner opens the bootstrap page, installs the CA, then opens the HTTPS setup page and enters the code.
+3. The owner creates the workshop and the owner account (AUTH-005), sets the timezone and chooses a backup destination.
+
+**Development:** `pnpm dev` runs the same server on the developer's machine (Windows or Linux), using the development profile of the host layer (data in a local folder, a development CA).
+
+## 7. Network, TLS and pairing
+
+### 7.1 Addressing
+
+- The server should have a stable LAN address. The wizard explains how to reserve one in the router's DHCP settings.
+- The server certificate is reissued from the same CA when the address changes.
+  - PCs need the new address.
+  - The app finds the server again through DNS-SD and accepts it only if it presents the pinned CA. Where the network blocks multicast, the phone re-scans a pairing QR code instead.
+
+### 7.2 Workshop CA
+
+- **Generation:** the CA is generated at first run. Its private key never leaves the server, and it is included in backups so a restore keeps paired devices working.
+- **Name constraints:**
+  - The CA is limited to private IP ranges, `localhost` and `.local` names, so a leaked CA key can't impersonate public websites in PC browsers.
+  - The Phase 0 spike verifies that Chrome and Edge on Windows enforce this.
+  - The app needs no such guarantee, because it pins the CA and talks only to the server.
+
+### 7.3 Pairing a PC
+
+1. **The owner** (signed in on a paired device): Settings → Устройства → «Подключить компьютер». The screen shows the bootstrap address and a one-time pairing code, valid for 10 minutes.
+2. **The PC** opens the bootstrap page and downloads the CA, whose fingerprint is shown on both screens.
+   - A helper imports it into the current user's trusted roots, with no admin needed.
+3. **The PC** opens the HTTPS address and enters the pairing code. It then receives a device credential: a random token in an `httpOnly` cookie. The server stores only its hash, in `devices`.
+
+**The first PC** is paired with the setup code at first run.
+
+### 7.4 Pairing a phone
+
+1. **Install the app:** the APK comes from the server's bootstrap page, and the owner's screen shows its SHA-256 for comparison. Android asks once to allow installs from that source.
+2. **The owner:** «Подключить телефон». The screen shows a QR code containing the server addresses, the port, the CA fingerprint and a one-time pairing code.
+3. **The app scans the QR and connects over TLS.**
+   - It accepts the server only if the certificate chain ends at a CA with that fingerprint, and it stores the CA (pinning).
+   - It exchanges the pairing code for a device credential, stored encrypted with an Android Keystore key.
+4. **Staff sign in:**
+   - On the phone, a PIN or a fingerprint (BiometricPrompt) gives fast unlock.
+   - Shared phones support fast user switching.
+
+### 7.5 Device control and scope
+
+- The owner can list and revoke devices and sessions. Because phones can get lost, AUTH-007 moves up from P2 to R1.
+- The server is reachable only on the workshop LAN. Access from outside (a VPN) is out of scope (O8).
+
+## 8. Updates (mechanism)
+
+The process (channels, CI pipelines, promotion) is in [release-process.md](release-process.md).
+
+### Feeds
+
+A feed is where a server reads channel manifests and bundles. Both kinds serve the same signed files:
+
+| Feed | Used by | Access |
+|---|---|---|
+| `github` | our own test servers | the private repository's Releases, through the GitHub API, with a read-only fine-grained token |
+| `https` | customer servers (O3) | any HTTPS host we control, with a per-installation token so a decommissioned server can be cut off |
+
+- The token lives in `/etc/motoservice/feed-token` (mode 0600, owned by `motoservice`).
+- A feed is untrusted transport. The signature check, not the token, makes an update trustworthy.
+
+### Server
+
+1. **Check:**
+   - The server reads its channel manifest (`canary.json` or `stable.json`) from its configured feed on start and every 4 hours.
+   - It verifies the manifest's Ed25519 signature against public keys built into the server.
+   - It checks whether its rollout bucket is included: `hash(installId, version) mod 100 < rolloutPercent`.
+2. **Download:** the bundle. The SHA-256 from the signed manifest is verified, and the bundle is unpacked into `versions/<new>/`.
+3. **Schedule:**
+   - The owner is told in the UI and picks when to install: now, or at a set time (default 22:00).
+   - Connected clients get a warning 5 minutes before the restart.
+4. **Switch:** the server records `pending = <new>` in `state.json` and exits with a restart code. The launcher then starts the new version.
+5. **Start-up of the new version:**
+   - If migrations are pending, it **always makes a pre-migration backup first**, however it was installed.
+   - It then migrates in one transaction (SQLite DDL is transactional), runs the integrity checks, and reports "ready" to the launcher.
+6. **Outcome:**
+   - **Ready:** the launcher marks the version current.
+   - **Not ready after several attempts:** the launcher restores the pre-migration backup, starts the previous version, and marks the new one failed so it isn't retried automatically. The owner sees what happened.
+7. **Rolling back later is never automatic.** Once a version has served requests, going back means losing data written since the update. Only the owner can do it, after an explicit warning. Normally a fix is released forward instead.
+8. **Schema guard:** an older server never opens a newer database.
+
+### Clients
+
+- **Web:** the server reports its version in a response header. When the version changes, browsers reload at the next safe moment, never while a form has unsaved input.
+- **Android app:**
+  - Each server bundle contains the APK built from the same commit.
+  - The app reads `GET /api/v1/meta`: server version, API version, `minAppVersionCode` and `latestAppVersionCode`.
+  - When a newer APK exists, the app shows «Доступно обновление». It downloads the APK over the pinned connection, and Android asks for confirmation. Android also requires the same signing key as the installed app.
+  - Below `minAppVersionCode`, the app blocks work until it is updated.
+- **Compatibility rule:**
+  - Changes to `/api/v1` are additive only.
+  - A breaking change needs `/api/v2`, and v1 stays for at least one stable release. oasdiff enforces this in CI.
+  - So a phone that hasn't updated yet keeps working after a server update.
+
+## 9. Data
+
+**Location:** the data lives only on the server, in `/var/lib/motoservice/`.
+
+```
+motoservice.db     SQLite database (WAL)
+attachments/       files named by UUID; metadata lives in the `attachments` table
+tls/               workshop CA and server certificate
+backups/           zipped backups with a manifest
+state.json         installed versions, pending update, install ID
+```
+
+**Conventions**
+- **IDs:** UUIDv7 text primary keys, time-ordered and safe for a later merge into a shared database.
+- **Document numbers:** human-readable numbers come from a per-workshop counter table. The counter is incremented in the same transaction that creates the document.
+- **Workshop ID:** every business table has `workshop_id` (spec §10.2), even though one install serves one workshop.
+- **Money:**
+  - Stored as INTEGER minor units, with a currency code on the document.
+  - JS floating-point arithmetic is never applied to money.
+  - `Money` is a branded integer type in `packages/domain`. Multiplying by a quantity or a discount goes through domain helpers with one rounding rule: half-up to the minor unit, per line.
+- **Quantities and discounts:** quantities are INTEGER thousandths (0.5 l of oil = 500). Discount percentages are basis points.
+- **Time:**
+  - Instants are INTEGER Unix epoch milliseconds, UTC, displayed in `workshops.timezone` (an IANA name).
+  - Dates without a time are `YYYY-MM-DD` text.
+  - **The server is the clock:** it sets every document timestamp, and client clocks are never trusted.
+- **Optimistic concurrency:**
+  - Mutable business rows carry a `version`.
+  - An update must name the version it read. On a mismatch the server returns CONFLICT, and the client asks the user to reload rather than overwriting someone else's change.
+- **Statuses:** TEXT columns with a CHECK constraint listing the allowed values. Transition rules live in `packages/domain`.
+- **Migrations:**
+  - The schema changes only through committed Drizzle migrations.
+  - A migration that shipped in any release, canary or stable, is never edited again. CI enforces this.
+
+**Enforcement inside the database** (what can be kept from spec §10.2 without RLS)
+- `PRAGMA foreign_keys=ON`. Composite foreign keys on `(workshop_id, id)` make references across workshops impossible.
+- Triggers that `RAISE(ABORT)`:
+  - on UPDATE or DELETE of `audit_log` and `stock_movements`;
+  - on DELETE of posted or closed documents and of posted payments.
+- Unique constraints:
+  - document number per workshop;
+  - SKU per workshop, when present;
+  - barcode per workshop;
+  - idempotency key;
+  - source document per stock movement.
+- **Client–vehicle check:** `create_work_order` checks at insert time that the vehicle belongs to the client. This is deliberately not a foreign key: a vehicle's owner can change later (VEH-008), and old orders must keep their original client.
+- **Stock balance:** derived from posted movements. A `stock_balances` cache may be kept in the same transaction. It is written only by posting operations, and the integrity check recomputes it.
+
+## 10. Security model
+
+Spec §2 and §12 assume a hosted backend with RLS. In this edition:
+
+- **Threat model:**
+  - Staff reading data beyond their permissions.
+  - Anyone else on the workshop Wi-Fi, including customers if the guest network isn't separate.
+  - Lost or stolen phones.
+  - Tampering with closed documents.
+  - Theft of the server box. Anyone with OS access to `/var/lib/motoservice` can read the database unless the disk is encrypted (O5).
+- **Network:**
+  - TLS on the LAN.
+  - Only paired devices with a valid credential reach the API, and devices can be revoked.
+  - The `Host` header is checked to block DNS rebinding.
+  - Login is rate-limited, and request sizes are limited.
+  - The wizard strongly recommends a guest Wi-Fi that is isolated from the staff network.
+- **Android app:**
+  - It trusts only the pinned workshop CA, never the system CA store, for the server.
+  - Cleartext traffic is disabled (network security config).
+  - The device credential is encrypted with an Android Keystore key.
+  - The local cache holds the minimum and is wiped on sign-out and when the device is revoked.
+- **Authentication:**
+  - Local accounts. Passwords are hashed with scrypt from `node:crypto`.
+  - Server-side sessions, a PIN or fingerprint on paired phones, and auto-lock after inactivity.
+  - There is no self-registration; the first owner is created with the setup code.
+  - The owner receives a one-time recovery code during setup. It is the local stand-in for AUTH-006.
+- **Authorization:**
+  - Enforced on the server, and enforced structurally. Every route declares `requires: [<permission codes>]` in its config, or `public: true` for setup, pairing, login and meta.
+  - A test walks the registered routes and fails on any route without a declaration.
+  - Permission-matrix tests (every route × every role preset) replace the spec's RLS tests.
+  - When the caller lacks the permission, the server removes finance and cost fields from responses (spec §15, critical case 1).
+- **Audit:**
+  - `audit_log` is written in the same transaction as the change, and a trigger keeps it append-only.
+  - It records the changed fields, not full copies of personal data.
+- **Files:**
+  - Served only by `GET /api/v1/files/:id`, after checking the session, the device, the permission and the linked entity.
+  - Upload type and size are limited.
+  - Images are downscaled on the device before upload.
+- **Updates:**
+  - Manifests are signed with Ed25519, and the stable signing key is available only to the owner-approved promotion workflow.
+  - Feed tokens are read-only and stored with mode 0600. Revoking one customer's token doesn't affect other customers.
+  - **APK signing key:**
+    - It is generated once and stored as a GitHub Actions secret, plus an offline backup held by the owner.
+    - If it is lost, every phone must uninstall and reinstall the app.
+
+## 11. Backend structure
+
+```
+apps/server/src/
+  main.ts                 composition root: listeners, static web assets, API mount, DNS-SD
+  host/                   the only OS-specific code: Linux production profile + development profile
+  updater/                manifest check, signature verification, download, staging
+packages/api/src/
+  modules/<module>/       clients, vehicles, work-orders, payments, scan, devices, ...
+    routes.ts             REST routes: zod schemas, `requires`, then a call into a use case
+    use-cases/*.ts        one file per operation, keeping the spec §11 names
+                          (create_work_order → createWorkOrder)
+    repo.ts               Drizzle queries for this module
+  platform/               transactions, idempotency, audit, auth, devices, permissions,
+                          files, tls, change events, OpenAPI export
+packages/domain/          pure logic with no IO: money, quantities, status machines,
+                          reading rules, totals, code parsing (VIN, label payloads)
+packages/contracts/       zod schemas shared by the routes and the web client;
+                          openapi.json generated from the routes (committed, never hand-edited)
+```
+
+Rules:
+- **One transaction per mutation:**
+  - Every mutation runs as one synchronous better-sqlite3 transaction.
+  - **Never `await` inside a transaction.** better-sqlite3 transactions are synchronous, so async work started inside one finishes after the commit.
+  - File IO goes before or after the transaction. The transaction helper's type rejects functions that return a Promise.
+- **Idempotent postings:**
+  - Posting operations (sales, payments, stock receipts, returns, closing an order) take an `Idempotency-Key` header.
+  - The key and the result are stored in `operations` inside the same transaction, and a repeated call returns the stored result. The app's upload queue retries safely.
+- **Server-side totals:** `packages/domain` computes all totals on the server. Clients never send totals.
+- **Change events:**
+  - `GET /api/v1/events` (SSE) publishes `{ entity, id }` after each commit, and clients invalidate their cached data.
+  - Events carry no data. Clients always refetch through permission-checked routes.
+- **Scan resolution:** `POST /api/v1/scan/resolve` says what a scanned code refers to:
+  - a workshop label → the entity it names;
+  - a barcode → the matching products;
+  - a VIN → the matching vehicles;
+  - an unknown code → an offer to create a record or link the code.
+- **Portable code:**
+  - Use `node:path` for every path. Never assume a case-sensitive or a case-insensitive file system.
+  - No shell commands outside `host/`. Text files use LF line endings (`.gitattributes`).
+
+## 12. Web client (PCs)
+
+- **The full CRM.** Desktop-first, but responsive (spec §4) so it still works on a tablet or a phone browser.
+- **Strings and formatting:**
+  - Every user-facing string lives in a typed Russian message catalog, `packages/i18n/src/ru.ts`. Lint bans string literals in JSX (`react/jsx-no-literals`).
+  - Currency, numbers, plurals and dates are formatted through `Intl` with `ru-RU`, and dates use the workshop's timezone.
+- **Theme:** the dark theme tokens (graphite/black, red accent) are defined once in `packages/ui`, which is built on shadcn/ui.
+- **USB scanners:** scan-aware inputs detect a keyboard-wedge scanner's fast keystroke burst and route the code to `scan/resolve`.
+- **Printing:**
+  - Print views (work order, intake act, labels) are HTML pages with `@page` sizes, printed with `window.print()`.
+  - «Сохранить как PDF» in the print dialog covers WO-012.
+- **PWA:**
+  - The service worker caches only static assets. There is no offline data (spec §1.3).
+  - When the server is unreachable, a clear «Нет связи с сервером» banner appears.
+- **Saving:** a mutation shows success only after the server confirms it. On failure, the UI shows a clear Russian message and keeps the user's input (spec §13).
+
+## 13. Android app
+
+**Scope: the mobile workspace**
+- pairing, sign-in, PIN or fingerprint;
+- my work orders;
+- the order card: status changes, comments, photos;
+- scanning to open a record (workshop labels, VIN labels);
+- product scanning (R2): lookup, adding to an order or sale, stock receipt, stock counts;
+- storage intake and pickup photos (R3).
+
+Everything else stays in the web UI on PCs.
+
+**Architecture**
+- Single activity, Jetpack Compose, MVVM (ViewModel + StateFlow), and a repository layer over the generated API client.
+- A Room cache for lists.
+- **Upload queue:**
+  - A WorkManager queue for photo uploads and postings, each carrying an idempotency key, so retries never double-post.
+  - Apart from this queue, nothing is created offline in v1 (spec §1.3).
+
+**Look and language**
+- **Strings:** Russian, in `res/values/strings.xml`, the only locale. Android Lint `HardcodedText` is an error.
+- **Theme:** dark graphite/black with red accents. Touch targets are sized for gloved hands.
+
+**Platform:** minimum Android 8.0, API 26 (O10). Phase 0 decides between one universal APK and per-ABI splits.
+
+**Testing**
+- JVM unit tests for ViewModels and mappers.
+- Compose UI and instrumented tests on an emulator in CI.
+- ML Kit decoding tests on bundled photos of real codes.
+- A compatibility smoke test: the previous stable app against the new server (canary pipeline).
+
+## 14. Scanning
+
+**What can be scanned**
+
+| Code | Typical source | Result | Ships with |
+|---|---|---|---|
+| Product barcodes: EAN-13/8, UPC-A/E, Code 128 | parts, tyres, consumables | product card and stock; add to a sale or work order; stock receipt and counts in continuous mode | R2 (inventory) |
+| Workshop QR labels printed by the app | work-order tag on the keys or vehicle; vehicle sticker; storage place; shelf or bin | opens the entity | work-order tags R1; shelf labels R2; storage places R3 |
+| VIN labels: Code 39, Data Matrix, QR | stickers on some frames and documents | finds the vehicle, or prefills a new one | R1 (vehicles) |
+| Photos | intake, damage, before/after, documents | attachments on the entity, via the upload queue | R1 (WO-011) |
+
+**Not planned yet:** OCR of stamped VINs, number plates or documents. Recognition on stamped metal is unreliable, and document OCR processes personal data. It can be revisited later behind a feature flag.
+
+**How it works**
+- **Phones:**
+  - CameraX with the ML Kit analyzer, using the bundled model, so it works without Google Play Services.
+  - Rear camera, autofocus, torch toggle.
+  - Each read confirms with vibration and a sound. Stock receipts and counts use a continuous mode.
+- **PCs:** keyboard-wedge USB/Bluetooth scanners. The browser has no camera scanning.
+- **Workshop labels:**
+  - Each label encodes an opaque payload, `MS1:<type>:<id>`, with no URL or IP address in it. Labels survive address changes and reveal nothing to an outside scanner app.
+  - Labels print from a PC through the browser (O7).
+- **VIN validation:**
+  - 17 characters, with no I, O or Q.
+  - A wrong check digit produces only a warning, because the check digit is mandatory only for North American VINs.
+  - A duplicate VIN also produces a warning (spec §10.2).
+- **Testing:**
+  - ML Kit decoding is tested on image fixtures in CI.
+  - Real phones, including a budget model, are checked by hand before every stable release ([release-process.md](release-process.md) §7).
+
+## 15. Backup and restore (spec §14)
+
+- **What a backup contains:** an online backup through better-sqlite3 `backup()` plus `attachments/` and `tls/`, zipped with a manifest (app version, schema version, checksums).
+- **When backups run:**
+  - daily;
+  - before every migration, which is mandatory and done by the server at start-up (§8);
+  - on demand.
+- **Retention:**
+  - By default: 14 daily, 8 weekly, and the last 5 pre-migration backups.
+  - A second destination (a mounted USB drive, or an SMB/NFS share) can be configured, and the wizard strongly recommends it.
+- **Restore:**
+  - An owner-only screen.
+  - At start-up, a safe mode offers a restore if `PRAGMA integrity_check` or `foreign_key_check` fails.
+  - A backup restores onto a replacement server machine.
+- **Testing:** CI runs a backup → restore → integrity-check round trip on every PR.
+
+## 16. Repository layout and commands
+
+```
+apps/server/          runnable server: composition root, host layer, updater, static web assets
+apps/web/             React PWA client for PCs
+apps/launcher/        tiny dependency-free launcher: start, readiness check, rollback
+apps/android/         Gradle project: the MotoService Android app (Kotlin)
+packages/api/         REST routes, use cases, platform services
+packages/domain/      pure business rules
+packages/db/          Drizzle schema, migrations, seed data (permissions, role presets)
+packages/contracts/   zod schemas + generated openapi.json
+packages/ui/          design-system components and theme
+packages/i18n/        Russian message catalog and formatters (web)
+packaging/linux/      install.sh, systemd unit (Dockerfile later)
+e2e/                  Playwright: the web client against a built server
+test-fixtures/        databases per released schema (upgrade tests), barcode images
+docs/                 English documentation: spec, architecture, ADRs, module docs
+.github/workflows/    ci, canary, promote, rollout
+```
+
+**Commands that Phase 0 must provide** (the scaffold implements this contract):
+
+| Command | Purpose |
+|---|---|
+| `pnpm dev` | server in watch mode + Vite dev server with a development CA; an emulator or phone can pair with it |
+| `pnpm build` | build all TypeScript packages and apps |
+| `pnpm lint` / `pnpm typecheck` | ESLint / `tsc -b` |
+| `pnpm test` | unit + integration tests (Vitest) |
+| `pnpm --filter <package> test -- <pattern>` | a single package or test |
+| `pnpm test:e2e` | Playwright against a built server |
+| `pnpm db:generate` | generate a new migration from the Drizzle schema |
+| `pnpm api:generate` | export `openapi.json` from the routes and regenerate the TypeScript and Kotlin clients |
+| `pnpm bundle` | the Linux server bundle (runtime + server + addon + web assets + APK) |
+| `pnpm package:linux` | the release tarball with `install.sh` |
+| `./gradlew test` (in `apps/android`; `gradlew.bat` on Windows) | Android unit tests |
+| `./gradlew connectedCheck` | instrumented tests on a running emulator or device |
+| `./gradlew assembleDebug` | a debug APK |
+
+## 17. Deviations from the spec
+
+| Spec | Self-hosted edition |
+|---|---|
+| Supabase Auth | Local accounts, scrypt, server sessions, paired-device credentials, owner recovery code |
+| PostgreSQL + RLS | SQLite; permissions enforced in the server plus DB constraints and triggers |
+| `numeric/decimal` money | INTEGER minor units |
+| `timestamptz` | INTEGER epoch milliseconds, UTC, set by the server |
+| Supabase Storage (private) | Attachments on the server, served only through the authenticated API |
+| Vercel hosting; dev/staging/production | Server on the workshop's Linux machine; development, canary channel, stable channel |
+| Provider backups | Built-in scheduled and pre-migration backups, a second destination, a restore screen |
+| HTTPS over the internet | HTTPS on the LAN with a workshop-local CA; no internet exposure |
+| Android via a browser (§7) | A native Android app on the workshop LAN |
+| No native apps in v1 (§1.3) | A native Android app for the mobile workspace (owner decision, 2026-12-29) |
+| PDF generation (WO-012) | Browser print, with «Сохранить как PDF» |
+| RLS tests | Permission-matrix and route-declaration tests |
+| Cloud data jurisdiction | Data stays on the workshop's server; personal-data rules still apply to the workshop as data operator, including where backups go |
+| AUTH-007 (sessions) at P2 | Device and session revocation in R1 |
+| §19 Q14 (barcodes and Android camera scanning) open | Answered: yes, in the native app (§14) |
+| §19 Q12 (offline mode) open | Still no offline mode; the app only queues uploads and postings for retry |
+
+## 18. Future paths (not built now)
+
+- **Windows server package:** an installer, a service wrapper and Windows paths in the host layer. The code stays portable because development and CI already run it on Windows.
+- **Docker image** for Linux and NAS boxes (O9). The image is updated by pulling a new tag, and the server still makes the pre-migration backup at start-up.
+- **App stores** (Google Play, RuStore) as an extra channel for the app (O4).
+- **Offline work in the app** beyond the upload queue.
+- **iOS app:** not planned.
+- **One server for several locations of one business:** `workshop_id` on every business table keeps this possible. It would need access between sites (VPN) and a workshop switcher in the UI.
+- **Public-domain certificates:** they would remove the CA install on PCs, but require DNS infrastructure we run.
+- **Remote access:** reaching the server from outside the workshop through a VPN.
+- **Hosted backend:** the Drizzle schema and the domain and use-case layers are portable, and SQLite-specific parts stay inside `packages/db`.
+
+## 19. Decisions and open questions
+
+**Owner decisions (2026-12-29)**
+- The server runs on Linux. Windows is a client and development platform only (§2.1).
+- Phones get a native Android app (§2.2), with Android 8.0 as the minimum.
+- The repository is private.
+- Plan for several customer workshops, each with its own server.
+- The prototype and canary test server runs on the Ladoga staging host, `ladoga-staging` (release-process §3).
+
+**Open questions**
+
+| # | Question | Default until decided |
+|---|---|---|
+| O1 | Which app flows ship in R1? | Pairing, sign-in, my work orders, status changes, comments, photos, scanning work-order tags and VIN labels; product scanning arrives with R2 |
+| O2 | Who receives updates: one workshop, or several customers? | **Decided:** several customers, each with its own server. Staged rollouts and per-installation feed tokens follow from this |
+| O3 | Customer update feed. The repository is private, so customers can't read its Releases | Recommended: a small HTTPS host we control (a VPS or object storage) with per-installation tokens. Alternative: a public releases-only repository, which makes the binaries open to anyone. Needed before the first external customer; until then only our test servers update |
+| O4 | Distribute the app through Google Play or RuStore too? | No: the APK comes from GitHub Releases and from the workshop server |
+| O5 | Encryption at rest | Off; recommend LUKS full-disk encryption on the server |
+| O6 | Linux distributions, architectures and reference hardware | Ubuntu LTS and Debian stable, x64; arm64 after the spike; an x64 mini PC with an SSD as the reference box |
+| O7 | Label printing: A4 sticker sheets or a dedicated label printer? | A4 sticker sheets through the browser print dialog |
+| O8 | Access from outside the workshop? | None; LAN only |
+| O9 | A Docker image for Linux and NAS boxes? | After R1, optional, alongside `install.sh` |
+| O10 | Minimum Android version | **Decided:** Android 8.0 (API 26) |
+| O11 | Who installs the server: a vendor-prepared appliance, or the owner on their own Linux machine? | Both are supported; the appliance is recommended for non-technical owners |
+| O12 | Spec §19 product questions | Still open except Q14; nothing is hardcoded that depends on them |
