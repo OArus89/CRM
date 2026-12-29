@@ -2,8 +2,9 @@
 # CI only: installs two releases on this machine's systemd and checks the image install, the first
 # start, an upgrade, refusing an older release, a repair, changed network settings, undoing a
 # release whose launcher fails or whose unit systemd rejects, the rollback of a release that never
-# gets ready, keeping a release that became current, going back by hand, and a clean stop
-# (architecture §6). It changes the machine, so run it as root on a disposable one:
+# gets ready, keeping a release that became current even when the install is stopped, going back
+# by hand, and a clean stop (architecture §6). It changes the machine, so run it as root on a
+# disposable one:
 #   test-install.sh FIRST.tar.gz SECOND.tar.gz
 set -euo pipefail
 
@@ -73,6 +74,16 @@ stop_holding() {
 }
 
 # refused DESCRIPTION MESSAGE COMMAND...: the command fails, saying MESSAGE.
+# Files an install keeps only while it runs.
+leftovers() {
+  {
+    find /opt/motoservice -maxdepth 1 \( -name '*.previous' -o -name '*.new' \
+      -o -name '.staging.*' -o -name '.retired.*' \)
+    find /etc/systemd/system -maxdepth 1 -name 'motoservice.service.*'
+    find /etc/motoservice -maxdepth 1 -name '*.previous'
+  } | wc -l
+}
+
 refused() {
   local description=$1 message=$2
   shift 2
@@ -182,12 +193,7 @@ wait_served "$v2"
 expect "the API serves $v2" "$(served)" "$v2"
 expect "the previous unit is back" "$(grep -c '^ExecStart=' "$UNIT")" 1
 expect "the request for 9.9.6 is withdrawn" "$(jq -r .version "$PENDING")" "$v2"
-expect "nothing is left over" "$({
-  find /opt/motoservice -maxdepth 1 \( -name '*.previous' -o -name '*.new' \
-    -o -name '.staging.*' -o -name '.retired.*' \)
-  find /etc/systemd/system -maxdepth 1 -name 'motoservice.service.*'
-  find /etc/motoservice -maxdepth 1 -name '*.previous'
-} | wc -l)" 0
+expect "nothing is left over" "$(leftovers)" 0
 
 echo "--- A release that never gets ready is rolled back"
 cp -R "$work/second" "$work/broken"
@@ -227,6 +233,36 @@ refused "going back without --downgrade" "run install.sh with --downgrade to go 
 "$work/second/install.sh" --downgrade
 expect "the API serves $v2" "$(served)" "$v2"
 expect "$v2 is current, after 9.9.5" "$(jq -c '[.current, .previous]' "$STATE")" "[\"$v2\",\"9.9.5\"]"
+
+echo "--- An upgrade stopped after its version became current keeps it"
+cp -R "$work/second" "$work/silent"
+jq '.version = "9.9.4"' "$work/second/bundle/bundle.json" >"$work/silent/bundle/bundle.json"
+cat >"$work/silent/bundle/server/main.mjs" <<'SCRIPT'
+process.send({ type: 'motoservice:ready', version: '9.9.4' });
+process.on('disconnect', () => process.exit(0));
+setInterval(() => {}, 1000);
+SCRIPT
+"$work/silent/install.sh" 2>"$work/error" &
+installer=$!
+for _ in $(seq 60); do
+  if [ "$(jq -r .current "$STATE")" = 9.9.4 ]; then
+    break
+  fi
+  sleep 1
+done
+expect "the launcher made 9.9.4 current" "$(jq -r .current "$STATE")" 9.9.4
+kill -TERM "$installer"
+if wait "$installer"; then
+  fail "the stopped install succeeded"
+fi
+grep -qF "stopped partway, but 9.9.4 had already become current, so it stays" "$work/error" ||
+  fail "the stopped install: $(cat "$work/error")"
+echo "ok: a stopped upgrade keeps a version that became current"
+expect "9.9.4 is still current" "$(jq -r .current "$STATE")" 9.9.4
+expect "the service runs" "$(systemctl is-active motoservice)" active
+expect "nothing is left over" "$(leftovers)" 0
+"$work/second/install.sh" --downgrade
+expect "the API serves $v2" "$(served)" "$v2"
 
 echo "--- Stop and start"
 systemctl stop motoservice

@@ -124,28 +124,47 @@ cleanup() {
   if $in_flight; then
     trap '' HUP INT TERM PIPE
     set +e
-    echo "install.sh: stopped partway; putting back what the upgrade to $version changed" >&2
-    put_back_upgrade
-    systemctl restart "$SERVICE"
-    echo "install.sh: $previous_version is starting again. Its log: journalctl -u motoservice" >&2
+    systemctl stop "$SERVICE"
+    if promoted; then
+      keep_new_release
+      systemctl start "$SERVICE"
+      echo "install.sh: stopped partway, but $version had already become current, so it stays. Its log: journalctl -u motoservice" >&2
+    else
+      echo "install.sh: stopped partway; putting back what the upgrade to $version changed" >&2
+      put_back_upgrade
+      systemctl start "$SERVICE"
+      echo "install.sh: $previous_version is starting again. Its log: journalctl -u motoservice" >&2
+    fi
   fi
 }
 
+# Whether the launcher made the version being installed current: from then on it may have served
+# requests, so going back is the owner's call (architecture §8, step 7). Only the launcher writes
+# state.json, so ask with the service stopped, when the answer can't change any more.
+promoted() {
+  local state
+  state=$(read_state) || return 1
+  IFS=, read -r current failed <<<"$state"
+  [ "$version" != "$previous_version" ] && [ "$current" = "$version" ]
+}
+
 # Puts back what an upgrade changed: the settings, the feed token, the launcher, its runtime and
-# the unit, and asks for the previous version again.
+# the unit, and asks for the previous version again. Call it with the service stopped.
 put_back_upgrade() {
-  systemctl stop "$SERVICE"
   if [ -n "$previous_config" ]; then
     printf '%s\n' "$previous_config" | write_file "$CONFIG_FILE" root:motoservice 0640
   else
     rm -f "$CONFIG_FILE"
   fi
+  # Once only: a second call, after a stop partway through the first, must not remove the token
+  # the first one put back.
   if $feed_token_changed; then
     if [ -e "$CONFIG_DIR/feed-token.previous" ]; then
       mv -f "$CONFIG_DIR/feed-token.previous" "$CONFIG_DIR/feed-token"
     else
       rm -f "$CONFIG_DIR/feed-token"
     fi
+    feed_token_changed=false
   fi
   put_back_release
   printf '{ "version": "%s" }\n' "$previous_version" | write_data_file pending.json
@@ -579,6 +598,7 @@ else
     if [ "$outcome" != ready ]; then
       tried=$outcome
       step "Putting the previous settings back"
+      systemctl stop "$SERVICE"
       put_back_upgrade
       in_flight=false
       start_and_wait "$previous_version" "${had_listen:-127.0.0.1}" "$old_https_port"
@@ -603,14 +623,11 @@ else
     in_flight=false
   else
     tried=$outcome
-    if state=$(read_state); then
-      IFS=, read -r current failed <<<"$state"
-    fi
-    if [ "$version" != "$previous_version" ] && [ "$current" = "$version" ]; then
-      # The launcher made it current, so it may have served requests: going back now could lose
-      # data written since, which only the owner may decide (architecture §8, step 7).
+    systemctl stop "$SERVICE"
+    if promoted; then
       keep_new_release
       in_flight=false
+      systemctl start "$SERVICE"
       journalctl -u "$SERVICE" -n 30 --no-pager >&2 || true
       back="go back to $previous_version with its install.sh"
       if [ "$order" -gt 0 ]; then
