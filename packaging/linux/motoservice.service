@@ -1,0 +1,51 @@
+# The MotoService server (architecture §6). install.sh installs this file; it is replaced on
+# every install, so local changes belong in a drop-in (systemctl edit motoservice).
+[Unit]
+Description=MotoService CRM server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=motoservice
+Group=motoservice
+# The launcher runs on its own runtime and starts each version on that version's runtime.
+ExecStart=/opt/motoservice/runtime/bin/node /opt/motoservice/launcher/launcher.mjs
+Environment=MOTOSERVICE_INSTALL_DIR=/opt/motoservice
+Environment=MOTOSERVICE_DATA_DIR=/var/lib/motoservice
+Environment=MOTOSERVICE_CONFIG=/etc/motoservice/config.json
+Restart=always
+RestartSec=5
+# SIGTERM goes to the launcher only, which stops the server and waits for it (up to 10 s).
+KillMode=mixed
+TimeoutStopSec=30
+
+# Sandboxing. Writable: the data and the versions the updater installs; everything else is
+# read-only. No MemoryDenyWriteExecute: V8 compiles JavaScript into executable memory.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/motoservice /opt/motoservice/versions
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

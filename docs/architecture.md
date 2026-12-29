@@ -217,13 +217,14 @@ systemd: motoservice.service
 
 | | Linux |
 |---|---|
-| Program | `/opt/motoservice/` (launcher, runtime, versions) |
+| Program | `/opt/motoservice/`: `launcher/` and `runtime/`, owned by root so the service can't change what supervises it; `versions/<version>/`, owned by the service so the updater can add and remove versions |
 | Data, TLS, backups | `/var/lib/motoservice/` |
 | Config | `/etc/motoservice/config.json` |
 | Logs | journald (`journalctl -u motoservice`) |
 | Runs as | system user `motoservice`, under systemd sandboxing (`ProtectSystem=strict`, `ReadWritePaths` limited to data and `versions/`) |
 | Start | at boot, `Restart=always` |
 | First install | `sudo ./install.sh` from the tarball: checks the distro, systemd and free ports; creates the user and directories; opens the ports in ufw/firewalld only with `--open-firewall`; prints the setup address and code. It never prompts: every answer is a flag (`--listen`, `--https-port`, `--bootstrap-port`, `--channel`, `--feed-token-file`), so it runs unattended over ssh. `--no-start` enables the unit for the next boot without starting it, for the production image |
+| Upgrade by hand | `sudo ./install.sh` from a newer tarball: adds the version, asks the launcher for it in `pending.json`, restarts the service and reports whether the version got ready or was rolled back. Settings from the earlier install are kept unless a flag changes them. It refuses a version that failed before |
 
 **First run**
 1. The server generates the workshop CA and a one-time setup code.
@@ -608,7 +609,7 @@ docs/                 English documentation: spec, architecture, ADRs, module do
 | `pnpm db:generate` | generate a new migration from the Drizzle schema |
 | `pnpm api:generate` | export `openapi.json` from the routes and regenerate the TypeScript and Kotlin clients |
 | `pnpm bundle` | the Linux server bundle in `dist/bundle/` (Node runtime + server + web assets; later the addon and the APK) and the launcher in `dist/launcher/` |
-| `pnpm package:linux` | the release tarball with `install.sh` |
+| `pnpm package:linux` | the release tarball `dist/motoservice-<version>-linux-x64.tar.gz`: `install.sh`, the systemd unit, the launcher and the bundle |
 | `./gradlew test` (in `apps/android`; `gradlew.bat` on Windows) | Android unit tests |
 | `./gradlew connectedCheck` | instrumented tests on a running emulator or device |
 | `./gradlew assembleDebug` | a debug APK |
