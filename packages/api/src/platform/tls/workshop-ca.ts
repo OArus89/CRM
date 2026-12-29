@@ -46,12 +46,17 @@ export type ServerNames = {
 
 const KEY_ALGORITHM: webcrypto.EcKeyGenParams = { name: 'ECDSA', namedCurve: 'P-256' };
 const SIGNING_ALGORITHM: webcrypto.EcdsaParams = { name: 'ECDSA', hash: 'SHA-256' };
-const HOUR_MS = 60 * 60 * 1000;
-const DAY_MS = 24 * HOUR_MS;
-/** Tolerates a client clock that runs a little behind the server's. */
-const BACKDATE_MS = HOUR_MS;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+/**
+ * Certificates start a day before they are made. That covers a client clock that runs behind,
+ * and a server clock that runs ahead when they are made: a hardware clock kept in local time
+ * puts Linux up to 14 hours ahead until NTP corrects it. A CA made then must not stay "not yet
+ * valid", because it is never replaced.
+ */
+const BACKDATE_MS = DAY_MS;
 const CA_VALIDITY_MS = 20 * 365 * DAY_MS;
-/** Within the 398 days that some clients accept for a server certificate. */
+/** With the backdating, 398 days in all: what some clients accept for a server certificate. */
 const SERVER_VALIDITY_MS = 397 * DAY_MS;
 /** A server certificate is replaced once it has less than this left. */
 const SERVER_RENEWAL_MS = 30 * DAY_MS;
@@ -163,7 +168,8 @@ export async function issueServerCertificate(
 
 /**
  * Whether the server certificate must be issued again (architecture §7.1): it no longer chains to
- * the CA, it expires within 30 days, or the server's names have changed.
+ * the CA, it isn't valid yet (it was issued while the clock ran ahead), it expires within 30 days,
+ * or the server's names have changed.
  */
 export function serverCertificateNeedsReissue(
   serverCertificatePem: string,
@@ -174,6 +180,7 @@ export function serverCertificateNeedsReissue(
   const server = new NodeX509Certificate(serverCertificatePem);
   const ca = new NodeX509Certificate(caCertificatePem);
   if (!server.checkIssued(ca) || !server.verify(ca.publicKey)) return true;
+  if (new Date(server.validFrom).getTime() > now.getTime()) return true;
   if (new Date(server.validTo).getTime() - now.getTime() < SERVER_RENEWAL_MS) return true;
   return !sameNames(subjectAltNames(serverCertificatePem), names);
 }

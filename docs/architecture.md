@@ -330,7 +330,8 @@ One fine-grained token, with read-only access to this repository's contents, shi
 ```
 motoservice.db     SQLite database (WAL)
 attachments/       files named by UUID; metadata lives in the `attachments` table
-tls/               workshop CA and server certificate
+tls/ca/            workshop CA; losing it means pairing every device again
+tls/server.*       server certificate and key, issued again whenever needed
 backups/           zipped backups with a manifest
 state.json         installed versions, pending update, install ID
 ```

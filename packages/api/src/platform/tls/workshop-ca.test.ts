@@ -88,6 +88,15 @@ describe('workshop CA', () => {
       new X509Certificate(ca.certificatePem).subject,
     );
   });
+
+  it('is valid at once even when made with a clock 14 hours ahead', async () => {
+    // A hardware clock kept in local time, read as UTC before NTP corrects it.
+    const early = await createWorkshopCa(new Date(NOW.getTime() + 14 * 60 * 60 * 1000));
+
+    expect(new Date(new X509Certificate(early.certificatePem).validFrom).getTime()).toBeLessThan(
+      NOW.getTime(),
+    );
+  });
 });
 
 describe('server certificate', () => {
@@ -168,6 +177,14 @@ describe('server certificate', () => {
 
       expect(
         serverCertificateNeedsReissue(server.certificatePem, otherCa.certificatePem, NAMES, NOW),
+      ).toBe(true);
+    });
+
+    it('when it is not valid yet: it was issued while the clock ran ahead', async () => {
+      const ahead = await issueServerCertificate(ca, NAMES, new Date(NOW.getTime() + 3 * DAY_MS));
+
+      expect(
+        serverCertificateNeedsReissue(ahead.certificatePem, ca.certificatePem, NAMES, NOW),
       ).toBe(true);
     });
   });

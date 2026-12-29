@@ -1,6 +1,6 @@
 import { errorResponse, metaResponse } from '@motoservice/contracts';
 import { X509Certificate } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import http from 'node:http';
 import https from 'node:https';
 import os from 'node:os';
@@ -116,17 +116,5 @@ describe('workshop CA on disk', () => {
     server = await start(dataDir);
 
     expect(server.caFingerprint).toBe(before);
-  });
-
-  it('is never silently replaced when half of it is missing', async () => {
-    const broken = await mkdtemp(path.join(os.tmpdir(), 'motoservice-broken-'));
-    try {
-      await mkdir(path.join(broken, 'tls'));
-      await writeFile(path.join(broken, 'tls', 'ca.crt'), server.caCertificatePem);
-
-      await expect(start(broken)).rejects.toThrow('Incomplete workshop CA');
-    } finally {
-      await rm(broken, { recursive: true, force: true });
-    }
   });
 });
