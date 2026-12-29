@@ -6,7 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./openapi.json": "./openapi.json"
+    "./openapi.json": "./openapi.json",
+    "./openapi-types": "./src/openapi.gen.ts"
   },
   "scripts": {
     "test": "vitest run"

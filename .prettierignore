@@ -5,3 +5,4 @@
 pnpm-lock.yaml
 apps/android/
 packages/contracts/openapi.json
+packages/contracts/src/openapi.gen.ts

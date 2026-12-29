@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-Phase 0, the walking skeleton, is in progress: the R0 milestone in GitHub Issues tracks it (build order in `docs/agent-workflow.md` §7). So far the repository holds the TypeScript tooling, `packages/domain`, the Android skeleton, and the server skeleton: HTTPS with the workshop CA, the bootstrap page, `GET /api/v1/meta` and the OpenAPI export. Documents:
+Phase 0, the walking skeleton, is in progress: the R0 milestone in GitHub Issues tracks it (build order in `docs/agent-workflow.md` §7). So far the repository holds the TypeScript tooling, `packages/domain`, the Android skeleton, the server skeleton (HTTPS with the workshop CA, the bootstrap page, `GET /api/v1/meta`, the OpenAPI export) and the web client skeleton (`apps/web`, `packages/ui`, Playwright in `e2e/`). Documents:
 - `motoservice-prd-technical-spec-v1.md`: the product and technical spec, in Russian. It is the source of truth for business rules. Cite its section and requirement IDs when implementing (e.g. §9.4, `WO-003`).
 - `docs/architecture.md`: the platform decisions (§2), stack, decisions D1–D9, process model, TLS and pairing, the update mechanism, data and security model, the Android app, scanning, the spec deviations (§17) and the open decisions (§19).
 - `docs/release-process.md`: the Git workflow, CI jobs, canary and stable channels, signed update feed, keys, manual checklist, migrations.
@@ -37,11 +37,17 @@ Key points:
   - What CI runs: `./gradlew lint testDebugUnitTest assembleDebug ktlintCheck detekt`.
   - One test class: `./gradlew testDebugUnitTest --tests '*AppVersionTest'`. `./gradlew ktlintFormat` fixes formatting.
   - Kotlin has no string-literal lint like the web's, so `pnpm lint`'s Cyrillic check is what keeps UI text in `strings.xml`.
-- `pnpm dev`: the server in watch mode.
-  - HTTPS on https://localhost:8443, with a development workshop CA in `apps/server/.data/tls/`. The bootstrap page with the CA download is on http://localhost:8088.
-  - Settings: `MOTOSERVICE_HTTPS_PORT`, `MOTOSERVICE_BOOTSTRAP_PORT`, `MOTOSERVICE_LISTEN`, `MOTOSERVICE_DATA_DIR`.
-- `pnpm api:generate`: rewrites `packages/contracts/openapi.json` from the routes. Run it after changing a route or schema; CI fails when the committed file is stale.
-- **Coming in Phase 0 steps 2–5:** the other commands in `docs/architecture.md` §16 (`build`, `test:e2e`, `bundle`, `package:linux`, and the Kotlin client in `api:generate`).
+- `pnpm dev`: the server in watch mode and the Vite dev server, side by side.
+  - The web client with hot reload: http://localhost:5173. Vite passes `/api` on to the server.
+  - The server: HTTPS on https://localhost:8443, with a development workshop CA in `apps/server/.data/tls/`. The bootstrap page with the CA download is on http://localhost:8088.
+  - Settings, read by both: `MOTOSERVICE_HTTPS_PORT`, `MOTOSERVICE_BOOTSTRAP_PORT`, `MOTOSERVICE_LISTEN`, `MOTOSERVICE_DATA_DIR`, `MOTOSERVICE_WEB_DIR`.
+- `pnpm build`: builds the web client into `apps/web/dist`, which the server then serves at https://localhost:8443.
+- `pnpm test:e2e`: Playwright against the server with the built web client, at 1366 and 360 px.
+  - Run `pnpm build` first.
+  - Once per machine: `pnpm --filter @motoservice/e2e exec playwright install --only-shell chromium`.
+  - Tests take UI text from `@motoservice/i18n`, never as literals.
+- `pnpm api:generate`: rewrites `packages/contracts/openapi.json` and the TypeScript client types (`packages/contracts/src/openapi.gen.ts`) from the routes. Run it after changing a route or schema; CI fails when either is stale.
+- **Coming in Phase 0 steps 3–5:** the other commands in `docs/architecture.md` §16 (`bundle`, `package:linux`, and the Kotlin client in `api:generate`).
 
 **TypeScript conventions** (`tsconfig.base.json`):
 - Packages export their TypeScript source (`"exports": "./src/index.ts"`). Nothing is compiled per package: Vitest, Vite and the server bundler read the source directly.

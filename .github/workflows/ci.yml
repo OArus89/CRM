@@ -34,6 +34,7 @@ jobs:
               - 'apps/web/**'
               - 'apps/launcher/**'
               - 'packages/**'
+              - 'e2e/**'
               - 'scripts/**'
               - 'package.json'
               - 'pnpm-lock.yaml'
@@ -61,10 +62,11 @@ jobs:
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm typecheck
-      - name: openapi.json matches the routes (run pnpm api:generate)
+      - name: openapi.json and the TypeScript client types match the routes (run pnpm api:generate)
         run: |
           pnpm api:generate
-          git diff --exit-code -- packages/contracts/openapi.json
+          git status --porcelain -- packages/contracts
+          test -z "$(git status --porcelain -- packages/contracts)"
 
   test:
     needs: changes
@@ -83,6 +85,31 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
+
+  e2e:
+    needs: changes
+    if: needs.changes.outputs.typescript == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      # Headless Chromium only, with the system libraries it needs.
+      - run: pnpm --filter @motoservice/e2e exec playwright install --with-deps --only-shell chromium
+      - run: pnpm test:e2e
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            e2e/playwright-report/
+            e2e/test-results/
+          retention-days: 7
 
   android:
     needs: changes
@@ -111,7 +138,7 @@ jobs:
   # as passed; failed or cancelled ones fail it.
   ci-ok:
     if: always()
-    needs: [changes, static, test, android]
+    needs: [changes, static, test, e2e, android]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed or was skipped

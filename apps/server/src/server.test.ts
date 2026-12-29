@@ -34,6 +34,7 @@ function get(url: string, ca?: string): Promise<Response> {
 const profile = (dataDir: string): HostProfile => ({
   name: 'development',
   dataDir,
+  webDir: path.join(dataDir, 'no-web-client'),
   config: { httpsPort: 0, bootstrapPort: 0, listen: '127.0.0.1' },
 });
 
@@ -96,7 +97,8 @@ describe('bootstrap server', () => {
 
     expect(response.status).toBe(200);
     expect(response.headers['content-type']).toBe('text/html; charset=utf-8');
-    expect(html).toContain(server.caFingerprint);
+    // Line breaks may fall only between the fingerprint's bytes.
+    expect(html.replaceAll(':<wbr>', ':')).toContain(server.caFingerprint);
     expect(html).toContain(`https://127.0.0.1:${server.httpsPort}/`);
   });
 

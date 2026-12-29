@@ -9,6 +9,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@fastify/static": "^11.0.0",
     "@motoservice/api": "workspace:*",
     "@motoservice/contracts": "workspace:*",
     "@motoservice/i18n": "workspace:*",

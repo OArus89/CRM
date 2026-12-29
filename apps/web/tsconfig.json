@@ -1,0 +1,20 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "rootDir": "src",
+    // Not dist/: Vite empties that on every build, and the server serves what is in it.
+    "outDir": "node_modules/.tsc/app",
+    "tsBuildInfoFile": "node_modules/.tsc/app/.tsbuildinfo",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "types": ["vite/client"]
+  },
+  "include": ["src"],
+  "references": [
+    { "path": "./tsconfig.node.json" },
+    { "path": "../../packages/contracts" },
+    { "path": "../../packages/i18n" },
+    { "path": "../../packages/ui" }
+  ]
+}

@@ -6,6 +6,7 @@ import { createBootstrapApp } from './bootstrap.ts';
 import type { HostProfile } from './host/index.ts';
 import { httpsUrls, serverNames } from './server-names.ts';
 import { loadTlsMaterial } from './tls-store.ts';
+import { registerWebUi } from './web-ui.ts';
 
 export type StartOptions = {
   readonly profile: HostProfile;
@@ -25,7 +26,7 @@ export type RunningServer = {
 
 /** Starts the HTTPS server (web UI and API) and the plain-HTTP bootstrap server. */
 export async function startServer(options: StartOptions): Promise<RunningServer> {
-  const { dataDir, config } = options.profile;
+  const { dataDir, webDir, config } = options.profile;
   const names = serverNames(config.listen);
   const tls = await loadTlsMaterial(path.join(dataDir, 'tls'), names, new Date());
   // Dual-stack "every interface" unless a listen address restricts it (architecture §6).
@@ -39,6 +40,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     serverVersion: options.serverVersion,
     latestAppVersionCode: options.latestAppVersionCode,
   });
+  await registerWebUi(api, webDir);
   await api.listen({ port: config.httpsPort, host });
 
   let bootstrap: FastifyInstance | undefined;

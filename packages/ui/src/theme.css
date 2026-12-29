@@ -1,0 +1,59 @@
+/*
+ * The dark theme (architecture §12): graphite and black with a red accent, in shadcn/ui's
+ * variable names. Import it after tailwindcss.
+ *
+ * Red needs two shades on a dark background. White text on --primary and --link text on
+ * --background both reach 4.5:1 (WCAG AA), which no single red can do.
+ */
+@source './';
+
+:root {
+  color-scheme: dark;
+  --radius: 0.625rem;
+  --background: #111113;
+  --foreground: #ededef;
+  --card: #1a1a1d;
+  --card-foreground: #ededef;
+  --muted: #26262a;
+  --muted-foreground: #9d9da6;
+  --accent: #2e2e33;
+  --accent-foreground: #ededef;
+  --primary: #d32f2f;
+  --primary-foreground: #ffffff;
+  --link: #ff6b6b;
+  --destructive: #ff6b6b;
+  --border: #2e2e33;
+  --input: #2e2e33;
+  --ring: #e5383b;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-link: var(--link);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+}
