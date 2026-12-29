@@ -5,5 +5,7 @@ export type HostProfile = {
   readonly name: 'development';
   /** The database, attachments, TLS material and backups. */
   readonly dataDir: string;
+  /** The built web client (apps/web), served from the HTTPS origin. */
+  readonly webDir: string;
   readonly config: ServerConfig;
 };

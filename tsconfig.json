@@ -15,6 +15,15 @@
     },
     {
       "path": "./apps/server"
+    },
+    {
+      "path": "./packages/ui"
+    },
+    {
+      "path": "./apps/web"
+    },
+    {
+      "path": "./e2e"
     }
   ]
 }

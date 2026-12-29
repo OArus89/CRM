@@ -1,0 +1,17 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "rootDir": ".",
+    "outDir": "node_modules/.tsc",
+    "tsBuildInfoFile": "node_modules/.tsc/.tsbuildinfo",
+    "lib": ["ES2024", "DOM"],
+    "types": ["node"]
+  },
+  "include": ["*.ts", "tests"],
+  "references": [
+    {
+      "path": "../packages/i18n"
+    }
+  ]
+}

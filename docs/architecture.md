@@ -474,6 +474,7 @@ Rules:
 - **PWA:**
   - The service worker caches only static assets. There is no offline data (spec §1.3).
   - When the server is unreachable, a clear «Нет связи с сервером» banner appears.
+- **Serving:** the server serves the built client from its HTTPS origin. Any path outside `/api/` without a file extension gets `index.html`, so client-side routes load. Hashed assets are cached for a year, and a Content-Security-Policy allows scripts and styles only from the origin.
 - **Saving:** a mutation shows success only after the server confirms it. On failure, the UI shows a clear Russian message and keeps the user's input (spec §13).
 
 ## 13. Android app
@@ -577,8 +578,8 @@ docs/                 English documentation: spec, architecture, ADRs, module do
 
 | Command | Purpose |
 |---|---|
-| `pnpm dev` | server in watch mode + Vite dev server with a development CA; an emulator or phone can pair with it |
-| `pnpm build` | build all TypeScript packages and apps |
+| `pnpm dev` | server in watch mode (HTTPS with a development CA, which an emulator or phone can pair with) + the Vite dev server on http://localhost:5173, which passes `/api` to it |
+| `pnpm build` | build the web client (the TypeScript packages and the server run from source) |
 | `pnpm lint` / `pnpm typecheck` | ESLint / `tsc -b` |
 | `pnpm test` | unit + integration tests (Vitest) |
 | `pnpm --filter <package> test <pattern>` | a single package or test file (no `--` before the pattern) |

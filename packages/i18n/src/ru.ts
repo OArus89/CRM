@@ -10,6 +10,24 @@ export const ru = {
     fingerprintHint: 'Он должен совпадать с отпечатком на экране владельца.',
     addressesHeading: 'Адреса MotoService',
   },
+  app: {
+    brand: 'MotoService',
+    loading: 'Загрузка…',
+    connection: {
+      lost: 'Нет связи с сервером',
+      lostHint: 'Проверьте сеть. Страница переподключится сама.',
+    },
+    status: {
+      heading: 'Сервер мастерской',
+      serverVersion: 'Версия сервера',
+      apiVersion: 'Версия API',
+      unavailable: 'Не удалось получить данные сервера.',
+    },
+    notFound: {
+      heading: 'Страница не найдена',
+      backHome: 'На главную',
+    },
+  },
 } as const;
 
 export type Messages = typeof ru;

@@ -32,3 +32,7 @@ Thumbs.db
 
 # Development server data (pnpm dev): database, TLS material
 .data/
+
+# Playwright output
+test-results/
+playwright-report/

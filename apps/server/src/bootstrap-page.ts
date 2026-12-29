@@ -30,12 +30,13 @@ export function bootstrapPage({ caFingerprint, httpsUrls }: BootstrapPageData): 
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(text.pageTitle)}</title>
 <style>
-body { margin: 0; background: #121212; color: #ececec; font: 16px/1.5 system-ui, sans-serif; }
+/* The colours of packages/ui/src/theme.css; this page can't load the web client's CSS. */
+body { margin: 0; background: #111113; color: #ededef; font: 16px/1.5 system-ui, sans-serif; }
 main { max-width: 40rem; margin: 0 auto; padding: 2rem 1rem; }
-a { color: #ff6e6e; }
-.button { display: inline-block; padding: 0.75rem 1.25rem; border-radius: 0.5rem; background: #e53935; color: #fff; text-decoration: none; }
-code { font-size: 0.9rem; word-break: break-all; }
-.hint { color: #a0a0a0; }
+a { color: #ff6b6b; }
+.button { display: inline-block; padding: 0.75rem 1.25rem; border-radius: 0.5rem; background: #d32f2f; color: #fff; text-decoration: none; }
+code { font-size: 0.9rem; overflow-wrap: anywhere; }
+.hint { color: #9d9da6; }
 </style>
 </head>
 <body>
@@ -43,7 +44,7 @@ code { font-size: 0.9rem; word-break: break-all; }
 <h1>${escapeHtml(text.heading)}</h1>
 <p>${escapeHtml(text.intro)}</p>
 <p><a class="button" href="/ca.crt" download>${escapeHtml(text.downloadCa)}</a></p>
-<p>${escapeHtml(text.fingerprintLabel)}:<br><code>${escapeHtml(caFingerprint)}</code></p>
+<p>${escapeHtml(text.fingerprintLabel)}:<br><code>${escapeHtml(caFingerprint).replaceAll(':', ':<wbr>')}</code></p>
 <p class="hint">${escapeHtml(text.fingerprintHint)}</p>
 <h2>${escapeHtml(text.addressesHeading)}</h2>
 <ul>${links}</ul>

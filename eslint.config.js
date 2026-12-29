@@ -2,6 +2,8 @@
 import js from '@eslint/js';
 import prettier from 'eslint-config-prettier/flat';
 import { defineConfig, globalIgnores } from 'eslint/config';
+import react from 'eslint-plugin-react';
+import reactHooks from 'eslint-plugin-react-hooks';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
@@ -9,7 +11,14 @@ const HOST_LAYER_MESSAGE =
   'OS-specific code lives only in apps/server/src/host/ and packaging/ (CLAUDE.md, Portable server code).';
 
 export default defineConfig(
-  globalIgnores(['**/dist/', '**/coverage/', 'apps/android/']),
+  globalIgnores([
+    '**/dist/',
+    '**/coverage/',
+    'apps/android/',
+    'packages/contracts/src/openapi.gen.ts',
+    'e2e/playwright-report/',
+    'e2e/test-results/',
+  ]),
 
   js.configs.recommended,
   tseslint.configs.recommendedTypeChecked,
@@ -61,6 +70,25 @@ export default defineConfig(
     rules: {
       'no-restricted-syntax': 'off',
       'no-restricted-imports': 'off',
+    },
+  },
+
+  {
+    // The web client and its components (architecture §12).
+    files: ['apps/web/src/**/*.{ts,tsx}', 'packages/ui/src/**/*.{ts,tsx}'],
+    extends: [
+      react.configs.flat.recommended,
+      react.configs.flat['jsx-runtime'],
+      reactHooks.configs.flat['recommended-latest'],
+    ],
+    languageOptions: { globals: globals.browser },
+    settings: { react: { version: '19.3' } },
+    rules: {
+      // UI text comes only from packages/i18n (CLAUDE.md, Language rules): no string literals as
+      // JSX children. scripts/check-cyrillic.mjs also catches Russian text in props.
+      'react/jsx-no-literals': ['error', { noStrings: true, ignoreProps: true }],
+      // TypeScript checks props.
+      'react/prop-types': 'off',
     },
   },
 
