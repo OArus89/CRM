@@ -67,10 +67,11 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
 - **Never touch anything outside MotoService's own user, directories, unit and ports.** Ladoga's services, containers, nginx and firewall rules are off limits.
 - **Privileged steps** (`sudo ./install.sh`, the `motoservice` unit) are run by agents themselves.
   - The owner's sudo password is kept in Windows Credential Manager on the development PC (target `ladoga-staging`).
-  - `scripts/dev/read-credential.ps1` pipes it straight into `sudo -S` over ssh. It is never written to a file, printed or logged.
+  - `scripts/dev/test-server-sudo.ps1 '<command>'` writes it straight into ssh's stdin for `sudo -k -S`, and runs the command with stdin from `/dev/null`. The password is never written to a file, printed or logged.
+  - So `install.sh` must run without prompts: every answer can be given as a flag.
 - **Network:**
   - ufw is off on that host.
-  - The host also has a WireGuard interface to Ladoga's VPS, so MotoService listens on the LAN address only.
+  - The host also has a WireGuard interface to Ladoga's VPS. So MotoService must listen on the LAN address only, which needs a listen-address setting in the server config and `install.sh`.
 
 ## 4. Artifacts, versions and signing
 
