@@ -2,6 +2,10 @@
 # Installs the MotoService server from this release, or upgrades an installed server to it
 # (architecture §6). It never prompts: every answer is an option, so it runs unattended over ssh.
 #
+# The service owns /var/lib/motoservice and /opt/motoservice/versions. Root never opens a path in
+# them, because a link planted there by the service could redirect it: files there are read and
+# written as the service user, and a new version arrives through a root-owned staging folder.
+#
 # The JavaScript snippets run on the release's Node runtime are in single quotes on purpose.
 # shellcheck disable=SC2016
 set -euo pipefail
@@ -14,6 +18,9 @@ readonly CONFIG_FILE=$CONFIG_DIR/config.json
 readonly UNIT_FILE=/etc/systemd/system/motoservice.service
 readonly SERVICE=motoservice
 readonly VERSION_PATTERN='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
+# The addresses a workshop certificate can cover: PERMITTED_IP_RANGES in packages/api, which a
+# test in apps/server compares with this list.
+readonly PRIVATE_RANGES='10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 127.0.0.0/8 ::1/128 fc00::/7'
 # Three attempts at the launcher's default ready timeout of 120 s, with room to spare.
 readonly START_TIMEOUT_S=600
 
@@ -56,7 +63,8 @@ js() {
   "$NODE" --input-type=module -e "$code" -- "$@"
 }
 
-# Replaces FILE with standard input in one rename: write_file FILE OWNER:GROUP MODE
+# Replaces FILE, in a folder only root can write, with standard input:
+# write_file FILE OWNER:GROUP MODE
 write_file() {
   local temporary=$1.new
   (umask 077 && cat >"$temporary")
@@ -65,7 +73,21 @@ write_file() {
   mv -f "$temporary" "$1"
 }
 
-# Replaces the folder TARGET with a root-owned copy of SOURCE: replace_dir SOURCE TARGET
+# Prints a file of the data folder, read as the service user: read_data_file NAME
+read_data_file() {
+  runuser -u motoservice -- cat -- "$DATA_DIR/$1"
+}
+
+# Replaces a file of the data folder with standard input, written durably as the service user:
+# write_data_file NAME
+write_data_file() {
+  runuser -u motoservice -- sh -c \
+    'umask 027 && cat >"$1.new" && sync -- "$1.new" && mv -f -- "$1.new" "$1" && sync -- "${1%/*}"' \
+    sh "$DATA_DIR/$1"
+}
+
+# Replaces the folder TARGET, in a folder only root can write, with a root-owned copy of SOURCE:
+# replace_dir SOURCE TARGET
 replace_dir() {
   rm -rf "$2.new" "$2.old"
   cp -R "$1" "$2.new"
@@ -78,18 +100,24 @@ replace_dir() {
   rm -rf "$2.old"
 }
 
-# The version the server answers with, or nothing while it is not serving yet.
-served_version() {
-  js '
-import fs from "node:fs";
-import https from "node:https";
-const [caFile, host, port] = process.argv.slice(1);
-let ca;
-try {
-  ca = fs.readFileSync(caFile, "utf8");
-} catch {
-  process.exit(0);
+# "current,failed versions separated by spaces", from state.json.
+read_state() {
+  read_data_file state.json | js '
+import { json } from "node:stream/consumers";
+const state = await json(process.stdin);
+console.log(`${state.current},${(state.failed ?? []).join(" ")}`);
+'
 }
+
+# The version the server answers with on HOST and PORT, or nothing while it doesn't answer:
+# served_version HOST PORT
+served_version() {
+  read_data_file tls/ca/ca.crt 2>/dev/null | js '
+import https from "node:https";
+import { text } from "node:stream/consumers";
+const [host, port] = process.argv.slice(1);
+const ca = await text(process.stdin);
+if (ca === "") process.exit(0);
 const request = https.get({ host, port: Number(port), path: "/api/v1/meta", ca, timeout: 3000 }, (response) => {
   let body = "";
   response.setEncoding("utf8");
@@ -102,16 +130,45 @@ const request = https.get({ host, port: Number(port), path: "/api/v1/meta", ca, 
 });
 request.on("timeout", () => request.destroy());
 request.on("error", () => {});
-' "$DATA_DIR/tls/ca/ca.crt" "$1" "$2"
+' "$1" "$2" || true
 }
 
-# "current,failed versions separated by spaces", from state.json.
-read_state() {
-  js '
-import fs from "node:fs";
-const state = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-console.log(`${state.current},${(state.failed ?? []).join(" ")}`);
-' "$DATA_DIR/state.json"
+# Restarts the service and waits until the launcher has made VERSION current and it answers on
+# HOST and PORT: start_and_wait VERSION HOST PORT. Sets outcome to ready, rolled-back (VERSION
+# failed, and the launcher went back to $current), crashed (systemd had to start the launcher
+# again) or timeout.
+start_and_wait() {
+  local version=$1 host=$2 port=$3 restarts deadline notice state
+  systemctl restart "$SERVICE"
+  restarts=$(systemctl show --property NRestarts --value "$SERVICE")
+  deadline=$((SECONDS + START_TIMEOUT_S))
+  notice=$((SECONDS + 30))
+  outcome=timeout
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    if state=$(read_state); then
+      IFS=, read -r current failed <<<"$state"
+    fi
+    case " $failed " in
+      *" $version "*)
+        outcome=rolled-back
+        return
+        ;;
+    esac
+    if [ "$current" = "$version" ] && [ "$(served_version "$host" "$port")" = "$version" ]; then
+      outcome=ready
+      return
+    fi
+    # The launcher exits when the current version can't start, and systemd starts it again.
+    if [ "$(systemctl show --property NRestarts --value "$SERVICE")" != "$restarts" ]; then
+      outcome=crashed
+      return
+    fi
+    if [ "$SECONDS" -ge "$notice" ]; then
+      step "Still waiting for $version to start"
+      notice=$((SECONDS + 30))
+    fi
+    sleep 1
+  done
 }
 
 opt_listen=
@@ -196,23 +253,29 @@ if [ -e "$DATA_DIR/state.json" ]; then
   esac
 fi
 
-existing=$(js '
-import fs from "node:fs";
-const file = process.argv[1];
+previous_config=
+if [ -e "$CONFIG_FILE" ]; then
+  previous_config=$(cat "$CONFIG_FILE")
+fi
+existing=$(printf '%s' "$previous_config" | js '
+import { text } from "node:stream/consumers";
+const source = await text(process.stdin);
 let config = {};
-try {
-  config = JSON.parse(fs.readFileSync(file, "utf8"));
-} catch (error) {
-  if (error.code !== "ENOENT") {
-    console.error(`${file} is not valid JSON: fix it or remove it`);
+if (source !== "") {
+  try {
+    config = JSON.parse(source);
+  } catch {
+    console.error(`${process.argv[1]} is not valid JSON: fix it or remove it`);
     process.exit(1);
   }
 }
 console.log([config.httpsPort, config.bootstrapPort, config.channel, config.listen].map((value) => value ?? "").join(","));
 ' "$CONFIG_FILE")
 IFS=, read -r had_https_port had_bootstrap_port had_channel had_listen <<<"$existing"
-https_port=${opt_https_port:-${had_https_port:-8443}}
-bootstrap_port=${opt_bootstrap_port:-${had_bootstrap_port:-8088}}
+old_https_port=${had_https_port:-8443}
+old_bootstrap_port=${had_bootstrap_port:-8088}
+https_port=${opt_https_port:-$old_https_port}
+bootstrap_port=${opt_bootstrap_port:-$old_bootstrap_port}
 channel=${opt_channel:-${had_channel:-stable}}
 listen=${opt_listen:-$had_listen}
 
@@ -227,6 +290,18 @@ case $channel in
   *) fail "the channel is canary or stable, not $channel" ;;
 esac
 if [ -n "$listen" ]; then
+  js '
+import net from "node:net";
+const [address, ranges] = process.argv.slice(1);
+const permitted = new net.BlockList();
+for (const range of ranges.split(" ")) {
+  const [base, prefix] = range.split("/");
+  permitted.addSubnet(base, Number(prefix), net.isIP(base) === 6 ? "ipv6" : "ipv4");
+}
+const family = net.isIP(address);
+process.exit(family !== 0 && permitted.check(address, family === 6 ? "ipv6" : "ipv4") ? 0 : 1);
+' "$listen" "$PRIVATE_RANGES" ||
+    fail "$listen is not a private address; the workshop serves its LAN only"
   ip -o address show | awk '{ split($4, address, "/"); print address[1] }' | grep -Fxq -- "$listen" ||
     fail "$listen is not an address of this machine (see: ip -brief address)"
 fi
@@ -237,12 +312,23 @@ fi
 running=false
 if systemctl is-active --quiet "$SERVICE"; then
   running=true
-else
-  for port in "$https_port" "$bootstrap_port"; do
-    if ss -Hltn "sport = :$port" | grep -q .; then
-      fail "port $port is in use by another program; choose another with --https-port or --bootstrap-port"
-    fi
-  done
+fi
+for port in "$https_port" "$bootstrap_port"; do
+  # A running service holds its own ports until it restarts.
+  if $running && { [ "$port" = "$old_https_port" ] || [ "$port" = "$old_bootstrap_port" ]; }; then
+    continue
+  fi
+  if ss -Hltn "sport = :$port" | grep -q .; then
+    fail "port $port is in use by another program; choose another with --https-port or --bootstrap-port"
+  fi
+done
+
+# Settings the server can't use would make the launcher blame the new version, so new network
+# settings are first tried with the current version, and taken back if it can't start.
+network_changed=false
+if $installed && $start && { [ "$https_port" != "$old_https_port" ] ||
+  [ "$bootstrap_port" != "$old_bootstrap_port" ] || [ "$listen" != "$had_listen" ]; }; then
+  network_changed=true
 fi
 
 # --- Install ---
@@ -257,43 +343,40 @@ install -d -m 0755 -o motoservice -g motoservice "$INSTALL_DIR/versions"
 install -d -m 0750 -o motoservice -g motoservice "$DATA_DIR"
 install -d -m 0750 -o root -g motoservice "$CONFIG_DIR"
 
-# The version folder belongs to the service, so that the updater can remove old versions.
+# A version folder belongs to the service, so that the updater can remove old versions.
+staging=
+trap '[ -z "$staging" ] || rm -rf -- "$staging"' EXIT
 target=$INSTALL_DIR/versions/$version
-if [ ! -d "$target" ]; then
-  rm -rf "$target.partial"
-  cp -R "$HERE/bundle" "$target.partial"
-  chown -R motoservice:motoservice "$target.partial"
-  chmod -R u=rwX,go=rX "$target.partial"
-  mv "$target.partial" "$target"
+if [ ! -e "$target" ]; then
+  staging=$(mktemp -d "$INSTALL_DIR/.staging.XXXXXX")
+  cp -R "$HERE/bundle/." "$staging"
+  chmod -R u=rwX,go=rX "$staging"
+  chown -R motoservice:motoservice "$staging"
+  mv -T "$staging" "$target"
 fi
 # The launcher and its runtime belong to root: the service can't change what supervises it.
 replace_dir "$HERE/bundle/node" "$INSTALL_DIR/runtime"
 replace_dir "$HERE/launcher" "$INSTALL_DIR/launcher"
 
-config=$(js '
-import fs from "node:fs";
-const [file, httpsPort, bootstrapPort, channel, listen] = process.argv.slice(1);
-let config = {};
-try {
-  config = JSON.parse(fs.readFileSync(file, "utf8"));
-} catch {}
-const next = { ...config, httpsPort: Number(httpsPort), bootstrapPort: Number(bootstrapPort), channel };
+config=$(printf '%s' "$previous_config" | js '
+import { text } from "node:stream/consumers";
+const [httpsPort, bootstrapPort, channel, listen] = process.argv.slice(1);
+const source = await text(process.stdin);
+const next = { ...(source === "" ? {} : JSON.parse(source)), httpsPort: Number(httpsPort), bootstrapPort: Number(bootstrapPort), channel };
 if (listen) next.listen = listen;
 console.log(JSON.stringify(next, null, 2));
-' "$CONFIG_FILE" "$https_port" "$bootstrap_port" "$channel" "$listen")
+' "$https_port" "$bootstrap_port" "$channel" "$listen")
 printf '%s\n' "$config" | write_file "$CONFIG_FILE" root:motoservice 0640
 if [ -n "$feed_token_file" ]; then
   write_file "$CONFIG_DIR/feed-token" root:motoservice 0640 <"$feed_token_file"
 fi
 
-# The first install writes state.json; after that only the launcher writes it, and an upgrade
-# asks for the new version in pending.json (architecture §6, The launcher).
-if $installed; then
-  printf '{ "version": "%s" }\n' "$version" |
-    write_file "$DATA_DIR/pending.json" motoservice:motoservice 0640
-else
-  printf '{\n  "current": "%s",\n  "failed": []\n}\n' "$version" |
-    write_file "$DATA_DIR/state.json" motoservice:motoservice 0640
+# The first install writes state.json; after that only the launcher writes it, and the version to
+# start is asked for in pending.json (architecture §6, The launcher).
+if ! $installed; then
+  printf '{\n  "current": "%s",\n  "failed": []\n}\n' "$version" | write_data_file state.json
+elif ! $start; then
+  printf '{ "version": "%s" }\n' "$version" | write_data_file pending.json
 fi
 
 install -m 0644 -o root -g root "$HERE/motoservice.service" "$UNIT_FILE"
@@ -326,38 +409,33 @@ fi
 
 # --- Start, and wait until the launcher has decided ---
 
-step "Starting MotoService $version"
-systemctl restart "$SERVICE"
-restarts=$(systemctl show --property NRestarts --value "$SERVICE")
 probe_host=${listen:-127.0.0.1}
-deadline=$((SECONDS + START_TIMEOUT_S))
-notice=$((SECONDS + 30))
-outcome=timeout
-while [ "$SECONDS" -lt "$deadline" ]; do
-  if state=$(read_state); then
-    IFS=, read -r current failed <<<"$state"
+if $network_changed; then
+  step "Trying the new network settings with $current"
+  printf '{ "version": "%s" }\n' "$current" | write_data_file pending.json
+  start_and_wait "$current" "$probe_host" "$https_port"
+  if [ "$outcome" != ready ]; then
+    tried=$outcome
+    step "Putting the previous settings back"
+    if [ -n "$previous_config" ]; then
+      printf '%s\n' "$previous_config" | write_file "$CONFIG_FILE" root:motoservice 0640
+    else
+      rm -f "$CONFIG_FILE"
+    fi
+    start_and_wait "$current" "${had_listen:-127.0.0.1}" "$old_https_port"
+    if [ "$outcome" = ready ]; then
+      fail "$current did not start with the new network settings ($tried), so the previous ones are back and it runs with them. Its log: journalctl -u motoservice"
+    fi
+    fail "$current did not start with the new network settings ($tried), nor with the previous ones put back. Its log: journalctl -u motoservice"
   fi
-  case " $failed " in
-    *" $version "*)
-      outcome=rolled-back
-      break
-      ;;
-  esac
-  if [ "$current" = "$version" ] && [ "$(served_version "$probe_host" "$https_port")" = "$version" ]; then
-    outcome=ready
-    break
+fi
+if ! { $network_changed && [ "$version" = "$current" ]; }; then
+  if $installed; then
+    printf '{ "version": "%s" }\n' "$version" | write_data_file pending.json
   fi
-  # The launcher exits when the current version can't start, and systemd starts it again.
-  if [ "$(systemctl show --property NRestarts --value "$SERVICE")" != "$restarts" ]; then
-    outcome=crashed
-    break
-  fi
-  if [ "$SECONDS" -ge "$notice" ]; then
-    step "Still waiting for $version to start"
-    notice=$((SECONDS + 30))
-  fi
-  sleep 1
-done
+  step "Starting MotoService $version"
+  start_and_wait "$version" "$probe_host" "$https_port"
+fi
 
 case $outcome in
   rolled-back)
@@ -369,11 +447,11 @@ case $outcome in
     ;;
 esac
 
-fingerprint=$(js '
-import fs from "node:fs";
+fingerprint=$(read_data_file tls/ca/ca.crt | js '
 import { X509Certificate } from "node:crypto";
-console.log(new X509Certificate(fs.readFileSync(process.argv[1])).fingerprint256);
-' "$DATA_DIR/tls/ca/ca.crt")
+import { text } from "node:stream/consumers";
+console.log(new X509Certificate(await text(process.stdin)).fingerprint256);
+')
 if [ -n "$listen" ]; then
   hosts=("$listen")
 else

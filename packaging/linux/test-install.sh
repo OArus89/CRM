@@ -1,7 +1,7 @@
 #!/bin/bash
 # CI only: installs two releases on this machine's systemd and checks the image install, the first
-# start, an upgrade, the rollback of a release that never gets ready, and a clean stop
-# (architecture §6). It changes the machine, so run it as root on a disposable one:
+# start, an upgrade, changed network settings, the rollback of a release that never gets ready,
+# and a clean stop (architecture §6). It changes the machine, so run it as root on a disposable one:
 #   test-install.sh FIRST.tar.gz SECOND.tar.gz
 set -euo pipefail
 
@@ -47,6 +47,37 @@ unpack() {
   tar -xzf "$1" -C "$work/$2" --strip-components=1
 }
 
+# Holds TCP port 9443 until stop_holding: hold_port listen, or hold_port bind (bound without
+# listening, which install.sh can't see but the server can't bind either).
+hold_port() {
+  python3 -c '
+import socket, sys, time
+held = socket.socket()
+held.bind(("0.0.0.0", 9443))
+if sys.argv[1] == "listen":
+    held.listen()
+time.sleep(600)
+' "$1" &
+  holder=$!
+  sleep 1
+}
+
+stop_holding() {
+  kill "$holder"
+  wait "$holder" 2>/dev/null || true
+}
+
+# refused DESCRIPTION MESSAGE COMMAND...: the command fails, saying MESSAGE.
+refused() {
+  local description=$1 message=$2
+  shift 2
+  if "$@" 2>"$work/error"; then
+    fail "$description: it succeeded"
+  fi
+  grep -qF -- "$message" "$work/error" || fail "$description: $(cat "$work/error")"
+  echo "ok: $description"
+}
+
 unpack "$1" first
 unpack "$2" second
 v1=$(jq -r .version "$work/first/bundle/bundle.json")
@@ -59,12 +90,11 @@ expect "the service is not running" "$(systemctl is-active motoservice || true)"
 expect "nothing unique to a server exists yet" "$(ls -A /var/lib/motoservice)" state.json
 expect "state.json names $v1" "$(jq -r .current "$STATE")" "$v1"
 
-echo "--- A listen address of another machine is refused"
-if "$work/first/install.sh" --listen 203.0.113.7 2>"$work/error"; then
-  fail "install.sh accepted 203.0.113.7"
-fi
-grep -q "is not an address of this machine" "$work/error" || fail "$(cat "$work/error")"
-echo "ok: install.sh refuses 203.0.113.7"
+echo "--- Listen addresses the server can't use are refused"
+refused "a public address" "203.0.113.7 is not a private address" \
+  "$work/first/install.sh" --listen 203.0.113.7
+refused "an address of another machine" "192.168.255.254 is not an address of this machine" \
+  "$work/first/install.sh" --listen 192.168.255.254
 
 echo "--- First start"
 "$work/first/install.sh"
@@ -81,6 +111,31 @@ echo "--- Upgrade"
 expect "the API serves $v2" "$(served)" "$v2"
 expect "$v2 is current, after $v1" "$(jq -c '[.current, .previous]' "$STATE")" "[\"$v2\",\"$v1\"]"
 
+echo "--- New network settings are tried with the current version first"
+"$work/second/install.sh" --bootstrap-port 8089
+expect "the bootstrap page moved to 8089" \
+  "$(curl -fsS -o /dev/null -w '%{http_code}' http://localhost:8089/)" 200
+expect "the API still serves $v2" "$(served)" "$v2"
+"$work/second/install.sh" --bootstrap-port 8088
+expect "the bootstrap page is back on 8088" \
+  "$(curl -fsS -o /dev/null -w '%{http_code}' http://localhost:8088/)" 200
+
+echo "--- A port another program listens on is refused"
+hold_port listen
+refused "port 9443 while another program listens on it" "port 9443 is in use" \
+  "$work/second/install.sh" --https-port 9443
+stop_holding
+
+echo "--- Network settings the server can't use are taken back"
+hold_port bind
+refused "port 9443 while another program holds it" \
+  "did not start with the new network settings (crashed), so the previous ones are back" \
+  "$work/second/install.sh" --https-port 9443
+stop_holding
+expect "the HTTPS port is 8443 again" "$(jq -r .httpsPort "$CONFIG")" 8443
+expect "the API serves $v2 on 8443" "$(served)" "$v2"
+expect "no version is blamed" "$(jq -r '.failed | length' "$STATE")" 0
+
 echo "--- A release that never gets ready is rolled back"
 cp -R "$work/second" "$work/broken"
 v3=9.9.9
@@ -89,21 +144,14 @@ jq --arg version "$v3" '.version = $version' "$work/second/bundle/bundle.json" \
 echo 'setInterval(() => {}, 1000);' >"$work/broken/bundle/server/main.mjs"
 mkdir -p "$DROP_IN"
 printf '[Service]\nEnvironment=MOTOSERVICE_READY_TIMEOUT_MS=3000\n' >"$DROP_IN/ci.conf"
-if "$work/broken/install.sh" 2>"$work/error"; then
-  fail "install.sh reported success for a release that never gets ready"
-fi
-grep -q "$v3 never got ready, so the server went back to $v2" "$work/error" ||
-  fail "$(cat "$work/error")"
-echo "ok: install.sh reports the rollback"
+refused "a release that never gets ready" "$v3 never got ready, so the server went back to $v2" \
+  "$work/broken/install.sh"
 expect "$v3 is marked failed" "$(jq -r '.failed | join(" ")' "$STATE")" "$v3"
 expect "$v2 is still current" "$(jq -r .current "$STATE")" "$v2"
 wait_served "$v2"
 expect "the API serves $v2 again" "$(served)" "$v2"
-if "$work/broken/install.sh" 2>"$work/error"; then
-  fail "install.sh installed a release that failed before"
-fi
-grep -q "was installed before and never got ready" "$work/error" || fail "$(cat "$work/error")"
-echo "ok: install.sh refuses a release that failed before"
+refused "a release that failed before" "was installed before and never got ready" \
+  "$work/broken/install.sh"
 rm -rf "$DROP_IN"
 systemctl daemon-reload
 

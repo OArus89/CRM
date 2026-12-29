@@ -224,7 +224,7 @@ systemd: motoservice.service
 | Runs as | system user `motoservice`, under systemd sandboxing (`ProtectSystem=strict`, `ReadWritePaths` limited to data and `versions/`) |
 | Start | at boot, `Restart=always` |
 | First install | `sudo ./install.sh` from the tarball: checks the distro, systemd and free ports; creates the user and directories; opens the ports in ufw/firewalld only with `--open-firewall`; prints the setup address and code. It never prompts: every answer is a flag (`--listen`, `--https-port`, `--bootstrap-port`, `--channel`, `--feed-token-file`), so it runs unattended over ssh. `--no-start` enables the unit for the next boot without starting it, for the production image |
-| Upgrade by hand | `sudo ./install.sh` from a newer tarball: adds the version, asks the launcher for it in `pending.json`, restarts the service and reports whether the version got ready or was rolled back. Settings from the earlier install are kept unless a flag changes them. It refuses a version that failed before |
+| Upgrade by hand | `sudo ./install.sh` from a newer tarball: adds the version, asks the launcher for it in `pending.json`, restarts the service and reports whether the version got ready or was rolled back. Settings from the earlier install are kept unless a flag changes them. New network settings are first tried with the current version and taken back if it can't start with them, so a release is never blamed for them. It refuses a version that failed before |
 
 **First run**
 1. The server generates the workshop CA and a one-time setup code.
