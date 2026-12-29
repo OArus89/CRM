@@ -123,7 +123,7 @@ An implementer starts by reading CLAUDE.md, its issue, the module doc, and the s
    - pnpm, strict TypeScript, lint and format, Vitest, `.gitattributes` (LF).
    - A Gradle skeleton in `apps/android`.
    - `ci.yml` with the static, test (ubuntu + windows) and android jobs.
-   - Branch protection on `main`.
+   - Protecting `main`: a `prepare` script enables the pre-push hook from `.githooks/`. Branch protection too, if the account moves to GitHub Pro.
 2. **Server skeleton:**
    - Fastify over HTTPS with a certificate from a generated CA, the HTTP bootstrap page, `GET /api/v1/meta`, and the OpenAPI export with client generation.
    - A web page served by the server, with a Playwright smoke test.

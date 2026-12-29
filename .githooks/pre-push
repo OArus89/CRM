@@ -1,0 +1,12 @@
+#!/bin/sh
+# Blocks direct pushes to main. GitHub Free can't protect branches in a private
+# repository, so this hook enforces the PR-only rule locally.
+# Emergency override: ALLOW_MAIN_PUSH=1 git push ...
+[ "$ALLOW_MAIN_PUSH" = "1" ] && exit 0
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [ "$remote_ref" = "refs/heads/main" ]; then
+    echo "pre-push: direct pushes to main are not allowed; open a pull request instead." >&2
+    exit 1
+  fi
+done
+exit 0

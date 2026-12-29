@@ -169,7 +169,8 @@ Scanned workshop labels encode `MS1:<type>:<id>`, never a URL or an IP address. 
 ## Git, CI and releases
 
 - **Branches and PRs:**
-  - Trunk-based on `main` (protected).
+  - Trunk-based on `main`. **Never push to `main` directly**; every change goes through a PR.
+  - GitHub Free can't enforce this on a private repository, so the local pre-push hook in `.githooks/` does. Enable it with `git config core.hooksPath .githooks`.
   - Branch names: `<type>/<issue>-<slug>`.
   - PR titles are Conventional Commits, merged with squash. The PR body lists requirement IDs and closes the issue.
   - Merging needs green CI, a reviewer-agent pass and the owner's approval.
