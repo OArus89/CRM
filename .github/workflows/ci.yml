@@ -24,6 +24,7 @@ jobs:
       updates: ${{ steps.filter.outputs.updates }}
       migrations: ${{ steps.filter.outputs.migrations }}
       android: ${{ steps.filter.outputs.android }}
+      api: ${{ steps.filter.outputs.api }}
     steps:
       - uses: actions/checkout@v5
       - uses: dorny/paths-filter@v3
@@ -76,6 +77,10 @@ jobs:
               - 'test-fixtures/**'
               - '.editorconfig'
               - '.github/workflows/ci.yml'
+            # The API contract: the api-compat job.
+            api:
+              - 'packages/contracts/openapi.json'
+              - '.github/workflows/ci.yml'
 
   static:
     runs-on: ubuntu-latest
@@ -122,6 +127,53 @@ jobs:
           git status --porcelain -- packages/db/migrations
           test -z "$(git status --porcelain -- packages/db/migrations)"
       - run: pnpm check:migrations
+
+  # /api/v1 changes are additive only (CLAUDE.md, API contract): an older app must keep working
+  # with a newer server. openapi.json is compared with the one each earlier release shipped, canary
+  # or stable, and with the one in the commit it follows: a PR's base, or main before a push, which
+  # may not be a canary yet. So a breaking change fails before it merges, let alone ships.
+  # Retiring /api/v1 once v2 has shipped in a stable release will need an exception here: removing
+  # it breaks every release before.
+  api-compat:
+    needs: changes
+    if: needs.changes.outputs.api == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The release tags, to compare with what they shipped.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: openapi.json breaks nothing a release offered (oasdiff)
+        env:
+          OASDIFF_VERSION: 1.46.0
+          OASDIFF_SHA256: f426537c8798109d096d2b72e63b02bfcc1de03f3b732c215032b872f76b39c9
+        run: |
+          dir=$RUNNER_TEMP/oasdiff
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/oasdiff.tar.gz" \
+            "https://github.com/oasdiff/oasdiff/releases/download/v$OASDIFF_VERSION/oasdiff_${OASDIFF_VERSION}_linux_amd64.tar.gz"
+          echo "$OASDIFF_SHA256  $dir/oasdiff.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/oasdiff.tar.gz" -C "$dir" oasdiff
+          # Only the releases this commit comes after: a re-run of an old PR run, or a PR into a
+          # branch behind main, isn't held to a later one.
+          releases=$(git tag --list 'v*' --merged HEAD)
+          if [ -z "$releases" ]; then
+            echo "::error::No release tag in this commit's history: is the checkout shallow, or the base older than the first release?"
+            exit 1
+          fi
+          # HEAD^1 is the commit this one follows. Each openapi.json once, since most releases
+          # ship the one the release before them did.
+          declare -A compared
+          for ref in HEAD^1 $releases; do
+            blob=$(git rev-parse "$ref:packages/contracts/openapi.json")
+            if [ -n "${compared[$blob]:-}" ]; then continue; fi
+            compared[$blob]=1
+            echo "Against $ref:"
+            git cat-file blob "$blob" > "$dir/before.json"
+            "$dir/oasdiff" breaking "$dir/before.json" packages/contracts/openapi.json --fail-on ERR
+          done
 
   # The repository is public: a secret in any commit is out for good (release-process §1). The scan
   # covers the whole history, which takes seconds, so a secret on any branch fails every PR.
@@ -337,6 +389,7 @@ jobs:
       [
         changes,
         static,
+        api-compat,
         secrets,
         migrations,
         test,

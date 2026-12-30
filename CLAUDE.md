@@ -221,7 +221,7 @@ Scanned workshop labels encode `MS1:<type>:<id>`, never a URL or an IP address. 
   - **Exception:** a change to a workflow that names the `stable` environment or uses its secrets needs the owner's approval before it merges.
 - **Remote:** `git@github-crm:OArus89/CRM.git`. The `github-crm` alias in `~/.ssh/config` uses the repo deploy key `~/.ssh/crm_deploy`.
 - **CI (GitHub Actions):**
-  - Static checks (including OpenAPI freshness and oasdiff), migrations, web E2E, Android (lint, unit tests, emulator tests) and Linux packaging run on `ubuntu-latest`.
+  - Static checks (including OpenAPI freshness), API compatibility (oasdiff), migrations, web E2E, Android (lint, unit tests, emulator tests) and Linux packaging run on `ubuntu-latest`.
   - The TypeScript test suite also runs on `windows-latest`.
   - Jobs use path filters behind one required aggregate check, `ci-ok`, which also needs the `secrets` job: gitleaks over the whole history.
   - **Never add a self-hosted runner:** a pull request from a fork could run its code on it.
