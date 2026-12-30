@@ -1,5 +1,5 @@
 import { newId, ormOf, recordAudit, schema, transaction, type Sqlite } from '@motoservice/db';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import {
   isPermissionCode,
   isPreset,
@@ -163,6 +163,16 @@ export function normalizeLogin(login: string): string {
  */
 let unknownUserHash: Promise<string> | undefined;
 
+/**
+ * Makes what an unknown login is compared against, ahead of the first sign-in, so that the first
+ * takes no longer than any other.
+ */
+export function prepareSignIn(): void {
+  unknownUserHash ??= hashPassword(newToken());
+  // Awaited by every sign-in; until then, a failure must not end the process.
+  unknownUserHash.catch(() => undefined);
+}
+
 export type SignIn =
   | { readonly kind: 'signed-in'; readonly token: string; readonly caller: Caller }
   | { readonly kind: 'refused' };
@@ -172,6 +182,9 @@ export type SignIn =
  * password, an unknown login and a deactivated user are refused alike. Both outcomes go into the
  * audit log, never with the password or the login that was tried: a refusal names the account
  * tried, if it exists, and otherwise the device.
+ *
+ * A sign-in that succeeds ends the session REPLACING, the token the request carried, if it is
+ * still live on the device: a browser keeps one session cookie, which the new session overwrites.
  */
 export async function signIn(
   db: Sqlite,
@@ -179,6 +192,7 @@ export async function signIn(
   attempt: { readonly login: string; readonly password: string },
   now: number,
   settings: AuthSettings,
+  replacing?: string,
 ): Promise<SignIn> {
   const orm = ormOf(db);
   const login = normalizeLogin(attempt.login);
@@ -222,6 +236,30 @@ export async function signIn(
       lastSeenAt: now,
       expiresAt: now + settings.sessionMaxMs,
     };
+    const replaced =
+      replacing === undefined
+        ? undefined
+        : orm
+            .select({ id: sessions.id })
+            .from(sessions)
+            .where(
+              and(
+                eq(sessions.tokenHash, hashToken(replacing)),
+                eq(sessions.deviceId, device.id),
+                isNull(sessions.endedAt),
+              ),
+            )
+            .get();
+    if (replaced !== undefined) {
+      orm.update(sessions).set({ endedAt: now }).where(eq(sessions.id, replaced.id)).run();
+      recordAudit(db, {
+        ...audited,
+        actorId: user.id,
+        action: 'auth.session_replaced',
+        entityType: 'session',
+        entityId: replaced.id,
+      });
+    }
     orm.insert(sessions).values(session).run();
     recordAudit(db, {
       ...audited,

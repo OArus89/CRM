@@ -1,8 +1,10 @@
 /**
  * Slows down password guessing (architecture §10, Login is rate-limited): after LIMIT failed
  * sign-ins within WINDOW_MS for a key, such as a device or an address, the key is refused until
- * the oldest of them is WINDOW_MS old. A success clears nothing, so that a valid account can't
- * cover for guesses at others. The count lives in memory: a restart forgets it.
+ * the oldest of them is WINDOW_MS old. An attempt counts as failed from its start until it
+ * succeeds, so that attempts made all at once can't get past the limit while their passwords are
+ * checked. A success takes back only its own attempt, so that a valid account can't cover for
+ * guesses at others. The count lives in memory: a restart forgets it.
  */
 export class SignInThrottle {
   readonly #limit: number;
@@ -26,13 +28,25 @@ export class SignInThrottle {
     return longest;
   }
 
-  /** Counts a failed sign-in against each of KEYS. */
-  fail(keys: readonly string[], now: number): void {
-    for (const key of keys) this.#failures.set(key, [...this.#recent(key, now), now]);
+  /**
+   * Counts an attempt against each of KEYS as failed, before its outcome is known. Call
+   * `succeeded` on the result if it turns out to succeed.
+   */
+  begin(keys: readonly string[], now: number): { succeeded: () => void } {
     // Forget keys whose failures have all aged out, so that the map doesn't grow without end.
     for (const [key] of this.#failures) {
       if (this.#recent(key, now).length === 0) this.#failures.delete(key);
     }
+    for (const key of keys) this.#failures.set(key, [...this.#recent(key, now), now]);
+    return {
+      succeeded: () => {
+        for (const key of keys) {
+          const failures = this.#failures.get(key) ?? [];
+          const own = failures.lastIndexOf(now);
+          if (own >= 0) failures.splice(own, 1);
+        }
+      },
+    };
   }
 
   #recent(key: string, now: number): number[] {

@@ -9,7 +9,13 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { ApiContext } from '../../options.ts';
 import { callerOf } from '../../platform/access.ts';
-import { pairedDevice, signIn, signOut, type Caller } from '../../platform/auth/caller.ts';
+import {
+  pairedDevice,
+  prepareSignIn,
+  signIn,
+  signOut,
+  type Caller,
+} from '../../platform/auth/caller.ts';
 import {
   clearCookie,
   credentialsOf,
@@ -26,6 +32,7 @@ export const authRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clock, 
   // Five wrong passwords a quarter of an hour on one device, twenty from one address.
   const byDevice = new SignInThrottle(5, FIFTEEN_MINUTES_MS);
   const byAddress = new SignInThrottle(20, FIFTEEN_MINUTES_MS);
+  prepareSignIn();
 
   app.route({
     method: 'POST',
@@ -36,7 +43,7 @@ export const authRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clock, 
       operationId: 'signIn',
       summary: 'Signs a user in on a paired device',
       description:
-        'A wrong password, an unknown login and a deactivated user get the same INVALID_CREDENTIALS. After too many failures, a device or an address gets RATE_LIMITED for a while.',
+        'A wrong password, an unknown login and a deactivated user get the same INVALID_CREDENTIALS. After too many failures, a device or an address gets RATE_LIMITED for a while. A sign-in ends the session whose token the request carries, if any.',
       tags: ['auth'],
       body: signInRequest,
       response: { 200: signInResult, default: errorResponse },
@@ -58,12 +65,13 @@ export const authRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clock, 
         void reply.header('retry-after', String(Math.ceil(wait / 1000)));
         throw new ApiError('RATE_LIMITED', 429, 'Too many failed sign-ins; try again later');
       }
-      const result = await signIn(db, device, request.body, now, auth);
+      // Counted as failed until it succeeds, so that attempts made at once count too.
+      const attempts = [byDevice.begin(deviceKey, now), byAddress.begin(addressKey, now)];
+      const result = await signIn(db, device, request.body, now, auth, credentials.session);
       if (result.kind === 'refused') {
-        byDevice.fail(deviceKey, now);
-        byAddress.fail(addressKey, now);
         throw new ApiError('INVALID_CREDENTIALS', 401, 'Wrong login or password');
       }
+      for (const attempt of attempts) attempt.succeeded();
       if (credentials.inHeaders) return { ...sessionOf(result.caller), token: result.token };
       setCookie(reply, SESSION_COOKIE, result.token, result.caller.session.expiresAt - now);
       return sessionOf(result.caller);

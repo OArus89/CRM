@@ -32,7 +32,7 @@ export interface paths {
         put?: never;
         /**
          * Signs a user in on a paired device
-         * @description A wrong password, an unknown login and a deactivated user get the same INVALID_CREDENTIALS. After too many failures, a device or an address gets RATE_LIMITED for a while.
+         * @description A wrong password, an unknown login and a deactivated user get the same INVALID_CREDENTIALS. After too many failures, a device or an address gets RATE_LIMITED for a while. A sign-in ends the session whose token the request carries, if any.
          */
         post: operations["signIn"];
         delete?: never;

@@ -27,7 +27,8 @@ class MotoServiceApi(
      * Signs a user in on a paired device
      *
      * A wrong password, an unknown login and a deactivated user get the same INVALID_CREDENTIALS.
-     * After too many failures, a device or an address gets RATE_LIMITED for a while.
+     * After too many failures, a device or an address gets RATE_LIMITED for a while. A sign-in ends
+     * the session whose token the request carries, if any.
      *
      * `POST /api/v1/auth/sign-in`
      */

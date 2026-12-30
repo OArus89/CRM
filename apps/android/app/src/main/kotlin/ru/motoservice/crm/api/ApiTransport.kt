@@ -131,8 +131,11 @@ class ApiTransport(
         const val HTTP_OK = 200
         const val HTTP_MULTIPLE_CHOICES = 300
 
-        /** OkHttp refuses a POST, PUT or PATCH without a body. */
-        fun emptyBodyFor(method: String): RequestBody? = if (method in BODY_METHODS) ByteArray(0).toRequestBody(JSON) else null
+        /**
+         * OkHttp refuses a POST, PUT or PATCH without a body, so such a request gets an empty one, with
+         * no content type: an empty body labelled JSON is no JSON, and the server would refuse it.
+         */
+        fun emptyBodyFor(method: String): RequestBody? = if (method in BODY_METHODS) ByteArray(0).toRequestBody(null) else null
 
         /** Runs the call on OkHttp's threads, reading the whole body there; cancelling cancels it. */
         suspend fun Call.await(): Reply =

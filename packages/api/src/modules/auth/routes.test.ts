@@ -37,6 +37,10 @@ const cookieHeader = (device: TestDevice) => ({
   cookie: `motoservice_device=${device.credential}`,
 });
 
+/** The session token in a sign-in's Set-Cookie. */
+const sessionCookie = (response: { headers: Record<string, unknown> }) =>
+  /^motoservice_session=([\w-]+)/.exec(String(response.headers['set-cookie']))?.[1] ?? '';
+
 describe('POST /api/v1/auth/sign-in', () => {
   it('gives the app its session token in the body', async () => {
     const device = addDevice(db, workshopId, { kind: 'phone' });
@@ -139,6 +143,51 @@ describe('POST /api/v1/auth/sign-in', () => {
     expect(later.statusCode).toBe(200);
   });
 
+  it('counts attempts made all at once, before their passwords are checked', async () => {
+    const device = addDevice(db, workshopId);
+
+    const answers = await Promise.all(
+      Array.from({ length: 12 }, (_, i) =>
+        signIn(
+          credentialHeaders(device),
+          { login: 'petr', password: `burst-${i}` },
+          '192.168.1.80',
+        ),
+      ),
+    );
+
+    const statuses = answers.map((response) => response.statusCode).sort();
+    expect(statuses).toEqual([...Array<number>(5).fill(401), ...Array<number>(7).fill(429)]);
+  });
+
+  it('ends the session a browser signs in over, and keeps it when the sign-in is refused', async () => {
+    await addUser(db, workshopId, { login: 'Vera', presets: ['mechanic'] });
+    const device = addDevice(db, workshopId);
+    const first = await signIn(cookieHeader(device), { login: 'petr', password: TEST_PASSWORD });
+    const withFirst = {
+      cookie: `motoservice_device=${device.credential}; motoservice_session=${sessionCookie(first)}`,
+    };
+
+    const refused = await signIn(withFirst, { login: 'vera', password: 'wrong' });
+    const stillThere = await app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/session',
+      headers: withFirst,
+    });
+    const second = await signIn(withFirst, { login: 'vera', password: TEST_PASSWORD });
+    const gone = await app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/session',
+      headers: withFirst,
+    });
+
+    expect(refused.statusCode).toBe(401);
+    expect(stillThere.statusCode).toBe(200);
+    expect(second.statusCode).toBe(200);
+    expect(gone.statusCode).toBe(401);
+    expect(errorCode(gone)).toBe('UNAUTHENTICATED');
+  });
+
   it('stops an address after twenty failures, whatever device it names', async () => {
     for (let i = 0; i < 20; i += 1) {
       await signIn(
@@ -204,6 +253,33 @@ describe('POST /api/v1/auth/sign-out', () => {
       .from(schema.auditLog)
       .all();
     expect(actions.map((row) => row.action)).toContain('auth.signed_out');
+  });
+
+  it('takes an empty body labelled JSON, as some HTTP clients send', async () => {
+    const headers = await signedInAs(api, { login: 'terse', presets: ['seller'] });
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/sign-out',
+      headers: { ...headers, 'content-type': 'application/json; charset=utf-8' },
+      payload: '',
+    });
+
+    expect(response.statusCode).toBe(204);
+  });
+
+  it('still refuses a body that is no JSON, or poisons prototypes', async () => {
+    const headers = await signedInAs(api, { login: 'garbled', presets: ['seller'] });
+    const post = (payload: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/sign-out',
+        headers: { ...headers, 'content-type': 'application/json' },
+        payload,
+      });
+
+    expect((await post('{not json')).statusCode).toBe(400);
+    expect((await post('{"__proto__": {"x": 1}}')).statusCode).toBe(400);
   });
 
   it("drops a browser's session cookie", async () => {
