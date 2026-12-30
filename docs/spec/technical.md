@@ -41,9 +41,9 @@ Spec §7, §8 and §11–§15, from Part II (original: [`source/motoservice-prd-
 | Hosting | Vercel or compatible hosting |
 | Repository | Git, migrations, CI |
 
-This is a proposal, not a fixed requirement. Before choosing the production infrastructure, check the region where the database, files and backups are stored, the contract terms, the applicable law, and whether the services are available from the country of operation. If the chosen stack doesn't provide the required jurisdiction, replace the infrastructure before loading real data.
+This is a proposal, not a fixed requirement. Before choosing the production infrastructure, check the region where the database, files and backups are stored, the contract terms, the applicable law, and whether the services are available from the country of operation. If the chosen stack doesn't provide the required jurisdiction, the infrastructure should be replaced before real data is loaded.
 
-> **This edition:** a server on the workshop's Linux machine replaces this cloud stack: local accounts instead of Supabase Auth, SQLite instead of PostgreSQL + RLS, and attachments on the server instead of Supabase Storage. Data stays on the workshop's server, see [architecture](../architecture.md) §17.
+> **This edition:** a server on the workshop's Linux machine replaces Vercel hosting; local accounts replace Supabase Auth, SQLite replaces PostgreSQL + RLS, and attachments on the server replace Supabase Storage. Data stays on the workshop's server, see [architecture](../architecture.md) §17.
 
 Architectural principles:
 - the secret `service_role` key never reaches the browser;

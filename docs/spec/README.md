@@ -3,7 +3,7 @@
 This folder holds the English translation of the product and technical spec for MotoService CRM (version 1.0, a draft for approval dated 2026-12-28). It is split into one file per part or module, and keeps the original's section numbers, headings and requirement IDs.
 
 - **Source of truth:** the Russian original, [source/motoservice-prd-technical-spec-v1.md](source/motoservice-prd-technical-spec-v1.md). It is frozen and never edited. If the translation and the original ever disagree, the original wins, and the translation gets fixed.
-- **This edition:** the self-hosted edition deviates from the spec where [architecture](../architecture.md) §17 lists a deviation. A `> **This edition:**` note marks each spot the deviation applies to. These notes are the only text that isn't in the original.
+- **This edition:** the self-hosted edition deviates from the spec where [architecture](../architecture.md) §17 lists a deviation. A `> **This edition:**` note marks each spot the deviation applies to. Apart from file headers and index tables, these notes are the only text that isn't in the original.
 - **Open decisions:** spec §19 lists the owner's open questions; [architecture](../architecture.md) §19 records the decisions made since and the defaults until the rest are decided.
 - **Terms:** [glossary.md](glossary.md) maps the Russian domain terms to the English terms used here and to their code names.
 

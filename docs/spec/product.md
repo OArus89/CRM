@@ -21,7 +21,7 @@ MotoService CRM is a cloud system for managing a small workshop that works on mo
 
 The system is designed for a team of 2–5 people. One staff member can combine several functions, so access rights are set by permissions, not by fixed job titles. The first installation serves one workshop, but business tables get `workshop_id` from the start, so that the product can be extended later without rewriting the model.
 
-**Scope:** all seven business lines are part of the model and the navigation. The first working core is clients, vehicles, work orders, repair/maintenance/tuning/tire service, history and basic payments. Inventory and parts sales come in the next release; vehicle sales and seasonal storage at the stage after that. This is a phased launch, not the removal of business lines from the product.
+**Scope:** all seven business lines are part of the model and the navigation. The first working core is clients, vehicles, work orders, repair/maintenance/tuning/tire service, history and basic payments. Inventory and parts sales come in the next release; vehicle sales and seasonal storage at the next stage. This is a phased launch, not the removal of business lines from the product.
 
 ### Terms
 
@@ -95,6 +95,9 @@ Requirements:
 - a user is assigned one or more permission sets;
 - separate rights: view, create, edit, archive, post, close, view cost and finance data;
 - the server and the database check permissions; hiding a button is not protection;
+
+  > **This edition:** no RLS: permissions are enforced in the server, plus DB constraints and triggers, see [architecture](../architecture.md) §17.
+
 - deactivating a user blocks new sessions but keeps the history of their actions;
 - permission changes are written to the audit log.
 

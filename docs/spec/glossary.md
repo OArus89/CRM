@@ -28,7 +28,7 @@ The Russian domain terms of the spec ([original](source/motoservice-prd-technica
 | роль/профиль | role/profile | `roles`, assigned through `member_roles` |
 | разрешение | permission | `permissions`, `role_permissions` |
 | набор разрешений | permission set | — |
-| права | rights: view, create, edit, archive, post, close, view cost and finance data (§2) | — |
+| права | rights, in §0 and in the §2 list of rights: view, create, edit, archive, post, close, view cost and finance data; permission(s) elsewhere | — |
 | вход, выход | sign-in, sign-out | — |
 | приглашение | invitation | — |
 | отключение пользователя | deactivating a user | — |
@@ -83,14 +83,14 @@ The Russian domain terms of the spec ([original](source/motoservice-prd-technica
 |---|---|---|
 | заказ-наряд; заказ (short form) | work order | `work_orders` |
 | рабочая карточка | job card | — |
-| тип заказа | work order type | — |
-| ремонт | repair | work order type `repair` |
-| ТО | maintenance | work order type `maintenance` |
+| тип заказа | work order type | — (CLAUDE.md names the six types in prose; none has a code yet) |
+| ремонт | repair | — |
+| ТО | maintenance | — |
 | обслуживание | servicing, service | — |
-| тюнинг и доработка | tuning and modification | work order type `tuning` |
-| шиномонтаж | tire service | a work order type; CLAUDE.md gives it no code |
-| диагностика | diagnostics | work order type `diagnostics`; status `diagnostics` |
-| прочая услуга | other service | work order type `other` |
+| тюнинг и доработка | tuning and modification | — |
+| шиномонтаж | tire service | — |
+| диагностика | diagnostics | status `diagnostics` |
+| прочая услуга | other service | — |
 | приём, приёмка (техники) | intake | — |
 | дата приёма | intake date | — |
 | состояние при приёмке | condition at intake | — |
@@ -140,7 +140,7 @@ The Russian domain terms of the spec ([original](source/motoservice-prd-technica
 
 | Russian | English in these docs | Code name |
 |---|---|---|
-| склад | inventory (the module and its menu item); warehouse (`INV-009`, §19 question 6) | — |
+| склад | inventory (the module and its menu item); stock, as in "materials from stock" (§3.7); warehouse (`INV-009`, §19 question 6) | — |
 | товар | product: a part, tire, consumable or other item for sale | `products` |
 | запчасть | part | — |
 | расходник | consumable | — |
@@ -168,7 +168,6 @@ The Russian domain terms of the spec ([original](source/motoservice-prd-technica
 | проведение, провести | posting, to post | `post_stock_receipt`, `post_sale` |
 | проведённый | posted | — |
 | документ-источник | source document | — |
-| инвентаризация (not used in the spec) | stock count | — |
 
 ## Sales
 
@@ -224,7 +223,7 @@ The Russian domain terms of the spec ([original](source/motoservice-prd-technica
 | задолженность, долг | debt | — |
 | способ оплаты | payment method | — |
 | направление (платежа) | direction | — |
-| сумма | amount; total, for a sum the server computes | — |
+| сумма | amount, for the sum of a document or a payment; totals, where the spec speaks of sums in general (§8, §10.2) | — |
 | неоплаченные суммы | unpaid amounts | — |
 | стоимость | price: what the client pays | — |
 | финансовая запись | financial record | — |
@@ -235,7 +234,7 @@ The Russian domain terms of the spec ([original](source/motoservice-prd-technica
 | прибыль | profit | — |
 | фискальная касса, кассовое оборудование | fiscal cash register, cash register equipment | — |
 | чек | fiscal receipt | — |
-| бухгалтерия, бухгалтерский учёт | accounting | — |
+| бухгалтерия, бухгалтерский учёт | accounting; financial accounting, in "financial and tax accounting" (§1.3) | — |
 | валюта | currency | `currency` in `workshops` |
 | денежные поля | money fields | the `Money` type in `packages/domain` (CLAUDE.md) |
 
@@ -273,7 +272,7 @@ The Russian domain terms of the spec ([original](source/motoservice-prd-technica
 | идемпотентность | idempotency | — |
 | офлайн-режим, автономный режим | offline mode | — |
 | резервное копирование, резервная копия | backup | — |
-| восстановление | restore | — |
+| восстановление | restore; recovery, as the §13 category | — |
 | миграция | migration | — |
 | окружение | environment | — |
 | юрисдикция | jurisdiction | — |
