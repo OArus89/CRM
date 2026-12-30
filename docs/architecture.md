@@ -5,7 +5,7 @@
 - Windows PCs use the full CRM in a browser.
 - Staff phones use a native Android app for the mobile workspace, including camera scanning.
 
-**Relation to the spec:** this replaces the cloud stack proposed in spec §8 (Supabase, Vercel). The business requirements in `motoservice-prd-technical-spec-v1.md` still apply unless §17 lists a deviation.
+**Relation to the spec:** this replaces the cloud stack proposed in spec §8 (Supabase, Vercel). The business requirements in the [spec](spec/README.md) still apply unless §17 lists a deviation. Its frozen Russian original, [spec/source/motoservice-prd-technical-spec-v1.md](spec/source/motoservice-prd-technical-spec-v1.md), wins if the two ever disagree.
 
 Related: [release-process.md](release-process.md) (Git, CI, canary and stable updates) and [agent-workflow.md](agent-workflow.md) (how agents build the product).
 
