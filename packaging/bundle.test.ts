@@ -135,7 +135,16 @@ describe.skipIf(process.platform === 'win32')('launcher bundle', () => {
       'the workshop CA',
     );
     const meta = await eventually(() => getMeta(httpsPort, ca), 'the rolled-back server');
-    const state = JSON.parse(await readFile(path.join(dataDir, 'state.json'), 'utf8')) as unknown;
+    // The launcher records its verdict once the rolled-back server is ready, so the server may
+    // answer a moment before state.json says 9.8.8 failed.
+    const state = await eventually(async () => {
+      const read = JSON.parse(await readFile(path.join(dataDir, 'state.json'), 'utf8')) as {
+        failed?: unknown;
+      };
+      if (!Array.isArray(read.failed) || read.failed.length === 0)
+        throw new Error('No verdict yet');
+      return read;
+    }, 'the verdict on 9.8.8');
 
     expect(meta.serverVersion).toBe(VERSION);
     expect(state).toEqual({ current: VERSION, failed: ['9.8.8'] });
