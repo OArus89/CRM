@@ -12,6 +12,12 @@ export const SETUP_CODE_GROUPS = 3;
 export const RECOVERY_CODE_GROUPS = 5;
 
 /**
+ * A pairing code (architecture §7.3, §7.4), such as 7KQ4-M2XD: 40 random bits, typed on a PC or
+ * carried in a phone's QR code. It lives 10 minutes, works once, and wrong ones are throttled.
+ */
+export const PAIRING_CODE_GROUPS = 2;
+
+/**
  * TYPED as a code of GROUPS groups in its canonical form, with no hyphens, such as 7KQ4M2XD9H3B,
  * or undefined when it is none.
  */

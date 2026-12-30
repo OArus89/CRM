@@ -1,4 +1,4 @@
-import { registerApi, type SetupCode } from '@motoservice/api';
+import { registerApi, type PairingInfo, type SetupCode } from '@motoservice/api';
 import Fastify, {
   type FastifyBaseLogger,
   type FastifyInstance,
@@ -11,7 +11,8 @@ import { registerAppDownload } from './app-download.ts';
 import { readAppRelease } from './app-release.ts';
 import { createBootstrapApp } from './bootstrap.ts';
 import type { HostProfile } from './host/index.ts';
-import { httpsUrls, pairingHosts, serverNames } from './server-names.ts';
+import { pairingQrText } from './pairing-qr.ts';
+import { httpsUrls, pairingHosts, serverNames, urlHost } from './server-names.ts';
 import { loadTlsMaterial } from './tls-store.ts';
 import { registerWebUi } from './web-ui.ts';
 
@@ -51,6 +52,9 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   // Dual-stack "every interface" unless a listen address restricts it (architecture §6).
   const host = config.listen ?? '::';
 
+  // Known once both servers listen, so that their ports are known (tests take any free ones).
+  let pairing: PairingInfo | undefined;
+
   const api = Fastify({
     logger: options.logger,
     https: { key: tls.serverKeyPem, cert: tls.serverChainPem },
@@ -60,6 +64,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     latestApp: appRelease,
     database: options.database,
     setupCode: options.setupCode,
+    pairing: () => pairing,
   });
   await registerAppDownload(api, APP_PATH, appRelease);
   await registerWebUi(api, webDir);
@@ -81,6 +86,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     );
     await bootstrap.listen({ port: config.bootstrapPort, host });
     const bootstrapPort = (bootstrap.server.address() as AddressInfo).port;
+    pairing = pairingInfo(pairingHosts(names), httpsPort, bootstrapPort, tls.caFingerprint);
     api.log.info(
       {
         urls,
@@ -114,4 +120,24 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     await Promise.all([api.close(), bootstrap?.close()]);
     throw error;
   }
+}
+
+/**
+ * How a new device finds this server (architecture §7.3, §7.4): the bootstrap page at the likeliest
+ * LAN address, and the pairing QR code with a code in it. Without a LAN address, only the CA.
+ */
+export function pairingInfo(
+  hosts: readonly string[],
+  httpsPort: number,
+  bootstrapPort: number,
+  caFingerprint: string,
+): PairingInfo {
+  const [first, ...rest] = hosts;
+  if (first === undefined) return { caFingerprint, bootstrapUrl: null, qrText: () => null };
+  return {
+    caFingerprint,
+    bootstrapUrl: `http://${urlHost(first)}:${bootstrapPort}/`,
+    qrText: (code) =>
+      pairingQrText({ hosts: [first, ...rest], httpsPort, bootstrapPort, caFingerprint, code }),
+  };
 }

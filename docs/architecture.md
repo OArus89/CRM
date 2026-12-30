@@ -284,6 +284,12 @@ systemd: motoservice.service
 
 **The first PC** is paired with the setup code at first run.
 
+**Pairing codes** (`packages/api/src/modules/devices/`):
+- `POST /api/v1/devices/pairing-codes` (`devices.manage`) gives a code for a PC or a phone, with the bootstrap address, the CA fingerprint and, for a phone, the pairing QR code's text.
+- A code is two groups of the setup code's alphabet, such as `7KQ4-M2XD`: 40 random bits, kept only as its SHA-256 in `pairing_codes`. It works once, for a device of its kind, for 10 minutes. A new code from the same user for the same kind ends the previous one, so that only the code on the screen works, and revoking the device a code was asked from ends its unused codes, as from a stolen phone.
+- `POST /api/v1/devices/pair` (public) takes the code, what the device is (`pc` from a browser, `phone` from the app) and a name for it. A PC gets its credential as a cookie, a phone in the answer; then its user signs in. A code for the other kind gets `WRONG_DEVICE_KIND` and still works on the right device. A wrong, used or expired code always gets `INVALID_PAIRING_CODE`, and ten refused codes in 15 minutes, those for the other kind included, stop an address, with `RATE_LIMITED` and `Retry-After`, as for the setup code.
+- The audit log records each code given (`device.pairing_code_issued`) and each device paired (`device.paired`, with the user who showed the code as its author), never the code itself.
+
 ### 7.4 Pairing a phone
 
 1. **Install the app:** the APK comes from the server's bootstrap page, which shows its version and SHA-256. That page is plain HTTP, so the SHA-256 to compare with is the one the web client shows over HTTPS, on its server card (from `GET /api/v1/meta`). Android asks once to allow installs from that source.
@@ -312,6 +318,10 @@ systemd: motoservice.service
 ### 7.5 Device control and scope
 
 - The owner can list and revoke devices and sessions. Because phones can get lost, AUTH-007 moves up from P2 to R1.
+  - `GET /api/v1/devices` lists every device ever paired, revoked ones too, and marks the one that asks.
+  - `POST /api/v1/devices/{id}/revoke` takes the version the client read (CONFLICT otherwise) and ends the device's sessions at once; its next request gets `DEVICE_NOT_PAIRED`. A device is never deleted, and pairing it again makes a new one.
+  - Nobody revokes the device they are using (`OWN_DEVICE`), so that no click locks its user out; another device, or another person, does it.
+  - Ending a single session without revoking its device comes with the settings screen for sessions.
 - The server is reachable only on the workshop LAN. Access from outside (a VPN) is out of scope (O8).
 
 ## 8. Updates (mechanism)
@@ -468,7 +478,7 @@ Spec §2 and §12 assume a hosted backend with RLS. In this edition:
   - The local cache holds the minimum and is wiped on sign-out and when the device is revoked.
 - **Authentication** (`packages/api/src/platform/auth/`):
   - Local accounts (`users`). Passwords are hashed with scrypt from `node:crypto` (N = 2^15, r = 8, p = 1), stored with their parameters so that stronger ones can come later. A login is unique in the workshop whatever its case.
-  - **Two credentials:** the device credential, from pairing (§7.3, §7.4), and the session token, from signing in. Both are 256 random bits; the server keeps only their SHA-256, in `devices` and `sessions`.
+  - **Two credentials:** the device credential, from pairing (§7.3, §7.4), and the session token, from signing in. Both are 256 random bits; the server keeps only their SHA-256, in `devices` and `sessions`. A pairing code, which is short enough to type, is only good for 10 minutes and once (§7.3).
     - A browser keeps them in `httpOnly`, `Secure`, `SameSite=Strict` cookies (`motoservice_device`, `motoservice_session`), out of reach of the page's scripts.
     - The app, which has no cookie jar, sends them in the `X-Motoservice-Device` and `X-Motoservice-Session` headers, and gets its session token in the sign-in response.
   - **Sessions** live on the server. One ends when the user signs out, after 12 hours unused, 30 days after it began, or when its device is revoked or its user deactivated, whichever comes first. Deactivating a user ends their sessions at once, not only new ones (AUTH-003). A sign-in ends the session whose token the request carried, as when someone else signs in on a shared PC. The two limits are API options until the settings screen exposes them.

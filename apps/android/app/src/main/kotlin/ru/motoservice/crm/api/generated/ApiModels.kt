@@ -4,6 +4,44 @@ package ru.motoservice.crm.api.generated
 import kotlinx.serialization.Serializable
 
 @Serializable
+data class Device(
+    val id: String,
+    /**
+     * pc or phone
+     */
+    val kind: String,
+    val name: String,
+    /**
+     * When it was paired, in epoch milliseconds
+     */
+    val pairedAt: Long,
+    /**
+     * When someone last used it signed in, to the minute or so; null until then
+     */
+    val lastSeenAt: Long?,
+    /**
+     * When it was revoked; a revoked device never reaches the API again
+     */
+    val revokedAt: Long?,
+    /**
+     * The version to send back with a change, such as revoking it
+     */
+    val version: Long,
+    /**
+     * Whether it is the device that sent the request
+     */
+    val current: Boolean,
+)
+
+@Serializable
+data class DeviceList(
+    /**
+     * Every device ever paired, the newest first
+     */
+    val devices: List<Device>,
+)
+
+@Serializable
 data class ApiError(
     val error: Error,
 ) {
@@ -11,8 +49,9 @@ data class ApiError(
     data class Error(
         /**
          * A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED,
-         * DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, FORBIDDEN, ALREADY_SET_UP,
-         * SETUP_IN_PROGRESS, NOT_FOUND, RATE_LIMITED, INTERNAL
+         * DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, INVALID_PAIRING_CODE,
+         * WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, NOT_FOUND, CONFLICT,
+         * OWN_DEVICE, RATE_LIMITED, INTERNAL
          */
         val code: String,
         /**
@@ -49,6 +88,80 @@ data class Meta(
      * against this trusted answer; absent when it has none
      */
     val latestAppSha256: String? = null,
+)
+
+@Serializable
+data class PairRequestInput(
+    /**
+     * What this device is: pc for a browser, which gets its credential as a cookie, or phone for
+     * the app, which gets it in the answer. A code for the other kind gets WRONG_DEVICE_KIND and
+     * still works on the right device.
+     */
+    val kind: String,
+    /**
+     * The pairing code, in any case, with or without its hyphen
+     */
+    val code: String,
+    /**
+     * A name for this device, such as Front desk
+     */
+    val name: String,
+)
+
+@Serializable
+data class PairResult(
+    val device: Device,
+    /**
+     * The device credential, for a phone: the app sends it in the X-Motoservice-Device header. A PC
+     * gets it as a cookie instead.
+     */
+    val credential: String? = null,
+)
+
+@Serializable
+data class PairingCode(
+    /**
+     * The one-time code, such as 7KQ4-M2XD. It pairs one device of its kind, until expiresAt.
+     */
+    val code: String,
+    /**
+     * What it pairs: pc or phone
+     */
+    val kind: String,
+    /**
+     * When it stops working, in epoch milliseconds
+     */
+    val expiresAt: Long,
+    /**
+     * The bootstrap page, where a new PC gets the workshop CA (architecture §7.3). Null when the
+     * server has no LAN address.
+     */
+    val bootstrapUrl: String?,
+    /**
+     * The SHA-256 of the workshop CA certificate, as the bootstrap page shows it
+     */
+    val caFingerprint: String,
+    /**
+     * For a phone: the pairing QR code's text, with the code in it (architecture §7.4). Null for a
+     * PC, and when the server has no LAN address.
+     */
+    val qrText: String?,
+)
+
+@Serializable
+data class PairingCodeRequestInput(
+    /**
+     * What the code is to pair: a PC or a phone
+     */
+    val kind: String,
+)
+
+@Serializable
+data class RevokeDeviceRequestInput(
+    /**
+     * The version of the device as the client read it
+     */
+    val version: Long,
 )
 
 @Serializable
@@ -113,6 +226,14 @@ data class Session(
 }
 
 @Serializable
+data class SetupDeviceInput(
+    /**
+     * A name for the PC that sets the server up, which becomes its first device
+     */
+    val name: String,
+)
+
+@Serializable
 data class SetupRequestInput(
     /**
      * The setup code, such as 7KQ4-M2XD-9H3B, in any case and with or without its hyphens
@@ -120,7 +241,7 @@ data class SetupRequestInput(
     val code: String,
     val workshop: Workshop,
     val owner: Owner,
-    val device: Device,
+    val device: SetupDeviceInput,
 ) {
     @Serializable
     data class Workshop(
@@ -143,14 +264,6 @@ data class SetupRequestInput(
          */
         val login: String,
         val password: String,
-    )
-
-    @Serializable
-    data class Device(
-        /**
-         * A name for the PC that sets the server up, which becomes its first device
-         */
-        val name: String,
     )
 }
 

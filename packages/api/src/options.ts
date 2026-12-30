@@ -12,6 +12,16 @@ export interface SetupCode {
   spend(): Promise<void>;
 }
 
+/** How a new device finds and trusts this server (architecture §7.3, §7.4). */
+export interface PairingInfo {
+  /** The SHA-256 of the workshop CA certificate, as the bootstrap page shows it. */
+  readonly caFingerprint: string;
+  /** The bootstrap page's address, such as http://192.168.1.236:8088/; null without a LAN address. */
+  readonly bootstrapUrl: string | null;
+  /** The pairing QR code's text with CODE in it (format 1); null without a LAN address. */
+  qrText(code: string): string | null;
+}
+
 /** What the composition root tells the API about the running release. */
 export type ApiOptions = {
   /** The running server release, such as 1.4.0-canary.7, or 0.0.0-dev. */
@@ -30,6 +40,11 @@ export type ApiOptions = {
   readonly auth?: Partial<AuthSettings>;
   /** The server's clock, which sets every timestamp (architecture §9); tests replace it. */
   readonly clock?: () => number;
+  /**
+   * How a new device finds this server, once both servers listen, so that their ports are known;
+   * undefined before that.
+   */
+  readonly pairing?: () => PairingInfo | undefined;
 };
 
 /** What modules get: the options, with the defaults filled in. */
@@ -38,4 +53,5 @@ export type ApiContext = {
   readonly clock: () => number;
   readonly auth: AuthSettings;
   readonly setupCode: SetupCode | undefined;
+  readonly pairing: () => PairingInfo | undefined;
 };

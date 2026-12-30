@@ -119,6 +119,83 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/devices/pairing-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A one-time code that pairs a new PC or phone
+         * @description The code works once, for a device of its kind, for ten minutes. A new code replaces the caller's unused one for the same kind. A PC types it in; a phone scans it in qrText.
+         */
+        post: operations["createPairingCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/devices/pair": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pairs this device with a one-time pairing code
+         * @description A PC gets its device credential as a cookie; a phone gets it in the answer, to send in the X-Motoservice-Device header. A wrong, used or expired code always gets INVALID_PAIRING_CODE, and after too many an address gets RATE_LIMITED for a while. Then the user signs in.
+         */
+        post: operations["pairDevice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every device ever paired, the newest first */
+        get: operations["listDevices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/devices/{deviceId}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revokes a device and ends its sessions at once
+         * @description A revoked device never reaches the API again; pairing it anew makes a new device. The version must be the one the client read, or the answer is CONFLICT. The device that sends this can not revoke itself: OWN_DEVICE.
+         */
+        post: operations["revokeDevice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -128,9 +205,35 @@ export interface components {
             login: string;
             password: string;
         };
+        PairingCodeRequestInput: {
+            /**
+             * @description What the code is to pair: a PC or a phone
+             * @enum {string}
+             */
+            kind: "pc" | "phone";
+        };
+        PairRequestInput: {
+            /**
+             * @description What this device is: pc for a browser, which gets its credential as a cookie, or phone for the app, which gets it in the answer. A code for the other kind gets WRONG_DEVICE_KIND and still works on the right device.
+             * @enum {string}
+             */
+            kind: "pc" | "phone";
+            /** @description The pairing code, in any case, with or without its hyphen */
+            code: string;
+            /** @description A name for this device, such as Front desk */
+            name: string;
+        };
+        RevokeDeviceRequestInput: {
+            /** @description The version of the device as the client read it */
+            version: number;
+        };
         ScanResolveRequestInput: {
             /** @description The text a scanner read: a workshop label (MS1:<type>:<id>), a VIN or a barcode */
             code: string;
+        };
+        SetupDeviceInput: {
+            /** @description A name for the PC that sets the server up, which becomes its first device */
+            name: string;
         };
         SetupRequestInput: {
             /** @description The setup code, such as 7KQ4-M2XD-9H3B, in any case and with or without its hyphens */
@@ -147,10 +250,7 @@ export interface components {
                 login: string;
                 password: string;
             };
-            device: {
-                /** @description A name for the PC that sets the server up, which becomes its first device */
-                name: string;
-            };
+            device: components["schemas"]["SetupDeviceInput"];
         };
         Session: {
             user: {
@@ -178,9 +278,48 @@ export interface components {
             /** @description The session token, for a client that sends its device credential in the X-Motoservice-Device header, as the app does; it sends the token back in X-Motoservice-Session. A browser gets it as a cookie instead. */
             token?: string;
         };
+        PairingCode: {
+            /** @description The one-time code, such as 7KQ4-M2XD. It pairs one device of its kind, until expiresAt. */
+            code: string;
+            /** @description What it pairs: pc or phone */
+            kind: string;
+            /** @description When it stops working, in epoch milliseconds */
+            expiresAt: number;
+            /** @description The bootstrap page, where a new PC gets the workshop CA (architecture §7.3). Null when the server has no LAN address. */
+            bootstrapUrl: string | null;
+            /** @description The SHA-256 of the workshop CA certificate, as the bootstrap page shows it */
+            caFingerprint: string;
+            /** @description For a phone: the pairing QR code's text, with the code in it (architecture §7.4). Null for a PC, and when the server has no LAN address. */
+            qrText: string | null;
+        };
+        Device: {
+            id: string;
+            /** @description pc or phone */
+            kind: string;
+            name: string;
+            /** @description When it was paired, in epoch milliseconds */
+            pairedAt: number;
+            /** @description When someone last used it signed in, to the minute or so; null until then */
+            lastSeenAt: number | null;
+            /** @description When it was revoked; a revoked device never reaches the API again */
+            revokedAt: number | null;
+            /** @description The version to send back with a change, such as revoking it */
+            version: number;
+            /** @description Whether it is the device that sent the request */
+            current: boolean;
+        };
+        PairResult: {
+            device: components["schemas"]["Device"];
+            /** @description The device credential, for a phone: the app sends it in the X-Motoservice-Device header. A PC gets it as a cookie instead. */
+            credential?: string;
+        };
+        DeviceList: {
+            /** @description Every device ever paired, the newest first */
+            devices: components["schemas"]["Device"][];
+        };
         Error: {
             error: {
-                /** @description A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, NOT_FOUND, RATE_LIMITED, INTERNAL */
+                /** @description A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, INTERNAL */
                 code: string;
                 /** @description An English description for developers. Clients never show it as UI text. */
                 message: string;
@@ -444,6 +583,136 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScanResolution"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createPairingCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PairingCodeRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PairingCode"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    pairDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PairRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PairResult"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listDevices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceList"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    revokeDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                deviceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevokeDeviceRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Device"];
                 };
             };
             /** @description Default Response */

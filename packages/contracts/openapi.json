@@ -27,6 +27,66 @@
           "password"
         ]
       },
+      "PairingCodeRequestInput": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "pc",
+              "phone"
+            ],
+            "description": "What the code is to pair: a PC or a phone"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "PairRequestInput": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "pc",
+              "phone"
+            ],
+            "description": "What this device is: pc for a browser, which gets its credential as a cookie, or phone for the app, which gets it in the answer. A code for the other kind gets WRONG_DEVICE_KIND and still works on the right device."
+          },
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "description": "The pairing code, in any case, with or without its hyphen"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "A name for this device, such as Front desk"
+          }
+        },
+        "required": [
+          "kind",
+          "code",
+          "name"
+        ]
+      },
+      "RevokeDeviceRequestInput": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The version of the device as the client read it"
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
       "ScanResolveRequestInput": {
         "type": "object",
         "properties": {
@@ -39,6 +99,20 @@
         },
         "required": [
           "code"
+        ]
+      },
+      "SetupDeviceInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "A name for the PC that sets the server up, which becomes its first device"
+          }
+        },
+        "required": [
+          "name"
         ]
       },
       "SetupRequestInput": {
@@ -98,18 +172,7 @@
             ]
           },
           "device": {
-            "type": "object",
-            "properties": {
-              "name": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 64,
-                "description": "A name for the PC that sets the server up, which becomes its first device"
-              }
-            },
-            "required": [
-              "name"
-            ]
+            "$ref": "#/components/schemas/SetupDeviceInput"
           }
         },
         "required": [
@@ -209,6 +272,132 @@
           "expiresAt"
         ]
       },
+      "PairingCode": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The one-time code, such as 7KQ4-M2XD. It pairs one device of its kind, until expiresAt."
+          },
+          "kind": {
+            "type": "string",
+            "description": "What it pairs: pc or phone"
+          },
+          "expiresAt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "When it stops working, in epoch milliseconds"
+          },
+          "bootstrapUrl": {
+            "nullable": true,
+            "description": "The bootstrap page, where a new PC gets the workshop CA (architecture §7.3). Null when the server has no LAN address.",
+            "type": "string"
+          },
+          "caFingerprint": {
+            "type": "string",
+            "description": "The SHA-256 of the workshop CA certificate, as the bootstrap page shows it"
+          },
+          "qrText": {
+            "nullable": true,
+            "description": "For a phone: the pairing QR code's text, with the code in it (architecture §7.4). Null for a PC, and when the server has no LAN address.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "kind",
+          "expiresAt",
+          "bootstrapUrl",
+          "caFingerprint",
+          "qrText"
+        ]
+      },
+      "Device": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "pc or phone"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pairedAt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "When it was paired, in epoch milliseconds"
+          },
+          "lastSeenAt": {
+            "nullable": true,
+            "description": "When someone last used it signed in, to the minute or so; null until then",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "revokedAt": {
+            "nullable": true,
+            "description": "When it was revoked; a revoked device never reaches the API again",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The version to send back with a change, such as revoking it"
+          },
+          "current": {
+            "type": "boolean",
+            "description": "Whether it is the device that sent the request"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "pairedAt",
+          "lastSeenAt",
+          "revokedAt",
+          "version",
+          "current"
+        ]
+      },
+      "PairResult": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "$ref": "#/components/schemas/Device"
+          },
+          "credential": {
+            "description": "The device credential, for a phone: the app sends it in the X-Motoservice-Device header. A PC gets it as a cookie instead.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "device"
+        ]
+      },
+      "DeviceList": {
+        "type": "object",
+        "properties": {
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Device"
+            },
+            "description": "Every device ever paired, the newest first"
+          }
+        },
+        "required": [
+          "devices"
+        ]
+      },
       "Error": {
         "type": "object",
         "properties": {
@@ -217,7 +406,7 @@
             "properties": {
               "code": {
                 "type": "string",
-                "description": "A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, NOT_FOUND, RATE_LIMITED, INTERNAL"
+                "description": "A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, INTERNAL"
               },
               "message": {
                 "type": "string",
@@ -610,6 +799,175 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ScanResolution"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices/pairing-codes": {
+      "post": {
+        "operationId": "createPairingCode",
+        "summary": "A one-time code that pairs a new PC or phone",
+        "tags": [
+          "devices"
+        ],
+        "description": "The code works once, for a device of its kind, for ten minutes. A new code replaces the caller's unused one for the same kind. A PC types it in; a phone scans it in qrText.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairingCodeRequestInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PairingCode"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices/pair": {
+      "post": {
+        "operationId": "pairDevice",
+        "summary": "Pairs this device with a one-time pairing code",
+        "tags": [
+          "devices"
+        ],
+        "description": "A PC gets its device credential as a cookie; a phone gets it in the answer, to send in the X-Motoservice-Device header. A wrong, used or expired code always gets INVALID_PAIRING_CODE, and after too many an address gets RATE_LIMITED for a while. Then the user signs in.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairRequestInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PairResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices": {
+      "get": {
+        "operationId": "listDevices",
+        "summary": "Every device ever paired, the newest first",
+        "tags": [
+          "devices"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices/{deviceId}/revoke": {
+      "post": {
+        "operationId": "revokeDevice",
+        "summary": "Revokes a device and ends its sessions at once",
+        "tags": [
+          "devices"
+        ],
+        "description": "A revoked device never reaches the API again; pairing it anew makes a new device. The version must be the one the client read, or the answer is CONFLICT. The device that sends this can not revoke itself: OWN_DEVICE.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeDeviceRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "deviceId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Device"
                 }
               }
             }
