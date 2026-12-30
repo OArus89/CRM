@@ -78,17 +78,17 @@ apt_busy() {
     pgrep -x 'apt|apt-get|dpkg' >/dev/null 2>&1
 }
 
-# Installs libatomic1, which the release's Node runtime needs. The package lists are fetched only
-# when the install fails without them, as on a fresh image. apt-get waits for the dpkg lock but not
-# for the lists and archives locks, which apt-daily can hold for minutes, so while apt is busy it
-# keeps trying, for up to half an hour.
+# Installs libatomic1 for x86-64, which the release's Node runtime needs. The package lists are
+# fetched only when the install fails without them, as on a fresh image. apt-get waits for the dpkg
+# lock but not for the lists and archives locks, which apt-daily can hold for minutes, so while apt
+# is busy it keeps trying, for up to half an hour.
 install_libatomic() {
   local deadline=$((SECONDS + 1800)) told=false
-  until apt_get install --no-install-recommends libatomic1 2>/dev/null ||
-    { apt_get update 2>/dev/null && apt_get install --no-install-recommends libatomic1 2>/dev/null; }; do
+  local install=(apt_get install --no-install-recommends libatomic1:amd64)
+  until "${install[@]}" 2>/dev/null || { apt_get update 2>/dev/null && "${install[@]}" 2>/dev/null; }; do
     if ! apt_busy || [ "$SECONDS" -ge "$deadline" ]; then
       # Once more, showing why it fails.
-      apt_get update && apt_get install --no-install-recommends libatomic1
+      apt_get update && "${install[@]}"
       return
     fi
     if ! $told; then
@@ -533,7 +533,7 @@ if ! { [ -x "$NODE" ] && [ -f "$HERE/launcher/launcher.mjs" ] && [ -f "$HERE/mot
 fi
 # The checks below run on the release's Node runtime, which needs libatomic, missing from a minimal
 # Ubuntu or Debian. Installing it is the one change made before them.
-if [ "$(dpkg-query -W -f="\${db:Status-Status}" libatomic1 2>/dev/null)" != installed ]; then
+if [ "$(dpkg-query -W -f="\${db:Status-Status}" libatomic1:amd64 2>/dev/null)" != installed ]; then
   step "Installing libatomic1, which the release's Node.js needs"
   install_libatomic || fail "apt-get could not install libatomic1; install it, then run install.sh again"
 fi
