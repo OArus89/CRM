@@ -1,5 +1,7 @@
 import { ru } from '@motoservice/i18n';
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, narrow, test } from '../fixtures.ts';
+import { heading, scan, scrollsSideways } from '../helpers.ts';
 
 /** The menu of spec §4, in its order, with the address of each section. */
 const SECTIONS = [
@@ -17,37 +19,6 @@ const SECTIONS = [
 ] as const;
 
 const CODE = 'MS1:wo:0194b3a0';
-
-/** Below Tailwind's lg breakpoint, the menu is behind a button. */
-const narrow = (page: Page): boolean => (page.viewportSize()?.width ?? 0) < 1024;
-
-const heading = (page: Page, name: string) => page.getByRole('heading', { level: 1, name });
-
-/**
- * Types TEXT and Enter as a USB scanner does: every key within a millisecond, as a US keyboard
- * sends it. The events are made in the page, so that a slow CI machine can't space them out.
- * Returns, for each key, whether the page let it act: false where it was kept from acting.
- */
-async function scan(page: Page, text: string): Promise<boolean[]> {
-  return page.evaluate((characters) => {
-    const target = document.activeElement ?? document.body;
-    const press = (key: string, code: string, shiftKey: boolean) =>
-      target.dispatchEvent(
-        new KeyboardEvent('keydown', { key, code, shiftKey, bubbles: true, cancelable: true }),
-      );
-    const acted = Array.from(characters, (character) => {
-      if (character === ':') return press(character, 'Semicolon', true);
-      if (character === ' ') return press(character, 'Space', false);
-      if (/\d/.test(character)) return press(character, `Digit${character}`, false);
-      return press(
-        character,
-        `Key${character.toUpperCase()}`,
-        character !== character.toLowerCase(),
-      );
-    });
-    return [...acted, press('Enter', 'Enter', false)];
-  }, text);
-}
 
 /** Records the codes the page sends to scan/resolve, and answers with one work order. */
 async function answerScans(page: Page): Promise<string[]> {
@@ -85,10 +56,7 @@ test('no section scrolls sideways', async ({ page }) => {
     await page.goto(path);
     await expect(heading(page, label)).toBeVisible();
 
-    const overflow = await page.evaluate(
-      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    );
-    expect(overflow, path).toBeLessThanOrEqual(0);
+    expect(await scrollsSideways(page), path).toBe(false);
   }
 });
 
@@ -181,13 +149,19 @@ test('the keys of a scan never act on the focused control', async ({ page }) => 
 });
 
 test('a scan the server refuses says why, and keeps the code', async ({ page }) => {
-  // No PC can be paired yet (#32), so the server refuses every scan from a browser.
+  // The owner holds every permission: the refusal of a user who lacks this one.
+  await page.route('**/api/v1/scan/resolve', (route) =>
+    route.fulfill({
+      status: 403,
+      json: { error: { code: 'FORBIDDEN', message: 'Missing permission scan.resolve' } },
+    }),
+  );
   await page.goto('/');
   await expect(heading(page, ru.app.sections.home)).toBeVisible();
 
   await scan(page, CODE);
 
   const result = page.getByRole('status', { name: ru.app.scan.heading });
-  await expect(result).toContainText(ru.app.scan.unpaired);
+  await expect(result).toContainText(ru.app.scan.forbidden);
   await expect(result).toContainText(CODE);
 });

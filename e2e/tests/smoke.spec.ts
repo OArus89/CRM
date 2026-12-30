@@ -1,5 +1,6 @@
 import { ru } from '@motoservice/i18n';
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, test } from '../fixtures.ts';
 
 /** Collects the page's console errors, such as a script blocked by the CSP. */
 function consoleErrors(page: Page): string[] {

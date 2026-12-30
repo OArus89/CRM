@@ -68,8 +68,8 @@ export default defineConfig(
   },
   {
     // The host layer, the launcher (which supervises the server process), packaging, and
-    // repository tooling (which never ships in the server).
-    files: ['apps/server/src/host/**', 'apps/launcher/**', 'packaging/**', 'scripts/**'],
+    // repository tooling and the e2e harness, which starts servers (neither ships in the server).
+    files: ['apps/server/src/host/**', 'apps/launcher/**', 'packaging/**', 'scripts/**', 'e2e/**'],
     rules: {
       'no-restricted-syntax': 'off',
       'no-restricted-imports': 'off',
@@ -92,6 +92,19 @@ export default defineConfig(
       'react/jsx-no-literals': ['error', { noStrings: true, ignoreProps: true }],
       // TypeScript checks props.
       'react/prop-types': 'off',
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@motoservice/contracts',
+              allowTypeImports: true,
+              message:
+                'Import only its types: its zod schemas would load zod, whose eval probe the CSP refuses.',
+            },
+          ],
+        },
+      ],
     },
   },
 

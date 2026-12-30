@@ -1,9 +1,8 @@
 import { errorResponse, session, setupResult, setupState } from '@motoservice/contracts';
 import { ormOf, schema } from '@motoservice/db';
-import { PERMISSIONS, PRESETS } from '@motoservice/domain';
+import { canonicalCode, PERMISSIONS, PRESETS, RECOVERY_CODE_GROUPS } from '@motoservice/domain';
 import { asc, eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
-import { canonicalCode, RECOVERY_CODE_GROUPS } from '../../platform/auth/codes.ts';
 import { verifyPassword } from '../../platform/auth/secrets.ts';
 import {
   buildFreshTestApi,

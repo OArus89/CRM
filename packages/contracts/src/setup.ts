@@ -1,4 +1,11 @@
 import { z } from 'zod';
+import {
+  DEVICE_NAME_MAX_LENGTH,
+  LOGIN_MAX_LENGTH,
+  NAME_MAX_LENGTH,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+} from '@motoservice/domain';
 import { session } from './auth.ts';
 
 export const setupState = z
@@ -21,7 +28,7 @@ export const setupRequest = z
         'The setup code, such as 7KQ4-M2XD-9H3B, in any case and with or without its hyphens',
       ),
     workshop: z.object({
-      name: z.string().trim().min(1).max(120),
+      name: z.string().trim().min(1).max(NAME_MAX_LENGTH),
       timezone: z
         .string()
         .min(1)
@@ -29,22 +36,27 @@ export const setupRequest = z
         .describe('An IANA time zone, such as Europe/Moscow: the workshop shows its times in it'),
     }),
     owner: z.object({
-      displayName: z.string().trim().min(1).max(120).describe('How the CRM names the owner'),
+      displayName: z
+        .string()
+        .trim()
+        .min(1)
+        .max(NAME_MAX_LENGTH)
+        .describe('How the CRM names the owner'),
       login: z
         .string()
         .min(1)
-        .max(64)
+        .max(LOGIN_MAX_LENGTH)
         .describe(
           'Letters of any script, digits, and . _ - @. The server keeps it in lowercase, and signing in ignores case.',
         ),
-      password: z.string().min(8).max(1024),
+      password: z.string().min(PASSWORD_MIN_LENGTH).max(PASSWORD_MAX_LENGTH),
     }),
     device: z.object({
       name: z
         .string()
         .trim()
         .min(1)
-        .max(64)
+        .max(DEVICE_NAME_MAX_LENGTH)
         .describe('A name for the PC that sets the server up, which becomes its first device'),
     }),
   })

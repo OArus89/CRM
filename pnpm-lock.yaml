@@ -255,6 +255,9 @@ importers:
       '@motoservice/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@motoservice/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
       '@motoservice/i18n':
         specifier: workspace:*
         version: link:../../packages/i18n
@@ -355,6 +358,9 @@ importers:
 
   packages/contracts:
     dependencies:
+      '@motoservice/domain':
+        specifier: workspace:*
+        version: link:../domain
       zod:
         specifier: ^4.6.7
         version: 4.6.7

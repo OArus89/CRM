@@ -6,6 +6,7 @@ import { Menu, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ServerUnreachableError } from '../api/client.ts';
 import { metaQuery } from '../api/meta.ts';
+import { UserPanel } from '../auth/user-panel.tsx';
 import { ScanResult, useScanResolution } from '../scanner/scan-result.tsx';
 import { useScanner } from '../scanner/use-scanner.ts';
 import { SectionNav } from './section-nav.tsx';
@@ -15,8 +16,8 @@ const WIDE_SCREEN = '(min-width: 64rem)';
 
 /**
  * The shell around every page (spec §4): the menu as a sidebar on a PC, behind a menu button on a
- * narrow screen; the banners for a lost connection and for a scan; and the page. None of it is
- * printed, so a page prints its content alone.
+ * narrow screen, with who is signed in and the sign-out button below it; the banners for a lost connection and
+ * for a scan; and the page. None of it is printed, so a page prints its content alone.
  */
 export function RootLayout() {
   const meta = useQuery(metaQuery);
@@ -40,6 +41,7 @@ export function RootLayout() {
       <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col gap-6 overflow-y-auto border-r bg-card px-3 py-4 lg:flex print:hidden">
         <Brand />
         <SectionNav />
+        <UserPanel className="mt-auto" />
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-10 flex h-14 items-center gap-1 border-b bg-card px-2 lg:hidden print:hidden">
@@ -88,6 +90,7 @@ export function RootLayout() {
             </button>
           </div>
           <SectionNav onNavigate={() => setMenuOpen(false)} />
+          <UserPanel className="mt-auto" />
         </div>
       </Drawer>
     </div>

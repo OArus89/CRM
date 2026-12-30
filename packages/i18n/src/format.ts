@@ -60,6 +60,26 @@ export function plural(count: number, forms: PluralForms): string {
   return form.replaceAll('{count}', countFormat.format(count));
 }
 
+const offsetFormats = new Map<string, Intl.DateTimeFormat>();
+
+/** How far TIMEZONE is from UTC at a moment, in epoch milliseconds: «GMT+3», «GMT+5:30». */
+export function formatUtcOffset(timeZone: string, epochMs: number): string {
+  let format = offsetFormats.get(timeZone);
+  if (format === undefined) {
+    format = new Intl.DateTimeFormat(LOCALE, { timeZone, timeZoneName: 'shortOffset' });
+    offsetFormats.set(timeZone, format);
+  }
+  const offset = format.formatToParts(moment(epochMs)).find(({ type }) => type === 'timeZoneName');
+  return offset?.value ?? timeZone;
+}
+
+/** TEMPLATE with each `{name}` replaced by VALUES' value for it, such as «Шаг 1 из 3». */
+export function fill(template: string, values: Readonly<Record<string, string | number>>): string {
+  return template.replace(/\{(\w+)\}/g, (placeholder, name: string) =>
+    Object.hasOwn(values, name) ? String(values[name]) : placeholder,
+  );
+}
+
 const TIME_STYLES = {
   date: { dateStyle: 'short' },
   time: { timeStyle: 'short' },
