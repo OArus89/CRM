@@ -7,6 +7,26 @@
   },
   "components": {
     "schemas": {
+      "SignInRequestInput": {
+        "type": "object",
+        "properties": {
+          "login": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "The login, in any case"
+          },
+          "password": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "required": [
+          "login",
+          "password"
+        ]
+      },
       "ScanResolveRequestInput": {
         "type": "object",
         "properties": {
@@ -21,6 +41,96 @@
           "code"
         ]
       },
+      "Session": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "login": {
+                "type": "string",
+                "description": "As the server keeps it: in lowercase"
+              },
+              "displayName": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "login",
+              "displayName"
+            ]
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every permission the user holds, such as scan.resolve. A client hides what the user may not do; the server checks it anyway."
+          },
+          "expiresAt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "When the session ends at the latest, in epoch milliseconds. It also ends after a time unused."
+          }
+        },
+        "required": [
+          "user",
+          "permissions",
+          "expiresAt"
+        ]
+      },
+      "SignInResult": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "login": {
+                "type": "string",
+                "description": "As the server keeps it: in lowercase"
+              },
+              "displayName": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "login",
+              "displayName"
+            ]
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every permission the user holds, such as scan.resolve. A client hides what the user may not do; the server checks it anyway."
+          },
+          "expiresAt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "When the session ends at the latest, in epoch milliseconds. It also ends after a time unused."
+          },
+          "token": {
+            "description": "The session token, for a client that sends its device credential in the X-Motoservice-Device header, as the app does; it sends the token back in X-Motoservice-Session. A browser gets it as a cookie instead.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user",
+          "permissions",
+          "expiresAt"
+        ]
+      },
       "Error": {
         "type": "object",
         "properties": {
@@ -29,7 +139,7 @@
             "properties": {
               "code": {
                 "type": "string",
-                "description": "A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, NOT_FOUND, RATE_LIMITED, INTERNAL"
+                "description": "A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, FORBIDDEN, NOT_FOUND, RATE_LIMITED, INTERNAL"
               },
               "message": {
                 "type": "string",
@@ -151,6 +261,103 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Meta"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/sign-in": {
+      "post": {
+        "operationId": "signIn",
+        "summary": "Signs a user in on a paired device",
+        "tags": [
+          "auth"
+        ],
+        "description": "A wrong password, an unknown login and a deactivated user get the same INVALID_CREDENTIALS. After too many failures, a device or an address gets RATE_LIMITED for a while. A sign-in ends the session whose token the request carries, if any.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignInRequestInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/sign-out": {
+      "post": {
+        "operationId": "signOut",
+        "summary": "Ends the session",
+        "tags": [
+          "auth"
+        ],
+        "responses": {
+          "204": {
+            "description": "Signed out"
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/session": {
+      "get": {
+        "operationId": "getSession",
+        "summary": "Who is signed in, and what they may do",
+        "tags": [
+          "auth"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
                 }
               }
             }

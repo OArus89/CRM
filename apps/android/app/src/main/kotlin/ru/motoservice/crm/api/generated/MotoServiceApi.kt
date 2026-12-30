@@ -24,6 +24,46 @@ class MotoServiceApi(
         )
 
     /**
+     * Signs a user in on a paired device
+     *
+     * A wrong password, an unknown login and a deactivated user get the same INVALID_CREDENTIALS.
+     * After too many failures, a device or an address gets RATE_LIMITED for a while. A sign-in ends
+     * the session whose token the request carries, if any.
+     *
+     * `POST /api/v1/auth/sign-in`
+     */
+    suspend fun signIn(body: SignInRequestInput): SignInResult =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "auth", "sign-in"),
+            body = ApiBody(body, SignInRequestInput.serializer()),
+            response = SignInResult.serializer(),
+        )
+
+    /**
+     * Ends the session
+     *
+     * `POST /api/v1/auth/sign-out`
+     */
+    suspend fun signOut(): Unit =
+        transport.send(
+            method = "POST",
+            path = listOf("api", "v1", "auth", "sign-out"),
+        )
+
+    /**
+     * Who is signed in, and what they may do
+     *
+     * `GET /api/v1/auth/session`
+     */
+    suspend fun getSession(): Session =
+        transport.call(
+            method = "GET",
+            path = listOf("api", "v1", "auth", "session"),
+            response = Session.serializer(),
+        )
+
+    /**
      * What a scanned code refers to: a workshop label, a VIN or a barcode
      *
      * A workshop label names one record, a VIN may match vehicles, and a barcode may match products

@@ -1,0 +1,315 @@
+import { errorResponse, session, signInResult } from '@motoservice/contracts';
+import { ormOf, schema } from '@motoservice/db';
+import { afterAll, describe, expect, it } from 'vitest';
+import {
+  addDevice,
+  addUser,
+  buildTestApi,
+  credentialHeaders,
+  signedInAs,
+  TEST_PASSWORD,
+  type TestDevice,
+} from '../../testing.ts';
+
+const api = await buildTestApi();
+const { app, db, workshopId } = api;
+afterAll(() => app.close());
+
+await addUser(db, workshopId, { login: 'Petr', presets: ['receptionist'] });
+
+const signIn = (
+  headers: Record<string, string>,
+  body: { login: string; password: string },
+  remoteAddress = '192.168.1.50',
+) =>
+  app.inject({
+    method: 'POST',
+    url: '/api/v1/auth/sign-in',
+    headers,
+    payload: body,
+    remoteAddress,
+  });
+
+const errorCode = (response: { json: () => unknown }) =>
+  errorResponse.parse(response.json()).error.code;
+
+const cookieHeader = (device: TestDevice) => ({
+  cookie: `motoservice_device=${device.credential}`,
+});
+
+/** The session token in a sign-in's Set-Cookie. */
+const sessionCookie = (response: { headers: Record<string, unknown> }) =>
+  /^motoservice_session=([\w-]+)/.exec(String(response.headers['set-cookie']))?.[1] ?? '';
+
+describe('POST /api/v1/auth/sign-in', () => {
+  it('gives the app its session token in the body', async () => {
+    const device = addDevice(db, workshopId, { kind: 'phone' });
+
+    const response = await signIn(credentialHeaders(device), {
+      login: 'PETR',
+      password: TEST_PASSWORD,
+    });
+
+    expect(response.statusCode).toBe(200);
+    const result = signInResult.parse(response.json());
+    expect(result).toMatchObject({
+      user: { login: 'petr', displayName: 'Petr' },
+      permissions: ['scan.resolve'],
+    });
+    expect(response.headers['set-cookie']).toBeUndefined();
+
+    const check = await app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/session',
+      headers: credentialHeaders(device, result.token),
+    });
+    expect(session.parse(check.json()).user.login).toBe('petr');
+  });
+
+  it("gives a browser a cookie its scripts can't read, and no token in the body", async () => {
+    const device = addDevice(db, workshopId);
+
+    const response = await signIn(cookieHeader(device), { login: 'petr', password: TEST_PASSWORD });
+
+    expect(response.statusCode).toBe(200);
+    expect(signInResult.parse(response.json()).token).toBeUndefined();
+    const cookie = String(response.headers['set-cookie']);
+    expect(cookie).toMatch(
+      /^motoservice_session=[\w-]{43}; Path=\/; Max-Age=2592000; HttpOnly; Secure; SameSite=Strict$/,
+    );
+
+    const token = /^motoservice_session=([\w-]+)/.exec(cookie)?.[1] ?? '';
+    const check = await app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/session',
+      headers: { cookie: `motoservice_device=${device.credential}; motoservice_session=${token}` },
+    });
+    expect(check.statusCode).toBe(200);
+  });
+
+  it('needs a paired device', async () => {
+    const response = await signIn({}, { login: 'petr', password: TEST_PASSWORD });
+
+    expect(response.statusCode).toBe(401);
+    expect(errorCode(response)).toBe('DEVICE_NOT_PAIRED');
+  });
+
+  it('answers a wrong password and an unknown login alike', async () => {
+    const device = addDevice(db, workshopId);
+
+    const wrong = await signIn(credentialHeaders(device), { login: 'petr', password: 'wrong' });
+    const unknown = await signIn(credentialHeaders(device), { login: 'nobody', password: 'wrong' });
+
+    expect(wrong.statusCode).toBe(401);
+    expect(wrong.json()).toEqual(unknown.json());
+    expect(errorCode(wrong)).toBe('INVALID_CREDENTIALS');
+  });
+
+  it('stops a device after five failures, even with the right password, for a quarter of an hour', async () => {
+    const device = addDevice(db, workshopId);
+    for (let i = 0; i < 5; i += 1) {
+      await signIn(
+        credentialHeaders(device),
+        { login: 'petr', password: `guess-${i}` },
+        '192.168.1.60',
+      );
+    }
+
+    const blocked = await signIn(
+      credentialHeaders(device),
+      { login: 'petr', password: TEST_PASSWORD },
+      '192.168.1.60',
+    );
+    const elsewhere = await signIn(
+      credentialHeaders(addDevice(db, workshopId)),
+      {
+        login: 'petr',
+        password: TEST_PASSWORD,
+      },
+      '192.168.1.61',
+    );
+    api.clock.now += 15 * 60 * 1000;
+    const later = await signIn(
+      credentialHeaders(device),
+      { login: 'petr', password: TEST_PASSWORD },
+      '192.168.1.60',
+    );
+
+    expect(blocked.statusCode).toBe(429);
+    expect(errorCode(blocked)).toBe('RATE_LIMITED');
+    expect(Number(blocked.headers['retry-after'])).toBeGreaterThan(14 * 60);
+    expect(Number(blocked.headers['retry-after'])).toBeLessThanOrEqual(15 * 60);
+    expect(elsewhere.statusCode).toBe(200);
+    expect(later.statusCode).toBe(200);
+  });
+
+  it('counts attempts made all at once, before their passwords are checked', async () => {
+    const device = addDevice(db, workshopId);
+
+    const answers = await Promise.all(
+      Array.from({ length: 12 }, (_, i) =>
+        signIn(
+          credentialHeaders(device),
+          { login: 'petr', password: `burst-${i}` },
+          '192.168.1.80',
+        ),
+      ),
+    );
+
+    const statuses = answers.map((response) => response.statusCode).sort();
+    expect(statuses).toEqual([...Array<number>(5).fill(401), ...Array<number>(7).fill(429)]);
+  });
+
+  it('ends the session a browser signs in over, and keeps it when the sign-in is refused', async () => {
+    await addUser(db, workshopId, { login: 'Vera', presets: ['mechanic'] });
+    const device = addDevice(db, workshopId);
+    const first = await signIn(cookieHeader(device), { login: 'petr', password: TEST_PASSWORD });
+    const withFirst = {
+      cookie: `motoservice_device=${device.credential}; motoservice_session=${sessionCookie(first)}`,
+    };
+
+    const refused = await signIn(withFirst, { login: 'vera', password: 'wrong' });
+    const stillThere = await app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/session',
+      headers: withFirst,
+    });
+    const second = await signIn(withFirst, { login: 'vera', password: TEST_PASSWORD });
+    const gone = await app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/session',
+      headers: withFirst,
+    });
+
+    expect(refused.statusCode).toBe(401);
+    expect(stillThere.statusCode).toBe(200);
+    expect(second.statusCode).toBe(200);
+    expect(gone.statusCode).toBe(401);
+    expect(errorCode(gone)).toBe('UNAUTHENTICATED');
+  });
+
+  it('stops an address after twenty failures, whatever device it names', async () => {
+    for (let i = 0; i < 20; i += 1) {
+      await signIn(
+        credentialHeaders(addDevice(db, workshopId)),
+        { login: 'petr', password: 'x' },
+        '192.168.1.70',
+      );
+    }
+
+    const blocked = await signIn(
+      credentialHeaders(addDevice(db, workshopId)),
+      { login: 'petr', password: TEST_PASSWORD },
+      '192.168.1.70',
+    );
+
+    expect(blocked.statusCode).toBe(429);
+  });
+
+  it('refuses a request without a login or a password', async () => {
+    const device = addDevice(db, workshopId);
+
+    const response = await signIn(credentialHeaders(device), { login: '', password: '' });
+
+    expect(response.statusCode).toBe(400);
+  });
+});
+
+describe('what the database keeps', () => {
+  it('holds no password, device credential or session token in plain text', async () => {
+    const password = 'Plain-text-would-show-2026';
+    await addUser(db, workshopId, { login: 'careful', password });
+    const device = addDevice(db, workshopId, { kind: 'phone' });
+    const response = await signIn(credentialHeaders(device), { login: 'careful', password });
+    const { token } = signInResult.parse(response.json());
+    if (token === undefined) throw new Error('No token');
+
+    const tables = db
+      .prepare<[], { name: string }>("SELECT name FROM sqlite_schema WHERE type = 'table'")
+      .all();
+    const everything = JSON.stringify(
+      tables.map(({ name }) => db.prepare(`SELECT * FROM "${name}"`).all()),
+    );
+
+    expect(everything).not.toContain(password);
+    expect(everything).not.toContain(device.credential);
+    expect(everything).not.toContain(token);
+  });
+});
+
+describe('POST /api/v1/auth/sign-out', () => {
+  it('ends the session, so that the next request is turned away', async () => {
+    const headers = await signedInAs(api, { login: 'leaving', presets: ['mechanic'] });
+
+    const response = await app.inject({ method: 'POST', url: '/api/v1/auth/sign-out', headers });
+    const after = await app.inject({ method: 'GET', url: '/api/v1/auth/session', headers });
+
+    expect(response.statusCode).toBe(204);
+    expect(response.body).toBe('');
+    expect(after.statusCode).toBe(401);
+    expect(errorCode(after)).toBe('UNAUTHENTICATED');
+    const actions = ormOf(db)
+      .select({ action: schema.auditLog.action })
+      .from(schema.auditLog)
+      .all();
+    expect(actions.map((row) => row.action)).toContain('auth.signed_out');
+  });
+
+  it('takes an empty body labelled JSON, as some HTTP clients send', async () => {
+    const headers = await signedInAs(api, { login: 'terse', presets: ['seller'] });
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/sign-out',
+      headers: { ...headers, 'content-type': 'application/json; charset=utf-8' },
+      payload: '',
+    });
+
+    expect(response.statusCode).toBe(204);
+  });
+
+  it('still refuses a body that is no JSON, or poisons prototypes', async () => {
+    const headers = await signedInAs(api, { login: 'garbled', presets: ['seller'] });
+    const post = (payload: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/sign-out',
+        headers: { ...headers, 'content-type': 'application/json' },
+        payload,
+      });
+
+    expect((await post('{not json')).statusCode).toBe(400);
+    expect((await post('{"__proto__": {"x": 1}}')).statusCode).toBe(400);
+  });
+
+  it("drops a browser's session cookie", async () => {
+    const device = addDevice(db, workshopId);
+    const signedIn = await signIn(cookieHeader(device), { login: 'petr', password: TEST_PASSWORD });
+    const token =
+      /^motoservice_session=([\w-]+)/.exec(String(signedIn.headers['set-cookie']))?.[1] ?? '';
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/sign-out',
+      headers: { cookie: `motoservice_device=${device.credential}; motoservice_session=${token}` },
+    });
+
+    expect(response.statusCode).toBe(204);
+    expect(response.headers['set-cookie']).toEqual([
+      'motoservice_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict',
+    ]);
+  });
+});
+
+describe('GET /api/v1/auth/session', () => {
+  it('names the user and lists what they may do', async () => {
+    const headers = await signedInAs(api, { login: 'Anna', presets: ['owner'] });
+
+    const response = await app.inject({ method: 'GET', url: '/api/v1/auth/session', headers });
+
+    expect(session.parse(response.json())).toMatchObject({
+      user: { login: 'anna', displayName: 'Anna' },
+      permissions: ['devices.manage', 'scan.resolve', 'users.manage'],
+    });
+  });
+});

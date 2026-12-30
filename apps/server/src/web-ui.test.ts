@@ -1,4 +1,5 @@
 import { registerApi } from '@motoservice/api';
+import { migratedDatabase } from '@motoservice/api/testing';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -10,7 +11,11 @@ const INDEX_HTML = '<!doctype html><title>test</title><div id="root"></div>';
 
 async function buildApp(webDir: string): Promise<FastifyInstance> {
   const instance = Fastify();
-  await registerApi(instance, { serverVersion: '1.4.0-canary.7', latestApp: null });
+  await registerApi(instance, {
+    serverVersion: '1.4.0-canary.7',
+    latestApp: null,
+    database: migratedDatabase(),
+  });
   await registerWebUi(instance, webDir);
   await instance.ready();
   return instance;

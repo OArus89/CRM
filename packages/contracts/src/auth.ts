@@ -1,0 +1,44 @@
+import { z } from 'zod';
+
+export const signInRequest = z
+  .object({
+    login: z.string().min(1).max(128).describe('The login, in any case'),
+    password: z.string().min(1).max(1024),
+  })
+  .meta({ id: 'SignInRequest' });
+
+export const session = z
+  .object({
+    user: z.object({
+      id: z.string(),
+      login: z.string().describe('As the server keeps it: in lowercase'),
+      displayName: z.string(),
+    }),
+    permissions: z
+      .array(z.string())
+      .describe(
+        'Every permission the user holds, such as scan.resolve. A client hides what the user may not do; the server checks it anyway.',
+      ),
+    expiresAt: z
+      .number()
+      .int()
+      .describe(
+        'When the session ends at the latest, in epoch milliseconds. It also ends after a time unused.',
+      ),
+  })
+  .meta({ id: 'Session' });
+
+export const signInResult = session
+  .extend({
+    token: z
+      .string()
+      .optional()
+      .describe(
+        'The session token, for a client that sends its device credential in the X-Motoservice-Device header, as the app does; it sends the token back in X-Motoservice-Session. A browser gets it as a cookie instead.',
+      ),
+  })
+  .meta({ id: 'SignInResult' });
+
+export type SignInRequest = z.infer<typeof signInRequest>;
+export type Session = z.infer<typeof session>;
+export type SignInResult = z.infer<typeof signInResult>;

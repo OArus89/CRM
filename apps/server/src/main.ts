@@ -28,6 +28,7 @@ const database = await openServiceDatabase({
 });
 const server = await startServer({
   profile,
+  database,
   serverVersion: SERVER_VERSION,
   logger: true,
 });

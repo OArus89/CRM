@@ -1,11 +1,31 @@
 import type { FastifyInstance } from 'fastify';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
+import { authRoutes } from './modules/auth/routes.ts';
 import { metaRoutes } from './modules/meta/routes.ts';
 import { scanRoutes } from './modules/scan/routes.ts';
-import type { ApiOptions } from './options.ts';
+import type { ApiContext, ApiOptions } from './options.ts';
 import { enforceRouteAccess, type RouteRecord } from './platform/access.ts';
+import { authenticate, DEFAULT_AUTH_SETTINGS } from './platform/auth/caller.ts';
+import { credentialsOf } from './platform/auth/credentials.ts';
 import { installErrorHandlers } from './platform/errors.ts';
 import { registerOpenApi } from './platform/openapi.ts';
+
+/**
+ * Takes an empty body labelled JSON for no body, as some HTTP clients send with a POST that has
+ * none, such as signing out. Fastify refuses it otherwise; anything else still goes through its own
+ * parser, which refuses prototype poisoning.
+ */
+function acceptEmptyJsonBodies(app: FastifyInstance): void {
+  const json = app.getDefaultJsonParser('error', 'error');
+  app.removeContentTypeParser('application/json');
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (request, body, done) => {
+    // parseAs: 'string' hands over a string; the type allows a Buffer too.
+    const text = typeof body === 'string' ? body : body.toString('utf8');
+    if (text === '') done(null, undefined);
+    // The default parser answers through DONE; its type allows a promise as well.
+    else void json(request, text, done);
+  });
+}
 
 /** Tells web clients which server release answered (architecture §8, Clients). */
 export const SERVER_VERSION_HEADER = 'x-motoservice-version';
@@ -24,12 +44,21 @@ export async function registerApi(
     reply.header(SERVER_VERSION_HEADER, options.serverVersion);
     done();
   });
-  const routes = enforceRouteAccess(app);
+  const context: ApiContext = {
+    db: options.database,
+    clock: options.clock ?? Date.now,
+    auth: { ...DEFAULT_AUTH_SETTINGS, ...options.auth },
+  };
+  const routes = enforceRouteAccess(app, (request) =>
+    authenticate(context.db, credentialsOf(request), context.clock(), context.auth),
+  );
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   installErrorHandlers(app);
+  acceptEmptyJsonBodies(app);
   await registerOpenApi(app);
   await app.register(metaRoutes, { ...options, prefix: '/api/v1' });
+  await app.register(authRoutes, { ...context, prefix: '/api/v1' });
   await app.register(scanRoutes, { prefix: '/api/v1' });
   return routes;
 }

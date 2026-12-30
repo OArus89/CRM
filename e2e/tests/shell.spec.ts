@@ -181,13 +181,13 @@ test('the keys of a scan never act on the focused control', async ({ page }) => 
 });
 
 test('a scan the server refuses says why, and keeps the code', async ({ page }) => {
-  // No sign-in exists yet, so the server refuses every scan (packages/api, access.ts).
+  // No PC can be paired yet (#32), so the server refuses every scan from a browser.
   await page.goto('/');
   await expect(heading(page, ru.app.sections.home)).toBeVisible();
 
   await scan(page, CODE);
 
   const result = page.getByRole('status', { name: ru.app.scan.heading });
-  await expect(result).toContainText(ru.app.scan.unauthenticated);
+  await expect(result).toContainText(ru.app.scan.unpaired);
   await expect(result).toContainText(CODE);
 });

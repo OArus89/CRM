@@ -65,7 +65,13 @@ sealed interface ScanOutcome {
         val resolution: ScanResolution,
     ) : ScanOutcome
 
-    /** The server needs a signed-in user, which comes with R0's sign-in. */
+    /**
+     * The server doesn't know this phone: pinning the CA is not pairing it, which needs a pairing
+     * code from the owner (#32).
+     */
+    data object PairingRequired : ScanOutcome
+
+    /** The server needs a signed-in user, which comes with the app's sign-in screen. */
     data object SignInRequired : ScanOutcome
 
     data object Unreachable : ScanOutcome
@@ -177,7 +183,11 @@ class AppViewModel(
                 try {
                     ScanOutcome.Resolved(connection.call { it.resolveScan(ScanResolveRequestInput(code.text)) })
                 } catch (error: ApiException) {
-                    if (error.code == ApiException.UNAUTHENTICATED) ScanOutcome.SignInRequired else ScanOutcome.Failed(error.code)
+                    when (error.code) {
+                        ApiException.DEVICE_NOT_PAIRED -> ScanOutcome.PairingRequired
+                        ApiException.UNAUTHENTICATED -> ScanOutcome.SignInRequired
+                        else -> ScanOutcome.Failed(error.code)
+                    }
                 } catch (ignored: IOException) {
                     ScanOutcome.Unreachable
                 }

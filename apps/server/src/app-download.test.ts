@@ -1,4 +1,5 @@
 import { enforceRouteAccess, registerApi } from '@motoservice/api';
+import { migratedDatabase } from '@motoservice/api/testing';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -43,7 +44,11 @@ async function useUpTheLimit(remoteAddress: string): Promise<void> {
 describe('registerAppDownload', () => {
   it('limits how many downloads one address starts on the HTTPS origin, with an API error', async () => {
     app = Fastify();
-    await registerApi(app, { serverVersion: '1.4.0-canary.7', latestApp: release });
+    await registerApi(app, {
+      serverVersion: '1.4.0-canary.7',
+      latestApp: release,
+      database: migratedDatabase(),
+    });
     await registerAppDownload(app, URL_PATH, release);
 
     await useUpTheLimit('192.168.1.20');

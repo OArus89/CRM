@@ -7,6 +7,7 @@ import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { migratedDatabase } from '@motoservice/api/testing';
 import type { HostProfile } from './host/index.ts';
 import { startServer, type RunningServer } from './server.ts';
 import { DEFAULT_FEED_URL } from './updates/feed.ts';
@@ -51,6 +52,7 @@ const profile = (dataDir: string, appDir = path.join(dataDir, 'no-app')): HostPr
 const start = (dataDir: string, appDir?: string) =>
   startServer({
     profile: profile(dataDir, appDir),
+    database: migratedDatabase(),
     serverVersion: '1.4.0-canary.7',
     logger: false,
   });

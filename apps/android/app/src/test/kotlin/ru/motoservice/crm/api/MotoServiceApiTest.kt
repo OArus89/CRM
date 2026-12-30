@@ -151,6 +151,19 @@ class MotoServiceApiTest {
     }
 
     @Test
+    fun `sends a POST without a body with no content type, as signing out does`() {
+        server.enqueue(MockResponse.Builder().code(204).build())
+
+        runBlocking { api.signOut() }
+
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/v1/auth/sign-out", request.url.encodedPath)
+        assertEquals(null, request.headers["Content-Type"])
+        assertEquals(0L, request.bodySize)
+    }
+
+    @Test
     fun `encodes path segments and leaves out a missing query parameter`() {
         answer(200, "{}")
 

@@ -450,15 +450,25 @@ Spec §2 and §12 assume a hosted backend with RLS. In this edition:
   - Cleartext traffic is disabled (network security config).
   - The device credential is encrypted with an Android Keystore key.
   - The local cache holds the minimum and is wiped on sign-out and when the device is revoked.
-- **Authentication:**
-  - Local accounts. Passwords are hashed with scrypt from `node:crypto`.
-  - Server-side sessions, a PIN or fingerprint on paired phones, and auto-lock after inactivity.
+- **Authentication** (`packages/api/src/platform/auth/`):
+  - Local accounts (`users`). Passwords are hashed with scrypt from `node:crypto` (N = 2^15, r = 8, p = 1), stored with their parameters so that stronger ones can come later. A login is unique in the workshop whatever its case.
+  - **Two credentials:** the device credential, from pairing (§7.3, §7.4), and the session token, from signing in. Both are 256 random bits; the server keeps only their SHA-256, in `devices` and `sessions`.
+    - A browser keeps them in `httpOnly`, `Secure`, `SameSite=Strict` cookies (`motoservice_device`, `motoservice_session`), out of reach of the page's scripts.
+    - The app, which has no cookie jar, sends them in the `X-Motoservice-Device` and `X-Motoservice-Session` headers, and gets its session token in the sign-in response.
+  - **Sessions** live on the server. One ends when the user signs out, after 12 hours unused, 30 days after it began, or when its device is revoked or its user deactivated, whichever comes first. Deactivating a user ends their sessions at once, not only new ones (AUTH-003). A sign-in ends the session whose token the request carried, as when someone else signs in on a shared PC. The two limits are API options until the settings screen exposes them.
+  - **Signing in** (`POST /api/v1/auth/sign-in`) needs a paired device. A wrong password, an unknown login and a deactivated user get the same `INVALID_CREDENTIALS`, after the same scrypt work. Five failures in 15 minutes stop the device, and twenty stop the address, with `RATE_LIMITED` and `Retry-After` until enough failures are 15 minutes old. An attempt counts as failed from its start until it succeeds, so that attempts sent all at once can't get past the limit while their passwords are checked. The counts live in memory. Each sign-in, refused or not, and each sign-out goes into the audit log, never with the password or a login that was tried.
+  - A PIN or fingerprint on paired phones, and auto-lock after inactivity, come with the app shell.
   - There is no self-registration; the first owner is created with the setup code.
   - The owner receives a one-time recovery code during setup. It is the local stand-in for AUTH-006.
 - **Authorization:**
-  - Enforced on the server, and enforced structurally. Every route declares `requires: [<permission codes>]` in its config, or `public: true` for setup, pairing, login, meta and the app download.
-  - A test walks the registered routes and fails on any route without a declaration.
-  - Permission-matrix tests (every route × every role preset) replace the spec's RLS tests.
+  - Enforced on the server, and enforced structurally. Every route declares its access in its config (`packages/api/src/platform/access.ts`):
+    - `public: true` for setup, pairing, sign-in, meta and the app download;
+    - `signedIn: true` for what any signed-in user may do, such as signing out;
+    - otherwise `requires: [<permission codes>]`, codes of the permission catalog.
+  - A test walks the registered routes and fails on any route without a valid declaration; registering one stops the server from starting. The plain-HTTP bootstrap server can register only public routes.
+  - **At request time**, before any handler runs: no paired device is 401 `DEVICE_NOT_PAIRED`, no live session 401 `UNAUTHENTICATED`, and a missing permission 403 `FORBIDDEN`, naming it.
+  - **The permission catalog and the presets** live in code (`packages/domain/src/permissions.ts`). A user holds one or more `permission_sets`: a preset (owner, receptionist, mechanic, seller, finance), whose permissions come from the code so that a release can extend them, or a set the workshop made, listed in `permission_set_permissions`. The owner preset holds every permission. A code or a preset the running release doesn't know, as after going back to an older one, grants nothing.
+  - Permission-matrix tests (every route × every role preset, plus an unpaired device and a signed-out one) replace the spec's RLS tests (`packages/api/src/permission-matrix.test.ts`).
   - When the caller lacks the permission, the server removes finance and cost fields from responses (spec §15, critical case 1).
 - **Audit:**
   - `audit_log` is written in the same transaction as the change, and a trigger keeps it append-only.
@@ -643,8 +653,8 @@ apps/web/             React PWA client for PCs
 apps/launcher/        tiny dependency-free launcher: start, readiness check, rollback
 apps/android/         Gradle project: the MotoService Android app (Kotlin)
 packages/api/         REST routes, use cases, platform services
-packages/domain/      pure business rules
-packages/db/          Drizzle schema, migrations, seed data (permissions, role presets)
+packages/domain/      pure business rules, the permission catalog and the role presets
+packages/db/          Drizzle schema, migrations, and the helpers for transactions, idempotency and the audit log
 packages/contracts/   zod schemas + generated openapi.json
 packages/ui/          design-system components and theme
 packages/i18n/        Russian message catalog and formatters (web)

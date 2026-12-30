@@ -93,10 +93,15 @@ function kindLabel(kind: string): string {
     : ru.app.scan.kinds.barcode;
 }
 
+/** Why the server turned the request away, by error code (packages/contracts, errors.ts). */
+const REFUSALS: ReadonlyMap<string, string> = new Map([
+  ['DEVICE_NOT_PAIRED', ru.app.scan.unpaired],
+  ['UNAUTHENTICATED', ru.app.scan.unauthenticated],
+  ['FORBIDDEN', ru.app.scan.forbidden],
+]);
+
 function errorMessage(error: Error): string {
   if (error instanceof ServerUnreachableError) return ru.app.connection.lost;
-  if (error instanceof ServerResponseError && error.code === 'UNAUTHENTICATED') {
-    return ru.app.scan.unauthenticated;
-  }
+  if (error instanceof ServerResponseError) return REFUSALS.get(error.code) ?? ru.app.scan.failed;
   return ru.app.scan.failed;
 }
