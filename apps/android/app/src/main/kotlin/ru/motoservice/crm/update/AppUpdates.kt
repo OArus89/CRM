@@ -153,8 +153,11 @@ class AppUpdates(
         mutableState.value = UpdateState.Downloading(progress = null)
         val job = currentCoroutineContext().job
         return try {
-            // From OkHttp's thread, which may still report a moment after a cancellation.
-            connection.downloadApp(offer, apk) { progress -> if (job.isActive) mutableState.value = UpdateState.Downloading(progress) }
+            // From OkHttp's thread, which may still report a moment after a cancellation: in one
+            // atomic step, so a report never overwrites the state a cancellation has just set.
+            connection.downloadApp(offer, apk) { progress ->
+                mutableState.update { if (job.isActive && it is UpdateState.Downloading) UpdateState.Downloading(progress) else it }
+            }
             true
         } catch (error: IOException) {
             val reason = if (isCertificateRefusal(error)) R.string.update_failed_certificate else R.string.update_failed_network
