@@ -214,7 +214,7 @@ describe('checkForUpdate', () => {
       'server',
       'web',
     ]);
-    expect(await pending()).toEqual({ version: '1.1.0-canary.1' });
+    expect(await pending()).toEqual({ version: '1.1.0-canary.1', by: 'updater' });
     expect(restarts).toBe(1);
     expect(logs).toEqual([
       'Downloading 1.1.0-canary.1',
@@ -248,8 +248,57 @@ describe('checkForUpdate', () => {
     expect(first.restarts).toBe(0);
     expect(first.logs).toContain('1.1.0 is ready and starts at the next restart');
     expect(second.result).toEqual({ outcome: 'waiting', version: '1.1.0' });
-    expect(await pending()).toEqual({ version: '1.1.0' });
+    expect(await pending()).toEqual({ version: '1.1.0', by: 'updater' });
     expect(requests.filter(({ path: url }) => url === '/files/1.1.0.tar.gz')).toHaveLength(1);
+  });
+
+  it('withdraws a request it left for the next restart once the rollout is paused', async () => {
+    publish('stable', manifest('stable', '1.1.0'));
+    expect((await check({ channel: 'stable' })).result.outcome).toBe('staged');
+
+    publish('stable', manifest('stable', '1.1.0', { paused: true }));
+    const { result, logs } = await check({ channel: 'stable' });
+
+    expect(result).toEqual({ outcome: 'up-to-date' });
+    expect(logs).toEqual([
+      'Not updating to 1.1.0: its rollout is paused',
+      'Withdrew the update to 1.1.0: no channel offers it to this server now',
+    ]);
+    expect(await pending()).toBeUndefined();
+  });
+
+  it('keeps a request it left when a channel cannot be read', async () => {
+    publish('stable', manifest('stable', '1.1.0'));
+    expect((await check({ channel: 'stable' })).result.outcome).toBe('staged');
+
+    await writeFile(path.join(dataDir, 'feed-token'), 'revoked\n');
+    await check({ channel: 'stable' });
+
+    expect(await pending()).toEqual({ version: '1.1.0', by: 'updater' });
+  });
+
+  it('never withdraws a request install.sh made', async () => {
+    await writeFile(path.join(dataDir, 'pending.json'), '{ "version": "1.1.0" }\n');
+    publish('stable', manifest('stable', '1.1.0', { paused: true }));
+
+    await check({ channel: 'stable' });
+
+    expect(await pending()).toEqual({ version: '1.1.0' });
+  });
+
+  it('starts again from the manifests read now when manifests-seen.json is damaged', async () => {
+    await writeFile(path.join(dataDir, 'manifests-seen.json'), '{"canary":');
+    publish('canary', manifest('canary', '1.1.0-canary.1'));
+
+    const { result, logs } = await check();
+
+    expect(result.outcome).toBe('staged');
+    expect(logs[0]).toBe(
+      'warning: manifests-seen.json is damaged, so it starts again from the manifests read now',
+    );
+    expect(JSON.parse(await readFile(path.join(dataDir, 'manifests-seen.json'), 'utf8'))).toEqual({
+      canary: signedAt,
+    });
   });
 
   it('takes the newest of the canary and stable releases on the canary channel', async () => {

@@ -82,7 +82,7 @@ export async function checkForUpdate(options: UpdaterOptions): Promise<CheckResu
   // Versions that failed go, which install.sh never installs again, and so do older versions
   // except the previous one, unless install.sh may have just put one there to go back to. A newer
   // folder may be one install.sh is about to try, so it stays.
-  const keep = new Set([version, state.current, state.previous, pending]);
+  const keep = new Set([version, state.current, state.previous, pending?.version]);
   const now = (options.now ?? Date.now)();
   const removed = await tidyVersions(
     versionsDir,
@@ -96,6 +96,8 @@ export async function checkForUpdate(options: UpdaterOptions): Promise<CheckResu
   const id = await installId(dataDir);
   const feed = new GithubFeed({ url: options.feedUrl, token, userAgent: `MotoService/${version}` });
   let best: Manifest | undefined;
+  // Whether every channel with a key was read, and what it serves verified.
+  let complete = true;
   for (const channel of options.channel === 'canary'
     ? (['canary', 'stable'] as const)
     : (['stable'] as const)) {
@@ -106,6 +108,7 @@ export async function checkForUpdate(options: UpdaterOptions): Promise<CheckResu
       text = await feed.manifest(channel);
     } catch (error) {
       log.warn(`Could not read the ${channel} manifest: ${describe(error)}`);
+      complete = false;
       continue;
     }
     if (text === undefined) continue;
@@ -115,14 +118,16 @@ export async function checkForUpdate(options: UpdaterOptions): Promise<CheckResu
     } catch (error) {
       if (!(error instanceof ManifestError)) throw error;
       log.warn(`Refused the ${channel} manifest: ${error.message}`);
+      complete = false;
       continue;
     }
-    const seen = await readSeen(dataDir);
+    const seen = await readSeen(dataDir, log);
     const newest = seen[channel] ?? 0;
     if (manifest.issuedAt < newest) {
       log.warn(
         `Refused the ${channel} manifest: it was signed before one seen already, at ${new Date(newest).toISOString()}`,
       );
+      complete = false;
       continue;
     }
     if (manifest.issuedAt > newest) {
@@ -140,11 +145,25 @@ export async function checkForUpdate(options: UpdaterOptions): Promise<CheckResu
     }
     if (best === undefined || compareVersions(manifest.version, best.version) > 0) best = manifest;
   }
+
+  // A request this updater left for the next restart is withdrawn once the channels no longer
+  // offer its version to this server, say because its rollout was paused. Never after a check that
+  // could not read every channel, and never a request install.sh made.
+  if (
+    pending?.byUpdater === true &&
+    complete &&
+    pending.version !== version &&
+    pending.version !== best?.version
+  ) {
+    await rm(path.join(dataDir, PENDING_FILE), { force: true });
+    await syncToDisk(dataDir);
+    log.info(`Withdrew the update to ${pending.version}: no channel offers it to this server now`);
+  }
   if (best === undefined) return { outcome: 'up-to-date' };
 
   const target = best.platforms[platform];
   if (target === undefined) throw new Error(`${best.version} has no ${platform} build`);
-  if (pending === best.version && (await isStaged(versionsDir, best.version))) {
+  if (pending?.version === best.version && (await isStaged(versionsDir, best.version))) {
     return { outcome: 'waiting', version: best.version };
   }
   const download = path.join(
@@ -277,12 +296,17 @@ async function readHeld(dataDir: string): Promise<string | undefined> {
   }
 }
 
-/** The version pending.json asks for, if it can be read. */
-async function readPending(dataDir: string): Promise<string | undefined> {
+/** pending.json, which the launcher reads at its next start (architecture §6). */
+const PENDING_FILE = 'pending.json';
+
+/** The version pending.json asks for, if it can be read, and whether this updater asked. */
+async function readPending(
+  dataDir: string,
+): Promise<{ version: string; byUpdater: boolean } | undefined> {
   try {
-    const pending: unknown = JSON.parse(await readFile(path.join(dataDir, 'pending.json'), 'utf8'));
-    const version = (pending as { version?: unknown } | null)?.version;
-    return typeof version === 'string' ? version : undefined;
+    const pending: unknown = JSON.parse(await readFile(path.join(dataDir, PENDING_FILE), 'utf8'));
+    const { version, by } = (pending ?? {}) as { version?: unknown; by?: unknown };
+    return typeof version === 'string' ? { version, byUpdater: by === 'updater' } : undefined;
   } catch {
     return undefined;
   }
@@ -296,18 +320,29 @@ const seenSchema = z.object({
   stable: z.number().optional(),
 });
 
-async function readSeen(dataDir: string): Promise<z.output<typeof seenSchema>> {
+async function readSeen(dataDir: string, log: UpdateLog): Promise<z.output<typeof seenSchema>> {
+  let text: string;
   try {
-    return seenSchema.parse(JSON.parse(await readFile(path.join(dataDir, SEEN_FILE), 'utf8')));
+    text = await readFile(path.join(dataDir, SEEN_FILE), 'utf8');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
     throw error;
   }
+  try {
+    return seenSchema.parse(JSON.parse(text));
+  } catch {
+    // Updates must not stop for good over a damaged file; it is written again below.
+    log.warn(`${SEEN_FILE} is damaged, so it starts again from the manifests read now`);
+    return {};
+  }
 }
 
-/** Asks the launcher for VERSION at its next start: the launcher only reads the file. */
+/**
+ * Asks the launcher for VERSION at its next start. The launcher reads only `version`; `by` tells
+ * this updater's requests, which it may withdraw, from install.sh's.
+ */
 async function writePending(dataDir: string, version: string): Promise<void> {
-  await writeDurably(dataDir, 'pending.json', `${JSON.stringify({ version })}\n`);
+  await writeDurably(dataDir, PENDING_FILE, `${JSON.stringify({ version, by: 'updater' })}\n`);
 }
 
 /** Replaces NAME in DIR with TEXT, so that a power loss leaves either the old file or the new. */
