@@ -36,9 +36,16 @@ beforeAll(async () => {
   await bundleLauncher(launcherBundle);
 }, 60_000);
 
-/** A version in DIR: the server built above, with MIGRATIONS (tag: SQL) for the committed ones. */
-async function addVersion(dir: string, migrations: Record<string, string>): Promise<void> {
-  await cp(path.join(serverBuild, 'server'), path.join(dir, 'server'), { recursive: true });
+/**
+ * A version in DIR: the server in BUILD (by default the one built above), with MIGRATIONS
+ * (tag: SQL) for the committed ones.
+ */
+async function addVersion(
+  dir: string,
+  migrations: Record<string, string>,
+  build = serverBuild,
+): Promise<void> {
+  await cp(path.join(build, 'server'), path.join(dir, 'server'), { recursive: true });
   await mkdir(path.join(dir, 'migrations', 'meta'), { recursive: true });
   const entries = Object.keys(migrations).map((tag, idx) => ({
     idx,
@@ -232,8 +239,11 @@ describe.skipIf(process.platform === 'win32')('launcher bundle', () => {
     await addVersion(good, BEFORE);
     await addRuntime(good);
     // It migrates, then stops before it is ready: a broken app.json stops a server (architecture §6).
+    // A bundle of its own, since a server records its changes under the version built into it.
+    const brokenBuild = path.join(root, 'build', 'broken');
+    await bundleServer(brokenBuild, '9.8.8', `${process.platform}-${process.arch}`);
     const broken = path.join(installDir, 'versions', '9.8.8');
-    await addVersion(broken, UPDATE);
+    await addVersion(broken, UPDATE, brokenBuild);
     await addRuntime(broken);
     await mkdir(path.join(broken, 'app'), { recursive: true });
     await writeFile(path.join(broken, 'app', 'app.json'), '{');
