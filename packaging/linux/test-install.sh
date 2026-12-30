@@ -1,6 +1,7 @@
 #!/bin/bash
 # CI only: installs two releases on this machine's systemd and checks the image install on a
-# machine without libatomic1, the first start, an upgrade, refusing an older release, a repair,
+# machine without libatomic1, the first start, an upgrade, refusing a feed token where unpublished
+# builds kept it, refusing an older release, a repair,
 # changed network settings, undoing a release whose launcher fails or whose unit systemd rejects,
 # recovering what an install that died left aside, the rollback of a release that never gets
 # ready, keeping a release that became current even when the install is stopped, going back by
@@ -149,6 +150,13 @@ expect "the API serves $v2" "$(served)" "$v2"
 expect "the feed token is the service's, readable by it alone" "$(stat -c '%U:%G %a' "$TOKEN")" \
   "motoservice:motoservice 600"
 expect "$v2 is current, after $v1" "$(jq -c '[.current, .previous]' "$STATE")" "[\"$v2\",\"$v1\"]"
+
+echo "--- A feed token left in /etc/motoservice is refused"
+cp "$work/token-2" /etc/motoservice/feed-token
+refused "a token in /etc/motoservice" "/etc/motoservice/feed-token is from an unpublished build" \
+  "$work/second/install.sh"
+rm /etc/motoservice/feed-token
+expect "the token in use is unchanged" "$(cat "$TOKEN")" ci-token-1
 
 echo "--- An older release is refused"
 refused "$v1 over $v2" "this release, $v1, is older than the installed $v2" "$work/first/install.sh"

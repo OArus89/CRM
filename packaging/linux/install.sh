@@ -204,7 +204,7 @@ begin_upgrade() {
   save_copy "$CONFIG_FILE" config.json
   # The token is read as the service user, like every file of the data folder.
   if runuser -u motoservice -- test -e "$DATA_DIR/feed-token"; then
-    read_data_file feed-token >"$UPGRADE_DIR.new/feed-token"
+    (umask 077 && read_data_file feed-token >"$UPGRADE_DIR.new/feed-token")
   else
     : >"$UPGRADE_DIR.new/feed-token.absent"
   fi
@@ -654,6 +654,11 @@ process.exit(family !== 0 && permitted.check(address, family === 6 ? "ipv6" : "i
 fi
 if [ -n "$feed_token_file" ]; then
   [ -s "$feed_token_file" ] || fail "$feed_token_file is missing or empty"
+fi
+# Only unpublished builds wrote the token here. It lives in the data folder now, and a secret must
+# neither be lost nor stay behind, so the one who put it here moves it.
+if [ -e "$CONFIG_DIR/feed-token" ]; then
+  fail "$CONFIG_DIR/feed-token is from an unpublished build; copy it elsewhere, remove it, then give the copy with --feed-token-file"
 fi
 
 running=false
