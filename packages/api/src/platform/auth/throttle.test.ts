@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { SignInThrottle } from './throttle.ts';
+import { GuessThrottle } from './throttle.ts';
 
 const MINUTE = 60_000;
 
-describe('SignInThrottle', () => {
+describe('GuessThrottle', () => {
   it('blocks a key after its failures run out, until the oldest ages out', () => {
-    const throttle = new SignInThrottle(3, 15 * MINUTE);
+    const throttle = new GuessThrottle(3, 15 * MINUTE);
     throttle.begin(['device'], 0);
     throttle.begin(['device'], 1 * MINUTE);
     expect(throttle.blockedFor(['device'], 2 * MINUTE)).toBe(0);
@@ -18,7 +18,7 @@ describe('SignInThrottle', () => {
   });
 
   it('waits for the failure that frees the key, when more than the limit have piled up', () => {
-    const throttle = new SignInThrottle(2, 10 * MINUTE);
+    const throttle = new GuessThrottle(2, 10 * MINUTE);
     for (const at of [0, 1, 2, 3].map((minute) => minute * MINUTE)) throttle.begin(['device'], at);
 
     // Failures at 0, 1, 2 and 3 minutes: one is left once those at 0, 1 and 2 have aged out.
@@ -26,7 +26,7 @@ describe('SignInThrottle', () => {
   });
 
   it('counts an attempt from its start, and takes back only a success', () => {
-    const throttle = new SignInThrottle(2, MINUTE);
+    const throttle = new GuessThrottle(2, MINUTE);
     const first = throttle.begin(['device'], 0);
     throttle.begin(['device'], 1);
 
@@ -42,7 +42,7 @@ describe('SignInThrottle', () => {
   });
 
   it('counts each key on its own, and blocks when any of those asked about is blocked', () => {
-    const throttle = new SignInThrottle(1, MINUTE);
+    const throttle = new GuessThrottle(1, MINUTE);
 
     throttle.begin(['device-a', 'address'], 0);
 

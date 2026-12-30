@@ -232,8 +232,16 @@ systemd: motoservice.service
 
 **First run**
 1. The server generates the workshop CA and a one-time setup code.
+   - **The setup code:** 60 random bits, as three groups of four characters of Crockford's base32, such as `7KQ4-M2XD-9H3B`. Its alphabet leaves out I, L, O and U, and the code is read whatever its case and hyphens, with I and L taken for 1 and O for 0.
+   - **Where it is:** the server makes it at a start that finds no workshop in the database, before it listens, and keeps it in `<data dir>/setup-code`, readable by the service user alone, so that restarts keep the code that `install.sh` printed. Until the server is set up, every start also writes it to the journal (`journalctl -u motoservice`), and `pnpm dev` logs it.
+   - **`install.sh`** prints it after the addresses, once the service is ready. How the owner of a production image gets it, since nobody runs `install.sh` on that box, is open (§19, O14).
 2. From a PC, the owner opens the bootstrap page, installs the CA, then opens the HTTPS setup page and enters the code.
 3. The owner creates the workshop and the owner account (AUTH-005), sets the timezone and chooses a backup destination.
+   - **`POST /api/v1/setup`** (public; `GET /api/v1/setup` says whether the server still needs it) takes the code, the workshop's name and IANA timezone, the owner's name, login and password, and a name for the PC. In one transaction it creates the workshop, with RUB as its currency, its five preset permission sets, the owner with the owner preset, this PC as the first paired device (§7.3), the owner's session on it, and the audit entries.
+   - The browser gets the device and session cookies, and the owner is signed in. The answer carries the owner's recovery code (§10), shown this once.
+   - The code is then spent: its file is removed, and a set-up server refuses every setup with `ALREADY_SET_UP`. A start that finds a workshop removes a file left behind.
+   - A wrong code always gets the same `INVALID_SETUP_CODE`. Ten wrong codes in 15 minutes stop an address, with `RATE_LIMITED` and `Retry-After`, as for signing in. The rest of the request is checked first, so that no other answer tells whether the code was right.
+   - The backup destination comes with backups.
 
 **Production image** (O11)
 - It is built with `install.sh --channel stable --no-start` as the last step before capture, with no reboot in between, so the service never runs inside the image.
@@ -456,10 +464,12 @@ Spec §2 and §12 assume a hosted backend with RLS. In this edition:
     - A browser keeps them in `httpOnly`, `Secure`, `SameSite=Strict` cookies (`motoservice_device`, `motoservice_session`), out of reach of the page's scripts.
     - The app, which has no cookie jar, sends them in the `X-Motoservice-Device` and `X-Motoservice-Session` headers, and gets its session token in the sign-in response.
   - **Sessions** live on the server. One ends when the user signs out, after 12 hours unused, 30 days after it began, or when its device is revoked or its user deactivated, whichever comes first. Deactivating a user ends their sessions at once, not only new ones (AUTH-003). A sign-in ends the session whose token the request carried, as when someone else signs in on a shared PC. The two limits are API options until the settings screen exposes them.
-  - **Signing in** (`POST /api/v1/auth/sign-in`) needs a paired device. A wrong password, an unknown login and a deactivated user get the same `INVALID_CREDENTIALS`, after the same scrypt work. Five failures in 15 minutes stop the device, and twenty stop the address, with `RATE_LIMITED` and `Retry-After` until enough failures are 15 minutes old. An attempt counts as failed from its start until it succeeds, so that attempts sent all at once can't get past the limit while their passwords are checked. The counts live in memory. Each sign-in, refused or not, and each sign-out goes into the audit log, never with the password or a login that was tried.
+  - **Signing in** (`POST /api/v1/auth/sign-in`) needs a paired device; the first owner is signed in by setting the server up (§6, First run). A wrong password, an unknown login and a deactivated user get the same `INVALID_CREDENTIALS`, after the same scrypt work. Five failures in 15 minutes stop the device, and twenty stop the address, with `RATE_LIMITED` and `Retry-After` until enough failures are 15 minutes old. An attempt counts as failed from its start until it succeeds, so that attempts sent all at once can't get past the limit while their passwords are checked. The counts live in memory. Each sign-in, refused or not, and each sign-out goes into the audit log, never with the password or a login that was tried.
   - A PIN or fingerprint on paired phones, and auto-lock after inactivity, come with the app shell.
-  - There is no self-registration; the first owner is created with the setup code.
-  - The owner receives a one-time recovery code during setup. It is the local stand-in for AUTH-006.
+  - There is no self-registration; the first owner is created with the setup code (§6, First run).
+  - The owner receives a one-time recovery code during setup. It is the local stand-in for AUTH-006: 100 random bits, five groups of the setup code's alphabet, kept only as its scrypt hash (`users.recovery_code_hash`). Using it to reset the owner's password comes with AUTH-006.
+  - **Logins** of new accounts are letters of any script, digits and `.`, `_`, `-` and `@`, at most 64 (`packages/domain/src/accounts.ts`), and passwords at least 8 characters. Signing in takes any text, so that an account keeps working whatever the rule becomes.
+  - **The device cookie** lasts 400 days, the most Chrome and Edge keep any cookie, and each sign-in in the browser sets it again, so that a PC in use stays paired.
 - **Authorization:**
   - Enforced on the server, and enforced structurally. Every route declares its access in its config (`packages/api/src/platform/access.ts`):
     - `public: true` for setup, pairing, sign-in, meta and the app download;
@@ -653,7 +663,7 @@ apps/web/             React PWA client for PCs
 apps/launcher/        tiny dependency-free launcher: start, readiness check, rollback
 apps/android/         Gradle project: the MotoService Android app (Kotlin)
 packages/api/         REST routes, use cases, platform services
-packages/domain/      pure business rules, the permission catalog and the role presets
+packages/domain/      pure business rules, the permission catalog and the role presets, login and time zone rules
 packages/db/          Drizzle schema, migrations, and the helpers for transactions, idempotency and the audit log
 packages/contracts/   zod schemas + generated openapi.json
 packages/ui/          design-system components and theme
@@ -746,3 +756,4 @@ docs/                 English documentation: spec, architecture, ADRs, module do
 | O11 | Who installs the server: a vendor-prepared appliance, or the owner on their own Linux machine? | **Decided:** we ship a prepared Ubuntu Server image; `install.sh` builds it and sets up the test server |
 | O12 | Spec §19 product questions | Still open except Q14; nothing is hardcoded that depends on them |
 | O13 | The Android application ID and the vendor domain behind it | Provisional: `ru.motoservice.crm`. A different ID is a different app, so it must be final before the first install outside our own test phones |
+| O14 | How does the owner of a production image get its setup code? Nobody runs `install.sh` on that box (§6, Production image) | Candidates: the server's console login banner, or a card the vendor hands over. Until decided, the code is in `/var/lib/motoservice/setup-code` and in the journal |

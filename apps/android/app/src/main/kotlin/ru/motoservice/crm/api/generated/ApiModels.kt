@@ -11,7 +11,8 @@ data class ApiError(
     data class Error(
         /**
          * A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED,
-         * DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, FORBIDDEN, NOT_FOUND, RATE_LIMITED, INTERNAL
+         * DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, FORBIDDEN, ALREADY_SET_UP,
+         * NOT_FOUND, RATE_LIMITED, INTERNAL
          */
         val code: String,
         /**
@@ -110,6 +111,86 @@ data class Session(
         val displayName: String,
     )
 }
+
+@Serializable
+data class SetupRequestInput(
+    /**
+     * The setup code, such as 7KQ4-M2XD-9H3B, in any case and with or without its hyphens
+     */
+    val code: String,
+    val workshop: Workshop,
+    val owner: Owner,
+    val device: Device,
+) {
+    @Serializable
+    data class Workshop(
+        val name: String,
+        /**
+         * An IANA time zone, such as Europe/Moscow: the workshop shows its times in it
+         */
+        val timezone: String,
+    )
+
+    @Serializable
+    data class Owner(
+        /**
+         * How the CRM names the owner
+         */
+        val displayName: String,
+        /**
+         * Letters of any script, digits, and . _ - @. The server keeps it in lowercase, and signing
+         * in ignores case.
+         */
+        val login: String,
+        val password: String,
+    )
+
+    @Serializable
+    data class Device(
+        /**
+         * A name for the PC that sets the server up, which becomes its first device
+         */
+        val name: String,
+    )
+}
+
+@Serializable
+data class SetupResult(
+    val user: User,
+    /**
+     * Every permission the user holds, such as scan.resolve. A client hides what the user may not
+     * do; the server checks it anyway.
+     */
+    val permissions: List<String>,
+    /**
+     * When the session ends at the latest, in epoch milliseconds. It also ends after a time unused.
+     */
+    val expiresAt: Long,
+    /**
+     * The owner's recovery code, such as 7KQ4-M2XD-9H3B-0PWE-5RNA: shown this once and never again,
+     * for the owner to keep in case the password is lost. The server keeps only its hash.
+     */
+    val recoveryCode: String,
+) {
+    @Serializable
+    data class User(
+        val id: String,
+        /**
+         * As the server keeps it: in lowercase
+         */
+        val login: String,
+        val displayName: String,
+    )
+}
+
+@Serializable
+data class SetupState(
+    /**
+     * Whether the server still waits to be set up. Until it is, nobody can sign in, and the first
+     * PC sets it up with the setup code.
+     */
+    val needed: Boolean,
+)
 
 @Serializable
 data class SignInRequestInput(

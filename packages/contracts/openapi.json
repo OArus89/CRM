@@ -41,6 +41,84 @@
           "code"
         ]
       },
+      "SetupRequestInput": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "The setup code, such as 7KQ4-M2XD-9H3B, in any case and with or without its hyphens"
+          },
+          "workshop": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "timezone": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "description": "An IANA time zone, such as Europe/Moscow: the workshop shows its times in it"
+              }
+            },
+            "required": [
+              "name",
+              "timezone"
+            ]
+          },
+          "owner": {
+            "type": "object",
+            "properties": {
+              "displayName": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120,
+                "description": "How the CRM names the owner"
+              },
+              "login": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "description": "Letters of any script, digits, and . _ - @. The server keeps it in lowercase, and signing in ignores case."
+              },
+              "password": {
+                "type": "string",
+                "minLength": 8,
+                "maxLength": 1024
+              }
+            },
+            "required": [
+              "displayName",
+              "login",
+              "password"
+            ]
+          },
+          "device": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "description": "A name for the PC that sets the server up, which becomes its first device"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "workshop",
+          "owner",
+          "device"
+        ]
+      },
       "Session": {
         "type": "object",
         "properties": {
@@ -139,7 +217,7 @@
             "properties": {
               "code": {
                 "type": "string",
-                "description": "A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, FORBIDDEN, NOT_FOUND, RATE_LIMITED, INTERNAL"
+                "description": "A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, FORBIDDEN, ALREADY_SET_UP, NOT_FOUND, RATE_LIMITED, INTERNAL"
               },
               "message": {
                 "type": "string",
@@ -243,6 +321,66 @@
           "kind",
           "matches"
         ]
+      },
+      "SetupState": {
+        "type": "object",
+        "properties": {
+          "needed": {
+            "type": "boolean",
+            "description": "Whether the server still waits to be set up. Until it is, nobody can sign in, and the first PC sets it up with the setup code."
+          }
+        },
+        "required": [
+          "needed"
+        ]
+      },
+      "SetupResult": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "login": {
+                "type": "string",
+                "description": "As the server keeps it: in lowercase"
+              },
+              "displayName": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "login",
+              "displayName"
+            ]
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every permission the user holds, such as scan.resolve. A client hides what the user may not do; the server checks it anyway."
+          },
+          "expiresAt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "When the session ends at the latest, in epoch milliseconds. It also ends after a time unused."
+          },
+          "recoveryCode": {
+            "type": "string",
+            "description": "The owner's recovery code, such as 7KQ4-M2XD-9H3B-0PWE-5RNA: shown this once and never again, for the owner to keep in case the password is lost. The server keeps only its hash."
+          }
+        },
+        "required": [
+          "user",
+          "permissions",
+          "expiresAt",
+          "recoveryCode"
+        ]
       }
     }
   },
@@ -261,6 +399,77 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Meta"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/setup": {
+      "get": {
+        "operationId": "getSetup",
+        "summary": "Whether the server still waits to be set up",
+        "tags": [
+          "setup"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupState"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "setUp",
+        "summary": "Sets up a new server: its workshop, its owner, and the PC that sends this",
+        "tags": [
+          "setup"
+        ],
+        "description": "Takes the one-time setup code that install.sh printed. The owner is signed in on this PC, which becomes the first paired device: a browser gets both credentials as cookies. A wrong code always gets INVALID_SETUP_CODE, and after too many an address gets RATE_LIMITED for a while. Once the server is set up, it answers ALREADY_SET_UP, and the code is gone.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetupRequestInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupResult"
                 }
               }
             }

@@ -1,10 +1,11 @@
 #!/bin/bash
 # CI only: installs two releases on this machine's systemd and checks the image install on a
-# machine without libatomic1, the first start, an upgrade, refusing a feed token where unpublished
-# builds kept it, refusing an older release, a repair, changed network settings, undoing a release
-# whose launcher fails or whose unit systemd rejects, recovering what an install that died left
-# aside, the rollback of a release that never gets ready, keeping a release that became current
-# even when the install is stopped, going back by hand, and a clean stop (architecture §6).
+# machine without libatomic1, the first start and setting up with the code it printed, an upgrade,
+# refusing a feed token where unpublished builds kept it, refusing an older release, a repair,
+# changed network settings, undoing a release whose launcher fails or whose unit systemd rejects,
+# recovering what an install that died left aside, the rollback of a release that never gets
+# ready, keeping a release that became current even when the install is stopped, going back by
+# hand, and a clean stop (architecture §6).
 # It changes the machine, so run it as root on a disposable one:
 #   test-install.sh FIRST.tar.gz SECOND.tar.gz
 set -euo pipefail
@@ -22,6 +23,7 @@ readonly HELD=/var/lib/motoservice/downgraded-from
 readonly CA=/var/lib/motoservice/tls/ca/ca.crt
 readonly DATABASE=/var/lib/motoservice/motoservice.db
 readonly DROP_IN=/etc/systemd/system/motoservice.service.d
+readonly SETUP_CODE=/var/lib/motoservice/setup-code
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -40,6 +42,29 @@ expect() {
 # The version the API serves, checked against the workshop CA and the name localhost.
 served() {
   curl -fsS --max-time 5 --cacert "$CA" https://localhost:8443/api/v1/meta | jq -r .serverVersion
+}
+
+# Whether the server still waits to be set up.
+setup_needed() {
+  curl -fsS --max-time 5 --cacert "$CA" https://localhost:8443/api/v1/setup | jq -r .needed
+}
+
+# set_up CODE: sets the server up with CODE, as the first PC would, and prints the HTTP status.
+set_up() {
+  local body
+  # shellcheck disable=SC2016
+  body=$(jq -n --arg code "$1" '{
+    code: $code,
+    workshop: { name: "CI workshop", timezone: "Europe/Moscow" },
+    owner: { displayName: "CI owner", login: "owner", password: "ci-password-2026" },
+    device: { name: "CI" }
+  }')
+  curl -sS --max-time 30 --cacert "$CA" -o /dev/null -w '%{http_code}' \
+    -H 'content-type: application/json' --data "$body" https://localhost:8443/api/v1/setup
+}
+
+exists() {
+  if [ -e "$1" ]; then echo yes; else echo no; fi
 }
 
 wait_served() {
@@ -138,7 +163,11 @@ refused "an address of another machine" "192.168.255.254 is not an address of th
   "$work/first/install.sh" --listen 192.168.255.254
 
 echo "--- First start"
-"$work/first/install.sh"
+if ! first_start=$("$work/first/install.sh"); then
+  echo "$first_start"
+  fail "the first start failed"
+fi
+echo "$first_start"
 expect "the API serves $v1 under the workshop CA" "$(served)" "$v1"
 expect "the bootstrap page answers" \
   "$(curl -fsS -o /dev/null -w '%{http_code}' http://localhost:8088/)" 200
@@ -150,14 +179,33 @@ expect "the service runs as motoservice" \
 expect "the server made its database" "$(stat -c '%U:%G %a' "$DATABASE")" "motoservice:motoservice 640"
 systemd-analyze security motoservice --no-pager | tail -n 1
 
+echo "--- Setting up with the code install.sh printed"
+code=$(sed -n 's/^Setup code: //p' <<<"$first_start")
+[[ $code =~ ^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$ ]] ||
+  fail "install.sh printed no setup code"
+expect "the code is the service's, readable by it alone" "$(stat -c '%U:%G %a' "$SETUP_CODE")" \
+  "motoservice:motoservice 600"
+expect "the file holds the code printed" "$(cat "$SETUP_CODE")" "$code"
+expect "the server waits to be set up" "$(setup_needed)" true
+expect "a wrong code is refused" "$(set_up 0000-0000-0000)" 401
+expect "the code sets the server up" "$(set_up "$code")" 200
+expect "the code's file is gone" "$(exists "$SETUP_CODE")" no
+expect "the code works once" "$(set_up "$code")" 409
+
 refused "--no-start on an installed server" "MotoService is already installed here" \
   "$work/second/install.sh" --no-start
 
 echo "--- Upgrade"
 printf 'ci-token-1\n' >"$work/token-1"
 printf 'ci-token-2\n' >"$work/token-2"
-"$work/second/install.sh" --feed-token-file "$work/token-1"
+if ! upgrade=$("$work/second/install.sh" --feed-token-file "$work/token-1"); then
+  echo "$upgrade"
+  fail "the upgrade failed"
+fi
+echo "$upgrade"
 expect "the API serves $v2" "$(served)" "$v2"
+expect "the server is still set up" "$(setup_needed)" false
+expect "so install.sh printed no setup code" "$(grep -c '^Setup code:' <<<"$upgrade" || true)" 0
 expect "the feed token is the service's, readable by it alone" "$(stat -c '%U:%G %a' "$TOKEN")" \
   "motoservice:motoservice 600"
 expect "$v2 is current, after $v1" "$(jq -c '[.current, .previous]' "$STATE")" "[\"$v2\",\"$v1\"]"

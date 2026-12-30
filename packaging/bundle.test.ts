@@ -13,9 +13,13 @@ import { bundleLauncher, bundleServer } from './esbuild.ts';
 
 const VERSION = '9.8.7-canary.6';
 
-/** Migrations for the tests, in place of the committed ones: what a version finds, and an update. */
+/**
+ * Migrations for the tests, in place of the committed ones: what a version finds, and an update.
+ * A server reads `workshops` as it starts, to learn whether it is set up.
+ */
 const BEFORE = {
   '0000_notes': [
+    'CREATE TABLE workshops (id TEXT PRIMARY KEY) STRICT;',
     'CREATE TABLE notes (id TEXT PRIMARY KEY) STRICT;',
     "INSERT INTO notes (id) VALUES ('written before the update');",
   ].join('\n--> statement-breakpoint\n'),
@@ -174,7 +178,7 @@ describe('server bundle', () => {
     expect(ready).toEqual({ type: 'motoservice:ready', version: VERSION });
     // better-sqlite3 loaded its binary, and the migrations beside the server ran.
     expect(readDatabase(dataDir)).toEqual({
-      tables: ['notes', 'schema_migrations'],
+      tables: ['notes', 'schema_migrations', 'workshops'],
       notes: ['written before the update'],
     });
     // What packaging writes is what the server reads.
@@ -195,7 +199,7 @@ describe.skipIf(process.platform === 'win32')('launcher bundle', () => {
     const [httpsPort, bootstrapPort] = await freePorts();
 
     const good = path.join(installDir, 'versions', VERSION);
-    await addVersion(good, {});
+    await addVersion(good, BEFORE);
     await addRuntime(good);
     const broken = path.join(installDir, 'versions', '9.8.8');
     await mkdir(path.join(broken, 'server'), { recursive: true });
@@ -273,7 +277,7 @@ describe.skipIf(process.platform === 'win32')('launcher bundle', () => {
 
     expect(meta.serverVersion).toBe(VERSION);
     expect(readDatabase(dataDir)).toEqual({
-      tables: ['notes', 'schema_migrations'],
+      tables: ['notes', 'schema_migrations', 'workshops'],
       notes: ['written before the update'],
     });
     const { changes } = JSON.parse(

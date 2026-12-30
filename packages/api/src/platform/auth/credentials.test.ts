@@ -1,6 +1,12 @@
 import Fastify from 'fastify';
 import { describe, expect, it } from 'vitest';
-import { credentialsOf, parseCookies, type Credentials } from './credentials.ts';
+import {
+  clearCookie,
+  credentialsOf,
+  parseCookies,
+  setCookie,
+  type Credentials,
+} from './credentials.ts';
 
 async function credentialsFor(headers: Record<string, string>): Promise<Credentials> {
   const app = Fastify();
@@ -29,6 +35,25 @@ describe('credentialsOf', () => {
 
   it('finds none in a request without them', async () => {
     expect(await credentialsFor({})).toEqual({ inHeaders: false });
+  });
+});
+
+describe('setCookie', () => {
+  it('sets each cookie once, however many a response sets', async () => {
+    const app = Fastify();
+    app.get('/', (_request, reply) => {
+      setCookie(reply, 'motoservice_device', 'd1', 60_000);
+      clearCookie(reply, 'motoservice_session');
+      return {};
+    });
+
+    const response = await app.inject({ method: 'GET', url: '/' });
+    await app.close();
+
+    expect(response.headers['set-cookie']).toEqual([
+      'motoservice_device=d1; Path=/; Max-Age=60; HttpOnly; Secure; SameSite=Strict',
+      'motoservice_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict',
+    ]);
   });
 });
 

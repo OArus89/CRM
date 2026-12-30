@@ -1,4 +1,4 @@
-import { registerApi } from '@motoservice/api';
+import { registerApi, type SetupCode } from '@motoservice/api';
 import Fastify, {
   type FastifyBaseLogger,
   type FastifyInstance,
@@ -19,6 +19,8 @@ export type StartOptions = {
   readonly profile: HostProfile;
   /** The workshop's database, opened and migrated (database/open.ts). The caller closes it. */
   readonly database: Sqlite;
+  /** The setup code, while the server is not set up (setup-code.ts). */
+  readonly setupCode?: SetupCode;
   readonly serverVersion: string;
   readonly logger: FastifyServerOptions['logger'];
 };
@@ -57,6 +59,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     serverVersion: options.serverVersion,
     latestApp: appRelease,
     database: options.database,
+    setupCode: options.setupCode,
   });
   await registerAppDownload(api, APP_PATH, appRelease);
   await registerWebUi(api, webDir);
@@ -87,6 +90,13 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
       },
       'MotoService is running',
     );
+    // Until the owner decides how a production image's owner gets the code (architecture §19,
+    // O14), it is in the journal too, and in a file that install.sh prints.
+    if (options.setupCode !== undefined) {
+      api.log.info(
+        `Not set up yet. On the first PC, open the CRM and set up the workshop with the setup code ${options.setupCode.code}`,
+      );
+    }
 
     const running = bootstrap;
     return {

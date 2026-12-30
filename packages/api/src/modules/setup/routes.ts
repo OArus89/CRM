@@ -1,0 +1,117 @@
+import { errorResponse, setupRequest, setupResult, setupState } from '@motoservice/contracts';
+import { canonicalTimeZone, isValidLogin, normalizeLogin } from '@motoservice/domain';
+import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import type { ApiContext } from '../../options.ts';
+import { sessionOf } from '../../platform/auth/caller.ts';
+import { codeMatches, SETUP_CODE_GROUPS } from '../../platform/auth/codes.ts';
+import {
+  DEVICE_COOKIE,
+  DEVICE_COOKIE_MAX_AGE_MS,
+  SESSION_COOKIE,
+  setCookie,
+} from '../../platform/auth/credentials.ts';
+import { GuessThrottle } from '../../platform/auth/throttle.ts';
+import { ApiError } from '../../platform/errors.ts';
+import { isSetUp, setUp } from './set-up.ts';
+
+const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
+
+function alreadySetUp(): ApiError {
+  return new ApiError('ALREADY_SET_UP', 409, 'The server is set up already; sign in instead');
+}
+
+/**
+ * Setting up a new server with its one-time setup code (AUTH-005, architecture §6, First run).
+ * There is no other way to create a workshop or its first owner: no self-registration.
+ */
+export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
+  app,
+  { db, clock, auth, setupCode },
+) => {
+  // Ten wrong codes a quarter of an hour from one address. A code has 60 random bits.
+  const byAddress = new GuessThrottle(10, FIFTEEN_MINUTES_MS);
+
+  app.route({
+    method: 'GET',
+    url: '/setup',
+    config: { access: { public: true } },
+    schema: {
+      operationId: 'getSetup',
+      summary: 'Whether the server still waits to be set up',
+      tags: ['setup'],
+      response: { 200: setupState, default: errorResponse },
+    },
+    handler: () => ({ needed: !isSetUp(db) }),
+  });
+
+  app.route({
+    method: 'POST',
+    url: '/setup',
+    // Public, since nobody exists yet to sign in; the setup code stands in for a credential.
+    config: { access: { public: true } },
+    schema: {
+      operationId: 'setUp',
+      summary: 'Sets up a new server: its workshop, its owner, and the PC that sends this',
+      description:
+        'Takes the one-time setup code that install.sh printed. The owner is signed in on this PC, which becomes the first paired device: a browser gets both credentials as cookies. A wrong code always gets INVALID_SETUP_CODE, and after too many an address gets RATE_LIMITED for a while. Once the server is set up, it answers ALREADY_SET_UP, and the code is gone.',
+      tags: ['setup'],
+      body: setupRequest,
+      response: { 200: setupResult, default: errorResponse },
+    },
+    handler: async (request, reply) => {
+      const now = clock();
+      if (isSetUp(db)) throw alreadySetUp();
+      const { code, workshop, owner, device } = request.body;
+      const timezone = canonicalTimeZone(workshop.timezone);
+      if (timezone === undefined) {
+        throw new ApiError('VALIDATION_FAILED', 400, 'workshop.timezone names no IANA time zone');
+      }
+      if (!isValidLogin(owner.login)) {
+        throw new ApiError(
+          'VALIDATION_FAILED',
+          400,
+          'owner.login may hold only letters, digits and . _ - @, at most 64',
+        );
+      }
+
+      // After the checks above, so that their answers can't tell whether the code was right.
+      const addressKey = [request.ip];
+      const wait = byAddress.blockedFor(addressKey, now);
+      if (wait > 0) {
+        void reply.header('retry-after', String(Math.ceil(wait / 1000)));
+        throw new ApiError('RATE_LIMITED', 429, 'Too many wrong setup codes; try again later');
+      }
+      // Counted as failed until it succeeds, so that attempts made at once count too.
+      const attempt = byAddress.begin(addressKey, now);
+      if (setupCode === undefined || !codeMatches(code, setupCode.code, SETUP_CODE_GROUPS)) {
+        throw new ApiError('INVALID_SETUP_CODE', 401, 'Wrong setup code');
+      }
+      const result = await setUp(
+        db,
+        {
+          workshop: { name: workshop.name, timezone },
+          owner: { ...owner, login: normalizeLogin(owner.login) },
+          device,
+        },
+        now,
+        auth,
+      );
+      attempt.succeeded();
+      if (result.kind === 'already-set-up') throw alreadySetUp();
+
+      request.log.info('The server is set up');
+      // Spent: the workshop exists now, and every later setup is refused for it anyway.
+      await setupCode.spend().catch((error: unknown) => {
+        request.log.error(
+          { err: error },
+          'The setup code is spent, but its file stays until the next start',
+        );
+      });
+      setCookie(reply, DEVICE_COOKIE, result.deviceCredential, DEVICE_COOKIE_MAX_AGE_MS);
+      setCookie(reply, SESSION_COOKIE, result.sessionToken, result.caller.session.expiresAt - now);
+      return { ...sessionOf(result.caller), recoveryCode: result.recoveryCode };
+    },
+  });
+
+  return Promise.resolve();
+};

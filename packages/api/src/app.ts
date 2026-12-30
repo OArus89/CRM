@@ -3,6 +3,7 @@ import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod
 import { authRoutes } from './modules/auth/routes.ts';
 import { metaRoutes } from './modules/meta/routes.ts';
 import { scanRoutes } from './modules/scan/routes.ts';
+import { setupRoutes } from './modules/setup/routes.ts';
 import type { ApiContext, ApiOptions } from './options.ts';
 import { enforceRouteAccess, type RouteRecord } from './platform/access.ts';
 import { authenticate, DEFAULT_AUTH_SETTINGS } from './platform/auth/caller.ts';
@@ -48,6 +49,7 @@ export async function registerApi(
     db: options.database,
     clock: options.clock ?? Date.now,
     auth: { ...DEFAULT_AUTH_SETTINGS, ...options.auth },
+    setupCode: options.setupCode,
   };
   const routes = enforceRouteAccess(app, (request) =>
     authenticate(context.db, credentialsOf(request), context.clock(), context.auth),
@@ -58,6 +60,7 @@ export async function registerApi(
   acceptEmptyJsonBodies(app);
   await registerOpenApi(app);
   await app.register(metaRoutes, { ...options, prefix: '/api/v1' });
+  await app.register(setupRoutes, { ...context, prefix: '/api/v1' });
   await app.register(authRoutes, { ...context, prefix: '/api/v1' });
   await app.register(scanRoutes, { prefix: '/api/v1' });
   return routes;

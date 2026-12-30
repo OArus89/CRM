@@ -10,6 +10,12 @@ export const SESSION_COOKIE = 'motoservice_session';
 export const DEVICE_HEADER = 'x-motoservice-device';
 export const SESSION_HEADER = 'x-motoservice-session';
 
+/**
+ * How long a browser keeps the device cookie: 400 days, the most Chrome and Edge keep any cookie.
+ * Each sign-in sets it again, so that a PC in use stays paired.
+ */
+export const DEVICE_COOKIE_MAX_AGE_MS = 400 * 24 * 60 * 60 * 1000;
+
 export interface Credentials {
   readonly device: string | undefined;
   readonly session: string | undefined;
@@ -60,16 +66,11 @@ export function setCookie(
   maxAgeMs: number,
 ): void {
   const attributes = `Path=/; Max-Age=${Math.floor(maxAgeMs / 1000)}; HttpOnly; Secure; SameSite=Strict`;
-  void reply.header('set-cookie', [...cookieHeaders(reply), `${name}=${value}; ${attributes}`]);
+  // Fastify adds a Set-Cookie header to those already set, rather than replacing them.
+  void reply.header('set-cookie', [`${name}=${value}; ${attributes}`]);
 }
 
 /** Tells the browser to drop a cookie. */
 export function clearCookie(reply: FastifyReply, name: string): void {
   setCookie(reply, name, '', 0);
-}
-
-function cookieHeaders(reply: FastifyReply): string[] {
-  const existing = reply.getHeader('set-cookie');
-  if (existing === undefined) return [];
-  return Array.isArray(existing) ? existing.map(String) : [String(existing)];
 }

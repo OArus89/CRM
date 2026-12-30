@@ -14,15 +14,12 @@ import {
 } from '@motoservice/db';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { registerApi } from './app.ts';
+import type { SetupCode } from './options.ts';
 import type { RouteRecord } from './platform/access.ts';
-import {
-  DEFAULT_AUTH_SETTINGS,
-  normalizeLogin,
-  type AuthSettings,
-} from './platform/auth/caller.ts';
+import { DEFAULT_AUTH_SETTINGS, type AuthSettings } from './platform/auth/caller.ts';
 import { DEVICE_HEADER, SESSION_HEADER } from './platform/auth/credentials.ts';
 import { hashPassword, hashToken, newToken } from './platform/auth/secrets.ts';
-import type { PermissionCode, Preset } from '@motoservice/domain';
+import { normalizeLogin, type PermissionCode, type Preset } from '@motoservice/domain';
 
 export const TEST_SERVER_VERSION = '1.4.0-canary.7';
 export const TEST_APP = {
@@ -36,6 +33,9 @@ export const TEST_NOW = Date.UTC(2026, 11, 30, 12);
 
 /** The password of every test user unless a test gives another. Synthetic, like all test data. */
 export const TEST_PASSWORD = 'correct horse battery staple';
+
+/** The setup code of a test server that is not set up yet. */
+export const TEST_SETUP_CODE = '7KQ4-M2XD-9H3B';
 
 /** A database in memory with every committed migration applied. */
 export function migratedDatabase(): Sqlite {
@@ -238,6 +238,51 @@ export async function buildTestApi(
   app.addHook('onClose', () => db.close());
   await app.ready();
   return { app, routes, db, workshopId, clock };
+}
+
+/** A test API for a server that is not set up yet, and how often its setup code was spent. */
+export interface FreshTestApi {
+  readonly app: FastifyInstance;
+  readonly db: Sqlite;
+  readonly clock: TestClock;
+  readonly spent: () => number;
+}
+
+/**
+ * A ready API instance for a server that is not set up yet: its database holds no workshop, and
+ * SETUP_CODE sets it up, unless it is null. SPEND stands in for removing the code's file.
+ */
+export async function buildFreshTestApi(
+  options: {
+    readonly setupCode?: string | null;
+    readonly spend?: () => Promise<void>;
+  } = {},
+): Promise<FreshTestApi> {
+  const db = migratedDatabase();
+  const clock: TestClock = { now: TEST_NOW };
+  let spent = 0;
+  const code = options.setupCode === undefined ? TEST_SETUP_CODE : options.setupCode;
+  const setupCode: SetupCode | undefined =
+    code === null
+      ? undefined
+      : {
+          code,
+          spend: () => {
+            spent += 1;
+            return options.spend?.() ?? Promise.resolve();
+          },
+        };
+  const app = Fastify();
+  await registerApi(app, {
+    serverVersion: TEST_SERVER_VERSION,
+    latestApp: TEST_APP,
+    database: db,
+    setupCode,
+    clock: () => clock.now,
+  });
+  app.addHook('onClose', () => db.close());
+  await app.ready();
+  return { app, db, clock, spent: () => spent };
 }
 
 /** A user who holds PRESETS, signed in on a new device: the headers their requests carry. */

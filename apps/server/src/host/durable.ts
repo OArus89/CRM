@@ -18,10 +18,13 @@ export async function syncToDisk(target: string): Promise<void> {
   }
 }
 
-/** Replaces FILE with TEXT, so that a power loss leaves either the old file or the new. */
-export async function replaceFileDurably(file: string, text: string): Promise<void> {
+/**
+ * Replaces FILE with TEXT, so that a power loss leaves either the old file or the new. A new file
+ * gets MODE, less the umask; Windows, where only development runs, ignores it.
+ */
+export async function replaceFileDurably(file: string, text: string, mode = 0o666): Promise<void> {
   const temporary = `${file}.${randomBytes(6).toString('hex')}`;
-  const handle = await open(temporary, 'wx');
+  const handle = await open(temporary, 'wx', mode);
   try {
     await handle.writeFile(text);
     await handle.sync();

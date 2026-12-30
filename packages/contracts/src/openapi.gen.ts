@@ -21,6 +21,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether the server still waits to be set up */
+        get: operations["getSetup"];
+        put?: never;
+        /**
+         * Sets up a new server: its workshop, its owner, and the PC that sends this
+         * @description Takes the one-time setup code that install.sh printed. The owner is signed in on this PC, which becomes the first paired device: a browser gets both credentials as cookies. A wrong code always gets INVALID_SETUP_CODE, and after too many an address gets RATE_LIMITED for a while. Once the server is set up, it answers ALREADY_SET_UP, and the code is gone.
+         */
+        post: operations["setUp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/sign-in": {
         parameters: {
             query?: never;
@@ -108,6 +129,26 @@ export interface components {
             /** @description The text a scanner read: a workshop label (MS1:<type>:<id>), a VIN or a barcode */
             code: string;
         };
+        SetupRequestInput: {
+            /** @description The setup code, such as 7KQ4-M2XD-9H3B, in any case and with or without its hyphens */
+            code: string;
+            workshop: {
+                name: string;
+                /** @description An IANA time zone, such as Europe/Moscow: the workshop shows its times in it */
+                timezone: string;
+            };
+            owner: {
+                /** @description How the CRM names the owner */
+                displayName: string;
+                /** @description Letters of any script, digits, and . _ - @. The server keeps it in lowercase, and signing in ignores case. */
+                login: string;
+                password: string;
+            };
+            device: {
+                /** @description A name for the PC that sets the server up, which becomes its first device */
+                name: string;
+            };
+        };
         Session: {
             user: {
                 id: string;
@@ -136,7 +177,7 @@ export interface components {
         };
         Error: {
             error: {
-                /** @description A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, FORBIDDEN, NOT_FOUND, RATE_LIMITED, INTERNAL */
+                /** @description A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, FORBIDDEN, ALREADY_SET_UP, NOT_FOUND, RATE_LIMITED, INTERNAL */
                 code: string;
                 /** @description An English description for developers. Clients never show it as UI text. */
                 message: string;
@@ -173,6 +214,24 @@ export interface components {
             /** @description The records the code refers to. Empty when there are none, so a client may offer to create one or link the code */
             matches: components["schemas"]["ScanMatch"][];
         };
+        SetupState: {
+            /** @description Whether the server still waits to be set up. Until it is, nobody can sign in, and the first PC sets it up with the setup code. */
+            needed: boolean;
+        };
+        SetupResult: {
+            user: {
+                id: string;
+                /** @description As the server keeps it: in lowercase */
+                login: string;
+                displayName: string;
+            };
+            /** @description Every permission the user holds, such as scan.resolve. A client hides what the user may not do; the server checks it anyway. */
+            permissions: string[];
+            /** @description When the session ends at the latest, in epoch milliseconds. It also ends after a time unused. */
+            expiresAt: number;
+            /** @description The owner's recovery code, such as 7KQ4-M2XD-9H3B-0PWE-5RNA: shown this once and never again, for the owner to keep in case the password is lost. The server keeps only its hash. */
+            recoveryCode: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -198,6 +257,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Meta"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupState"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    setUp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetupRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupResult"];
                 };
             };
             /** @description Default Response */
