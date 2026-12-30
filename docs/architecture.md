@@ -193,9 +193,10 @@ systemd: motoservice.service
   - `node/`: Node's official build, pinned and checked by SHA-256 in `packaging/node-runtime.json`;
   - `server/main.mjs`: the server and its dependencies in one file, built by esbuild with the version built in;
   - `web/`: the built web client;
+  - `app/`: the app of the same release, `motoservice.apk`, with `app.json` (its version name and code, SHA-256 and size). `pnpm bundle` adds it from the Android release build that `MOTOSERVICE_APK_DIR` names, refusing an APK of another version and an unsigned one (no APK Signing Block). The server serves it at `/app/motoservice.apk` and on the bootstrap page at `/motoservice.apk`, public as on GitHub Releases, and reports its code as `latestAppVersionCode`. A bundle without it serves no app, and a broken `app.json` stops the server from starting, so the launcher rolls the update back;
   - `bundle.json`: the version, platform, Node version and commit.
 
-  The native addon and the APK join it once they exist.
+  The native addon joins it once it exists.
 - **The launcher** (`apps/launcher`):
   - **State:** `state.json` names the `current` version, the `previous` one, and the versions that `failed`.
     - `install.sh` writes the first one. After that only the launcher writes it, so no write can undo another.
@@ -269,7 +270,7 @@ systemd: motoservice.service
 
 ### 7.4 Pairing a phone
 
-1. **Install the app:** the APK comes from the server's bootstrap page, and the owner's screen shows its SHA-256 for comparison. Android asks once to allow installs from that source.
+1. **Install the app:** the APK comes from the server's bootstrap page, which shows its version and SHA-256. That page is plain HTTP, so the SHA-256 to compare with is the one the web client shows over HTTPS, on its server card (from `GET /api/v1/meta`). Android asks once to allow installs from that source.
 2. **The owner:** «Подключить телефон». The screen shows a QR code containing the server addresses, the port, the CA fingerprint and a one-time pairing code.
 3. **The app scans the QR and connects over TLS.**
    - It accepts the server only if the certificate chain ends at a CA with that fingerprint, and it stores the CA (pinning).
@@ -353,7 +354,8 @@ A feed is where a server reads channel manifests and bundles. Both kinds serve t
 - **Web:** the server reports its version in a response header. When the version changes, browsers reload at the next safe moment, never while a form has unsaved input.
 - **Android app:**
   - Each server bundle contains the APK built from the same commit.
-  - The app reads `GET /api/v1/meta`: server version, API version, `minAppVersionCode` and `latestAppVersionCode`.
+  - The app reads `GET /api/v1/meta`: server version, API version, `minAppVersionCode` and `latestAppVersionCode`, plus `latestAppVersionName` and `latestAppSha256` when the server offers an app.
+  - Fields added to a response after its first release are optional, so a newer app still reads an older server's answer (the generated Kotlin models give them defaults).
   - When a newer APK exists, the app shows «Доступно обновление». It downloads the APK over the pinned connection, and Android asks for confirmation. Android also requires the same signing key as the installed app.
   - Below `minAppVersionCode`, the app blocks work until it is updated.
 - **Compatibility rule:**
@@ -440,7 +442,7 @@ Spec §2 and §12 assume a hosted backend with RLS. In this edition:
   - There is no self-registration; the first owner is created with the setup code.
   - The owner receives a one-time recovery code during setup. It is the local stand-in for AUTH-006.
 - **Authorization:**
-  - Enforced on the server, and enforced structurally. Every route declares `requires: [<permission codes>]` in its config, or `public: true` for setup, pairing, login and meta.
+  - Enforced on the server, and enforced structurally. Every route declares `requires: [<permission codes>]` in its config, or `public: true` for setup, pairing, login, meta and the app download.
   - A test walks the registered routes and fails on any route without a declaration.
   - Permission-matrix tests (every route × every role preset) replace the spec's RLS tests.
   - When the caller lacks the permission, the server removes finance and cost fields from responses (spec §15, critical case 1).
@@ -449,6 +451,7 @@ Spec §2 and §12 assume a hosted backend with RLS. In this edition:
   - It records the changed fields, not full copies of personal data.
 - **Files:**
   - Served only by `GET /api/v1/files/:id`, after checking the session, the device, the permission and the linked entity.
+  - The app's APK is no such file: it is the release artifact, public on GitHub Releases too, and a phone downloads it before it is paired (§7.4). So both of its routes are public, and each address may start 10 downloads a minute (429 `RATE_LIMITED` after that).
   - Upload type and size are limited.
   - Images are downscaled on the device before upload.
 - **Updates:**
@@ -548,7 +551,7 @@ Everything else stays in the web UI on PCs.
 - **Strings:** Russian, in `res/values/strings.xml`, the only locale. Android Lint `HardcodedText` is an error.
 - **Theme:** dark graphite/black with red accents. Touch targets are sized for gloved hands.
 
-**Platform:** minimum Android 8.0, API 26 (O10). Phase 0 decides between one universal APK and per-ABI splits.
+**Platform:** minimum Android 8.0, API 26 (O10). The app ships as **one universal APK**, decided in Phase 0. Per-ABI splits would save a few megabytes, which matter little on the workshop LAN. But the server would have to pick an APK for each phone, and the compatibility test runs the stable APK on an x86_64 emulator.
 
 **Testing**
 - JVM unit tests for ViewModels and mappers.
@@ -636,7 +639,7 @@ docs/                 English documentation: spec, architecture, ADRs, module do
 | `pnpm test:e2e` | Playwright against a built server |
 | `pnpm db:generate` | generate a new migration from the Drizzle schema |
 | `pnpm api:generate` | export `openapi.json` from the routes and regenerate the TypeScript and Kotlin clients |
-| `pnpm bundle` | the Linux server bundle in `dist/bundle/` (Node runtime + server + web assets; later the addon and the APK) and the launcher in `dist/launcher/` |
+| `pnpm bundle` | the Linux server bundle in `dist/bundle/` (Node runtime + server + web assets, and the APK when `MOTOSERVICE_APK_DIR` names a release build; later the addon) and the launcher in `dist/launcher/` |
 | `pnpm package:linux` | the release tarball `dist/motoservice-<version>-linux-x64.tar.gz`: `install.sh`, the systemd unit, the launcher and the bundle |
 | `./gradlew test` (in `apps/android`; `gradlew.bat` on Windows) | Android unit tests |
 | `./gradlew connectedCheck` | instrumented tests on a running emulator or device |

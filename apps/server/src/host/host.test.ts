@@ -44,6 +44,7 @@ describe('currentHostProfile', () => {
       name: 'linux',
       dataDir: path.join(dir, 'data'),
       webDir: path.join(dir, 'versions', '1.4.0', 'web'),
+      appDir: path.join(dir, 'versions', '1.4.0', 'app'),
       config: {
         httpsPort: 8443,
         bootstrapPort: 8088,

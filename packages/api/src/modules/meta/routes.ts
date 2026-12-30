@@ -18,12 +18,16 @@ export const metaRoutes: FastifyPluginAsyncZod<ApiOptions> = (app, options) => {
       tags: ['meta'],
       response: { 200: metaResponse, default: errorResponse },
     },
-    handler: () => ({
-      serverVersion: options.serverVersion,
-      apiVersion: API_VERSION,
-      minAppVersionCode: MIN_APP_VERSION_CODE,
-      latestAppVersionCode: options.latestAppVersionCode,
-    }),
+    handler: () => {
+      const app = options.latestApp;
+      return {
+        serverVersion: options.serverVersion,
+        apiVersion: API_VERSION,
+        minAppVersionCode: MIN_APP_VERSION_CODE,
+        latestAppVersionCode: app?.versionCode ?? null,
+        ...(app && { latestAppVersionName: app.versionName, latestAppSha256: app.sha256 }),
+      };
+    },
   });
   return Promise.resolve();
 };

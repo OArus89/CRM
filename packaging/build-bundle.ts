@@ -7,6 +7,7 @@ import { existsSync } from 'node:fs';
 import { cp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import * as tar from 'tar';
+import { addApp } from './app-bundle.ts';
 import { bundleLauncher, bundleServer } from './esbuild.ts';
 import runtime from './node-runtime.json' with { type: 'json' };
 
@@ -32,6 +33,14 @@ await rm(launcherDir, { recursive: true, force: true });
 await bundleServer(path.join(bundleDir, 'server/main.mjs'), version);
 await bundleLauncher(path.join(launcherDir, 'launcher.mjs'));
 await cp(webDir, path.join(bundleDir, 'web'), { recursive: true });
+// The app of the same release (architecture §13), from the output directory of the Android release
+// build. The canary pipeline passes it once it builds the signed release APK (release-process §5);
+// until then, and in any bundle without it, the server offers no app, and meta says so.
+const apkDir = process.env.MOTOSERVICE_APK_DIR;
+if (apkDir) {
+  const app = await addApp(path.resolve(apkDir), path.join(bundleDir, 'app'), version);
+  console.log(`App ${app.versionName} (versionCode ${app.versionCode}) in the bundle`);
+}
 await extractNodeRuntime(path.join(bundleDir, 'node'));
 await writeFile(
   path.join(bundleDir, 'bundle.json'),

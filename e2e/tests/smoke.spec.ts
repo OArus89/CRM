@@ -16,12 +16,21 @@ test('the server serves the web client, which shows the server status', async ({
   request,
 }) => {
   const errors = consoleErrors(page);
-  const meta = (await (await request.get('/api/v1/meta')).json()) as { serverVersion: string };
+  const meta = (await (await request.get('/api/v1/meta')).json()) as {
+    serverVersion: string;
+    latestAppVersionName: string;
+    latestAppSha256: string;
+  };
 
   await page.goto('/');
 
   await expect(page.getByRole('heading', { name: ru.app.status.heading })).toBeVisible();
   await expect(page.getByText(meta.serverVersion, { exact: true })).toBeVisible();
+  // The trusted SHA-256 of the app the bootstrap page offers over plain HTTP (architecture §7.4).
+  await expect(page.getByText(meta.latestAppVersionName, { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(meta.latestAppSha256.replace(/(.{4})(?!$)/g, '$1 '), { exact: true }),
+  ).toBeVisible();
   await expect(page.getByText(ru.app.connection.lost)).toHaveCount(0);
   expect(errors).toEqual([]);
 });

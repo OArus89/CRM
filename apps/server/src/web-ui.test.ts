@@ -10,7 +10,7 @@ const INDEX_HTML = '<!doctype html><title>test</title><div id="root"></div>';
 
 async function buildApp(webDir: string): Promise<FastifyInstance> {
   const instance = Fastify();
-  await registerApi(instance, { serverVersion: '1.4.0-canary.7', latestAppVersionCode: null });
+  await registerApi(instance, { serverVersion: '1.4.0-canary.7', latestApp: null });
   await registerWebUi(instance, webDir);
   await instance.ready();
   return instance;

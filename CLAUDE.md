@@ -42,7 +42,7 @@ Key points:
 - `pnpm dev`: the server in watch mode and the Vite dev server, side by side.
   - The web client with hot reload: http://localhost:5173. Vite passes `/api` on to the server.
   - The server: HTTPS on https://localhost:8443, with a development workshop CA in `apps/server/.data/tls/`. The bootstrap page with the CA download is on http://localhost:8088.
-  - Settings, read by both: `MOTOSERVICE_HTTPS_PORT`, `MOTOSERVICE_BOOTSTRAP_PORT`, `MOTOSERVICE_LISTEN`, `MOTOSERVICE_DATA_DIR`, `MOTOSERVICE_WEB_DIR`.
+  - Settings, read by both: `MOTOSERVICE_HTTPS_PORT`, `MOTOSERVICE_BOOTSTRAP_PORT`, `MOTOSERVICE_LISTEN`, `MOTOSERVICE_DATA_DIR`, `MOTOSERVICE_WEB_DIR`, `MOTOSERVICE_APP_DIR` (the app the server offers phones; by default the one in `dist/bundle/app`).
 - `pnpm build`: builds the web client into `apps/web/dist`, which the server then serves at https://localhost:8443.
 - `pnpm test:e2e`: Playwright against the server with the built web client, at 1366 and 360 px.
   - Run `pnpm build` first.
@@ -51,6 +51,7 @@ Key points:
 - `pnpm api:generate`: rewrites, from the routes, `packages/contracts/openapi.json`, the TypeScript client types (`packages/contracts/src/openapi.gen.ts`) and the Android app's Kotlin client (`apps/android/app/src/main/kotlin/ru/motoservice/crm/api/generated/`). Run it after changing a route or schema; CI fails when any of them is stale.
 - `pnpm bundle`: builds the web client, then the linux-x64 server bundle in `dist/bundle/` and the launcher in `dist/launcher/` (architecture §6).
   - `MOTOSERVICE_VERSION` sets the version; the default is `0.0.0-dev`.
+  - `MOTOSERVICE_APK_DIR` adds the app: the output directory of the Android release build of that version (architecture §6).
   - The Node runtime is downloaded once and checked against the SHA-256 in `packaging/node-runtime.json`.
 - `pnpm package:linux`: `pnpm bundle`, then the release tarball `dist/motoservice-<version>-linux-x64.tar.gz` (and its `.sha256`), with `install.sh` and the systemd unit.
   - The tarball sets its own modes and owners, so it can be built on Windows too.
@@ -108,7 +109,7 @@ These apply to every module. Breaking one is a bug even if the UI appears to wor
   - Composite foreign keys `(workshop_id, id)` block references across workshops.
   - A `workshop_id` sent by a client is never trusted.
 - **Authorization is enforced in the server, never only in a client.**
-  - Every API route declares `requires: [<permission codes>]`, or `public: true` for setup, pairing, login and meta. A route-walk test fails on any route without one.
+  - Every API route declares `requires: [<permission codes>]`, or `public: true` for setup, pairing, login, meta and the app download. A route-walk test fails on any route without one.
   - Finance and cost fields are removed from responses on the server when the caller lacks the permission.
   - There is no RLS (SQLite). DB constraints and triggers enforce what they can.
 - **Access:**
@@ -117,7 +118,7 @@ These apply to every module. Breaking one is a bug even if the UI appears to wor
 - **Android app:**
   - It trusts only the pinned workshop CA for the server, never the system store, and never uses cleartext.
   - The device credential is encrypted with an Android Keystore key, and the local cache is wiped on sign-out and when the device is revoked.
-- **Files:** served only through the authenticated API, after a permission and entity check. No public links.
+- **Files:** served only through the authenticated API, after a permission and entity check. No public links. The app's APK isn't such a file: it is the public release artifact.
 
 **API contract**
 - **Generated contract:** `packages/contracts/openapi.json` is generated from the route schemas and committed. It and the generated TypeScript and Kotlin clients are never edited by hand.

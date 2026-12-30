@@ -1,6 +1,7 @@
 import { errorResponse, metaResponse } from '@motoservice/contracts';
 import { X509Certificate } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import https from 'node:https';
 import os from 'node:os';
@@ -32,10 +33,11 @@ function get(url: string, ca?: string): Promise<Response> {
   });
 }
 
-const profile = (dataDir: string): HostProfile => ({
+const profile = (dataDir: string, appDir = path.join(dataDir, 'no-app')): HostProfile => ({
   name: 'development',
   dataDir,
   webDir: path.join(dataDir, 'no-web-client'),
+  appDir,
   config: {
     httpsPort: 0,
     bootstrapPort: 0,
@@ -46,11 +48,10 @@ const profile = (dataDir: string): HostProfile => ({
   },
 });
 
-const start = (dataDir: string) =>
+const start = (dataDir: string, appDir?: string) =>
   startServer({
-    profile: profile(dataDir),
+    profile: profile(dataDir, appDir),
     serverVersion: '1.4.0-canary.7',
-    latestAppVersionCode: null,
     logger: false,
   });
 
@@ -75,10 +76,10 @@ describe('HTTPS server', () => {
     );
 
     expect(response.status).toBe(200);
-    expect(metaResponse.parse(JSON.parse(response.body.toString('utf8')))).toMatchObject({
-      serverVersion: '1.4.0-canary.7',
-      latestAppVersionCode: null,
-    });
+    const meta = metaResponse.parse(JSON.parse(response.body.toString('utf8')));
+    expect(meta).toMatchObject({ serverVersion: '1.4.0-canary.7', latestAppVersionCode: null });
+    expect(meta).not.toHaveProperty('latestAppVersionName');
+    expect(meta).not.toHaveProperty('latestAppSha256');
   });
 
   it('is refused by a client that does not trust the workshop CA', async () => {
@@ -122,6 +123,85 @@ describe('bootstrap server', () => {
     expect(response.status).toBe(200);
     expect(response.headers['content-type']).toBe('application/x-x509-ca-cert');
     expect(new X509Certificate(response.body).fingerprint256).toBe(server.caFingerprint);
+  });
+});
+
+describe('the app', () => {
+  const apk = Buffer.from('not really an APK, but bytes all the same');
+  const sha256 = createHash('sha256').update(apk).digest('hex');
+  let withApp: RunningServer;
+  let appDataDir: string;
+
+  beforeAll(async () => {
+    appDataDir = await mkdtemp(path.join(os.tmpdir(), 'motoservice-server-app-'));
+    const appDir = path.join(appDataDir, 'app');
+    await mkdir(appDir);
+    await writeFile(path.join(appDir, 'motoservice.apk'), apk);
+    await writeFile(
+      path.join(appDir, 'app.json'),
+      JSON.stringify({
+        versionName: '1.4.0-canary.7',
+        versionCode: 10_400_007,
+        sha256,
+        size: apk.length,
+      }),
+    );
+    withApp = await start(path.join(appDataDir, 'data'), appDir);
+  });
+
+  afterAll(async () => {
+    await withApp.close();
+    await rm(appDataDir, { recursive: true, force: true });
+  });
+
+  it('tells phones its version code in meta', async () => {
+    const response = await get(
+      `https://127.0.0.1:${withApp.httpsPort}/api/v1/meta`,
+      withApp.caCertificatePem,
+    );
+
+    expect(metaResponse.parse(JSON.parse(response.body.toString('utf8')))).toMatchObject({
+      latestAppVersionCode: 10_400_007,
+      latestAppVersionName: '1.4.0-canary.7',
+      latestAppSha256: sha256,
+    });
+  });
+
+  it('serves the APK on the HTTPS origin and on the bootstrap server', async () => {
+    for (const response of [
+      await get(
+        `https://127.0.0.1:${withApp.httpsPort}/app/motoservice.apk`,
+        withApp.caCertificatePem,
+      ),
+      await get(`http://127.0.0.1:${withApp.bootstrapPort}/motoservice.apk`),
+    ]) {
+      expect(response.status).toBe(200);
+      expect(response.headers['content-type']).toBe('application/vnd.android.package-archive');
+      expect(response.headers['content-disposition']).toBe(
+        'attachment; filename="motoservice-1.4.0-canary.7.apk"',
+      );
+      expect(response.body.equals(apk)).toBe(true);
+    }
+  });
+
+  it('offers it on the bootstrap page with its version and SHA-256', async () => {
+    const html = (await get(`http://127.0.0.1:${withApp.bootstrapPort}/`)).body.toString('utf8');
+
+    expect(html).toContain('href="/motoservice.apk"');
+    expect(html).toContain('1.4.0-canary.7');
+    expect(html.replaceAll(' ', '')).toContain(sha256);
+  });
+
+  it('is not found where the release carries none', async () => {
+    const https = await get(
+      `https://127.0.0.1:${server.httpsPort}/app/motoservice.apk`,
+      server.caCertificatePem,
+    );
+    const bootstrap = await get(`http://127.0.0.1:${server.bootstrapPort}/motoservice.apk`);
+    const html = (await get(`http://127.0.0.1:${server.bootstrapPort}/`)).body.toString('utf8');
+
+    expect([https.status, bootstrap.status]).toEqual([404, 404]);
+    expect(html).not.toContain('motoservice.apk');
   });
 });
 

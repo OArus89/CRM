@@ -6,6 +6,8 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { addApp } from './app-bundle.ts';
+import { fakeApkDir, fakeSignedApk } from './fake-apk.ts';
 import { bundleLauncher, bundleServer } from './esbuild.ts';
 
 const VERSION = '9.8.7-canary.6';
@@ -42,13 +44,20 @@ async function freePorts(): Promise<[number, number]> {
   return [await one(), await one()];
 }
 
-function getMeta(port: number, ca: string): Promise<{ serverVersion: string }> {
+function getMeta(
+  port: number,
+  ca: string,
+): Promise<{ serverVersion: string; latestAppVersionCode: number | null }> {
   return new Promise((resolve, reject) => {
     https
       .get(`https://127.0.0.1:${port}/api/v1/meta`, { ca }, (response) => {
         let body = '';
         response.on('data', (chunk: Buffer) => (body += chunk.toString('utf8')));
-        response.on('end', () => resolve(JSON.parse(body) as { serverVersion: string }));
+        response.on('end', () =>
+          resolve(
+            JSON.parse(body) as { serverVersion: string; latestAppVersionCode: number | null },
+          ),
+        );
       })
       .on('error', reject);
   });
@@ -67,8 +76,11 @@ async function eventually<T>(attempt: () => Promise<T>, what: string): Promise<T
 }
 
 describe('server bundle', () => {
-  it('starts, tells the launcher it is ready, and serves its version', async () => {
+  it('starts, tells the launcher it is ready, and serves its version and its app', async () => {
     const dataDir = path.join(root, 'server-data');
+    const appDir = path.join(root, 'server-app');
+    await fakeApkDir(path.join(root, 'apk'), VERSION, 90_807_006, fakeSignedApk('the app'));
+    await addApp(path.join(root, 'apk'), appDir, VERSION);
     const [httpsPort, bootstrapPort] = await freePorts();
     const child = spawn(process.execPath, ['--enable-source-maps', serverBundle], {
       env: {
@@ -76,6 +88,7 @@ describe('server bundle', () => {
         MOTOSERVICE_PROFILE: 'development',
         MOTOSERVICE_DATA_DIR: dataDir,
         MOTOSERVICE_WEB_DIR: path.join(root, 'no-web-client'),
+        MOTOSERVICE_APP_DIR: appDir,
         MOTOSERVICE_HTTPS_PORT: String(httpsPort),
         MOTOSERVICE_BOOTSTRAP_PORT: String(bootstrapPort),
         MOTOSERVICE_LISTEN: '127.0.0.1',
@@ -91,7 +104,11 @@ describe('server bundle', () => {
     const ca = await readFile(path.join(dataDir, 'tls', 'ca', 'ca.crt'), 'utf8');
 
     expect(ready).toEqual({ type: 'motoservice:ready', version: VERSION });
-    expect(await getMeta(httpsPort, ca)).toMatchObject({ serverVersion: VERSION });
+    // What packaging writes is what the server reads.
+    expect(await getMeta(httpsPort, ca)).toMatchObject({
+      serverVersion: VERSION,
+      latestAppVersionCode: 90_807_006,
+    });
     child.kill();
   }, 60_000);
 });

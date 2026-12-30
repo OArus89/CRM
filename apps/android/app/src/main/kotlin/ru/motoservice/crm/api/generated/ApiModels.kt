@@ -11,7 +11,7 @@ data class ApiError(
     data class Error(
         /**
          * A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED,
-         * NOT_FOUND, INTERNAL
+         * NOT_FOUND, RATE_LIMITED, INTERNAL
          */
         val code: String,
         /**
@@ -39,6 +39,15 @@ data class Meta(
      * The version code of the APK this server offers; null when it has none
      */
     val latestAppVersionCode: Long?,
+    /**
+     * The version name of that APK, such as 1.4.0-canary.7; absent when it has none
+     */
+    val latestAppVersionName: String? = null,
+    /**
+     * The SHA-256 of that APK as 64 lowercase hex digits, to check a download over plain HTTP
+     * against this trusted answer; absent when it has none
+     */
+    val latestAppSha256: String? = null,
 )
 
 @Serializable

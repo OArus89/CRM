@@ -6,6 +6,8 @@ import Fastify, {
 } from 'fastify';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
+import { registerAppDownload } from './app-download.ts';
+import { readAppRelease } from './app-release.ts';
 import { createBootstrapApp } from './bootstrap.ts';
 import type { HostProfile } from './host/index.ts';
 import { httpsUrls, pairingHosts, serverNames } from './server-names.ts';
@@ -15,9 +17,11 @@ import { registerWebUi } from './web-ui.ts';
 export type StartOptions = {
   readonly profile: HostProfile;
   readonly serverVersion: string;
-  readonly latestAppVersionCode: number | null;
   readonly logger: FastifyServerOptions['logger'];
 };
+
+/** Where the HTTPS origin serves the APK (architecture §6). */
+export const APP_PATH = '/app/motoservice.apk';
 
 export type RunningServer = {
   readonly httpsPort: number;
@@ -29,9 +33,14 @@ export type RunningServer = {
   close(): Promise<void>;
 };
 
-/** Starts the HTTPS server (web UI and API) and the plain-HTTP bootstrap server. */
+/**
+ * Starts the HTTPS server (web UI, API and the app) and the plain-HTTP bootstrap server. The app is
+ * the APK the release carries, if any (architecture §13): `latestAppVersionCode` in meta tells
+ * phones about it.
+ */
 export async function startServer(options: StartOptions): Promise<RunningServer> {
-  const { dataDir, webDir, config } = options.profile;
+  const { dataDir, webDir, appDir, config } = options.profile;
+  const appRelease = await readAppRelease(appDir);
   const names = serverNames(config.listen);
   const tls = await loadTlsMaterial(path.join(dataDir, 'tls'), names, new Date());
   // Dual-stack "every interface" unless a listen address restricts it (architecture §6).
@@ -43,8 +52,9 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   });
   await registerApi(api, {
     serverVersion: options.serverVersion,
-    latestAppVersionCode: options.latestAppVersionCode,
+    latestApp: appRelease,
   });
+  await registerAppDownload(api, APP_PATH, appRelease);
   await registerWebUi(api, webDir);
   await api.listen({ port: config.httpsPort, host });
 
@@ -58,13 +68,19 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
         caFingerprint: tls.caFingerprint,
         httpsUrls: urls,
         pairing: { hosts: pairingHosts(names), httpsPort },
+        appRelease,
       },
       options.logger,
     );
     await bootstrap.listen({ port: config.bootstrapPort, host });
     const bootstrapPort = (bootstrap.server.address() as AddressInfo).port;
     api.log.info(
-      { urls, bootstrapPort, caFingerprint: tls.caFingerprint },
+      {
+        urls,
+        bootstrapPort,
+        caFingerprint: tls.caFingerprint,
+        app: appRelease?.versionName ?? null,
+      },
       'MotoService is running',
     );
 
