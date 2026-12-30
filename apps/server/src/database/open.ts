@@ -22,6 +22,8 @@ import type { LauncherState, PendingRequest } from '../launcher-files.ts';
 import { COPIES_DIR, readChanges, writeChanges, type DatabaseChange } from './changes.ts';
 
 export const DATABASE_FILE = 'motoservice.db';
+/** Where a copy is checked before it is put back, beside the database. */
+const SCRATCH_FILE = `${DATABASE_FILE}.restore`;
 
 /** Changes whose copies stay (architecture §15), besides every change still tentative. */
 export const KEPT_CHANGES = 5;
@@ -50,7 +52,9 @@ export async function openServiceDatabase(options: DatabaseOptions): Promise<Sql
   const { dataDir, migrations, launcher } = options;
   const file = path.join(dataDir, DATABASE_FILE);
   await mkdir(path.join(dataDir, COPIES_DIR), { recursive: true });
-  let changes = await readChanges(dataDir);
+  // What a start that stopped part way left: a scratch file, copies no change names.
+  await removeDatabaseFiles(path.join(dataDir, SCRATCH_FILE));
+  let changes = await pruneCopies(dataDir, await readChanges(dataDir));
   if (launcher !== undefined) {
     changes = await keepChangesOf(dataDir, changes, launcher.state.current);
     changes = await undoTentativeChanges(options, changes);
@@ -123,7 +127,10 @@ async function undoTentativeChanges(
   );
   const now = options.now ?? Date.now;
   const replaced = copyName(now(), options.version, 'replaced');
-  await putBack(options, first.copy, replaced);
+  const scratch = await checkedCopy(options, first.copy);
+  const file = path.join(options.dataDir, DATABASE_FILE);
+  if (await exists(file)) await readyToReplace(openDatabase(file), options.dataDir, replaced);
+  await swapIn(options.dataDir, scratch);
   const undone = { by: options.version, at: now(), replaced };
   const next = changes.map((change) =>
     tentative.includes(change) ? { ...change, undone } : change,
@@ -145,6 +152,7 @@ function downgradeAsked({ launcher, version }: DatabaseOptions): boolean {
  * Going back by hand (architecture §8, step 7): puts back the newest copy this version can open,
  * made at its schema or an older one, and records that as a change of its own, with a copy of the
  * database it replaces. What was written since that copy is lost, as install.sh warned. Closes DB.
+ * A copy that can't be put back changes nothing: it is checked before anything is recorded.
  */
 async function goBack(
   options: DatabaseOptions,
@@ -158,6 +166,7 @@ async function goBack(
       `No copy of the database has a schema ${version} knows, so going back to it needs a backup restored by hand`,
     );
   }
+  const scratch = await checkedCopy(options, source.copy);
   options.log(
     `Going back to ${version}, as install.sh --downgrade asked: putting back ${source.copy}, made before ${source.by} changed the database. What was written since is lost`,
   );
@@ -175,8 +184,14 @@ async function goBack(
   };
   const next = [...changes, change];
   await writeChanges(dataDir, next);
-  closeDatabase(db);
-  await putBack(options, source.copy);
+  try {
+    await readyToReplace(db, dataDir);
+  } catch (error) {
+    // The database is as it was.
+    await forget(options, changes, copy);
+    throw error;
+  }
+  await swapIn(dataDir, scratch);
   return next;
 }
 
@@ -203,11 +218,37 @@ async function migrate(
   };
   const next = [...changes, change];
   await writeChanges(dataDir, next);
-  applyMigrations(db, plan, now());
+  try {
+    applyMigrations(db, plan, now());
+  } catch (error) {
+    // The migrations run in one transaction, so the database is as it was.
+    await forget(options, changes, copy);
+    throw error;
+  }
   options.log(
     `Migrated the database from schema ${plan.schemaVersion} to ${plan.targetVersion}; ${copy} holds it as it was`,
   );
   return next;
+}
+
+/**
+ * Forgets a change that never happened, CHANGES being those before it, and removes its copy, so that
+ * a start that keeps failing leaves nothing behind. The copy goes only once the record is gone: a
+ * record left, if forgetting fails, names a copy of the database as it still is, which does no harm.
+ */
+async function forget(
+  options: DatabaseOptions,
+  changes: DatabaseChange[],
+  copy: string,
+): Promise<void> {
+  try {
+    await writeChanges(options.dataDir, changes);
+    await rm(path.join(options.dataDir, copy), { force: true });
+  } catch (error) {
+    options.log(
+      `Could not forget a change that never happened, with its copy ${copy}: ${String(error)}`,
+    );
+  }
 }
 
 /** A new copy's name: when, by which version and why, and a random part so that none repeats. */
@@ -227,45 +268,52 @@ async function makeCopy(db: Sqlite, dataDir: string, name: string): Promise<void
 }
 
 /**
- * Puts the copy NAME back as the database, which must not be open. The copy is checked in a scratch
- * file beside the database first: it must be sound, and hold no migration this server doesn't know.
- * The database it replaces is kept as KEEP, when given. With the database's WAL folded in, the swap
- * is one rename, so a crash leaves one database or the other whole, and the next start puts the copy
- * back again, since the change isn't recorded as undone yet.
+ * Copies NAME into the scratch file beside the database, and checks it there: it must be sound, and
+ * hold no migration this server doesn't know. Returns the scratch file, through to the disk.
  */
-async function putBack(options: DatabaseOptions, name: string, keep?: string): Promise<void> {
-  const { dataDir, migrations } = options;
-  const file = path.join(dataDir, DATABASE_FILE);
-  const scratch = `${file}.restore`;
+async function checkedCopy(options: DatabaseOptions, name: string): Promise<string> {
+  const scratch = path.join(options.dataDir, SCRATCH_FILE);
   await removeDatabaseFiles(scratch);
-  await copyFile(path.join(dataDir, name), scratch);
-  const check = openDatabase(scratch);
+  await copyFile(path.join(options.dataDir, name), scratch);
+  let check: Sqlite | undefined;
   try {
+    check = openDatabase(scratch);
     const problems = integrityProblems(check);
     if (problems.length > 0) throw new Error(`${name} is damaged: ${problems.join('; ')}`);
-    planMigrations(check, migrations);
+    planMigrations(check, options.migrations);
+    closeDatabase(check);
   } catch (error) {
-    check.close();
+    if (check?.open) check.close();
     await removeDatabaseFiles(scratch);
     throw error;
   }
-  closeDatabase(check);
   await syncToDisk(scratch);
+  return scratch;
+}
 
-  if (await exists(file)) {
-    const replaced = openDatabase(file);
-    try {
-      if (keep !== undefined) await makeCopy(replaced, dataDir, keep);
-    } catch (error) {
-      replaced.close();
-      throw error;
-    }
-    closeDatabase(replaced);
-    // A WAL left beside the database would be applied to the copy put in its place.
-    const wal = await sizeOf(`${file}-wal`);
-    if (wal > 0) throw new Error(`${file} is still open elsewhere, so the copy can't replace it`);
+/**
+ * Closes DB, the database, to be replaced: keeps a copy of it as KEEP first, when given, and folds
+ * its WAL in, since a WAL left beside it would be applied to the copy put in its place.
+ */
+async function readyToReplace(db: Sqlite, dataDir: string, keep?: string): Promise<void> {
+  try {
+    if (keep !== undefined) await makeCopy(db, dataDir, keep);
+  } catch (error) {
+    db.close();
+    throw error;
   }
-  await rename(scratch, file);
+  closeDatabase(db);
+  if ((await sizeOf(`${db.name}-wal`)) > 0) {
+    throw new Error(`${db.name} is still open elsewhere, so the copy can't replace it`);
+  }
+}
+
+/**
+ * Puts SCRATCH in place of the database in one rename, so that a crash leaves one or the other whole.
+ * After a crash before the change is recorded as undone, the next start puts the copy back again.
+ */
+async function swapIn(dataDir: string, scratch: string): Promise<void> {
+  await rename(scratch, path.join(dataDir, DATABASE_FILE));
   await syncToDisk(dataDir);
 }
 
@@ -296,9 +344,9 @@ async function sizeOf(file: string): Promise<number> {
 
 /**
  * Forgets all but the last KEPT_CHANGES changes, keeping every tentative one, and removes the copies
- * the remaining changes don't name, leftovers of an interrupted copy included.
+ * the remaining changes don't name, leftovers of an interrupted copy included. Returns the remaining.
  */
-async function pruneCopies(dataDir: string, changes: DatabaseChange[]): Promise<void> {
+async function pruneCopies(dataDir: string, changes: DatabaseChange[]): Promise<DatabaseChange[]> {
   const cut = changes.length - KEPT_CHANGES;
   const remaining = changes.filter(
     (change, index) => index >= cut || (!change.kept && change.undone === undefined),
@@ -311,4 +359,5 @@ async function pruneCopies(dataDir: string, changes: DatabaseChange[]): Promise<
     const name = `${COPIES_DIR}/${entry}`;
     if (!named.has(name)) await rm(path.join(dataDir, name), { force: true });
   }
+  return remaining;
 }

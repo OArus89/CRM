@@ -60,12 +60,15 @@ function temporaryDirectory(): string {
   return dir;
 }
 
-/** The migrations a version knows, in a folder as drizzle-kit writes it. */
+/** The migrations a version knows. */
 function migrationsOf(version: string): Migration[] {
-  const count = KNOWN[version] ?? Number(version.split('.')[2]);
+  return migrationFolder(MIGRATIONS.slice(0, KNOWN[version] ?? Number(version.split('.')[2])));
+}
+
+/** KNOWN (tag, SQL), in a folder as drizzle-kit writes it. */
+function migrationFolder(known: readonly (readonly [tag: string, sql: string])[]): Migration[] {
   const dir = temporaryDirectory();
   mkdirSync(path.join(dir, 'meta'));
-  const known = MIGRATIONS.slice(0, count);
   const entries = known.map(([tag], idx) => ({
     idx,
     version: '6',
@@ -82,11 +85,16 @@ function migrationsOf(version: string): Migration[] {
 }
 
 /** Starts VERSION as the launcher would, with state.json and pending.json saying LAUNCHER. */
-async function start(dataDir: string, version: string, launcher?: Launcher): Promise<Sqlite> {
+async function start(
+  dataDir: string,
+  version: string,
+  launcher?: Launcher,
+  migrations = migrationsOf(version),
+): Promise<Sqlite> {
   const db = await openServiceDatabase({
     dataDir,
     version,
-    migrations: migrationsOf(version),
+    migrations,
     launcher: launcher && {
       state: { current: launcher.current, previous: undefined, failed: [] },
       pending:
@@ -339,6 +347,98 @@ describe('openServiceDatabase', () => {
 
     const db = await start(dataDir, Y, { current: C, pending: Y });
     expect(ids(db, 'vehicles')).toEqual(['v1']);
+    expect(existsSync(path.join(dataDir, `${DATABASE_FILE}.restore`))).toBe(false);
+  });
+
+  it('undoes a change of a kind it does not know, and keeps what it does not know', async () => {
+    const dataDir = temporaryDirectory();
+    await run(dataDir, C, { current: C }, addClient('c1'));
+    await run(dataDir, Y, { current: C, pending: Y }, addVehicle('v1', 'c1'));
+    // As a newer server might record its changes.
+    const changes = await readChanges(dataDir);
+    await writeChanges(
+      dataDir,
+      changes.map((change) => ({
+        ...change,
+        kind: change.by === Y ? 'reset' : change.kind,
+        note: 'from a newer server',
+      })),
+    );
+
+    const db = await start(dataDir, C, { current: C, pending: Y });
+
+    expect(tables(db)).toEqual(['clients', 'schema_migrations']);
+    expect(ids(db, 'clients')).toEqual(['c1']);
+    const after = await readChanges(dataDir);
+    expect(after.map(({ by, kind, note, undone }) => [by, kind, note, undone?.by])).toEqual([
+      [C, 'migrate', 'from a newer server', undefined],
+      [Y, 'reset', 'from a newer server', C],
+    ]);
+  });
+
+  it('forgets a migration that fails, so that failing starts leave nothing behind', async () => {
+    const dataDir = temporaryDirectory();
+    await run(dataDir, C, { current: C }, addClient('c1'));
+    const changes = await readChanges(dataDir);
+    const copies = readdirSync(path.join(dataDir, COPIES_DIR)).sort();
+    const failing = migrationFolder([
+      ...MIGRATIONS.slice(0, 1),
+      [
+        '0001_vehicles',
+        "CREATE TABLE vehicles (id TEXT PRIMARY KEY, client_id TEXT NOT NULL REFERENCES clients (id)) STRICT;\n--> statement-breakpoint\nINSERT INTO vehicles (id, client_id) VALUES ('v1', 'nobody');",
+      ],
+    ]);
+
+    // Tried as an update, then as if it were current, which systemd starts again and again.
+    for (const launcher of [{ current: C, pending: Y }, { current: Y }, { current: Y }]) {
+      await expect(start(dataDir, Y, launcher, failing)).rejects.toThrow(
+        'The migrations leave 1 rows referring to missing rows',
+      );
+    }
+
+    expect(await readChanges(dataDir)).toEqual(changes);
+    expect(readdirSync(path.join(dataDir, COPIES_DIR)).sort()).toEqual(copies);
+    const db = await start(dataDir, C, { current: C });
+    expect(tables(db)).toEqual(['clients', 'schema_migrations']);
+  });
+
+  it('changes nothing when the copy to go back to is damaged', async () => {
+    const dataDir = temporaryDirectory();
+    await run(dataDir, C, { current: C }, addClient('c1'));
+    await run(dataDir, Y, { current: C, pending: Y });
+    await run(dataDir, Y, { current: Y }, addClient('c2'));
+    const changes = await readChanges(dataDir);
+    writeFileSync(path.join(dataDir, changes[1]?.copy ?? ''), 'not a database');
+    const copies = readdirSync(path.join(dataDir, COPIES_DIR)).sort();
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await expect(start(dataDir, C, { current: Y, pending: C, downgrade: true })).rejects.toThrow(
+        'file is not a database',
+      );
+    }
+
+    expect(await readChanges(dataDir)).toEqual(changes);
+    expect(readdirSync(path.join(dataDir, COPIES_DIR)).sort()).toEqual(copies);
+    expect(existsSync(path.join(dataDir, `${DATABASE_FILE}.restore`))).toBe(false);
+    const db = await start(dataDir, Y, { current: Y });
+    expect(ids(db, 'clients')).toEqual(['c1', 'c2']);
+  });
+
+  it('removes what a start that stopped part way left, even when it then refuses to start', async () => {
+    const dataDir = temporaryDirectory();
+    await run(dataDir, C, { current: C });
+    await run(dataDir, Y, { current: C, pending: Y });
+    await run(dataDir, Y, { current: Y });
+    const copies = readdirSync(path.join(dataDir, COPIES_DIR)).sort();
+    // Part of a copy never recorded, and the scratch file of a copy being put back.
+    writeFileSync(path.join(dataDir, COPIES_DIR, 'interrupted.db.tmp'), 'part of a copy');
+    copyFileSync(path.join(dataDir, DATABASE_FILE), path.join(dataDir, `${DATABASE_FILE}.restore`));
+
+    await expect(start(dataDir, C, { current: Y, pending: C })).rejects.toThrow(
+      SchemaMismatchError,
+    );
+
+    expect(readdirSync(path.join(dataDir, COPIES_DIR)).sort()).toEqual(copies);
     expect(existsSync(path.join(dataDir, `${DATABASE_FILE}.restore`))).toBe(false);
   });
 
