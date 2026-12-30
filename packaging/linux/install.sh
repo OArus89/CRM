@@ -62,11 +62,28 @@ step() {
   echo "==> $*"
 }
 
-# Installs libatomic1, which the release's Node runtime needs. needrestart is kept out of it: a new
-# library needs no service restarted, and the other services on the machine are not ours.
-install_libatomic() {
+# Runs apt-get without questions. needrestart is kept out of it: a new library needs no service
+# restarted, and the other services on the machine are not ours.
+apt_get() {
   NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive \
-    apt-get -q -y -o DPkg::Lock::Timeout=300 install --no-install-recommends libatomic1 >/dev/null
+    apt-get -q -y -o DPkg::Lock::Timeout=300 "$@" >/dev/null
+}
+
+# Installs libatomic1, which the release's Node runtime needs. The package lists are fetched only
+# when the install fails without them, as on a fresh image. On a machine's first boot apt-daily may
+# hold apt's locks, and apt-get waits for the dpkg lock only, so it tries for about two minutes.
+install_libatomic() {
+  local attempt=1
+  until apt_get install --no-install-recommends libatomic1 2>/dev/null ||
+    { apt_get update 2>/dev/null && apt_get install --no-install-recommends libatomic1 2>/dev/null; }; do
+    if [ "$attempt" -ge 12 ]; then
+      # Once more, showing why it fails.
+      apt_get update && apt_get install --no-install-recommends libatomic1
+      return
+    fi
+    attempt=$((attempt + 1))
+    sleep 10
+  done
 }
 
 # Runs a JavaScript module on the release's own Node runtime: js CODE [ARGUMENT...]
@@ -505,10 +522,7 @@ fi
 # Ubuntu or Debian. Installing it is the one change made before them.
 if [ "$(dpkg-query -W -f="\${db:Status-Status}" libatomic1 2>/dev/null)" != installed ]; then
   step "Installing libatomic1, which the release's Node.js needs"
-  # The package lists may be missing or out of date, as on a fresh image: then fetch them first.
-  install_libatomic 2>/dev/null ||
-    { apt-get -q -o DPkg::Lock::Timeout=300 update >/dev/null && install_libatomic; } ||
-    fail "apt-get could not install libatomic1; install it, then run install.sh again"
+  install_libatomic || fail "apt-get could not install libatomic1; install it, then run install.sh again"
 fi
 "$NODE" --version >/dev/null 2>&1 ||
   fail "the release's Node.js does not run on this machine: $("$NODE" --version 2>&1 | head -n 1)"
