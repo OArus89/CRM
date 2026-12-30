@@ -15,3 +15,6 @@ style:
   MaxLineLength:
     # ktlint_official's limit, so that ktlintFormat and detekt agree.
     maxLineLength: 140
+  ReturnCount:
+    # `?: return` and `if (…) return` at the top of a function are guard clauses, Kotlin's idiom.
+    excludeGuardClauses: true

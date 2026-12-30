@@ -2,6 +2,63 @@
 <!-- The only place for UI text in the app (CLAUDE.md, Language rules). -->
 <resources>
     <string name="app_name" translatable="false">MotoService</string>
+    <string name="back">Назад</string>
+    <string name="cancel">Отмена</string>
+
     <string name="home_not_paired">Телефон ещё не подключён к серверу мастерской</string>
+    <string name="home_pair_hint">На компьютере мастерской откройте страницу подключения к серверу MotoService и отсканируйте QR-код из раздела «Телефон».</string>
+    <string name="home_pair_button">Сканировать QR-код подключения</string>
     <string name="home_version">Версия %1$s</string>
+    <string name="home_server">Сервер мастерской: %1$s</string>
+    <string name="home_server_checking">Проверяем связь с сервером…</string>
+    <string name="home_server_online">Сервер на связи, версия %1$s</string>
+    <string name="home_server_offline">Сервер недоступен. Телефон должен быть в сети мастерской.</string>
+    <string name="home_server_wrong_certificate">Сервер предъявил чужой сертификат. Подключите телефон заново.</string>
+    <string name="home_app_outdated">Сервер требует более новую версию приложения. Обновите его со страницы подключения к серверу.</string>
+    <string name="home_scan_button">Сканировать код</string>
+    <string name="home_retry">Проверить связь</string>
+    <string name="home_forget">Отключить от сервера</string>
+    <string name="forget_title">Отключить телефон от сервера?</string>
+    <string name="forget_text">Чтобы подключить его снова, понадобится QR-код со страницы подключения.</string>
+    <string name="forget_confirm">Отключить</string>
+
+    <string name="pairing_progress">Подключаемся к серверу…</string>
+    <string name="pairing_done">Телефон подключён к серверу мастерской.</string>
+    <string name="pairing_not_a_code">Это не QR-код подключения MotoService.</string>
+    <string name="pairing_newer_format">Этот QR-код требует более новой версии приложения. Обновите приложение со страницы подключения.</string>
+    <string name="pairing_unreachable">Не удалось связаться с сервером. Телефон должен быть в той же сети, что и сервер.</string>
+    <string name="pairing_wrong_certificate">Сервер предъявил не тот сертификат, что указан в QR-коде. Телефон не подключён.</string>
+    <string name="pairing_server_error">Сервер ответил ошибкой. Попробуйте ещё раз.</string>
+
+    <string name="scan_title_pairing">Наведите камеру на QR-код подключения</string>
+    <string name="scan_title_code">Наведите камеру на код</string>
+    <string name="scan_camera_needed">Для сканирования нужен доступ к камере.</string>
+    <string name="scan_allow_camera">Разрешить доступ к камере</string>
+    <string name="scan_torch_on">Включить фонарик</string>
+    <string name="scan_torch_off">Выключить фонарик</string>
+
+    <string name="result_code">Код: %1$s</string>
+    <string name="result_format">Формат: %1$s</string>
+    <string name="result_resolving">Ищем на сервере…</string>
+    <string name="result_none">Записей с этим кодом не найдено.</string>
+    <string name="result_sign_in">Код прочитан. Чтобы найти запись, нужен вход в систему: он появится в одной из следующих версий.</string>
+    <string name="result_unreachable">Сервер недоступен, код не отправлен.</string>
+    <string name="result_failed">Сервер не смог обработать код (%1$s).</string>
+    <string name="result_scan_again">Сканировать ещё</string>
+
+    <!-- Barcode formats, by the names printed on labels. -->
+    <string name="format_qr" translatable="false">QR</string>
+    <string name="format_data_matrix" translatable="false">Data Matrix</string>
+    <string name="format_ean_13" translatable="false">EAN-13</string>
+    <string name="format_ean_8" translatable="false">EAN-8</string>
+    <string name="format_upc_a" translatable="false">UPC-A</string>
+    <string name="format_upc_e" translatable="false">UPC-E</string>
+    <string name="format_code_128" translatable="false">Code 128</string>
+    <string name="format_code_39" translatable="false">Code 39</string>
+    <string name="format_code_93" translatable="false">Code 93</string>
+    <string name="format_codabar" translatable="false">Codabar</string>
+    <string name="format_itf" translatable="false">ITF</string>
+    <string name="format_pdf417" translatable="false">PDF417</string>
+    <string name="format_aztec" translatable="false">Aztec</string>
+    <string name="format_unknown">неизвестный</string>
 </resources>
