@@ -4,7 +4,7 @@ import { Dialog } from '@motoservice/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from '@tanstack/react-router';
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ACCESS_KEY, accessQuery, type Access } from '../api/auth.ts';
+import { accessQuery, setAccess } from '../api/auth.ts';
 import { ServerUnreachableError } from '../api/client.ts';
 import { setupQuery } from '../api/setup.ts';
 import {
@@ -15,7 +15,7 @@ import {
 import { SetupWizard } from '../setup/setup-wizard.tsx';
 import { AuthPage, ConnectionScreen, Splash } from './auth-page.tsx';
 import { SignInForm } from './sign-in-form.tsx';
-import { forgetUserData, SignedInContext, type SignedIn } from './signed-in.ts';
+import { forgetUserData, refreshUserData, SignedInContext, type SignedIn } from './signed-in.ts';
 
 /**
  * What the browser shows by where it stands with the server (architecture §6, §10): the setup
@@ -49,9 +49,11 @@ export function AuthGate({ children }: { readonly children: ReactNode }) {
   }, [answer?.kind, queryClient]);
 
   const signedOut = useCallback(() => {
-    setShell(null);
-    forgetUserData(queryClient);
-    queryClient.setQueryData<Access>(ACCESS_KEY, { kind: 'signed-out' });
+    // Signed out first, so that the shell, once gone, isn't taken up again from the old answer.
+    void setAccess(queryClient, { kind: 'signed-out' }).then(() => {
+      setShell(null);
+      forgetUserData(queryClient);
+    });
   }, [queryClient]);
   const signedIn = useMemo<SignedIn | null>(
     () => (shell === null ? null : { session: shell, signedOut }),
@@ -78,14 +80,12 @@ export function AuthGate({ children }: { readonly children: ReactNode }) {
     return (
       <AuthPage title={ru.app.auth.signIn.heading} unreachable={unreachable}>
         <SignInForm
-          onSignedIn={(session) =>
-            queryClient.setQueryData<Access>(ACCESS_KEY, { kind: 'signed-in', session })
-          }
+          onSignedIn={(session) => void setAccess(queryClient, { kind: 'signed-in', session })}
         />
       </AuthPage>
     );
   }
-  return access.isError ? <ConnectionScreen /> : <Splash />;
+  return access.isError ? <ConnectionScreen error={access.error} /> : <Splash />;
 }
 
 /** A PC that isn't paired: the setup wizard, if the server waits for its setup. */
@@ -111,7 +111,7 @@ function UnpairedGate({
       </AuthPage>
     );
   }
-  return setup.isError ? <ConnectionScreen /> : <Splash />;
+  return setup.isError ? <ConnectionScreen error={setup.error} /> : <Splash />;
 }
 
 /** Signing in again over the page, which stays as it was. */
@@ -126,11 +126,15 @@ function SessionEndedDialog({ open, userId }: { readonly open: boolean; readonly
         {open && (
           <SignInForm
             onSignedIn={(session) => {
-              if (session.user.id !== userId) {
+              const sameUser = session.user.id === userId;
+              if (!sameUser) {
                 forgetUserData(queryClient);
                 void router.navigate({ to: '/' });
               }
-              queryClient.setQueryData<Access>(ACCESS_KEY, { kind: 'signed-in', session });
+              void setAccess(queryClient, { kind: 'signed-in', session }).then(() => {
+                // Back on the same page: what failed while the session was gone is asked again.
+                if (sameUser) refreshUserData(queryClient);
+              });
             }}
           />
         )}

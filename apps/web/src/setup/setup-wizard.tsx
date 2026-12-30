@@ -10,16 +10,17 @@ import {
   PASSWORD_MIN_LENGTH,
   SETUP_CODE_GROUPS,
 } from '@motoservice/domain';
-import { fill, formatUtcOffset, plural, ru } from '@motoservice/i18n';
+import { fill, plural, ru } from '@motoservice/i18n';
 import { Alert, Button, Field, Input, Select } from '@motoservice/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ACCESS_KEY, currentSession, type Access } from '../api/auth.ts';
+import { ACCESS_KEY, currentSession, setAccess } from '../api/auth.ts';
 import { endsSession, isRefusal, ServerUnreachableError } from '../api/client.ts';
 import { setUp, setupQuery } from '../api/setup.ts';
 import { AuthPage } from '../auth/auth-page.tsx';
 import { minutesToWait } from '../auth/sign-in-form.tsx';
 import type { SentSetup } from './recovery-code-screen.tsx';
+import { browserTimeZone, timeZoneOptions } from './time-zones.ts';
 import { typedCode } from './typed-code.ts';
 
 interface Draft {
@@ -109,9 +110,7 @@ export function SetupWizard({
       }
     },
     // The gate shows the recovery code once it learns the session works.
-    onSuccess: (session) => {
-      queryClient.setQueryData<Access>(ACCESS_KEY, { kind: 'signed-in', session });
-    },
+    onSuccess: (session) => setAccess(queryClient, { kind: 'signed-in', session }),
     onError: (error) => {
       if (isRefusal(error, 'INVALID_SETUP_CODE')) {
         setStep(0);
@@ -392,23 +391,4 @@ function setupFailure(error: Error, sent: boolean): string | undefined {
   if (isRefusal(error, 'SETUP_IN_PROGRESS')) return ru.app.setup.inProgress;
   if (isRefusal(error, 'VALIDATION_FAILED')) return ru.app.setup.rejected;
   return ru.app.setup.failed;
-}
-
-/** The browser's own time zone, which the workshop is most likely in. */
-function browserTimeZone(): string {
-  return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-}
-
-/** Every time zone the browser knows, SELECTED among them, with its offset from UTC now. */
-function timeZoneOptions(selected: string): { zone: string; label: string }[] {
-  const now = Date.now();
-  const zones = new Set(Intl.supportedValuesOf('timeZone'));
-  zones.add(selected);
-  return [...zones].sort().map((zone) => ({
-    zone,
-    label: fill(ru.app.setup.workshop.zoneOption, {
-      zone: zone.replaceAll('_', ' '),
-      offset: formatUtcOffset(zone, now),
-    }),
-  }));
 }

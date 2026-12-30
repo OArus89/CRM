@@ -8,6 +8,7 @@ import {
   CardHeader,
 } from '@motoservice/ui';
 import type { ReactNode } from 'react';
+import { ServerUnreachableError } from '../api/client.ts';
 
 /**
  * A page of its own before the CRM opens, such as signing in or setting up: the brand, and a card
@@ -56,11 +57,17 @@ export function Splash() {
   );
 }
 
-/** The server never answered: nothing else can be shown yet. The page asks again by itself. */
-export function ConnectionScreen() {
+/**
+ * The server never answered, or answered with an error: nothing else can be shown yet. The page
+ * asks again by itself.
+ */
+export function ConnectionScreen({ error }: { readonly error: Error }) {
+  const lost = error instanceof ServerUnreachableError;
   return (
-    <AuthPage title={ru.app.connection.lost}>
-      <p className="text-sm text-muted-foreground">{ru.app.connection.lostHint}</p>
+    <AuthPage title={lost ? ru.app.connection.lost : ru.app.connection.failing}>
+      <p className="text-sm text-muted-foreground">
+        {lost ? ru.app.connection.lostHint : ru.app.connection.failingHint}
+      </p>
     </AuthPage>
   );
 }

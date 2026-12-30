@@ -79,6 +79,24 @@ test.describe('signing in', () => {
     await expect(heading(page, ru.app.auth.signIn.heading)).toBeVisible();
   });
 
+  test('a server that fails says so, and the page asks again by itself', async ({ page }) => {
+    // The first answer and its one retry fail, as a server that has just started might.
+    let failures = 0;
+    await page.route('**/api/v1/auth/session', (route) => {
+      if (failures >= 2) return route.fallback();
+      failures += 1;
+      return route.fulfill({
+        status: 500,
+        json: { error: { code: 'INTERNAL', message: 'Something broke' } },
+      });
+    });
+
+    await page.goto('/');
+
+    await expect(heading(page, ru.app.connection.failing)).toBeVisible();
+    await expect(heading(page, ru.app.auth.signIn.heading)).toBeVisible({ timeout: 10_000 });
+  });
+
   test('a lost connection says so, and nothing looks signed in', async ({ page }) => {
     await page.goto('/');
     await expect(heading(page, ru.app.auth.signIn.heading)).toBeVisible();
@@ -101,6 +119,42 @@ test.describe('signed in', () => {
 
     await expect(heading(page, ru.app.auth.signIn.heading)).toBeVisible();
     await page.reload();
+    await expect(heading(page, ru.app.auth.signIn.heading)).toBeVisible();
+  });
+
+  test('signing out holds against an answer the page asked for before', async ({ page }) => {
+    await page.goto('/');
+    await expect(heading(page, ru.app.sections.home)).toBeVisible();
+    // The page asks where it stands, as when its window comes back into view, and the server's
+    // answer, signed in, is held back until after signing out.
+    let arrived = (): void => undefined;
+    const inFlight = new Promise<void>((resolve) => (arrived = resolve));
+    let release = (): void => undefined;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let delivered = (): void => undefined;
+    const done = new Promise<void>((resolve) => (delivered = resolve));
+    await page.route(
+      '**/api/v1/auth/session',
+      async (route) => {
+        const response = await route.fetch();
+        arrived();
+        await released;
+        // The page may have given up on it, as it should.
+        await route.fulfill({ response }).catch(() => undefined);
+        delivered();
+      },
+      { times: 1 },
+    );
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    await inFlight;
+
+    await (await signOutButton(page)).click();
+    await expect(heading(page, ru.app.auth.signIn.heading)).toBeVisible();
+
+    release();
+    await done;
+    // Time for an answer that landed to show; nothing should.
+    await page.waitForTimeout(500);
     await expect(heading(page, ru.app.auth.signIn.heading)).toBeVisible();
   });
 

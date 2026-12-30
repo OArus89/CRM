@@ -12,6 +12,17 @@ export class ServerUnreachableError extends Error {
   }
 }
 
+/**
+ * Whether ERROR may pass by itself, so that the request is worth sending again: a lost
+ * connection, or a server error. A refusal (4xx) stands until something changes.
+ */
+export function isTransient(error: unknown): boolean {
+  return (
+    error instanceof ServerUnreachableError ||
+    (error instanceof ServerResponseError && error.status >= 500)
+  );
+}
+
 /** The server answered with an error; `code` is its machine-readable error code. */
 export class ServerResponseError extends Error {
   readonly status: number;

@@ -29,3 +29,13 @@ const PUBLIC_QUERIES: ReadonlySet<unknown> = new Set([ACCESS_KEY[0], 'setup', 'm
 export function forgetUserData(queryClient: QueryClient): void {
   queryClient.removeQueries({ predicate: ({ queryKey }) => !PUBLIC_QUERIES.has(queryKey[0]) });
 }
+
+/**
+ * Asks again for what the user's pages show, such as once they sign in again over the page:
+ * what failed while the session was gone isn't retried by itself (main.tsx).
+ */
+export function refreshUserData(queryClient: QueryClient): void {
+  void queryClient.invalidateQueries({
+    predicate: ({ queryKey }) => !PUBLIC_QUERIES.has(queryKey[0]),
+  });
+}
