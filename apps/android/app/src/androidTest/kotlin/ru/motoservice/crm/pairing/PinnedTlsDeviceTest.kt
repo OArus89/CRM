@@ -21,6 +21,10 @@ import javax.net.ssl.SSLException
 /**
  * PinnedTlsTest's checks, on Android's own certificate validation rather than the JVM's: the app
  * pins the CA the pairing code names and refuses a server whose certificate doesn't chain to it.
+ *
+ * The server is reached by a name, not by 127.0.0.1 as in PinnedTlsTest: a client sends no SNI for an
+ * IP address, Android 8.0 then reports the requested server names as null rather than none, and
+ * MockWebServer, which reads them, crashes the test process.
  */
 @RunWith(AndroidJUnit4::class)
 class PinnedTlsDeviceTest {
@@ -53,7 +57,7 @@ class PinnedTlsDeviceTest {
     @Test
     fun oncePairedTrustsNoOtherCa() {
         val port = serve(otherCa)
-        val paired = PairedServer(workshopCa.certificate.encoded, port, listOf("127.0.0.1"))
+        val paired = PairedServer(workshopCa.certificate.encoded, port, listOf(HOST))
 
         assertThrows(SSLException::class.java) { runBlocking { ServerConnection(paired).call { it.getMeta() } } }
     }
@@ -71,7 +75,7 @@ class PinnedTlsDeviceTest {
             HeldCertificate
                 .Builder()
                 .signedBy(ca)
-                .addSubjectAlternativeName("127.0.0.1")
+                .addSubjectAlternativeName(HOST)
                 .build()
         val server = MockWebServer().also(servers::add)
         server.useHttps(
@@ -95,5 +99,9 @@ class PinnedTlsDeviceTest {
     private fun link(
         ca: HeldCertificate,
         port: Int,
-    ) = PairingLink(WorkshopTls.sha256Hex(ca.certificate.encoded), port, listOf("127.0.0.1"), code = null)
+    ) = PairingLink(WorkshopTls.sha256Hex(ca.certificate.encoded), port, listOf(HOST), code = null)
+
+    private companion object {
+        const val HOST = "localhost"
+    }
 }

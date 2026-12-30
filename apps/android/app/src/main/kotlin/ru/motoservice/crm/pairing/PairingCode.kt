@@ -1,5 +1,6 @@
 package ru.motoservice.crm.pairing
 
+import okhttp3.HttpUrl
 import java.io.UnsupportedEncodingException
 import java.net.URI
 import java.net.URISyntaxException
@@ -37,8 +38,18 @@ sealed interface PairingCode {
         private const val MAX_PORT = 65_535
         private val SHA256_HEX = Regex("[0-9a-f]{64}")
 
-        /** A DNS name, an IPv4 address or an IPv6 address, with nothing that could change the URL. */
+        /** The characters of a DNS name, an IPv4 address or an IPv6 address: nothing that could change the URL. */
         private val HOST = Regex("[A-Za-z0-9.:-]{1,253}")
+
+        /** A host the app can connect to: made of HOST's characters, and one OkHttp, which builds the URL, accepts. */
+        private fun usable(host: String): Boolean =
+            HOST.matches(host) &&
+                try {
+                    HttpUrl.Builder().host(host)
+                    true
+                } catch (ignored: IllegalArgumentException) {
+                    false
+                }
 
         /**
          * Reads format 1: `http://<host>:<port>/#v=1&ca=<sha256>&p=<https port>&h=<host>…[&c=<code>]`.
@@ -65,7 +76,7 @@ sealed interface PairingCode {
         ): PairingCode {
             val ca = first("ca")?.takeIf { SHA256_HEX.matches(it) }
             val port = first("p")?.toIntOrNull()?.takeIf { it in 1..MAX_PORT }
-            val hosts = parameters.filter { it.first == "h" }.map { it.second }.filter { HOST.matches(it) }
+            val hosts = parameters.filter { it.first == "h" }.map { it.second }.filter { usable(it) }
             if (ca == null || port == null || hosts.isEmpty()) return NotPairing
             return Valid(PairingLink(caFingerprint = ca, httpsPort = port, hosts = hosts.distinct(), code = first("c")))
         }

@@ -574,6 +574,8 @@ Everything else stays in the web UI on PCs.
   - CameraX with the ML Kit analyzer, using the bundled model, so it works without Google Play Services.
   - Rear camera, autofocus, torch toggle.
   - Each read confirms with vibration and a sound. Stock receipts and counts use a continuous mode.
+  - ML Kit reads 1920 × 1080 frames (sensor coordinates; the closest smaller ones on a phone without them), so a 17-character Code 39 VIN label across the frame gets 3–4 px per module. CameraX's default, 640 × 480, leaves it under the 2 px ML Kit needs.
+  - **Misreads:** QR, Data Matrix, Aztec and PDF417 correct errors, and EAN, UPC, Code 128 and Code 93 carry check characters. Code 39, Codabar and ITF carry none, and a blurred frame can turn one code into another valid one (CI saw a VIN read with two characters wrong). Like a hand-held scanner's redundancy setting, the app accepts a code of those formats only once it reads the same text twice in a row.
 - **PCs:** keyboard-wedge USB/Bluetooth scanners. The browser has no camera scanning.
 - **Workshop labels:**
   - Each label encodes an opaque payload, `MS1:<type>:<id>`, with no URL or IP address in it. Labels survive address changes and reveal nothing to an outside scanner app.

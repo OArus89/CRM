@@ -34,6 +34,8 @@
     <string name="scan_title_code">Наведите камеру на код</string>
     <string name="scan_camera_needed">Для сканирования нужен доступ к камере.</string>
     <string name="scan_allow_camera">Разрешить доступ к камере</string>
+    <string name="scan_camera_blocked">Доступ к камере запрещён. Разрешите его в настройках приложения: «Разрешения» → «Камера».</string>
+    <string name="scan_open_settings">Открыть настройки</string>
     <string name="scan_torch_on">Включить фонарик</string>
     <string name="scan_torch_off">Выключить фонарик</string>
 

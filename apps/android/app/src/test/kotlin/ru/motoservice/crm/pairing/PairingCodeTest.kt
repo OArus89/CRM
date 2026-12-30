@@ -61,6 +61,17 @@ class PairingCodeTest {
     }
 
     @Test
+    fun `drops hosts the app couldn't connect to`() {
+        for (host in listOf("1:2", "::::", "a..b")) {
+            val text = "http://10.0.0.2:8088/#v=1&ca=$fingerprint&p=8443&h=$host"
+            assertEquals(host, PairingCode.NotPairing, PairingCode.parse(text))
+        }
+        val mixed = PairingCode.parse("http://10.0.0.2:8088/#v=1&ca=$fingerprint&p=8443&h=1:2&h=10.0.0.2")
+
+        assertEquals(PairingCode.Valid(PairingLink(fingerprint, 8443, listOf("10.0.0.2"), null)), mixed)
+    }
+
+    @Test
     fun `asks for an update when the format is newer`() {
         assertEquals(PairingCode.NewerFormat(2), PairingCode.parse("http://10.0.0.2:8088/#v=2&future=yes"))
     }

@@ -140,7 +140,10 @@ class BarcodeDecodingTest {
     private companion object {
         const val MODULE_PIXELS = 8
         const val QUIET_MODULES = 4
-        const val BAR_PIXELS = 4
+
+        // With SHRINK, about 5 px per module: what BarcodeScanner's 1080-px frames give a VIN label
+        // across them. At about 3 px, ML Kit misread Code 39 (see ReadConfirmation).
+        const val BAR_PIXELS = 6
         const val LINEAR_HEIGHT = 60
         const val LINEAR_MARGIN = 10
         const val SHRINK = 0.8f
