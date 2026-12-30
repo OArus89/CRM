@@ -40,7 +40,7 @@ Installs the MotoService server from this release, or upgrades an installed serv
 Settings from an earlier install are kept unless an option changes them.
 
 Options:
-  --listen ADDRESS         serve on this LAN address only (default: every interface)
+  --listen ADDRESS         serve on this LAN address only; all for every interface (the default)
   --https-port PORT        port of the CRM and its API (default 8443)
   --bootstrap-port PORT    port of the certificate page for new PCs (default 8088)
   --channel canary|stable  update channel (default stable)
@@ -557,6 +557,9 @@ https_port=${opt_https_port:-$old_https_port}
 bootstrap_port=${opt_bootstrap_port:-$old_bootstrap_port}
 channel=${opt_channel:-${had_channel:-stable}}
 listen=${opt_listen:-$had_listen}
+if [ "$listen" = all ]; then
+  listen=
+fi
 
 valid_port() {
   [[ $1 =~ ^[0-9]{4,5}$ ]] && [ "$1" -ge 1024 ] && [ "$1" -le 65535 ]
@@ -581,8 +584,12 @@ const family = net.isIP(address);
 process.exit(family !== 0 && permitted.check(address, family === 6 ? "ipv6" : "ipv4") ? 0 : 1);
 ' "$listen" "$PRIVATE_RANGES" ||
     fail "$listen is not a private address; the workshop serves its LAN only"
-  ip -o address show | awk '{ split($4, address, "/"); print address[1] }' | grep -Fxq -- "$listen" ||
+  if ! ip -o address show | awk '{ split($4, address, "/"); print address[1] }' | grep -Fxq -- "$listen"; then
+    if [ -z "$opt_listen" ]; then
+      fail "$listen, kept from the earlier install, is not an address of this machine now (see: ip -brief address). Give --listen with the address to serve on, or --listen all for every interface"
+    fi
     fail "$listen is not an address of this machine (see: ip -brief address)"
+  fi
 fi
 if [ -n "$feed_token_file" ]; then
   [ -s "$feed_token_file" ] || fail "$feed_token_file is missing or empty"
@@ -645,6 +652,7 @@ const [httpsPort, bootstrapPort, channel, listen] = process.argv.slice(1);
 const source = await text(process.stdin);
 const next = { ...(source === "" ? {} : JSON.parse(source)), httpsPort: Number(httpsPort), bootstrapPort: Number(bootstrapPort), channel };
 if (listen) next.listen = listen;
+else delete next.listen;
 console.log(JSON.stringify(next, null, 2));
 ' "$https_port" "$bootstrap_port" "$channel" "$listen")
 printf '%s\n' "$config" | write_file "$CONFIG_FILE" root:motoservice 0640

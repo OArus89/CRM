@@ -151,6 +151,20 @@ expect "the API still serves $v2" "$(served)" "$v2"
 expect "the bootstrap page is back on 8088" \
   "$(curl -fsS -o /dev/null -w '%{http_code}' http://localhost:8088/)" 200
 
+echo "--- A listen address kept from before that is gone, and going back to every interface"
+jq '.listen = "192.168.255.254"' "$CONFIG" >"$work/config.json"
+cp "$CONFIG" "$work/config.saved"
+cat "$work/config.json" >"$CONFIG"
+refused "a kept address that is gone" \
+  "192.168.255.254, kept from the earlier install, is not an address of this machine now" \
+  "$work/second/install.sh"
+"$work/second/install.sh" --listen all
+expect "no listen address is kept" "$(jq -r '.listen // "every interface"' "$CONFIG")" \
+  "every interface"
+expect "the API still serves $v2" "$(served)" "$v2"
+expect "the rest of the settings are kept" "$(jq -S 'del(.listen)' "$CONFIG")" \
+  "$(jq -S 'del(.listen)' "$work/config.saved")"
+
 echo "--- A port another program listens on is refused"
 hold_port listen
 refused "port 9443 while another program listens on it" "port 9443 is in use" \
