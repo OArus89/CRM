@@ -3,11 +3,15 @@ import { ru } from '@motoservice/i18n';
 import { Dialog } from '@motoservice/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from '@tanstack/react-router';
-import { Fragment, useCallback, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ACCESS_KEY, accessQuery, type Access } from '../api/auth.ts';
 import { ServerUnreachableError } from '../api/client.ts';
 import { setupQuery } from '../api/setup.ts';
-import { RecoveryCodeScreen, type FinishedSetup } from '../setup/recovery-code-screen.tsx';
+import {
+  RecoveryCodeScreen,
+  type FinishedSetup,
+  type SentSetup,
+} from '../setup/recovery-code-screen.tsx';
 import { SetupWizard } from '../setup/setup-wizard.tsx';
 import { AuthPage, ConnectionScreen, Splash } from './auth-page.tsx';
 import { SignInForm } from './sign-in-form.tsx';
@@ -19,17 +23,30 @@ import { forgetUserData, SignedInContext, type SignedIn } from './signed-in.ts';
  * screen, or, signed in, CHILDREN, the CRM.
  *
  * A session that ends while the CRM is open, such as after a time unused, asks to sign in again
- * over the page, which keeps what was typed in it. Any request the server refuses for want of a
- * session or a paired device makes the gate ask again (main.tsx).
+ * over the page, which keeps what was typed in it. A PC whose pairing ends, such as when the owner
+ * revokes it, keeps nothing of the user's. Any request the server refuses for want of a session or
+ * a paired device makes the gate ask again (main.tsx).
  */
 export function AuthGate({ children }: { readonly children: ReactNode }) {
   const queryClient = useQueryClient();
   const access = useQuery(accessQuery);
+  // A setup that went through, kept here so that no screen change loses its recovery code. The
+  // code shows once the PC's session works, whoever asked: the wizard, or the gate's own query.
+  const [sent, setSent] = useState<SentSetup | null>(null);
   const [finished, setFinished] = useState<FinishedSetup | null>(null);
   // The session the CRM runs in: it stays while a new one is asked for over the page.
   const [shell, setShell] = useState<Session | null>(null);
   const answer = access.data;
+  if (sent !== null && answer?.kind === 'signed-in') {
+    setFinished({ ...sent, login: answer.session.user.login });
+    setSent(null);
+  }
   if (answer?.kind === 'signed-in' && answer.session !== shell) setShell(answer.session);
+  if (answer?.kind === 'unpaired' && shell !== null) setShell(null);
+  // Nor does the cache keep anything of the user's once the PC is no longer paired.
+  useEffect(() => {
+    if (answer?.kind === 'unpaired') forgetUserData(queryClient);
+  }, [answer?.kind, queryClient]);
 
   const signedOut = useCallback(() => {
     setShell(null);
@@ -46,7 +63,7 @@ export function AuthGate({ children }: { readonly children: ReactNode }) {
     return <RecoveryCodeScreen setup={finished} onDone={() => setFinished(null)} />;
   }
   if (answer?.kind === 'unpaired') {
-    return <UnpairedGate unreachable={unreachable} onSetUp={setFinished} />;
+    return <UnpairedGate unreachable={unreachable} sent={sent} onSent={setSent} />;
   }
   if (signedIn !== null && answer !== undefined) {
     return (
@@ -74,13 +91,15 @@ export function AuthGate({ children }: { readonly children: ReactNode }) {
 /** A PC that isn't paired: the setup wizard, if the server waits for its setup. */
 function UnpairedGate({
   unreachable,
-  onSetUp,
+  sent,
+  onSent,
 }: {
   readonly unreachable: boolean;
-  readonly onSetUp: (setup: FinishedSetup) => void;
+  readonly sent: SentSetup | null;
+  readonly onSent: (setup: SentSetup | null) => void;
 }) {
   const setup = useQuery(setupQuery);
-  if (setup.data?.needed === true) return <SetupWizard onSetUp={onSetUp} />;
+  if (setup.data?.needed === true) return <SetupWizard sent={sent} onSent={onSent} />;
   if (setup.data !== undefined) {
     return (
       <AuthPage

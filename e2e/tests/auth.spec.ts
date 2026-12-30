@@ -115,6 +115,32 @@ test.describe('signed in', () => {
     await expect(heading(page, ru.app.sections.home)).toBeVisible();
   });
 
+  test('a PC whose pairing ends drops the page, and keeps nothing of it for later', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await expect(heading(page, ru.app.sections.home)).toBeVisible();
+    // The owner revokes the PC (#32): every request that needs it is refused.
+    const refusal = { code: 'DEVICE_NOT_PAIRED', message: 'This device is not paired' };
+    await page.route('**/api/v1/auth/session', (route) =>
+      route.fulfill({ status: 401, json: { error: refusal } }),
+    );
+    await page.route('**/api/v1/scan/resolve', (route) =>
+      route.fulfill({ status: 401, json: { error: refusal } }),
+    );
+
+    await scan(page, 'MS1:wo:0194b3a0');
+
+    await expect(heading(page, ru.app.auth.unpaired.heading)).toBeVisible();
+    await expect(page.getByText(OWNER.displayName)).toHaveCount(0);
+
+    // Paired again, the PC has no session: the sign-in screen, not the last user's page.
+    refusal.code = 'UNAUTHENTICATED';
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    await expect(heading(page, ru.app.auth.signIn.heading)).toBeVisible();
+    await expect(page.getByText(OWNER.displayName)).toHaveCount(0);
+  });
+
   test('a session that ends asks to sign in again over the page, which keeps what was typed', async ({
     page,
   }) => {

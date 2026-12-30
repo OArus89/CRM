@@ -19,7 +19,7 @@ import { endsSession, isRefusal, ServerUnreachableError } from '../api/client.ts
 import { setUp, setupQuery } from '../api/setup.ts';
 import { AuthPage } from '../auth/auth-page.tsx';
 import { minutesToWait } from '../auth/sign-in-form.tsx';
-import type { FinishedSetup } from './recovery-code-screen.tsx';
+import type { SentSetup } from './recovery-code-screen.tsx';
 import { typedCode } from './typed-code.ts';
 
 interface Draft {
@@ -57,8 +57,18 @@ class SupersededError extends Error {
  * Setting up a new server (AUTH-005, architecture §6, First run), in three steps: the setup code;
  * the workshop, its time zone (the browser's own suggested) and a name for this PC; the owner.
  * Every step keeps what was typed, whatever the server answers, until the setup goes through.
+ *
+ * SENT is the setup that went through, which the gate keeps (ON_SENT) until the PC's session
+ * works: a retry then only asks for the session again, so that a lost answer to that request
+ * never sends the setup again, and the fields stay as they were sent.
  */
-export function SetupWizard({ onSetUp }: { readonly onSetUp: (setup: FinishedSetup) => void }) {
+export function SetupWizard({
+  sent,
+  onSent,
+}: {
+  readonly sent: SentSetup | null;
+  readonly onSent: (setup: SentSetup | null) => void;
+}) {
   const queryClient = useQueryClient();
   const [step, setStep] = useState(0);
   const [draft, setDraft] = useState<Draft>(() => ({
@@ -72,48 +82,59 @@ export function SetupWizard({ onSetUp }: { readonly onSetUp: (setup: FinishedSet
     passwordAgain: '',
   }));
   const [mistakes, setMistakes] = useState<Mistakes>({});
+  // Counts the checks that found mistakes, each of which moves the focus to the first of them, so
+  // that the keyboard goes where it is needed. Typing, which clears a mistake, moves nothing.
+  const [checks, setChecks] = useState(0);
   const form = useRef<HTMLFormElement>(null);
   const settingUp = useMutation({
     mutationFn: async (body: SetupRequest) => {
-      const result = await setUp(body);
+      if (sent === null) {
+        const { recoveryCode } = await setUp(body);
+        onSent({
+          recoveryCode,
+          workshopName: body.workshop.name.trim(),
+          timezone: body.workshop.timezone,
+          at: Date.now(),
+        });
+      }
       // The PC's first request with what it got. It ends the setup's pending stage, so that the
       // code is spent, and shows that the browser kept this answer's cookies, which go with the
       // recovery code it carries (architecture §6).
       try {
-        return { result, session: await currentSession() };
+        return await currentSession();
       } catch (error) {
-        throw endsSession(error) ? new SupersededError() : error;
+        if (!endsSession(error)) throw error;
+        onSent(null);
+        throw new SupersededError();
       }
     },
-    onSuccess: ({ result, session }) => {
-      onSetUp({
-        recoveryCode: result.recoveryCode,
-        workshopName: draft.workshopName.trim(),
-        timezone: draft.timezone,
-        login: session.user.login,
-        at: Date.now(),
-      });
+    // The gate shows the recovery code once it learns the session works.
+    onSuccess: (session) => {
       queryClient.setQueryData<Access>(ACCESS_KEY, { kind: 'signed-in', session });
     },
     onError: (error) => {
       if (isRefusal(error, 'INVALID_SETUP_CODE')) {
         setStep(0);
         setMistakes({ code: ru.app.setup.code.wrong });
+        setChecks((count) => count + 1);
       }
-      // Set up meanwhile, and used: this PC isn't paired, and the gate says so.
-      if (isRefusal(error, 'ALREADY_SET_UP')) void queryClient.invalidateQueries(setupQuery);
+      // Set up meanwhile, and used: the gate asks again where this PC stands.
+      if (isRefusal(error, 'ALREADY_SET_UP')) {
+        void queryClient.invalidateQueries(setupQuery);
+        void queryClient.invalidateQueries({ queryKey: ACCESS_KEY });
+      }
     },
   });
 
-  // The first field with a mistake takes the focus, so that the keyboard goes where it is needed.
   useEffect(() => {
-    form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
-  }, [mistakes]);
+    if (checks > 0) form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [checks]);
 
   const zones = useMemo(() => timeZoneOptions(draft.timezone), [draft.timezone]);
   const current = STEPS[step] ?? STEPS[0];
   const last = step === STEPS.length - 1;
-  const failure = settingUp.error === null ? undefined : setupFailure(settingUp.error);
+  const failure =
+    settingUp.error === null ? undefined : setupFailure(settingUp.error, sent !== null);
 
   function update(field: FieldName, value: string) {
     setDraft((before) => ({ ...before, [field]: value }));
@@ -149,7 +170,10 @@ export function SetupWizard({ onSetUp }: { readonly onSetUp: (setup: FinishedSet
           event.preventDefault();
           const found = mistakesIn(draft, current?.fields ?? []);
           setMistakes(found);
-          if (Object.keys(found).length > 0) return;
+          if (Object.keys(found).length > 0) {
+            setChecks((count) => count + 1);
+            return;
+          }
           if (!last) {
             setStep(step + 1);
             return;
@@ -168,136 +192,139 @@ export function SetupWizard({ onSetUp }: { readonly onSetUp: (setup: FinishedSet
         }}
       >
         <fieldset disabled={settingUp.isPending} className="space-y-4">
-          {step === 0 && (
-            <>
-              <p className="text-sm text-muted-foreground">{ru.app.setup.code.intro}</p>
-              <Field
-                label={ru.app.setup.code.label}
-                hint={ru.app.setup.code.hint}
-                error={mistakes.code}
-              >
-                {(control) => (
-                  <Input
-                    {...control}
-                    {...bound('code')}
-                    onChange={(event) =>
-                      update('code', typedCode(event.target.value, SETUP_CODE_GROUPS))
-                    }
-                    autoFocus
-                    autoComplete="off"
-                    autoCapitalize="characters"
-                    spellCheck={false}
-                    className="font-mono text-lg tracking-widest"
-                  />
-                )}
-              </Field>
-            </>
-          )}
-          {step === 1 && (
-            <>
-              <Field label={ru.app.setup.workshop.name} error={mistakes.workshopName}>
-                {(control) => (
-                  <Input
-                    {...control}
-                    {...bound('workshopName')}
-                    autoFocus
-                    autoComplete="organization"
-                    maxLength={NAME_MAX_LENGTH}
-                  />
-                )}
-              </Field>
-              <Field
-                label={ru.app.setup.workshop.timezone}
-                hint={ru.app.setup.workshop.timezoneHint}
-              >
-                {(control) => (
-                  <Select {...control} {...bound('timezone')}>
-                    {zones.map(({ zone, label }) => (
-                      <option key={zone} value={zone}>
-                        {label}
-                      </option>
-                    ))}
-                  </Select>
-                )}
-              </Field>
-              <Field
-                label={ru.app.setup.workshop.device}
-                hint={ru.app.setup.workshop.deviceHint}
-                error={mistakes.deviceName}
-              >
-                {(control) => (
-                  <Input
-                    {...control}
-                    {...bound('deviceName')}
-                    autoComplete="off"
-                    maxLength={DEVICE_NAME_MAX_LENGTH}
-                  />
-                )}
-              </Field>
-            </>
-          )}
-          {step === 2 && (
-            <>
-              <p className="text-sm text-muted-foreground">{ru.app.setup.owner.intro}</p>
-              <Field label={ru.app.setup.owner.displayName} error={mistakes.displayName}>
-                {(control) => (
-                  <Input
-                    {...control}
-                    {...bound('displayName')}
-                    autoFocus
-                    autoComplete="name"
-                    maxLength={NAME_MAX_LENGTH}
-                  />
-                )}
-              </Field>
-              <Field
-                label={ru.app.setup.owner.login}
-                hint={ru.app.setup.owner.loginHint}
-                error={mistakes.login}
-              >
-                {(control) => (
-                  <Input
-                    {...control}
-                    {...bound('login')}
-                    autoComplete="username"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    maxLength={LOGIN_MAX_LENGTH}
-                  />
-                )}
-              </Field>
-              <Field
-                label={ru.app.setup.owner.password}
-                hint={ru.app.setup.owner.passwordHint}
-                error={mistakes.password}
-              >
-                {(control) => (
-                  <Input
-                    {...control}
-                    {...bound('password')}
-                    type="password"
-                    autoComplete="new-password"
-                    maxLength={PASSWORD_MAX_LENGTH}
-                  />
-                )}
-              </Field>
-              <Field label={ru.app.setup.owner.passwordAgain} error={mistakes.passwordAgain}>
-                {(control) => (
-                  <Input
-                    {...control}
-                    {...bound('passwordAgain')}
-                    type="password"
-                    autoComplete="new-password"
-                    maxLength={PASSWORD_MAX_LENGTH}
-                  />
-                )}
-              </Field>
-            </>
-          )}
+          {/* Sent, the setup went through as it was: what it was sent with can't change. */}
+          <fieldset disabled={sent !== null} className="space-y-4">
+            {step === 0 && (
+              <>
+                <p className="text-sm text-muted-foreground">{ru.app.setup.code.intro}</p>
+                <Field
+                  label={ru.app.setup.code.label}
+                  hint={ru.app.setup.code.hint}
+                  error={mistakes.code}
+                >
+                  {(control) => (
+                    <Input
+                      {...control}
+                      {...bound('code')}
+                      onChange={(event) =>
+                        update('code', typedCode(event.target.value, SETUP_CODE_GROUPS))
+                      }
+                      autoFocus
+                      autoComplete="off"
+                      autoCapitalize="characters"
+                      spellCheck={false}
+                      className="font-mono text-lg tracking-widest"
+                    />
+                  )}
+                </Field>
+              </>
+            )}
+            {step === 1 && (
+              <>
+                <Field label={ru.app.setup.workshop.name} error={mistakes.workshopName}>
+                  {(control) => (
+                    <Input
+                      {...control}
+                      {...bound('workshopName')}
+                      autoFocus
+                      autoComplete="organization"
+                      maxLength={NAME_MAX_LENGTH}
+                    />
+                  )}
+                </Field>
+                <Field
+                  label={ru.app.setup.workshop.timezone}
+                  hint={ru.app.setup.workshop.timezoneHint}
+                >
+                  {(control) => (
+                    <Select {...control} {...bound('timezone')}>
+                      {zones.map(({ zone, label }) => (
+                        <option key={zone} value={zone}>
+                          {label}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
+                </Field>
+                <Field
+                  label={ru.app.setup.workshop.device}
+                  hint={ru.app.setup.workshop.deviceHint}
+                  error={mistakes.deviceName}
+                >
+                  {(control) => (
+                    <Input
+                      {...control}
+                      {...bound('deviceName')}
+                      autoComplete="off"
+                      maxLength={DEVICE_NAME_MAX_LENGTH}
+                    />
+                  )}
+                </Field>
+              </>
+            )}
+            {step === 2 && (
+              <>
+                <p className="text-sm text-muted-foreground">{ru.app.setup.owner.intro}</p>
+                <Field label={ru.app.setup.owner.displayName} error={mistakes.displayName}>
+                  {(control) => (
+                    <Input
+                      {...control}
+                      {...bound('displayName')}
+                      autoFocus
+                      autoComplete="name"
+                      maxLength={NAME_MAX_LENGTH}
+                    />
+                  )}
+                </Field>
+                <Field
+                  label={ru.app.setup.owner.login}
+                  hint={ru.app.setup.owner.loginHint}
+                  error={mistakes.login}
+                >
+                  {(control) => (
+                    <Input
+                      {...control}
+                      {...bound('login')}
+                      autoComplete="username"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      maxLength={LOGIN_MAX_LENGTH}
+                    />
+                  )}
+                </Field>
+                <Field
+                  label={ru.app.setup.owner.password}
+                  hint={ru.app.setup.owner.passwordHint}
+                  error={mistakes.password}
+                >
+                  {(control) => (
+                    <Input
+                      {...control}
+                      {...bound('password')}
+                      type="password"
+                      autoComplete="new-password"
+                      maxLength={PASSWORD_MAX_LENGTH}
+                    />
+                  )}
+                </Field>
+                <Field label={ru.app.setup.owner.passwordAgain} error={mistakes.passwordAgain}>
+                  {(control) => (
+                    <Input
+                      {...control}
+                      {...bound('passwordAgain')}
+                      type="password"
+                      autoComplete="new-password"
+                      maxLength={PASSWORD_MAX_LENGTH}
+                    />
+                  )}
+                </Field>
+              </>
+            )}
+          </fieldset>
           {failure !== undefined && <Alert variant="destructive">{failure}</Alert>}
           <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
             {step > 0 ? (
-              <Button variant="outline" onClick={() => setStep(step - 1)}>
+              <Button variant="outline" disabled={sent !== null} onClick={() => setStep(step - 1)}>
                 {ru.app.setup.back}
               </Button>
             ) : (
@@ -350,11 +377,15 @@ function mistakeIn(draft: Draft, field: FieldName): string | undefined {
   }
 }
 
-/** What to say when the setup didn't go through; a wrong code shows at its field instead. */
-function setupFailure(error: Error): string | undefined {
+/**
+ * What to say when the setup didn't go through, or, once SENT, when the request that checks its
+ * session failed; a wrong code shows at its field instead.
+ */
+function setupFailure(error: Error, sent: boolean): string | undefined {
   if (isRefusal(error, 'INVALID_SETUP_CODE')) return undefined;
-  if (error instanceof ServerUnreachableError) return ru.app.setup.unreachable;
   if (error instanceof SupersededError) return ru.app.setup.superseded;
+  if (sent) return ru.app.setup.unconfirmed;
+  if (error instanceof ServerUnreachableError) return ru.app.setup.unreachable;
   if (isRefusal(error, 'RATE_LIMITED')) {
     return plural(minutesToWait(error.retryAfterSeconds), ru.app.setup.rateLimited);
   }

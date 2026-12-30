@@ -19,7 +19,13 @@ export function useSignedIn(): SignedIn {
   return signedIn;
 }
 
-/** Drops what the server told the last user, so that the next one never sees it. */
+/** Queries whose answers are the same for anyone: where the browser stands, setup, meta. */
+const PUBLIC_QUERIES: ReadonlySet<unknown> = new Set([ACCESS_KEY[0], 'setup', 'meta']);
+
+/**
+ * Drops what the server told the last user, so that the next one never sees it. Public queries
+ * stay, also because the gate may be showing them.
+ */
 export function forgetUserData(queryClient: QueryClient): void {
-  queryClient.removeQueries({ predicate: ({ queryKey }) => queryKey[0] !== ACCESS_KEY[0] });
+  queryClient.removeQueries({ predicate: ({ queryKey }) => !PUBLIC_QUERIES.has(queryKey[0]) });
 }

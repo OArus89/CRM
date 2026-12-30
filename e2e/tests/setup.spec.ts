@@ -38,7 +38,12 @@ test('the setup wizard sets up a new server, through a lost answer, and gives th
   await expect(page.getByLabel(ru.app.setup.workshop.timezone)).toHaveValue('Asia/Yekaterinburg');
   await next(page);
   await expect(page.getByText(ru.app.form.required)).toHaveCount(2);
-  await page.getByLabel(ru.app.setup.workshop.name).fill('Moto Garage');
+  // The first field with a mistake has the focus, and typing there stays there, key after key.
+  const workshopName = page.getByLabel(ru.app.setup.workshop.name);
+  await expect(workshopName).toBeFocused();
+  await page.keyboard.type('Moto Garage');
+  await expect(workshopName).toHaveValue('Moto Garage');
+  await expect(page.getByLabel(ru.app.setup.workshop.device)).toHaveValue('');
   await page.getByLabel(ru.app.setup.workshop.device).fill('Front desk');
   await next(page);
 
@@ -63,21 +68,39 @@ test('the setup wizard sets up a new server, through a lost answer, and gives th
   await next(page);
 
   // The server sets itself up, but its answer never reaches the browser.
-  let dropped = false;
+  let setups = 0;
   await page.route('**/api/v1/setup', async (route) => {
-    if (route.request().method() !== 'POST' || dropped) return route.fallback();
-    dropped = true;
+    if (route.request().method() !== 'POST') return route.fallback();
+    setups += 1;
+    if (setups > 1) return route.fallback();
     await route.fetch();
     return route.abort('connectionreset');
   });
   await page.getByRole('button', { name: ru.app.setup.submit }).click();
   await expect(page.getByRole('alert')).toHaveText(ru.app.setup.unreachable);
-  expect(dropped).toBe(true);
+  expect(setups).toBe(1);
 
-  // Sent again, the setup replaces the one whose answer was lost.
+  // Sent again, the setup replaces the one whose answer was lost. Then the PC's first request
+  // with what it got reaches the server, which takes the setup as done, but its answer is lost.
+  let confirmations = 0;
+  await page.route('**/api/v1/auth/session', async (route) => {
+    confirmations += 1;
+    if (confirmations > 1) return route.fallback();
+    await route.fetch();
+    return route.abort('connectionreset');
+  });
+  await page.getByRole('button', { name: ru.app.setup.submit }).click();
+  await expect(page.getByRole('alert')).toHaveText(ru.app.setup.unconfirmed);
+  expect([setups, confirmations]).toEqual([2, 1]);
+  // What the setup was sent with can't change now.
+  await expect(page.getByLabel(ru.app.setup.owner.displayName)).toBeDisabled();
+  await expect(page.getByRole('button', { name: ru.app.setup.back })).toBeDisabled();
+
+  // Sent again, only the session is asked for, and the recovery code of the setup shows.
   await page.getByRole('button', { name: ru.app.setup.submit }).click();
 
   await expect(heading(page, ru.app.setup.recovery.title)).toBeVisible();
+  expect([setups, confirmations]).toEqual([2, 2]);
   const RECOVERY_CODE = /^[0-9A-Z]{4}(?:-[0-9A-Z]{4}){4}$/;
   const recoveryCode = page.getByRole('main').getByText(RECOVERY_CODE);
   await expect(recoveryCode).toBeVisible();

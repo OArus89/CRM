@@ -4,14 +4,21 @@ import { Printer } from 'lucide-react';
 import { useState } from 'react';
 import { AuthPage } from '../auth/auth-page.tsx';
 
-/** What a setup that went through leaves to show: the recovery code, and what its sheet says. */
-export interface FinishedSetup {
+/**
+ * A setup that went through, as its answer left it: the recovery code, and what its sheet says,
+ * until the PC's session shows that the browser kept the cookies that go with it.
+ */
+export interface SentSetup {
   readonly recoveryCode: string;
   readonly workshopName: string;
   readonly timezone: string;
-  readonly login: string;
   /** When the code was given, for its sheet. */
   readonly at: number;
+}
+
+/** A setup whose session works: its recovery code can show, with the owner's login. */
+export interface FinishedSetup extends SentSetup {
+  readonly login: string;
 }
 
 /**
