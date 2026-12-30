@@ -342,6 +342,43 @@ describe('checkForUpdate', () => {
     expect(await pending()).toEqual({ version: '1.1.0', by: 'updater' });
   });
 
+  it('withdraws a request for a version that failed here, and removes it, though a channel cannot be read', async () => {
+    publish('canary', manifest('canary', '1.1.0-canary.1'));
+    expect((await check()).result.outcome).toBe('staged');
+    // The launcher tried it and went back. No stable release exists, so that channel can't be read.
+    await writeFile(
+      path.join(dataDir, 'state.json'),
+      JSON.stringify({ current: '1.0.0', previous: '0.9.0', failed: ['1.1.0-canary.1'] }),
+    );
+
+    const { result, logs } = await check();
+
+    expect(result).toEqual({ outcome: 'up-to-date' });
+    expect(logs).toEqual([
+      'Removed versions no longer needed: 1.1.0-canary.1',
+      'Not updating to 1.1.0-canary.1: it failed to start here before',
+      'Withdrew the update to 1.1.0-canary.1: it failed to start here',
+    ]);
+    expect(await pending()).toBeUndefined();
+    expect(await versions()).toEqual(['1.0.0']);
+  });
+
+  it('stages a newer release in the check that withdraws a request for one that failed here', async () => {
+    publish('canary', manifest('canary', '1.1.0-canary.1'));
+    await check();
+    await writeFile(
+      path.join(dataDir, 'state.json'),
+      JSON.stringify({ current: '1.0.0', previous: '0.9.0', failed: ['1.1.0-canary.1'] }),
+    );
+    publish('canary', manifest('canary', '1.2.0-canary.1'));
+
+    const { result, restarts } = await check();
+
+    expect(result.outcome).toBe('staged');
+    expect(restarts).toBe(1);
+    expect(await pending()).toEqual({ version: '1.2.0-canary.1', by: 'updater' });
+  });
+
   it('never withdraws a request install.sh made', async () => {
     await writeFile(path.join(dataDir, 'pending.json'), '{ "version": "1.1.0" }\n');
     publish('stable', manifest('stable', '1.1.0', { paused: true }));

@@ -20,6 +20,11 @@ concurrency:
 permissions:
   contents: read
 
+# bash -eo pipefail: a command that fails inside a pipeline fails its step.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   # What this commit needs (release-process §5, step 0):
   # - new: no release contains it yet;
@@ -53,15 +58,31 @@ jobs:
           fi
           own=$(git tag --list 'v*-canary.*' --points-at "$SHA" --sort=-v:refname | sed -n 1p)
           newest=$(git tag --list 'v*-canary.*' --sort=-v:refname | sed -n 1p)
-          published=$(gh release download channel-canary --repo "$GITHUB_REPOSITORY" \
-            --pattern canary.json --output - 2>/dev/null | jq -r '.signed | fromjson | .version' || true)
-          if [ -n "$own" ] && [ "$own" = "$newest" ] && [ "v$published" != "$own" ]; then
+          if [ -z "$own" ] || [ "$own" != "$newest" ]; then
+            echo "$SHA is already released, in $(tr '\n' ' ' <<<"$containing")"
+            echo "mode=skip" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The version canary.json names: none while channel-canary or its canary.json doesn't
+          # exist. Any other failure stops the run, so that an error never passes for a release
+          # left unfinished.
+          published=
+          if release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/channel-canary" 2>"$RUNNER_TEMP/error"); then
+            if jq -e 'any(.assets[]; .name == "canary.json")' <<<"$release" >/dev/null; then
+              published=$(gh release download channel-canary --repo "$GITHUB_REPOSITORY" \
+                --pattern canary.json --output - | jq -r '.signed | fromjson | .version')
+            fi
+          elif ! grep -qF 'HTTP 404' "$RUNNER_TEMP/error"; then
+            cat "$RUNNER_TEMP/error" >&2
+            exit 1
+          fi
+          if [ "v$published" = "$own" ]; then
+            echo "$SHA is already released, as $own"
+            echo "mode=skip" >>"$GITHUB_OUTPUT"
+          else
             echo "$own was made from $SHA, but canary.json names ${published:-nothing}: finishing it"
             echo "mode=resume" >>"$GITHUB_OUTPUT"
             echo "version=${own#v}" >>"$GITHUB_OUTPUT"
-          else
-            echo "$SHA is already released, in $(tr '\n' ' ' <<<"$containing")"
-            echo "mode=skip" >>"$GITHUB_OUTPUT"
           fi
 
   canary:
@@ -106,14 +127,27 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
-        # The newest stable release, or before the first one the newest canary, other than the one
-        # being made. Before any release at all, this commit built as 0.0.0-dev.
+        # The newest stable release, or before the first one the newest canary: of those that hold
+        # a linux-x64 tarball, other than the one being made. Before any, this commit as 0.0.0-dev.
         run: |
-          tags=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 200 \
-            --json tagName --jq '.[].tagName' | grep -vxF "v$VERSION" || true)
-          old=$(grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' <<<"$tags" | sort -V | tail -n 1 || true)
+          # pick: of the tags on stdin, newest first, the first whose release qualifies.
+          pick() {
+            local tag
+            while read -r tag; do
+              [ "$tag" != "v$VERSION" ] || continue
+              if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets \
+                --jq 'select(.isDraft | not) | .assets[].name' </dev/null 2>/dev/null |
+                grep -E -- '-linux-x64\.tar\.gz$' >/dev/null; then
+                echo "$tag"
+                return 0
+              fi
+            done
+            return 1
+          }
+          old=$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | pick || true)
           if [ -z "$old" ]; then
-            old=$(grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-canary\.[0-9]+$' <<<"$tags" | sort -V | tail -n 1 || true)
+            old=$(git tag --list 'v*-canary.*' --sort=-v:refname |
+              grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-canary\.[0-9]+$' | pick || true)
           fi
           if [ -n "$old" ]; then
             gh release download "$old" --repo "$GITHUB_REPOSITORY" --pattern '*-linux-x64.tar.gz' \
@@ -144,14 +178,26 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           tarball=dist/motoservice-$VERSION-linux-x64.tar.gz
-          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            # Left by a run that stopped partway: it gets this build, then the manifest names it.
-            gh release upload "v$VERSION" "$tarball" "$tarball.sha256" --repo "$GITHUB_REPOSITORY" \
-              --clobber
-          else
+          create() {
             gh release create "v$VERSION" "$tarball" "$tarball.sha256" --repo "$GITHUB_REPOSITORY" \
               --target "$SHA" --prerelease --title "$VERSION" --generate-notes
-          fi
+          }
+          state=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft \
+            --jq 'if .isDraft then "draft" else "published" end' 2>/dev/null || echo none)
+          case $state in
+            published)
+              # Left by a run that stopped partway: it gets this build, then the manifest names it.
+              gh release upload "v$VERSION" "$tarball" "$tarball.sha256" --repo "$GITHUB_REPOSITORY" \
+                --clobber
+              ;;
+            draft)
+              # gh release create uploads to a draft and publishes it last. A run that stopped
+              # meanwhile left this one, which has no tag and nobody could see.
+              gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --yes
+              create
+              ;;
+            *) create ;;
+          esac
           # Servers download the asset through the API with the feed token (architecture §8).
           url=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$VERSION" \
             --jq ".assets[] | select(.name == \"$(basename "$tarball")\") | .url")

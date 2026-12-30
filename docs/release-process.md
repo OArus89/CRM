@@ -121,14 +121,15 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
 It starts when `ci.yml` has passed on a push to `main` (`workflow_run`), in the `release` concurrency group that the release workflows share.
 
 0. **Once per commit:** a commit that a release tag already contains is not released again. A re-run of an older CI run, or an older merge whose CI finished after a newer one's, would otherwise put older code out under a newer version, and servers would take it.
-   - **Finishing a stopped run:** if the commit's own canary is the newest release but `canary.json` doesn't name it, the run that made it stopped partway. A re-run then builds and tests that version again, uploads the build to the existing release and publishes `canary.json`.
+   - **Finishing a stopped run:** if the commit's own canary is the newest release but `canary.json` doesn't name it, the run that made it stopped partway. A re-run then builds and tests that version again, uploads the build to the existing release and publishes `canary.json`. Only a missing `channel-canary` release or `canary.json` counts as not named: any other error reading it stops the run.
+   - **A draft left behind:** `gh release create` uploads to a draft and publishes it last, so a run that stopped during the upload leaves a draft with no tag, which no one could see. The next run computes the same version, deletes that draft and creates the release again.
 1. **Version:** `packaging/next-version.ts` computes the next SemVer from the Conventional Commits since the last stable tag, plus `-canary.N`.
    - Before the first stable release, the base is 0.0.0. While the major version is 0, a breaking change bumps the minor version.
    - N is one more than the highest existing `vX.Y.Z-canary.*` tag of that version, starting at 1. A workflow run number never resets, so it can't be used.
    - The version code allows N ≤ 998 (§4). If a version ever reaches that, the workflow fails and asks for a stable release first.
 2. **Build:** the web client and the server, assembled into the server bundle and tarball. The release-signed APK joins them with the Android app (#7).
 3. **Update-path test** (`packaging/linux/test-update.sh`, on the runner's systemd):
-   - Install the latest stable release, following the canary channel. Before the first stable release, the latest canary is installed; before any release, this commit built as 0.0.0-dev.
+   - Install the latest stable release, following the canary channel. Before the first stable release, the latest canary is installed; before any release, this commit built as 0.0.0-dev. Only releases that hold a linux-x64 tarball count, and never the one being made. They are found among the repository's tags, so no list limit can hide a stable release behind newer canaries.
    - Point it at a local feed (`packaging/mock-feed.ts`) that serves this build with a manifest signed with the canary key (`packaging/linux/make-feed.sh`), and let it update itself.
    - Verify that the server reached readiness and reports the new version. Once the server has a database, also verify that the pre-migration backup was made and the migrations ran.
    - **Rollback test:** feed it a release that never gets ready. Verify that the launcher returns to the new version and marks the broken one failed, and that the updater then leaves it alone. Restoring the pre-migration backup is checked with #20.

@@ -176,9 +176,11 @@ jobs:
       # canary.yml tests the update path with it after the merge. This job's builds trust a key
       # made for the run instead of canary-1.
       - name: A throwaway canary key
+        shell: bash
         run: |
           openssl genpkey -algorithm ed25519 -out "$RUNNER_TEMP/canary.pem"
           spki=$(openssl pkey -in "$RUNNER_TEMP/canary.pem" -pubout -outform DER | base64 -w0)
+          [ -n "$spki" ]
           sed -i "s|spki: '[A-Za-z0-9+/=]*'|spki: '$spki'|" apps/server/src/updates/keys.ts
           if grep -o "spki: '[^']*'" apps/server/src/updates/keys.ts | grep -vF "'$spki'"; then
             echo "keys.ts still trusts another key" >&2
