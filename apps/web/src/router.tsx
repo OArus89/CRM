@@ -1,8 +1,11 @@
+import { ru } from '@motoservice/i18n';
 import type { QueryClient } from '@tanstack/react-query';
 import { createRootRouteWithContext, createRoute, createRouter } from '@tanstack/react-router';
+import { AboutPage } from './routes/about-page.tsx';
 import { NotFoundPage } from './routes/not-found-page.tsx';
+import { PlaceholderPage } from './routes/placeholder-page.tsx';
 import { RootLayout } from './routes/root-layout.tsx';
-import { StatusPage } from './routes/status-page.tsx';
+import { SettingsPage } from './routes/settings-page.tsx';
 
 type RouterContext = { queryClient: QueryClient };
 
@@ -11,13 +14,29 @@ const rootRoute = createRootRouteWithContext<RouterContext>()({
   notFoundComponent: NotFoundPage,
 });
 
-const indexRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/',
-  component: StatusPage,
-});
+/** A section of the menu that isn't built yet. */
+function placeholderRoute<const Path extends string>(path: Path, title: string) {
+  return createRoute({
+    getParentRoute: () => rootRoute,
+    path,
+    component: () => <PlaceholderPage title={title} />,
+  });
+}
 
-const routeTree = rootRoute.addChildren([indexRoute]);
+const routeTree = rootRoute.addChildren([
+  placeholderRoute('/', ru.app.sections.home),
+  placeholderRoute('/work-orders', ru.app.sections.workOrders),
+  placeholderRoute('/calendar', ru.app.sections.calendar),
+  placeholderRoute('/clients', ru.app.sections.clients),
+  placeholderRoute('/vehicles', ru.app.sections.vehicles),
+  placeholderRoute('/inventory', ru.app.sections.inventory),
+  placeholderRoute('/sales', ru.app.sections.sales),
+  placeholderRoute('/storage', ru.app.sections.storage),
+  placeholderRoute('/finance', ru.app.sections.finance),
+  placeholderRoute('/reports', ru.app.sections.reports),
+  createRoute({ getParentRoute: () => rootRoute, path: '/settings', component: SettingsPage }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/settings/about', component: AboutPage }),
+]);
 
 export function createAppRouter(queryClient: QueryClient) {
   return createRouter({ routeTree, context: { queryClient }, defaultPreload: 'intent' });

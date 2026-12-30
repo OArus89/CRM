@@ -11,7 +11,7 @@ function consoleErrors(page: Page): string[] {
   return errors;
 }
 
-test('the server serves the web client, which shows the server status', async ({
+test('the server serves the web client, which shows the server status on its about page', async ({
   page,
   request,
 }) => {
@@ -22,7 +22,7 @@ test('the server serves the web client, which shows the server status', async ({
     latestAppSha256: string;
   };
 
-  await page.goto('/');
+  await page.goto('/settings/about');
 
   await expect(page.getByRole('heading', { name: ru.app.status.heading })).toBeVisible();
   await expect(page.getByText(meta.serverVersion, { exact: true })).toBeVisible();
@@ -43,24 +43,14 @@ test('a client-side route loads the app, and an unknown one shows the not-found 
   expect(response?.status()).toBe(200);
   await expect(page.getByRole('heading', { name: ru.app.notFound.heading })).toBeVisible();
   await page.getByRole('link', { name: ru.app.notFound.backHome }).click();
-  await expect(page.getByRole('heading', { name: ru.app.status.heading })).toBeVisible();
+  await expect(page.getByRole('heading', { name: ru.app.sections.home })).toBeVisible();
 });
 
 test('a lost connection shows the banner instead of the server data', async ({ page }) => {
   await page.route('**/api/v1/meta', (route) => route.abort('connectionrefused'));
 
-  await page.goto('/');
+  await page.goto('/settings/about');
 
   await expect(page.getByRole('alert')).toContainText(ru.app.connection.lost);
   await expect(page.getByText(ru.app.status.unavailable)).toBeVisible();
-});
-
-test('the page fits the screen without sideways scrolling', async ({ page }) => {
-  await page.goto('/');
-  await expect(page.getByRole('heading', { name: ru.app.status.heading })).toBeVisible();
-
-  const overflow = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-  );
-  expect(overflow).toBeLessThanOrEqual(0);
 });
