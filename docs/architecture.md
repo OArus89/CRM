@@ -406,8 +406,10 @@ manifests-seen.json  when the newest manifest of each channel was signed; an old
   - An update must name the version it read. On a mismatch the server returns CONFLICT, and the client asks the user to reload rather than overwriting someone else's change.
 - **Statuses:** TEXT columns with a CHECK constraint listing the allowed values. Transition rules live in `packages/domain`.
 - **Migrations:**
-  - The schema changes only through committed Drizzle migrations.
-  - A migration that shipped in any release, canary or stable, is never edited again. CI enforces this.
+  - The schema changes only through committed Drizzle migrations. `packages/db/src/schema.ts` is the schema in Drizzle's terms, and drizzle-kit generates each migration from a change to it.
+  - **STRICT tables:** before a generated migration is committed, each of its `CREATE TABLE` statements gets `STRICT`, which Drizzle can't express, so that SQLite refuses a value of the wrong type, such as a REAL in a money column. A test fails on any table that isn't.
+  - What Drizzle can't express at all, such as triggers, goes into a custom migration (`drizzle-kit generate --custom`).
+  - A migration that shipped in any release, canary or stable, is never edited again. CI enforces this, and checks that the migrations match the schema (release-process §8).
   - **The runner** (`packages/db`) applies all pending migrations in one transaction and records each in `schema_migrations` with the SHA-256 of its file. The schema version is how many it holds.
   - Foreign keys are off while it migrates, as SQLite requires for recreating a table: dropping the old table would otherwise run its children's `ON DELETE` actions. `foreign_key_check` must find nothing before the commit.
   - **Schema guard:** a database holding a migration the server doesn't know, or one that differs from the server's, is refused (§8, step 8).

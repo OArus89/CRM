@@ -22,6 +22,7 @@ jobs:
     outputs:
       typescript: ${{ steps.filter.outputs.typescript }}
       updates: ${{ steps.filter.outputs.updates }}
+      migrations: ${{ steps.filter.outputs.migrations }}
       android: ${{ steps.filter.outputs.android }}
     steps:
       - uses: actions/checkout@v5
@@ -55,9 +56,18 @@ jobs:
               - 'apps/server/src/config.ts'
               - 'apps/server/src/install-id.ts'
               - 'apps/server/src/launcher-link.ts'
+              - 'apps/server/src/launcher-files.ts'
+              - 'apps/server/src/database/**'
               - 'apps/server/package.json'
+              - 'packages/db/**'
               - 'apps/launcher/**'
               - 'packaging/**'
+              - 'pnpm-lock.yaml'
+              - '.github/workflows/ci.yml'
+            # The schema and its migrations: the migrations job.
+            migrations:
+              - 'packages/db/**'
+              - 'scripts/check-migrations.mjs'
               - 'pnpm-lock.yaml'
               - '.github/workflows/ci.yml'
             android:
@@ -86,6 +96,31 @@ jobs:
           pnpm api:generate
           git status --porcelain -- $GENERATED
           test -z "$(git status --porcelain -- $GENERATED)"
+
+  # The migrations (release-process §8): they match the schema they were generated from, the ones that
+  # shipped in a release are unchanged, and every released schema upgrades to this one.
+  migrations:
+    needs: changes
+    if: needs.changes.outputs.migrations == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The release tags, to compare with what each release shipped.
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: The migrations match packages/db/src/schema.ts (generate one with drizzle-kit)
+        run: |
+          pnpm --filter @motoservice/db exec drizzle-kit generate
+          git status --porcelain -- packages/db/migrations
+          test -z "$(git status --porcelain -- packages/db/migrations)"
+      - run: pnpm check:migrations
 
   # The repository is public: a secret in any commit is out for good (release-process §1). The scan
   # covers the whole history, which takes seconds, so a secret on any branch fails every PR.
@@ -297,7 +332,19 @@ jobs:
   # as passed; failed or cancelled ones fail it.
   ci-ok:
     if: always()
-    needs: [changes, static, secrets, test, e2e, package, update-path, android, android-device]
+    needs:
+      [
+        changes,
+        static,
+        secrets,
+        migrations,
+        test,
+        e2e,
+        package,
+        update-path,
+        android,
+        android-device,
+      ]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed or was skipped
