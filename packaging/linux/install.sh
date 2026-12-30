@@ -286,6 +286,21 @@ finish_died_install() {
   systemctl start "$SERVICE"
 }
 
+# Opens both ports, once the install went through, so that a failed one leaves no rule behind.
+open_firewall_ports() {
+  if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
+    step "Opening ports $https_port and $bootstrap_port in ufw"
+    ufw allow "$https_port/tcp" comment MotoService >/dev/null
+    ufw allow "$bootstrap_port/tcp" comment MotoService >/dev/null
+  elif command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+    step "Opening ports $https_port and $bootstrap_port in firewalld"
+    firewall-cmd --quiet --permanent --add-port="$https_port/tcp" --add-port="$bootstrap_port/tcp"
+    firewall-cmd --quiet --reload
+  else
+    step "Neither ufw nor firewalld is active: no ports to open"
+  fi
+}
+
 # "current,failed versions separated by spaces", from state.json.
 read_state() {
   read_data_file state.json | js '
@@ -637,20 +652,6 @@ if [ -n "$feed_token_file" ]; then
   write_file "$CONFIG_DIR/feed-token" root:motoservice 0640 <"$feed_token_file"
 fi
 
-if $open_firewall; then
-  if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
-    step "Opening ports $https_port and $bootstrap_port in ufw"
-    ufw allow "$https_port/tcp" comment MotoService >/dev/null
-    ufw allow "$bootstrap_port/tcp" comment MotoService >/dev/null
-  elif command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
-    step "Opening ports $https_port and $bootstrap_port in firewalld"
-    firewall-cmd --quiet --permanent --add-port="$https_port/tcp" --add-port="$bootstrap_port/tcp"
-    firewall-cmd --quiet --reload
-  else
-    step "Neither ufw nor firewalld is active: no ports to open"
-  fi
-fi
-
 probe_host=${listen:-127.0.0.1}
 
 if ! $installed; then
@@ -662,6 +663,9 @@ if ! $installed; then
   systemctl enable --quiet "$SERVICE"
   sync
   if ! $start; then
+    if $open_firewall; then
+      open_firewall_ports
+    fi
     step "MotoService $version is installed and starts at the next boot"
     exit 0
   fi
@@ -737,6 +741,10 @@ else
     fi
     fail "MotoService $version did not start ($tried), nor $previous_version with its launcher and settings: the machine may be at fault. Its log: journalctl -u motoservice"
   fi
+fi
+
+if $open_firewall; then
+  open_firewall_ports
 fi
 
 fingerprint=$(read_data_file tls/ca/ca.crt | js '

@@ -15,14 +15,17 @@ export type LauncherState = {
   /**
    * A pending request (its version, and when pending.json was written, which tells one request
    * from the next), how many launcher runs in a row ended with neither it nor the current version
-   * ready, and when the first of them did, in epoch milliseconds (see runLauncher).
+   * ready, and how long they have spanned on the boot clock (see runLauncher).
    */
   readonly inconclusive?:
     | {
         readonly version: string;
         readonly request: number;
         readonly runs: number;
-        readonly since: number;
+        readonly elapsedMs: number;
+        /** The boot of the last of the runs, and how long the machine had been up then. */
+        readonly boot: string;
+        readonly uptimeMs: number;
       }
     | undefined;
 };
@@ -134,14 +137,24 @@ function parseState(document: Record<string, unknown>, dataDir: string): Launche
 /** Only a count, so a malformed value is dropped rather than refused. */
 function parseInconclusive(value: unknown): LauncherState['inconclusive'] {
   if (typeof value !== 'object' || value === null) return undefined;
-  const { version, request, runs, since } = value as Record<string, unknown>;
+  const { version, request, runs, elapsedMs, boot, uptimeMs } = value as Record<string, unknown>;
+  const count = (number: unknown) => Number.isSafeInteger(number) && Number(number) >= 0;
   return typeof version === 'string' &&
     VERSION.test(version) &&
     typeof request === 'number' &&
     Number.isFinite(request) &&
-    Number.isSafeInteger(runs) &&
-    Number.isSafeInteger(since)
-    ? { version, request, runs: Number(runs), since: Number(since) }
+    count(runs) &&
+    count(elapsedMs) &&
+    typeof boot === 'string' &&
+    count(uptimeMs)
+    ? {
+        version,
+        request,
+        runs: Number(runs),
+        elapsedMs: Number(elapsedMs),
+        boot,
+        uptimeMs: Number(uptimeMs),
+      }
     : undefined;
 }
 

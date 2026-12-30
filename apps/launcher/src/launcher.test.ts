@@ -50,8 +50,12 @@ const SERVERS = {
 
 type Setup = { installDir: string; dataDir: string };
 
-/** A fixed time for the tests that count doubtful runs. */
-const T0 = Date.UTC(2026, 0, 1);
+/** A boot clock for the tests that count doubtful runs: MINUTES after U0 in BOOT. */
+const U0 = 3_600_000;
+const at =
+  (minutes: number, boot = 'b1') =>
+  () =>
+    Promise.resolve({ boot, uptimeMs: U0 + minutes * 60_000 });
 
 let root: string | undefined;
 
@@ -202,7 +206,7 @@ describe('runLauncher', () => {
       { current: '1.0.0' },
       JSON.stringify({ version: '1.0.1' }),
     );
-    const { logs, result } = launch(dirs, { attempts: 1, now: () => T0 });
+    const { logs, result } = launch(dirs, { attempts: 1, bootClock: at(0) });
 
     expect(await result).toBe(1);
     expect(logs).toEqual([
@@ -214,7 +218,14 @@ describe('runLauncher', () => {
     expect(await stateOf(dirs)).toEqual({
       current: '1.0.0',
       failed: [],
-      inconclusive: { version: '1.0.1', request: await requestOf(dirs), runs: 1, since: T0 },
+      inconclusive: {
+        version: '1.0.1',
+        request: await requestOf(dirs),
+        runs: 1,
+        elapsedMs: 0,
+        boot: 'b1',
+        uptimeMs: U0,
+      },
     });
   });
 
@@ -226,11 +237,14 @@ describe('runLauncher', () => {
     );
     // Runs seconds apart, as systemd restarts the launcher: a slow network at boot.
     for (const minute of [0, 0, 0, 1, 2]) {
-      expect(await launch(dirs, { attempts: 1, now: () => T0 + minute * 60_000 }).result).toBe(1);
+      expect(await launch(dirs, { attempts: 1, bootClock: at(minute) }).result).toBe(1);
     }
-    expect(await stateOf(dirs)).toMatchObject({ failed: [], inconclusive: { runs: 5, since: T0 } });
+    expect(await stateOf(dirs)).toMatchObject({
+      failed: [],
+      inconclusive: { runs: 5, elapsedMs: 2 * 60_000 },
+    });
 
-    const { logs, result } = launch(dirs, { attempts: 1, now: () => T0 + 30 * 60_000 });
+    const { logs, result } = launch(dirs, { attempts: 1, bootClock: at(30) });
 
     expect(await result).toBe(1);
     expect(logs.at(-1)).toBe(
@@ -245,7 +259,7 @@ describe('runLauncher', () => {
       { current: '1.0.0' },
       JSON.stringify({ version: '1.0.1' }),
     );
-    const { controller, logs, result } = launch(dirs, { attempts: 1, now: () => T0 });
+    const { controller, logs, result } = launch(dirs, { attempts: 1, bootClock: at(0) });
 
     await until(logged(logs, 'Starting 1.0.0 in its place'), 'the start in its place');
     controller.abort();
@@ -254,28 +268,52 @@ describe('runLauncher', () => {
     expect(await stateOf(dirs)).toEqual({
       current: '1.0.0',
       failed: [],
-      inconclusive: { version: '1.0.1', request: await requestOf(dirs), runs: 1, since: T0 },
+      inconclusive: {
+        version: '1.0.1',
+        request: await requestOf(dirs),
+        runs: 1,
+        elapsedMs: 0,
+        boot: 'b1',
+        uptimeMs: U0,
+      },
     });
   });
 
-  it('starts the window again when the clock was set back', async () => {
+  it('counts none of the time the machine was off', async () => {
     const dirs = await setup(
       { '1.0.0': 'crashes', '1.0.1': 'crashes' },
       { current: '1.0.0' },
       JSON.stringify({ version: '1.0.1' }),
     );
     const request = await requestOf(dirs);
+    const twenty = 20 * 60_000;
     await writeState(dirs, {
       current: '1.0.0',
       failed: [],
-      inconclusive: { version: '1.0.1', request, runs: 5, since: T0 },
+      inconclusive: {
+        version: '1.0.1',
+        request,
+        runs: 5,
+        elapsedMs: twenty,
+        boot: 'b1',
+        uptimeMs: U0,
+      },
     });
 
-    expect(await launch(dirs, { attempts: 1, now: () => T0 - 60 * 60_000 }).result).toBe(1);
+    // The next boot, a minute after it began: the twenty minutes so far, and nothing for the gap.
+    const next = () => Promise.resolve({ boot: 'b2', uptimeMs: 60_000 });
+    expect(await launch(dirs, { attempts: 1, bootClock: next }).result).toBe(1);
     expect(await stateOf(dirs)).toEqual({
       current: '1.0.0',
       failed: [],
-      inconclusive: { version: '1.0.1', request, runs: 6, since: T0 - 60 * 60_000 },
+      inconclusive: {
+        version: '1.0.1',
+        request,
+        runs: 6,
+        elapsedMs: twenty,
+        boot: 'b2',
+        uptimeMs: 60_000,
+      },
     });
   });
 
@@ -290,14 +328,28 @@ describe('runLauncher', () => {
     await writeState(dirs, {
       current: '1.0.0',
       failed: [],
-      inconclusive: { version: '1.0.1', request: request - 1000, runs: 5, since: T0 - 60 * 60_000 },
+      inconclusive: {
+        version: '1.0.1',
+        request: request - 1000,
+        runs: 5,
+        elapsedMs: 60 * 60_000,
+        boot: 'b1',
+        uptimeMs: U0,
+      },
     });
 
-    expect(await launch(dirs, { attempts: 1, now: () => T0 }).result).toBe(1);
+    expect(await launch(dirs, { attempts: 1, bootClock: at(1) }).result).toBe(1);
     expect(await stateOf(dirs)).toEqual({
       current: '1.0.0',
       failed: [],
-      inconclusive: { version: '1.0.1', request, runs: 1, since: T0 },
+      inconclusive: {
+        version: '1.0.1',
+        request,
+        runs: 1,
+        elapsedMs: 0,
+        boot: 'b1',
+        uptimeMs: U0 + 60_000,
+      },
     });
   });
 
@@ -307,7 +359,14 @@ describe('runLauncher', () => {
       {
         current: '1.0.0',
         failed: [],
-        inconclusive: { version: '1.0.1', request: 1, runs: 2, since: T0 },
+        inconclusive: {
+          version: '1.0.1',
+          request: 1,
+          runs: 2,
+          elapsedMs: 0,
+          boot: 'b1',
+          uptimeMs: 0,
+        },
       },
       JSON.stringify({ version: '1.0.0' }),
     );

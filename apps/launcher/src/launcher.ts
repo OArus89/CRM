@@ -1,4 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { isReadyMessage, RESTART_EXIT_CODE } from './protocol.ts';
 import { PENDING_FILE, readPending, readState, updateState, type LauncherState } from './state.ts';
@@ -23,9 +25,39 @@ export type LauncherOptions = {
   readonly runtime?: (bundleDir: string) => string;
   /** Whether servers write to the launcher's output (journald). Tests turn this off. */
   readonly inheritOutput?: boolean;
-  /** The time in epoch milliseconds. Tests set it. */
-  readonly now?: () => number;
+  /** Which boot this is, and how long the machine has been up (systemBootTime). Tests set it. */
+  readonly bootClock?: () => Promise<BootTime>;
 };
+
+export type BootTime = { readonly boot: string; readonly uptimeMs: number };
+
+/**
+ * The boot clock: no change of the wall clock moves it. Linux names each boot; elsewhere, in
+ * development only, every boot looks the same and a restart shows as uptime going back.
+ */
+async function systemBootTime(): Promise<BootTime> {
+  let boot = 'unknown';
+  try {
+    boot = (await readFile('/proc/sys/kernel/random/boot_id', 'utf8')).trim();
+  } catch {
+    // Not Linux.
+  }
+  return { boot, uptimeMs: Math.round(os.uptime() * 1000) };
+}
+
+/**
+ * How long doubtful runs have spanned by NOW: what they had spanned by the last of them, plus the
+ * time since, unless the machine has restarted since, when how long it was off is unknown.
+ */
+function spanned(
+  last:
+    { readonly elapsedMs: number; readonly boot: string; readonly uptimeMs: number } | undefined,
+  now: BootTime,
+): number {
+  if (last === undefined) return 0;
+  if (last.boot !== now.boot) return last.elapsedMs;
+  return last.elapsedMs + Math.max(0, now.uptimeMs - last.uptimeMs);
+}
 
 type Exit = { readonly code: number | null; readonly signal: NodeJS.Signals | null };
 
@@ -52,10 +84,10 @@ export const STOP_GRACE_MS = 10_000;
  * `attempts` tries to become ready; once it is, it becomes current. If it never does, the current
  * version starts in its place, and only if that one starts is the pending version marked failed.
  * When neither starts, the machine may be at fault (an address not up yet, a port taken), so the
- * request stays pending for the next run. After INCONCLUSIVE_RUNS such runs in a row over at
- * least INCONCLUSIVE_WINDOW_MS, the pending version is marked failed anyway, so that an update
- * can't keep the server down; systemd restarts the launcher within seconds, so the window keeps a
- * slow network at boot from using up the runs. Resolves to the
+ * request stays pending for the next run. After INCONCLUSIVE_RUNS such runs in a row for one
+ * request, spanning at least INCONCLUSIVE_WINDOW_MS of the machine being up, the pending version
+ * is marked failed anyway, so that an update can't keep the server down; systemd restarts the
+ * launcher within seconds, so the window keeps a slow network at boot from using up the runs. Resolves to the
  * launcher's exit code: 0 after a stop, 1 when the current version can't start or stops on its
  * own, so that systemd restarts it.
  *
@@ -88,8 +120,10 @@ export async function runLauncher(options: LauncherOptions): Promise<number> {
         // the comparison fair: a version that migrated the database would otherwise leave the
         // current version unable to start, and would never be blamed.
         // The run counts as doubtful before the current version starts, so that a stop or a
-        // reboot during that start can't leave the pending version without a verdict.
-        const clock = options.now ?? Date.now;
+        // reboot during that start can't leave the pending version without a verdict. How long
+        // the runs span is measured on the boot clock, which NTP setting the wall clock right
+        // can't move.
+        const bootClock = options.bootClock ?? systemBootTime;
         // Runs count for one request: install.sh and the updater write a new one for each try.
         const earlier =
           state.inconclusive?.version === candidate &&
@@ -97,13 +131,11 @@ export async function runLauncher(options: LauncherOptions): Promise<number> {
             ? state.inconclusive
             : undefined;
         const runs = (earlier?.runs ?? 0) + 1;
-        // A clock set back makes the window start again.
-        const startedAt = clock();
-        const since =
-          earlier !== undefined && earlier.since <= startedAt ? earlier.since : startedAt;
+        const counted = await bootClock();
+        const record = { elapsedMs: spanned(earlier, counted), ...counted };
         await updateState(dataDir, (fresh) => ({
           ...fresh,
-          inconclusive: { version: candidate, request: request.requestedAt, runs, since },
+          inconclusive: { version: candidate, request: request.requestedAt, runs, ...record },
         }));
         log(
           `${candidate} never became ready (${started.reason}). Starting ${state.current} in its place`,
@@ -111,8 +143,8 @@ export async function runLauncher(options: LauncherOptions): Promise<number> {
         const fallback = await startWithAttempts(options, state.current);
         if (signal.aborted) return stopped(fallback);
         if (!fallback.ready) {
-          const elapsed = clock() - since;
-          const minutes = Math.max(0, Math.floor(elapsed / 60_000));
+          const elapsed = spanned(record, await bootClock());
+          const minutes = Math.floor(elapsed / 60_000);
           if (runs < INCONCLUSIVE_RUNS || elapsed < INCONCLUSIVE_WINDOW_MS) {
             log(
               `${state.current} did not start either (${fallback.reason}), so the machine may be at fault: ${candidate} stays pending (doubtful run ${runs} in ${minutes} min)`,
