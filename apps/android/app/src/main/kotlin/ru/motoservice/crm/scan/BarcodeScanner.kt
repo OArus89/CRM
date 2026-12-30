@@ -105,7 +105,7 @@ fun BarcodeScanner(
         }
 
         blocked -> {
-            PermissionPanel(R.string.scan_camera_blocked, R.string.scan_open_settings, modifier) {
+            PermissionPanel(R.string.scan_camera_blocked, R.string.open_settings, modifier) {
                 val appSettings = Uri.fromParts("package", context.packageName, null)
                 context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, appSettings))
             }

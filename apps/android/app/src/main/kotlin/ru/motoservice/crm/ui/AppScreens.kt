@@ -1,5 +1,6 @@
 package ru.motoservice.crm.ui
 
+import android.content.ActivityNotFoundException
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,40 +16,69 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.mlkit.vision.barcode.common.Barcode
-import ru.motoservice.crm.AppVersion
 import ru.motoservice.crm.BuildConfig
 import ru.motoservice.crm.R
 import ru.motoservice.crm.pairing.PairedServer
 import ru.motoservice.crm.scan.BarcodeScanner
 import ru.motoservice.crm.scan.ScannedCode
 import ru.motoservice.crm.scan.formatName
+import ru.motoservice.crm.update.AppUpdates
+import ru.motoservice.crm.update.UpdateCheck
+import ru.motoservice.crm.update.UpdateState
+import ru.motoservice.crm.update.installPermissionSettings
 
 /** Every screen of the app, switched by [AppViewModel.state]. */
 @Composable
 fun MotoServiceApp(viewModel: AppViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val update by viewModel.updates.state.collectAsStateWithLifecycle()
     if (state.screen != Screen.Home) BackHandler(onBack = viewModel::goHome)
+    // Back in front: the server may have updated, or the person may have let the app install apps.
+    LifecycleResumeEffect(viewModel) {
+        viewModel.refreshStatus(quietly = true)
+        viewModel.updates.onResume()
+        onPauseOrDispose { }
+    }
+    // Android's confirmation for an update, opened once, whichever screen shows.
+    val confirmation = (update as? UpdateState.Confirming)?.confirmation
+    if (confirmation != null) {
+        val context = LocalContext.current
+        LaunchedEffect(confirmation) {
+            val shown =
+                try {
+                    context.startActivity(confirmation)
+                    true
+                } catch (ignored: ActivityNotFoundException) {
+                    false
+                }
+            viewModel.updates.onConfirmation(shown)
+        }
+    }
     Scaffold { innerPadding ->
         val modifier = Modifier.fillMaxSize().padding(innerPadding)
         when (val screen = state.screen) {
             // Nothing for the moment the stored pairing takes to read, rather than "not paired".
-            Screen.Home -> if (state.loaded) HomeScreen(state, viewModel, modifier) else Box(modifier.fillMaxSize())
+            Screen.Home -> if (state.loaded) HomeScreen(state, update, viewModel, modifier) else Box(modifier.fillMaxSize())
             Screen.PairingScanner ->
                 ScannerScreen(R.string.scan_title_pairing, Barcode.FORMAT_QR_CODE, viewModel::onPairingCode, viewModel::goHome, modifier)
             Screen.CodeScanner ->
@@ -62,6 +92,7 @@ fun MotoServiceApp(viewModel: AppViewModel) {
 @Composable
 private fun HomeScreen(
     state: UiState,
+    update: UpdateState,
     viewModel: AppViewModel,
     modifier: Modifier,
 ) {
@@ -73,7 +104,7 @@ private fun HomeScreen(
             Text(stringResource(R.string.home_pair_hint), style = MaterialTheme.typography.bodyLarge)
             WideButton(R.string.home_pair_button, viewModel::startPairing)
         } else {
-            PairedServerPanel(server, state.status, viewModel)
+            PairedServerPanel(server, state, update, viewModel)
         }
         Spacer(Modifier.weight(1f))
         Text(stringResource(R.string.home_version, BuildConfig.VERSION_NAME), style = MaterialTheme.typography.bodyMedium)
@@ -83,10 +114,13 @@ private fun HomeScreen(
 @Composable
 private fun PairedServerPanel(
     server: PairedServer,
-    status: ServerStatus,
+    state: UiState,
+    update: UpdateState,
     viewModel: AppViewModel,
 ) {
     var confirmForget by rememberSaveable { mutableStateOf(false) }
+    val status = state.status
+    val check = state.updateCheck
     Text(stringResource(R.string.home_server, server.hosts.first()), style = MaterialTheme.typography.headlineSmall)
     val statusText =
         when (status) {
@@ -96,14 +130,9 @@ private fun PairedServerPanel(
             ServerStatus.WrongCertificate -> stringResource(R.string.home_server_wrong_certificate)
         }
     Text(statusText, style = MaterialTheme.typography.bodyLarge)
-    if (status is ServerStatus.Online && status.meta.minAppVersionCode > BuildConfig.VERSION_CODE && !isDevelopmentBuild()) {
-        Text(
-            stringResource(R.string.home_app_outdated),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.error,
-        )
-    }
-    WideButton(R.string.home_scan_button, viewModel::scanCode)
+    UpdatePanel(check, update, viewModel.updates)
+    // Below the server's minimum version the app blocks work until it is updated.
+    if (!check.required) WideButton(R.string.home_scan_button, viewModel::scanCode)
     if (status !is ServerStatus.Online) WideButton(R.string.home_retry, viewModel::refreshStatus, primary = false)
     WideButton(R.string.home_forget, { confirmForget = true }, primary = false)
     if (confirmForget) {
@@ -122,8 +151,56 @@ private fun PairedServerPanel(
     }
 }
 
-/** The development build always counts as current, so it can talk to any server. */
-private fun isDevelopmentBuild() = BuildConfig.VERSION_CODE == AppVersion.DEV_VERSION_CODE
+/** A newer app from the server (architecture §8, Clients), and where installing it stands. */
+@Composable
+private fun UpdatePanel(
+    check: UpdateCheck,
+    update: UpdateState,
+    updates: AppUpdates,
+) {
+    val offer = check.offer
+    when {
+        offer == null && check.required -> ErrorText(stringResource(R.string.update_required_unavailable))
+        offer == null -> Unit
+        check.required -> ErrorText(stringResource(R.string.update_required, offer.versionName))
+        else -> Text(stringResource(R.string.update_available, offer.versionName), style = MaterialTheme.typography.bodyLarge)
+    }
+    when (update) {
+        UpdateState.Idle -> {
+            if (offer != null) WideButton(R.string.update_button, updates::start)
+        }
+
+        UpdateState.NeedsPermission -> {
+            val context = LocalContext.current
+            Text(stringResource(R.string.update_permission), style = MaterialTheme.typography.bodyLarge)
+            WideButton(R.string.open_settings, { context.startActivity(installPermissionSettings(context)) })
+        }
+
+        is UpdateState.Downloading -> {
+            val progress = update.progress
+            if (progress == null) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            } else {
+                LinearProgressIndicator({ progress }, Modifier.fillMaxWidth())
+            }
+            Text(stringResource(R.string.update_downloading), style = MaterialTheme.typography.bodyLarge)
+        }
+
+        UpdateState.Installing, is UpdateState.Confirming -> {
+            Text(stringResource(R.string.update_confirm), style = MaterialTheme.typography.bodyLarge)
+        }
+
+        is UpdateState.Failed -> {
+            ErrorText(stringResource(update.reason))
+            if (offer != null) WideButton(R.string.update_button, updates::start)
+        }
+    }
+}
+
+@Composable
+private fun ErrorText(text: String) {
+    Text(text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error)
+}
 
 @Composable
 private fun ScannerScreen(

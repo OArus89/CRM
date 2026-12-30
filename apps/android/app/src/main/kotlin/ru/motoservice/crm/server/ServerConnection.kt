@@ -42,15 +42,20 @@ class ServerConnection(
 
     private val client = clientFor(WorkshopTls.trusting(server.caCertificate))
 
+    /** Runs [request] on the API of the first host that answers, as [withHost] does. */
+    suspend fun <T> call(request: suspend (MotoServiceApi) -> T): T =
+        withHost { client, baseUrl -> request(MotoServiceApi(ApiTransport(client, baseUrl))) }
+
     /**
-     * Runs [request] against the first host that answers. When none does, the error is a refused
+     * Runs [request] with the pinned client and the base URL of each host in turn, until one
+     * answers: an [IOException] moves on to the next host. When none answers, the error is a refused
      * certificate if any host's was, since that may be another device on the server's old address.
      */
-    suspend fun <T> call(request: suspend (MotoServiceApi) -> T): T {
+    suspend fun <T> withHost(request: suspend (client: OkHttpClient, baseUrl: HttpUrl) -> T): T {
         var failure: IOException? = null
         for (host in server.hosts) {
             try {
-                val result = request(MotoServiceApi(ApiTransport(client, baseUrl(host, server.httpsPort))))
+                val result = request(client, baseUrl(host, server.httpsPort))
                 server = server.preferring(host)
                 return result
             } catch (error: IOException) {
