@@ -91,7 +91,7 @@ Then install the workshop certificate on each PC from the server's page on port 
 - [Architecture](docs/architecture.md): the platform decisions, the stack, the data and security model, TLS and pairing, updates.
 - [Release process](docs/release-process.md): Git workflow, CI, canary and stable channels, signing keys.
 - [Agent workflow](docs/agent-workflow.md): how AI coding agents build the product under the owner's direction, and the build order.
-- [Product specification](motoservice-prd-technical-spec-v1.md), in Russian: the source of truth for business rules.
+- [Product specification](docs/spec/README.md), in English: the source of truth for business rules, one file per module. Its [Russian original](docs/spec/source/motoservice-prd-technical-spec-v1.md) is frozen, and wins if the two ever disagree.
 
 ## Contributing and security
 

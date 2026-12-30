@@ -6,7 +6,7 @@ MotoService is built by its owner with AI coding agents, as [docs/agent-workflow
 
 - **Bugs and ideas:** open an issue from one of the templates.
 - **Security problems:** report them privately, as [SECURITY.md](SECURITY.md) describes.
-- **Business rules** come from the [product specification](motoservice-prd-technical-spec-v1.md), in Russian. The owner decides the questions it leaves open ([architecture](docs/architecture.md) §19).
+- **Business rules** come from the [product specification](docs/spec/README.md), in English. Its [Russian original](docs/spec/source/motoservice-prd-technical-spec-v1.md) is frozen, and wins if the two ever disagree. The owner decides the questions it leaves open ([architecture](docs/architecture.md) §19).
 
 ## Pull requests
 
