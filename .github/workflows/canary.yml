@@ -1,0 +1,105 @@
+name: canary
+
+# Every merge to main becomes a canary release once ci.yml has passed on it (release-process §5):
+# the next version, a build, the update path and a rollback on systemd, then the prerelease and
+# the signed canary.json that the test server follows.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+
+# The release workflows replace the channel manifests, so they run one at a time. A newer merge
+# waits for the run in progress. Of those waiting only the newest runs, and it carries the changes
+# of the ones it replaced.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  canary:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          # Every commit and tag, for the version.
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Version
+        id: version
+        run: node packaging/next-version.ts | tee -a "$GITHUB_OUTPUT"
+      - name: Build
+        env:
+          MOTOSERVICE_VERSION: ${{ steps.version.outputs.version }}
+        run: pnpm package:linux
+      - name: The release to update from
+        id: old
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # The newest stable release, or before the first one the newest canary. Before any
+        # release at all, this commit built as 0.0.0-dev.
+        run: |
+          tags=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 200 \
+            --json tagName --jq '.[].tagName')
+          old=$(grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' <<<"$tags" | sort -V | tail -n 1 || true)
+          if [ -z "$old" ]; then
+            old=$(grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-canary\.[0-9]+$' <<<"$tags" | sort -V | tail -n 1 || true)
+          fi
+          if [ -n "$old" ]; then
+            gh release download "$old" --repo "$GITHUB_REPOSITORY" --pattern '*-linux-x64.tar.gz' \
+              --dir dist/old
+            echo "tarball=$(ls dist/old/*-linux-x64.tar.gz)" >>"$GITHUB_OUTPUT"
+          else
+            MOTOSERVICE_VERSION=0.0.0-dev node packaging/build-bundle.ts
+            node packaging/package-linux.ts
+            echo "tarball=dist/motoservice-0.0.0-dev-linux-x64.tar.gz" >>"$GITHUB_OUTPUT"
+          fi
+      - name: A local feed with this build and a broken one
+        env:
+          MANIFEST_KEY: ${{ secrets.CANARY_MANIFEST_KEY }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: packaging/linux/make-feed.sh "dist/motoservice-$VERSION-linux-x64.tar.gz" dist/feed
+      - name: Update path and rollback on systemd
+        env:
+          OLD: ${{ steps.old.outputs.tarball }}
+        run: sudo packaging/linux/test-update.sh "$OLD" dist/feed
+      - if: failure()
+        run: |
+          sudo journalctl -u motoservice --no-pager -n 300
+          cat dist/feed/requests.log || true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANIFEST_KEY: ${{ secrets.CANARY_MANIFEST_KEY }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          tarball=dist/motoservice-$VERSION-linux-x64.tar.gz
+          gh release create "v$VERSION" "$tarball" "$tarball.sha256" --repo "$GITHUB_REPOSITORY" \
+            --target "$SHA" --prerelease --title "$VERSION" --generate-notes
+          # Servers download the asset through the API with the feed token (architecture §8).
+          url=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$VERSION" \
+            --jq ".assets[] | select(.name == \"$(basename "$tarball")\") | .url")
+          node apps/server/src/updates/sign-manifest.ts --channel canary --version "$VERSION" \
+            --platform linux-x64 --file "$tarball" --url "$url" >canary.json
+          if ! gh release view channel-canary --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create channel-canary --repo "$GITHUB_REPOSITORY" --target "$SHA" \
+              --prerelease --title "Canary channel" \
+              --notes "canary.json: the signed manifest of the newest canary release (release-process §4)."
+          fi
+          gh release upload channel-canary canary.json --repo "$GITHUB_REPOSITORY" --clobber
+          echo "Published $VERSION on the canary channel"

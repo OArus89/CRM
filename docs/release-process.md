@@ -30,6 +30,7 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
 | e2e | ubuntu-latest | Playwright (Chromium): the web client against a built server, at 1366 px and 360 px |
 | android | ubuntu-latest | Gradle: ktlint, detekt, Android Lint (`HardcodedText` as an error), unit tests. On an emulator: Compose UI tests, ML Kit decoding on fixture images, a pinning test (the app rejects a server with a different CA), and pairing + API smoke tests against a server started in the job |
 | package | ubuntu-latest | shellcheck; build two release tarballs (the APK joins the bundle later); on the runner's real systemd, run `install.sh` as the image build does (`--no-start`, with libatomic1 removed first), then for a first start with an HTTPS smoke test, an upgrade (the feed token kept in the data folder, readable by the service alone), refusing a feed token left in `/etc/motoservice` by an unpublished build, refusing an older release, a repair of a damaged version folder, new network settings (a port in use is refused; one the server can't bind is taken back without blaming the release), a release whose launcher fails or whose unit systemd rejects (undone, with what it replaced back), an upgrade that died partway (finished by the next install), a release that never gets ready (rolled back), a release that becomes current and then stops, and an upgrade stopped after its version became current (both kept, then taken back with `--downgrade`); then a clean stop |
+| update-path | ubuntu-latest | only when the updater, the launcher or the packaging change: on a fresh systemd, a release follows a local canary feed (`packaging/mock-feed.ts`, manifests signed with the canary key) and updates itself to the next one; then it takes a release that never gets ready, goes back, and leaves it alone (`packaging/linux/test-update.sh`) |
 
 **Required checks:**
 - One aggregate job, `ci-ok`, is the only required check for merging.
@@ -41,7 +42,7 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
   - the e2e and package jobs run only when server or web code changes;
   - the windows test job runs only when TypeScript changes.
 - **Cancel and cache:** `concurrency` with `cancel-in-progress` on PR workflows, plus dependency and Gradle caches.
-- **Heavy checks once:** update path, rollback and app compatibility run once per merge (canary pipeline), not on every PR push.
+- **Heavy checks once:** update path, rollback and app compatibility run once per merge (canary pipeline), not on every PR push. On a PR, the update-path job runs only when what the self-update depends on changes.
 
 **If hosted jobs stop starting,** check Settings → Billing first. A billing problem blocked them for this account in October 2026; they ran again by December 2026.
 
@@ -82,7 +83,7 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
 | `motoservice-<version>-linux-x64.tar.gz` | first install (`install.sh` inside) and update bundle |
 | `motoservice-<version>-linux-arm64.tar.gz` | once arm64 is enabled (O6) |
 | `motoservice-app-<version>.apk` | internal testing; customers get the same APK from their own server's bootstrap page |
-| `SHA256SUMS` | checksums of every artifact |
+| `<tarball>.sha256` | the tarball's checksum |
 
 **Channel manifests:**
 - Each is an asset of a rolling release: `canary.json` on the `channel-canary` release, `stable.json` on `channel-stable`. Only the release workflows update them, under one shared `concurrency` group.
@@ -117,17 +118,20 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
 
 ### `canary.yml`: on push to `main`, after `ci.yml` passes
 
-1. **Version:** the next SemVer computed from the Conventional Commits since the last stable tag, plus `-canary.N`.
+It starts when `ci.yml` has passed on a push to `main` (`workflow_run`), in the `release` concurrency group that the release workflows share.
+
+1. **Version:** `packaging/next-version.ts` computes the next SemVer from the Conventional Commits since the last stable tag, plus `-canary.N`.
+   - Before the first stable release, the base is 0.0.0. While the major version is 0, a breaking change bumps the minor version.
    - N is one more than the highest existing `vX.Y.Z-canary.*` tag of that version, starting at 1. A workflow run number never resets, so it can't be used.
    - The version code allows N ≤ 998 (§4). If a version ever reaches that, the workflow fails and asks for a stable release first.
-2. **Build:** the web client, the server, and a release-signed APK, assembled into the server bundle and tarball.
-3. **Update-path test:**
-   - Install the latest stable release as a systemd service.
-   - Point it at a local feed that holds this build, and let it update itself.
-   - Verify that the pre-migration backup was made, the migrations ran, the server reached readiness, and it reports the new version.
-   - **Rollback test:** feed it a deliberately broken bundle, and verify that the launcher restores the backup and returns to the previous version.
-4. **App compatibility test:** the previous stable APK on an emulator passes the API smoke suite against the new server, so phones that haven't updated keep working.
-5. **Publish:** a GitHub prerelease with commit-generated notes, then replace `canary.json` on the `channel-canary` release.
+2. **Build:** the web client and the server, assembled into the server bundle and tarball. The release-signed APK joins them with the Android app (#7).
+3. **Update-path test** (`packaging/linux/test-update.sh`, on the runner's systemd):
+   - Install the latest stable release, following the canary channel. Before the first stable release, the latest canary is installed; before any release, this commit built as 0.0.0-dev.
+   - Point it at a local feed (`packaging/mock-feed.ts`) that serves this build with a manifest signed with the canary key (`packaging/linux/make-feed.sh`), and let it update itself.
+   - Verify that the server reached readiness and reports the new version. Once the server has a database, also verify that the pre-migration backup was made and the migrations ran.
+   - **Rollback test:** feed it a release that never gets ready. Verify that the launcher returns to the new version and marks the broken one failed, and that the updater then leaves it alone. Restoring the pre-migration backup is checked with #20.
+4. **App compatibility test** (with the app, #7): the previous stable APK on an emulator passes the API smoke suite against the new server, so phones that haven't updated keep working.
+5. **Publish:** a GitHub prerelease `vX.Y.Z-canary.N` with generated notes, holding the tarball and its `.sha256`. Then `apps/server/src/updates/sign-manifest.ts` signs `canary.json`, naming the tarball by its address in the GitHub API, and it replaces the one on the `channel-canary` release. The signer refuses a key the servers don't trust for the channel.
 
 ### `promote.yml`: run by hand, gated by the owner
 
