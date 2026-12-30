@@ -430,6 +430,13 @@
             "type": "string",
             "description": "The server release, such as 1.4.0 or 1.4.0-canary.7; 0.0.0-dev in development"
           },
+          "apiVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ],
+            "description": "The REST API major version"
+          },
           "minAppVersionCode": {
             "type": "integer",
             "minimum": 0,
@@ -457,6 +464,7 @@
         },
         "required": [
           "serverVersion",
+          "apiVersion",
           "minAppVersionCode",
           "latestAppVersionCode"
         ]
