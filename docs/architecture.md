@@ -191,12 +191,11 @@ systemd: motoservice.service
 
 - **Version bundles are self-contained.** Each lives in `versions/<version>/`, and the last 2–3 versions are kept. A bundle holds:
   - `node/`: Node's official build, pinned and checked by SHA-256 in `packaging/node-runtime.json`;
-  - `server/main.mjs`: the server and its dependencies in one file, built by esbuild with the version built in;
+  - `server/main.mjs`: the server and its dependencies in one file, built by esbuild with the version built in. Beside it, better-sqlite3's prebuilt binary for the bundle's platform and the package's licence (ADR 0001);
+  - `migrations/`: the committed migrations, which the server applies at start-up (§8, step 5);
   - `web/`: the built web client;
   - `app/`: the app of the same release, `motoservice.apk`, with `app.json` (its version name and code, SHA-256 and size). `pnpm bundle` adds it from the Android release build that `MOTOSERVICE_APK_DIR` names, refusing an APK of another version and an unsigned one (no APK Signing Block). The server serves it at `/app/motoservice.apk` and on the bootstrap page at `/motoservice.apk`, public as on GitHub Releases, and reports its code as `latestAppVersionCode`. A bundle without it serves no app, and a broken `app.json` stops the server from starting, so the launcher rolls the update back;
   - `bundle.json`: the version, platform, Node version and commit.
-
-  The native addon joins it once it exists.
 - **The launcher** (`apps/launcher`):
   - **State:** `state.json` names the `current` version, the `previous` one, and the versions that `failed`.
     - `install.sh` writes the first one. After that only the launcher writes it, so no write can undo another.

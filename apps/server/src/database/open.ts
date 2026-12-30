@@ -17,8 +17,9 @@ import {
 import { randomBytes } from 'node:crypto';
 import { access, copyFile, mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { syncToDisk } from '../host/index.ts';
-import type { LauncherState, PendingRequest } from '../launcher-files.ts';
+import { readLauncherState, type LauncherState, type PendingRequest } from '../launcher-files.ts';
 import { COPIES_DIR, readChanges, writeChanges, type DatabaseChange } from './changes.ts';
 
 export const DATABASE_FILE = 'motoservice.db';
@@ -128,8 +129,7 @@ async function undoTentativeChanges(
   const now = options.now ?? Date.now;
   const replaced = copyName(now(), options.version, 'replaced');
   const scratch = await checkedCopy(options, first.copy);
-  const file = path.join(options.dataDir, DATABASE_FILE);
-  if (await exists(file)) await readyToReplace(openDatabase(file), options.dataDir, replaced);
+  await setAside(options, replaced);
   await swapIn(options.dataDir, scratch);
   const undone = { by: options.version, at: now(), replaced };
   const next = changes.map((change) =>
@@ -137,6 +137,70 @@ async function undoTentativeChanges(
   );
   await writeChanges(options.dataDir, next);
   return next;
+}
+
+/**
+ * Moves the database out of the way, as KEEP, for a copy to go in its place: through SQLite when
+ * it can, which folds the WAL in and finds out whether anything else holds the database. A file
+ * SQLite can't read, which the update being undone may have damaged, is moved as it is, its WAL
+ * beside it: the copy that replaces it was checked, and the update never got ready, so nothing
+ * was written through it.
+ */
+async function setAside(options: DatabaseOptions, keep: string): Promise<void> {
+  const file = path.join(options.dataDir, DATABASE_FILE);
+  if (!(await exists(file))) return;
+  try {
+    await readyToReplace(openDatabase(file), options.dataDir, keep);
+  } catch (error) {
+    if (!isDamaged(error)) throw error;
+    options.log(
+      `${file} can't be read (${String(error)}): it is kept as ${keep}, as it is, and the copy goes in its place`,
+    );
+    const target = path.join(options.dataDir, keep);
+    await rename(file, target);
+    if (await exists(`${file}-wal`)) await rename(`${file}-wal`, `${target}-wal`);
+    await rm(`${file}-shm`, { force: true });
+    await syncToDisk(path.dirname(target));
+    await syncToDisk(options.dataDir);
+  }
+}
+
+/** SQLite found the file damaged, or not a database at all. */
+function isDamaged(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return (
+    typeof code === 'string' && (code === 'SQLITE_NOTADB' || code.startsWith('SQLITE_CORRUPT'))
+  );
+}
+
+/** When to look whether the launcher has made this version current, after it reported ready. */
+const CURRENT_CHECKS_MS = [500, 1_000, 2_000, 5_000, 10_000, 30_000, 60_000];
+
+/**
+ * Keeps this version's changes once the launcher has made it current, which the launcher does as
+ * soon as it reports ready (architecture §6). Each start keeps the changes of the current version
+ * too, but a version can run for weeks before the next start, and if that start is of a release
+ * that ignores the database, such as one from before it, the changes would wait, tentative, for a
+ * later version to undo them. Run it once the server has reported ready.
+ */
+export async function keepChangesOnceCurrent(options: {
+  readonly dataDir: string;
+  readonly version: string;
+  readonly log: (message: string) => void;
+  readonly checksMs?: readonly number[];
+}): Promise<void> {
+  const { dataDir, version } = options;
+  for (const delay of options.checksMs ?? CURRENT_CHECKS_MS) {
+    await sleep(delay, undefined, { ref: false });
+    const state = await readLauncherState(dataDir).catch(() => undefined);
+    if (state?.current === version) {
+      await keepChangesOf(dataDir, await readChanges(dataDir), version);
+      return;
+    }
+  }
+  options.log(
+    `The launcher hasn't made ${version} current, so its changes to the database stay tentative`,
+  );
 }
 
 /** install.sh --downgrade asked for this version, which isn't current yet. */
@@ -261,8 +325,13 @@ function copyName(at: number, version: string, reason: string): string {
 async function makeCopy(db: Sqlite, dataDir: string, name: string): Promise<void> {
   const target = path.join(dataDir, name);
   const temporary = `${target}.tmp`;
-  await backupDatabase(db, temporary);
-  await syncToDisk(temporary);
+  try {
+    await backupDatabase(db, temporary);
+    await syncToDisk(temporary);
+  } catch (error) {
+    await rm(temporary, { force: true });
+    throw error;
+  }
   await rename(temporary, target);
   await syncToDisk(path.dirname(target));
 }
@@ -357,7 +426,9 @@ async function pruneCopies(dataDir: string, changes: DatabaseChange[]): Promise<
   );
   for (const entry of await readdir(path.join(dataDir, COPIES_DIR))) {
     const name = `${COPIES_DIR}/${entry}`;
-    if (!named.has(name)) await rm(path.join(dataDir, name), { force: true });
+    // A damaged database set aside keeps its WAL beside it.
+    if (named.has(name) || named.has(name.replace(/-wal$/, ''))) continue;
+    await rm(path.join(dataDir, name), { force: true });
   }
   return remaining;
 }

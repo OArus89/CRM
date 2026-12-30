@@ -12,14 +12,21 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { STATE_FILE } from '../launcher-files.ts';
 import { COPIES_DIR, readChanges, writeChanges } from './changes.ts';
-import { DATABASE_FILE, KEPT_CHANGES, openServiceDatabase } from './open.ts';
+import {
+  DATABASE_FILE,
+  keepChangesOnceCurrent,
+  KEPT_CHANGES,
+  openServiceDatabase,
+} from './open.ts';
 
 /** The migrations of the versions below, in order: each version knows the first few. */
 const MIGRATIONS: readonly (readonly [tag: string, sql: string])[] = [
@@ -277,6 +284,62 @@ describe('openServiceDatabase', () => {
       [Y, C],
       [Y, C],
     ]);
+  });
+
+  it('puts the copy back over a database the update left damaged, and keeps that as it is', async () => {
+    const dataDir = temporaryDirectory();
+    await run(dataDir, C, { current: C }, addClient('c1'));
+    await run(dataDir, Y, { current: C, pending: Y });
+    writeFileSync(path.join(dataDir, DATABASE_FILE), 'not a database');
+
+    const db = await start(dataDir, C, { current: C, pending: Y });
+
+    expect(tables(db)).toEqual(['clients', 'schema_migrations']);
+    expect(ids(db, 'clients')).toEqual(['c1']);
+    const [, update] = await readChanges(dataDir);
+    const replaced = path.join(dataDir, update?.undone?.replaced ?? '');
+    expect(readFileSync(replaced, 'utf8')).toBe('not a database');
+    expect(logs).toContainEqual(expect.stringContaining("can't be read"));
+  });
+
+  it('keeps the changes of a version as soon as the launcher makes it current', async () => {
+    const dataDir = temporaryDirectory();
+    await run(dataDir, C, { current: C }, addClient('c1'));
+    // An update gets ready, becomes current, and serves for weeks without a restart.
+    await run(dataDir, Y, { current: C, pending: Y }, (db) => {
+      writeFileSync(path.join(dataDir, STATE_FILE), JSON.stringify({ current: Y, previous: C }));
+      addVehicle('v1', 'c1')(db);
+    });
+    await keepChangesOnceCurrent({ dataDir, version: Y, log: (m) => logs.push(m), checksMs: [0] });
+    // Then the owner goes back to a release from before the database, which ignores it, and
+    // later installs a newer version.
+    const db = await start(dataDir, W, { current: '0.1.0-canary.11', pending: W });
+
+    expect(ids(db, 'vehicles')).toEqual(['v1']);
+    expect((await readChanges(dataDir)).map(({ by, kept, undone }) => [by, kept, undone])).toEqual([
+      [C, true, undefined],
+      [Y, true, undefined],
+      [W, false, undefined],
+    ]);
+  });
+
+  it('leaves the changes tentative while the launcher has not made the version current', async () => {
+    const dataDir = temporaryDirectory();
+    await run(dataDir, C, { current: C });
+    await run(dataDir, Y, { current: C, pending: Y });
+    writeFileSync(path.join(dataDir, STATE_FILE), JSON.stringify({ current: C }));
+
+    await keepChangesOnceCurrent({
+      dataDir,
+      version: Y,
+      log: (m) => logs.push(m),
+      checksMs: [0, 0],
+    });
+
+    expect((await readChanges(dataDir)).map((change) => change.kept)).toEqual([true, false]);
+    expect(logs).toContain(
+      `The launcher hasn't made ${Y} current, so its changes to the database stay tentative`,
+    );
   });
 
   it('refuses a database newer than itself, unless install.sh --downgrade asked', async () => {

@@ -1,6 +1,6 @@
 // The composition root: `pnpm dev` runs this file directly, and the server bundle is built from it.
 import { closeDatabase, loadMigrations, MIGRATIONS_DIR } from '@motoservice/db';
-import { openServiceDatabase } from './database/open.ts';
+import { keepChangesOnceCurrent, openServiceDatabase } from './database/open.ts';
 import { currentHostProfile } from './host/index.ts';
 import { readLauncherState, readPending } from './launcher-files.ts';
 import { connectToLauncher, RESTART_EXIT_CODE } from './launcher-link.ts';
@@ -61,6 +61,15 @@ const stop = (): void => shutDown(0);
 process.once('SIGINT', stop);
 process.once('SIGTERM', stop);
 connectToLauncher(SERVER_VERSION, stop);
+
+// Its changes to the database are tentative until the launcher, told it is ready, makes it current.
+if (profile.updates !== undefined) {
+  keepChangesOnceCurrent({
+    dataDir: profile.dataDir,
+    version: SERVER_VERSION,
+    log: (message) => server.log.warn(message),
+  }).catch((error: unknown) => server.log.error(error));
+}
 
 // An installed server updates itself (architecture §8); a development one never does.
 if (profile.updates !== undefined) {
