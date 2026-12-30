@@ -100,7 +100,7 @@ An implementer starts by reading CLAUDE.md, its issue, the module doc, and the s
 | Invariant | Guardrail |
 |---|---|
 | Every route declares permissions | a test that walks the registered routes |
-| The API never breaks older apps | oasdiff against the latest stable release; the previous stable APK's smoke test in the canary pipeline |
+| The API never breaks older apps | oasdiff against every earlier release and the PR's base (the api-compat job); the previous stable APK's smoke test in the canary pipeline |
 | Generated code matches the contract | CI regenerates `openapi.json` and both clients and fails on any diff |
 | No floating-point money | branded `Money` type; lint ban on float parsing in money code |
 | Posted documents and the audit log are immutable | SQLite triggers + tests |

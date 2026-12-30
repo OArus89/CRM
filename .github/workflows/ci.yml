@@ -129,9 +129,9 @@ jobs:
       - run: pnpm check:migrations
 
   # /api/v1 changes are additive only (CLAUDE.md, API contract): an older app must keep working
-  # with a newer server. openapi.json is compared with the one the newest release shipped, canary
-  # or stable, and with the latest stable release's, so that a breaking change fails before it
-  # merges, let alone ships. A PR is checked as merged into main, which the newest canary is.
+  # with a newer server. openapi.json is compared with the one each earlier release shipped, canary
+  # or stable, and with the one in the commit it follows: a PR's base, or main before a push, which
+  # may not be a canary yet. So a breaking change fails before it merges, let alone ships.
   api-compat:
     needs: changes
     if: needs.changes.outputs.api == 'true'
@@ -154,12 +154,23 @@ jobs:
             "https://github.com/oasdiff/oasdiff/releases/download/v$OASDIFF_VERSION/oasdiff_${OASDIFF_VERSION}_linux_amd64.tar.gz"
           echo "$OASDIFF_SHA256  $dir/oasdiff.tar.gz" | sha256sum -c -
           tar -xzf "$dir/oasdiff.tar.gz" -C "$dir" oasdiff
-          newest=$(git tag --list 'v*' --sort=-creatordate | head -n 1)
-          stable=$(git tag --list 'v*' --sort=-creatordate | grep -v -- '-' | head -n 1 || true)
-          for release in $(printf '%s\n' "$newest" "$stable" | sort -u); do
-            echo "Against $release:"
-            git show "$release:packages/contracts/openapi.json" > "$dir/released.json"
-            "$dir/oasdiff" breaking "$dir/released.json" packages/contracts/openapi.json --fail-on ERR
+          # Only the releases this commit comes after: a re-run of an old PR run, or a PR into a
+          # branch behind main, isn't held to a later one.
+          releases=$(git tag --list 'v*' --merged HEAD)
+          if [ -z "$releases" ]; then
+            echo "::error::No release tag in the history: the job needs fetch-depth: 0"
+            exit 1
+          fi
+          # HEAD^1 is the commit this one follows. Each openapi.json once, since most releases
+          # ship the one the release before them did.
+          declare -A compared
+          for ref in HEAD^1 $releases; do
+            blob=$(git rev-parse "$ref:packages/contracts/openapi.json")
+            if [ -n "${compared[$blob]:-}" ]; then continue; fi
+            compared[$blob]=1
+            echo "Against $ref:"
+            git cat-file blob "$blob" > "$dir/before.json"
+            "$dir/oasdiff" breaking "$dir/before.json" packages/contracts/openapi.json --fail-on ERR
           done
 
   # The repository is public: a secret in any commit is out for good (release-process §1). The scan
