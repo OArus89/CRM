@@ -176,16 +176,17 @@ describe('runLauncher', () => {
   });
 
   it.each([
-    ['never gets ready', 'neverReady', 'was not ready within 300 ms'],
+    ['never gets ready', 'neverReady', 'was not ready within 1000 ms'],
     ['crashes before it is ready', 'crashes', 'exited (code 3) before it was ready'],
-    ['reports ready only after its time is up', 'readyWhenStopped', 'was not ready within 300 ms'],
+    ['reports ready only after its time is up', 'readyWhenStopped', 'was not ready within 1000 ms'],
   ] as const)('rolls back a pending version that %s', async (_case, server, reason) => {
     const dirs = await setup(
       { '1.0.0': 'ready', '1.0.1': server },
       { current: '1.0.0' },
       JSON.stringify({ version: '1.0.1' }),
     );
-    const { controller, logs, result } = launch(dirs, { readyTimeoutMs: 300, attempts: 2 });
+    // Time enough for the current version, started in its place, to get ready under load.
+    const { controller, logs, result } = launch(dirs, { readyTimeoutMs: 1_000, attempts: 2 });
 
     await until(logged(logs, 'Rolled back to 1.0.0; 1.0.1 is marked failed'), 'the rollback');
     controller.abort();

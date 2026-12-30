@@ -1,7 +1,7 @@
 import type { Sqlite } from './database.ts';
 
 /** Refuses, at compile time, a function that returns a promise. */
-type NotAPromise<T> = T extends PromiseLike<unknown> ? never : T;
+export type NotAPromise<T> = T extends PromiseLike<unknown> ? never : T;
 
 /**
  * Runs `work` in one transaction, which commits when `work` returns and rolls back when it throws

@@ -25,7 +25,9 @@ export default defineConfig(
   {
     languageOptions: {
       parserOptions: {
-        projectService: { allowDefaultProject: ['*.js', '*.ts', 'scripts/*.mjs'] },
+        projectService: {
+          allowDefaultProject: ['*.js', '*.ts', 'scripts/*.mjs', 'packages/db/drizzle.config.ts'],
+        },
         tsconfigRootDir: import.meta.dirname,
       },
     },

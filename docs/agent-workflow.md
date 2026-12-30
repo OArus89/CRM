@@ -105,7 +105,7 @@ An implementer starts by reading CLAUDE.md, its issue, the module doc, and the s
 | No floating-point money | branded `Money` type; lint ban on float parsing in money code |
 | Posted documents and the audit log are immutable | SQLite triggers + tests |
 | No `await` inside a transaction | the transaction helper's type rejects functions that return a Promise |
-| Shipped migrations never change | CI diff against the latest release tag |
+| Shipped migrations never change | CI compares them with every release tag (`pnpm check:migrations`) |
 | UI strings only in catalogs | `react/jsx-no-literals` (web); Android Lint `HardcodedText` as an error |
 | Code and comments in English | a CI script fails on Cyrillic in source files outside `packages/i18n`, `apps/android/**/res/values*/strings.xml` and test fixtures |
 | No cross-workshop references | composite foreign keys + a test |

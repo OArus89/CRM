@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach } from 'vitest';
 import { openDatabase, type Sqlite } from './database.ts';
+import { MIGRATIONS_DIR } from './migrations-dir.ts';
+import { applyMigrations, loadMigrations, planMigrations } from './migrations.ts';
 
 const directories: string[] = [];
 const databases: Sqlite[] = [];
@@ -46,4 +48,15 @@ export function migrationsFolder(sqlByTag: Readonly<Record<string, string>>): st
   for (const [tag, sql] of Object.entries(sqlByTag))
     writeFileSync(path.join(dir, `${tag}.sql`), sql);
   return dir;
+}
+
+/** A new database with the committed migrations applied, and a workshop to work in. */
+export function migratedDatabase(): { db: Sqlite; workshopId: string } {
+  const db = temporaryDatabase();
+  applyMigrations(db, planMigrations(db, loadMigrations(MIGRATIONS_DIR)), 1_798_000_000_000);
+  const workshopId = '0194b3a0-0000-7000-8000-000000000001';
+  db.prepare(
+    "INSERT INTO workshops (id, name, timezone, currency, created_at, updated_at) VALUES (?, 'Test workshop', 'Europe/Moscow', 'RUB', 0, 0)",
+  ).run(workshopId);
+  return { db, workshopId };
 }
