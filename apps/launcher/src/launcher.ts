@@ -115,10 +115,10 @@ export async function runLauncher(options: LauncherOptions): Promise<number> {
         log(`${candidate} is ready and is now the current version`);
         exited = started.exited;
       } else {
-        // Once the server has a database, the backup the pending version made before migrating
-        // must be restored before this start (architecture §8, step 6): #20. That restore keeps
-        // the comparison fair: a version that migrated the database would otherwise leave the
-        // current version unable to start, and would never be blamed.
+        // The current version, as it starts, puts back the database as the pending version found
+        // it (docs/adr/0002-undoing-a-failed-update.md). That keeps the comparison fair: a version
+        // that migrated the database would otherwise leave the current version unable to start,
+        // and would never be blamed.
         // The run counts as doubtful before the current version starts, so that a stop or a
         // reboot during that start can't leave the pending version without a verdict. How long
         // the runs span is measured on the boot clock, which NTP setting the wall clock right

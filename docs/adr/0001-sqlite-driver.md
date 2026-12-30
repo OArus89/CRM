@@ -55,8 +55,8 @@ Keep better-sqlite3:
 
 - **`packages/db`:** it opens the database with better-sqlite3, through Drizzle's better-sqlite3 driver. The driver stays inside that package.
 - **The server bundle:**
-  - It keeps better-sqlite3 out of the bundled JavaScript, and ships the package's `lib/`, its `package.json` and the binary for the bundle's platform: `prebuilds/linux-x64.node`, later `linux-arm64.node`.
-  - The binding finds that binary next to `lib/`.
+  - esbuild bundles better-sqlite3's JavaScript into `main.mjs` through the package's entry point for the bundle's platform, `better-sqlite3/linux-x64` (later `linux-arm64`), which loads its binary by a fixed path. esbuild copies that binary beside `main.mjs`, and the build adds the package's licence.
+  - *Amended with #20:* the first plan kept better-sqlite3 out of the bundled JavaScript and shipped the package's `lib/` and `package.json` beside the binary. The platform entry point made that unnecessary.
   - The bundle test and the package job must open a database, so that a release without the binary fails CI.
 - **Supply chain:** the binaries are native code from the package's publisher. The lockfile pins the package's integrity hash, as it does for every dependency.
 - **Revisiting:** look at `node:sqlite` again once it reaches Stability 2 and Drizzle 1.0 is final. Both drivers are synchronous, so a switch touches only `packages/db` and the bundle.

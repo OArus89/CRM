@@ -1,9 +1,10 @@
 import { randomBytes } from 'node:crypto';
-import { lstat, open, readdir, readFile, rename, rm } from 'node:fs/promises';
+import { lstat, readdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { syncToDisk } from '../host/index.ts';
+import { replaceFileDurably, syncToDisk } from '../host/index.ts';
 import { installId } from '../install-id.ts';
+import { PENDING_FILE, readLauncherState, readPending } from '../launcher-files.ts';
 import { GithubFeed } from './feed.ts';
 import {
   ManifestError,
@@ -53,22 +54,6 @@ export type CheckResult =
   | { readonly outcome: 'staged'; readonly version: string; readonly restarting: boolean };
 
 /**
- * What the updater reads of the launcher's state.json, which only the launcher writes. It takes
- * whatever the launcher takes (apps/launcher/src/state.ts): `previous` and `failed` may be null.
- */
-const stateSchema = z.object({
-  current: z.string(),
-  previous: z
-    .string()
-    .nullish()
-    .transform((value) => value ?? undefined),
-  failed: z
-    .array(z.string())
-    .nullish()
-    .transform((value) => value ?? []),
-});
-
-/**
  * One update check (architecture §8, Server): reads the channel manifests, takes the newest
  * version it may install, downloads its tarball, unpacks the bundle into versions/ and asks the
  * launcher for it in pending.json. A canary server also takes stable releases, which are newer
@@ -87,9 +72,7 @@ export async function checkForUpdate(options: UpdaterOptions): Promise<CheckResu
     );
     return { outcome: 'installing' };
   }
-  const state = stateSchema.parse(
-    JSON.parse(await readFile(path.join(dataDir, 'state.json'), 'utf8')),
-  );
+  const state = await readLauncherState(dataDir);
   let pending = await readPending(dataDir);
   const held = await readHeld(dataDir);
   // install.sh writes pending.json itself, so the updater changes it only while install.sh hasn't
@@ -164,9 +147,8 @@ export async function checkForUpdate(options: UpdaterOptions): Promise<CheckResu
       continue;
     }
     if (manifest.issuedAt > newest) {
-      await writeDurably(
-        dataDir,
-        SEEN_FILE,
+      await replaceFileDurably(
+        path.join(dataDir, SEEN_FILE),
         `${JSON.stringify({ ...seen, [channel]: manifest.issuedAt })}\n`,
       );
     }
@@ -364,22 +346,6 @@ async function installing(versionsDir: string): Promise<boolean> {
   return names.some((name) => name.startsWith('.staging.') || name.startsWith('.retired.'));
 }
 
-/** pending.json, which the launcher reads at its next start (architecture §6). */
-const PENDING_FILE = 'pending.json';
-
-/** The version pending.json asks for, if it can be read, and whether this updater asked. */
-async function readPending(
-  dataDir: string,
-): Promise<{ version: string; byUpdater: boolean } | undefined> {
-  try {
-    const pending: unknown = JSON.parse(await readFile(path.join(dataDir, PENDING_FILE), 'utf8'));
-    const { version, by } = (pending ?? {}) as { version?: unknown; by?: unknown };
-    return typeof version === 'string' ? { version, byUpdater: by === 'updater' } : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /** When the newest manifest seen of each channel was signed: a copy older than that is stale. */
 const SEEN_FILE = 'manifests-seen.json';
 
@@ -410,22 +376,10 @@ async function readSeen(dataDir: string, log: UpdateLog): Promise<z.output<typeo
  * this updater's requests, which it may withdraw, from install.sh's.
  */
 async function writePending(dataDir: string, version: string): Promise<void> {
-  await writeDurably(dataDir, PENDING_FILE, `${JSON.stringify({ version, by: 'updater' })}\n`);
-}
-
-/** Replaces NAME in DIR with TEXT, so that a power loss leaves either the old file or the new. */
-async function writeDurably(dir: string, name: string, text: string): Promise<void> {
-  const file = path.join(dir, name);
-  const temporary = `${file}.${randomBytes(6).toString('hex')}`;
-  const handle = await open(temporary, 'wx');
-  try {
-    await handle.writeFile(text);
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-  await rename(temporary, file);
-  await syncToDisk(dir);
+  await replaceFileDurably(
+    path.join(dataDir, PENDING_FILE),
+    `${JSON.stringify({ version, by: 'updater' })}\n`,
+  );
 }
 
 async function isStaged(versionsDir: string, version: string): Promise<boolean> {

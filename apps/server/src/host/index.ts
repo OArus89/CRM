@@ -2,7 +2,7 @@ import { developmentProfile } from './development.ts';
 import { linuxProfile } from './linux.ts';
 import type { HostProfile } from './profile.ts';
 
-export { syncToDisk } from './durable.ts';
+export { replaceFileDurably, syncToDisk } from './durable.ts';
 export type { HostProfile } from './profile.ts';
 
 /**

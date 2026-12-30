@@ -1,4 +1,6 @@
-import { open } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { open, rename } from 'node:fs/promises';
+import path from 'node:path';
 
 /**
  * Writes a file, or a directory's entries, through to the disk, so that it survives a power loss.
@@ -14,4 +16,18 @@ export async function syncToDisk(target: string): Promise<void> {
   } finally {
     await handle.close();
   }
+}
+
+/** Replaces FILE with TEXT, so that a power loss leaves either the old file or the new. */
+export async function replaceFileDurably(file: string, text: string): Promise<void> {
+  const temporary = `${file}.${randomBytes(6).toString('hex')}`;
+  const handle = await open(temporary, 'wx');
+  try {
+    await handle.writeFile(text);
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+  await rename(temporary, file);
+  await syncToDisk(path.dirname(file));
 }

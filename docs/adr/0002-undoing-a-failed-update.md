@@ -1,0 +1,42 @@
+# 0002. Undoing a failed update's database changes: the next server to start does it
+
+- **Status:** accepted
+- **Date:** 2026-12-30
+- **Issue:** #20
+
+## Context
+
+A version that migrates the database and then never gets ready leaves the previous version facing a newer schema. The schema guard (architecture §8, step 8) makes the previous version refuse it, so the launcher's rollback would bring nothing back. The automatic rollback has to undo the database change too, before the previous version opens the database.
+
+Issue #20 proposed that the launcher restore the pre-migration backup, as files it knows nothing about. Two facts speak against it:
+
+- **The launcher is rarely updated.** Only `install.sh` replaces it (architecture §6), because it is owned by root and the service can't change what supervises it. A server that updates itself keeps the launcher of its last installation. Restore code in the launcher would reach only machines installed after it, and never the test server, which updates itself.
+- **The files alone aren't safe to swap.** A database in WAL mode is its file plus a WAL that may still hold committed transactions. A WAL left beside a database file that was replaced gets applied to it, and corrupts it. Without SQLite, the launcher can't fold the WAL in first, nor check that the backup is sound and at the schema of the version it is about to start.
+
+The rollback must also hold when the launcher isn't the one deciding. `install.sh` withdraws a request when it gives up on an update and starts the previous version itself. And after a run where neither version started, a newer update may come before the previous version ever starts again.
+
+## Decision
+
+The server undoes the change, at its start, before it migrates or reports ready (`apps/server/src/database/`).
+
+- **Every change is recorded first.** Before a server migrates, it copies the database into `backups/database/` through SQLite's backup API. It then records the change in `database-changes.json`: which version made it, the copy, and the schema before and after. Only then does it migrate.
+- **Kept or tentative.** A change is tentative until the launcher makes its version current. The launcher does that only after the version reported ready, which comes after its changes.
+  - The version marks its own changes kept as soon as `state.json` names it current. It can run for weeks before the next start, and that start may be of a release that ignores the database, such as one from before this decision. Its changes would then wait, tentative, for a later version to undo them.
+  - Each start also first marks as kept every change up to the last one by the current version, in case that version stopped before it could.
+- **Undone by whoever starts next.** It then undoes the tentative changes of any version other than itself. It checks the copy made before the first of them in a scratch file: the copy must be sound and hold no migration this server doesn't know. It folds the database's WAL in and keeps the database as it was. Then it renames the copy into place, and records the changes as undone.
+  - This covers the previous version started in place of the failed one, by the launcher or by `install.sh`. It also covers a newer update after a run where the previous version never started.
+  - A version tried again keeps its own tentative changes.
+  - A database file that SQLite can't read, which the failed update may have damaged, is set aside as it is, with its WAL. The update never got ready, so nothing was written through it.
+  - The rename is the only step that changes the database. A crash before the record repeats the undo at the next start, from the same copy.
+- **Going back by hand.** `install.sh --downgrade` asks for the older version with `"downgrade": true` in `pending.json`, after its warning. If the database is newer than that version, the version puts back the newest copy at its schema, or at an older one to migrate from. It records that as a tentative change of its own, with a copy of the database it replaced. If the older version then never gets ready, the version left undoes the going back like any other tentative change.
+- **The launcher doesn't change.** It still starts the current version in place of a failed one, and decides nothing about the database.
+
+## Consequences
+
+- The rollback holds on every installed server, with any launcher: what undoes the change is in the same bundle the updater brings.
+- A failed update loses nothing: it never got ready, so nothing was written through it. Going back by hand loses what was written since the copy, as `install.sh` warns. The database it replaced stays in `backups/database/` until the copies of five newer changes push it out.
+- Every migration costs a copy of the database. The copies of the last five changes stay, and so do those of tentative changes (architecture §15).
+- A server that systemd keeps restarting doesn't fill the disk. A migration that fails runs in one transaction, so the server forgets its change and removes the copy. Going back checks its copy before it records anything. Each start also removes what an interrupted one left: a scratch file, copies no change names.
+- **The format of `database-changes.json` only grows,** since an older server reads what a newer one wrote whenever it undoes that one's changes. A newer server may add kinds of change and fields, which an older one undoes and keeps as they are. Every change, whatever its kind, names a copy in `backups/database/` that is a plain SQLite file.
+- A damaged `database-changes.json` stops the server from starting, because guessing could put back the wrong copy or none. So does a copy that fails its check: the database is left as it was.
+- A version that changes the database must record the change first. Migrating is the only such change today, apart from going back. A restore from the restore screen (architecture §15) will have to record itself the same way.

@@ -123,6 +123,11 @@ export function planMigrations(db: Sqlite, migrations: readonly Migration[]): Mi
   };
 }
 
+/** How many migrations the database holds: its schema version. */
+export function schemaVersion(db: Sqlite): number {
+  return appliedMigrations(db).length;
+}
+
 function appliedMigrations(db: Sqlite): AppliedMigration[] {
   const table = db
     .prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'schema_migrations'")
