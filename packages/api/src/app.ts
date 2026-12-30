@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 import { authRoutes } from './modules/auth/routes.ts';
+import { devicesRoutes } from './modules/devices/routes.ts';
 import { metaRoutes } from './modules/meta/routes.ts';
 import { scanRoutes } from './modules/scan/routes.ts';
 import { setupRoutes } from './modules/setup/routes.ts';
@@ -50,6 +51,7 @@ export async function registerApi(
     clock: options.clock ?? Date.now,
     auth: { ...DEFAULT_AUTH_SETTINGS, ...options.auth },
     setupCode: options.setupCode,
+    pairing: options.pairing ?? (() => undefined),
   };
   let setupCode = options.setupCode;
   const routes = enforceRouteAccess(app, (request) => {
@@ -82,5 +84,6 @@ export async function registerApi(
   await app.register(setupRoutes, { ...context, prefix: '/api/v1' });
   await app.register(authRoutes, { ...context, prefix: '/api/v1' });
   await app.register(scanRoutes, { prefix: '/api/v1' });
+  await app.register(devicesRoutes, { ...context, prefix: '/api/v1' });
   return routes;
 }

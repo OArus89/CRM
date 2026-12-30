@@ -14,7 +14,7 @@ import {
 } from '@motoservice/db';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { registerApi } from './app.ts';
-import type { SetupCode } from './options.ts';
+import type { SetupCode, PairingInfo } from './options.ts';
 import type { RouteRecord } from './platform/access.ts';
 import { DEFAULT_AUTH_SETTINGS, type AuthSettings } from './platform/auth/caller.ts';
 import { DEVICE_HEADER, SESSION_HEADER } from './platform/auth/credentials.ts';
@@ -220,6 +220,14 @@ export interface TestApi {
   readonly clock: TestClock;
 }
 
+/** How a new device finds the test server (architecture §7.3, §7.4). */
+export const TEST_PAIRING: PairingInfo = {
+  caFingerprint:
+    'AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89',
+  bootstrapUrl: 'http://192.168.1.10:8088/',
+  qrText: (code) => `http://192.168.1.10:8088/#v=1&ca=abcd&p=8443&h=192.168.1.10&c=${code}`,
+};
+
 /** A ready API instance for `inject()` tests, with a database that holds one workshop. */
 export async function buildTestApi(
   options: { readonly auth?: Partial<AuthSettings> } = {},
@@ -234,6 +242,7 @@ export async function buildTestApi(
     database: db,
     auth: options.auth,
     clock: () => clock.now,
+    pairing: () => TEST_PAIRING,
   });
   app.addHook('onClose', () => db.close());
   await app.ready();

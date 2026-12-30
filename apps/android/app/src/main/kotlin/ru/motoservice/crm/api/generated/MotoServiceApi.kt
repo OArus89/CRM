@@ -114,4 +114,66 @@ class MotoServiceApi(
             body = ApiBody(body, ScanResolveRequestInput.serializer()),
             response = ScanResolution.serializer(),
         )
+
+    /**
+     * A one-time code that pairs a new PC or phone
+     *
+     * The code works once, for a device of its kind, for ten minutes. A new code replaces the
+     * caller's unused one for the same kind. A PC types it in; a phone scans it in qrText.
+     *
+     * `POST /api/v1/devices/pairing-codes`
+     */
+    suspend fun createPairingCode(body: PairingCodeRequestInput): PairingCode =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "devices", "pairing-codes"),
+            body = ApiBody(body, PairingCodeRequestInput.serializer()),
+            response = PairingCode.serializer(),
+        )
+
+    /**
+     * Pairs this device with a one-time pairing code
+     *
+     * A PC gets its device credential as a cookie; a phone gets it in the answer, to send in the
+     * X-Motoservice-Device header. A wrong, used or expired code always gets INVALID_PAIRING_CODE,
+     * and after too many an address gets RATE_LIMITED for a while. Then the user signs in.
+     *
+     * `POST /api/v1/devices/pair`
+     */
+    suspend fun pairDevice(body: PairRequestInput): PairResult =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "devices", "pair"),
+            body = ApiBody(body, PairRequestInput.serializer()),
+            response = PairResult.serializer(),
+        )
+
+    /**
+     * Every device ever paired, the newest first
+     *
+     * `GET /api/v1/devices`
+     */
+    suspend fun listDevices(): DeviceList =
+        transport.call(
+            method = "GET",
+            path = listOf("api", "v1", "devices"),
+            response = DeviceList.serializer(),
+        )
+
+    /**
+     * Revokes a device and ends its sessions at once
+     *
+     * A revoked device never reaches the API again; pairing it anew makes a new device. The version
+     * must be the one the client read, or the answer is CONFLICT. The device that sends this can
+     * not revoke itself: OWN_DEVICE.
+     *
+     * `POST /api/v1/devices/{deviceId}/revoke`
+     */
+    suspend fun revokeDevice(deviceId: String, body: RevokeDeviceRequestInput): Device =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "devices", deviceId, "revoke"),
+            body = ApiBody(body, RevokeDeviceRequestInput.serializer()),
+            response = Device.serializer(),
+        )
 }

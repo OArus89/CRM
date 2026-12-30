@@ -51,14 +51,17 @@ export const setupRequest = z
         ),
       password: z.string().min(PASSWORD_MIN_LENGTH).max(PASSWORD_MAX_LENGTH),
     }),
-    device: z.object({
-      name: z
-        .string()
-        .trim()
-        .min(1)
-        .max(DEVICE_NAME_MAX_LENGTH)
-        .describe('A name for the PC that sets the server up, which becomes its first device'),
-    }),
+    device: z
+      .object({
+        name: z
+          .string()
+          .trim()
+          .min(1)
+          .max(DEVICE_NAME_MAX_LENGTH)
+          .describe('A name for the PC that sets the server up, which becomes its first device'),
+      })
+      // Named, since Device is the paired device a client lists (devices.ts).
+      .meta({ id: 'SetupDevice' }),
   })
   .meta({ id: 'SetupRequest' });
 

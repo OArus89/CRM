@@ -1,4 +1,4 @@
-import { errorResponse, metaResponse } from '@motoservice/contracts';
+import { errorResponse, metaResponse, pairingCode } from '@motoservice/contracts';
 import { X509Certificate } from 'node:crypto';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -7,30 +7,69 @@ import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { migratedDatabase } from '@motoservice/api/testing';
+import {
+  addDevice,
+  addUser,
+  addWorkshop,
+  credentialHeaders,
+  migratedDatabase,
+  openSession,
+} from '@motoservice/api/testing';
+import type { Sqlite } from '@motoservice/db';
 import type { HostProfile } from './host/index.ts';
-import { startServer, type RunningServer } from './server.ts';
+import { pairingQrText } from './pairing-qr.ts';
+import { pairingInfo, startServer, type RunningServer } from './server.ts';
 import { DEFAULT_FEED_URL } from './updates/feed.ts';
 
 type Response = { status: number; headers: http.IncomingHttpHeaders; body: Buffer };
 
+/** A callback that collects a response and settles RESOLVE with it. */
+function collect(resolve: (response: Response) => void) {
+  return (response: http.IncomingMessage) => {
+    const chunks: Buffer[] = [];
+    response.on('data', (chunk: Buffer) => chunks.push(chunk));
+    response.on('end', () =>
+      resolve({
+        status: response.statusCode ?? 0,
+        headers: response.headers,
+        body: Buffer.concat(chunks),
+      }),
+    );
+  };
+}
+
 function get(url: string, ca?: string): Promise<Response> {
   return new Promise((resolve, reject) => {
-    const callback = (response: http.IncomingMessage) => {
-      const chunks: Buffer[] = [];
-      response.on('data', (chunk: Buffer) => chunks.push(chunk));
-      response.on('end', () =>
-        resolve({
-          status: response.statusCode ?? 0,
-          headers: response.headers,
-          body: Buffer.concat(chunks),
-        }),
-      );
-    };
     const request = url.startsWith('https:')
-      ? https.get(url, { ca }, callback)
-      : http.get(url, callback);
+      ? https.get(url, { ca }, collect(resolve))
+      : http.get(url, collect(resolve));
     request.on('error', reject);
+  });
+}
+
+function post(
+  url: string,
+  ca: string,
+  headers: Record<string, string>,
+  body: unknown,
+): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const payload = JSON.stringify(body);
+    const request = https.request(
+      url,
+      {
+        method: 'POST',
+        ca,
+        headers: {
+          ...headers,
+          'content-type': 'application/json',
+          'content-length': Buffer.byteLength(payload),
+        },
+      },
+      collect(resolve),
+    );
+    request.on('error', reject);
+    request.end(payload);
   });
 }
 
@@ -49,20 +88,30 @@ const profile = (dataDir: string, appDir = path.join(dataDir, 'no-app')): HostPr
   },
 });
 
-const start = (dataDir: string, appDir?: string) =>
+const start = (dataDir: string, appDir?: string, database: Sqlite = migratedDatabase()) =>
   startServer({
     profile: profile(dataDir, appDir),
-    database: migratedDatabase(),
+    database,
     serverVersion: '1.4.0-canary.7',
     logger: false,
   });
 
 let dataDir: string;
 let server: RunningServer;
+/** The headers of an owner signed in on a paired PC of the server's workshop. */
+let owner: Record<string, string>;
 
 beforeAll(async () => {
   dataDir = await mkdtemp(path.join(os.tmpdir(), 'motoservice-server-'));
-  server = await start(dataDir);
+  const database = migratedDatabase();
+  const workshopId = addWorkshop(database);
+  const userId = await addUser(database, workshopId, { login: 'owner', presets: ['owner'] });
+  const device = addDevice(database, workshopId);
+  owner = credentialHeaders(
+    device,
+    openSession(database, { workshopId, userId, deviceId: device.id }),
+  );
+  server = await start(dataDir, undefined, database);
 });
 
 afterAll(async () => {
@@ -204,6 +253,59 @@ describe('the app', () => {
 
     expect([https.status, bootstrap.status]).toEqual([404, 404]);
     expect(html).not.toContain('motoservice.apk');
+  });
+});
+
+describe('pairing codes', () => {
+  it('carry the CA of this server, and no address while it listens on loopback only', async () => {
+    const response = await post(
+      `https://127.0.0.1:${server.httpsPort}/api/v1/devices/pairing-codes`,
+      server.caCertificatePem,
+      owner,
+      { kind: 'phone' },
+    );
+
+    expect(response.status).toBe(200);
+    expect(pairingCode.parse(JSON.parse(response.body.toString('utf8')))).toMatchObject({
+      kind: 'phone',
+      caFingerprint: server.caFingerprint,
+      bootstrapUrl: null,
+      qrText: null,
+    });
+  });
+
+  it('lead to the bootstrap page at the likeliest LAN address, with the code in the QR code', () => {
+    const hosts = ['192.168.1.10', '10.0.0.5', 'workshop.local'];
+
+    const info = pairingInfo(hosts, 8443, 8088, 'AB:CD');
+
+    expect(info.bootstrapUrl).toBe('http://192.168.1.10:8088/');
+    expect(info.qrText('7KQ4-M2XD')).toBe(
+      pairingQrText({
+        hosts: ['192.168.1.10', '10.0.0.5', 'workshop.local'],
+        httpsPort: 8443,
+        bootstrapPort: 8088,
+        caFingerprint: 'AB:CD',
+        code: '7KQ4-M2XD',
+      }),
+    );
+    expect(info.qrText('7KQ4-M2XD')).toContain('&c=7KQ4-M2XD');
+  });
+
+  it('write an IPv6 address in brackets', () => {
+    expect(pairingInfo(['fd00::10'], 8443, 8088, 'AB:CD').bootstrapUrl).toBe(
+      'http://[fd00::10]:8088/',
+    );
+  });
+
+  it('carry only the CA on a server with no LAN address', () => {
+    const info = pairingInfo([], 8443, 8088, 'AB:CD');
+
+    expect([info.caFingerprint, info.bootstrapUrl, info.qrText('7KQ4-M2XD')]).toEqual([
+      'AB:CD',
+      null,
+      null,
+    ]);
   });
 });
 

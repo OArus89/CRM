@@ -13,7 +13,10 @@ export type PairingQr = {
   readonly bootstrapPort: number;
   /** The SHA-256 fingerprint of the workshop CA certificate, as hex pairs joined by colons. */
   readonly caFingerprint: string;
-  /** The one-time pairing code. There is none until devices arrive (R0): pairing only pins the CA. */
+  /**
+   * The one-time pairing code, in the owner's QR code (architecture §7.4). The bootstrap page's QR
+   * code has none: with it, pairing only pins the CA, until it leaves the page (#32).
+   */
   readonly code?: string | undefined;
 };
 
