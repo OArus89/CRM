@@ -16,6 +16,8 @@ export const ru = {
     downloadApp: 'Скачать приложение',
     appVersionLabel: 'Версия приложения',
     appChecksumLabel: 'Контрольная сумма файла (SHA-256)',
+    appChecksumHint:
+      'Сверьте её с суммой на странице MotoService, открытой по защищённому адресу: эта страница открыта без защиты, и сумму на ней могли подменить.',
     phoneIntro: 'Откройте на телефоне приложение MotoService и отсканируйте этот код.',
   },
   app: {
@@ -29,6 +31,8 @@ export const ru = {
       heading: 'Сервер мастерской',
       serverVersion: 'Версия сервера',
       apiVersion: 'Версия API',
+      appVersion: 'Приложение для телефонов',
+      appChecksum: 'Контрольная сумма приложения (SHA-256)',
       unavailable: 'Не удалось получить данные сервера.',
     },
     notFound: {

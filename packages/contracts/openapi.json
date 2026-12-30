@@ -74,6 +74,15 @@
             "minimum": 0,
             "exclusiveMinimum": true,
             "maximum": 9007199254740991
+          },
+          "latestAppVersionName": {
+            "description": "The version name of that APK, such as 1.4.0-canary.7; absent when it has none",
+            "type": "string"
+          },
+          "latestAppSha256": {
+            "description": "The SHA-256 of that APK as 64 lowercase hex digits, to check a download over plain HTTP against this trusted answer; absent when it has none",
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
           }
         },
         "required": [

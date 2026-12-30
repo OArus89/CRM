@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addApp } from './app-bundle.ts';
-import { fakeApkDir } from './fake-apk.ts';
+import { fakeApkDir, fakeSignedApk } from './fake-apk.ts';
 import { bundleLauncher, bundleServer } from './esbuild.ts';
 
 const VERSION = '9.8.7-canary.6';
@@ -79,7 +79,7 @@ describe('server bundle', () => {
   it('starts, tells the launcher it is ready, and serves its version and its app', async () => {
     const dataDir = path.join(root, 'server-data');
     const appDir = path.join(root, 'server-app');
-    await fakeApkDir(path.join(root, 'apk'), VERSION, 90_807_006, Buffer.from('the app'));
+    await fakeApkDir(path.join(root, 'apk'), VERSION, 90_807_006, fakeSignedApk('the app'));
     await addApp(path.join(root, 'apk'), appDir, VERSION);
     const [httpsPort, bootstrapPort] = await freePorts();
     const child = spawn(process.execPath, ['--enable-source-maps', serverBundle], {

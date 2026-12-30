@@ -76,10 +76,10 @@ describe('HTTPS server', () => {
     );
 
     expect(response.status).toBe(200);
-    expect(metaResponse.parse(JSON.parse(response.body.toString('utf8')))).toMatchObject({
-      serverVersion: '1.4.0-canary.7',
-      latestAppVersionCode: null,
-    });
+    const meta = metaResponse.parse(JSON.parse(response.body.toString('utf8')));
+    expect(meta).toMatchObject({ serverVersion: '1.4.0-canary.7', latestAppVersionCode: null });
+    expect(meta).not.toHaveProperty('latestAppVersionName');
+    expect(meta).not.toHaveProperty('latestAppSha256');
   });
 
   it('is refused by a client that does not trust the workshop CA', async () => {
@@ -162,6 +162,8 @@ describe('the app', () => {
 
     expect(metaResponse.parse(JSON.parse(response.body.toString('utf8')))).toMatchObject({
       latestAppVersionCode: 10_400_007,
+      latestAppVersionName: '1.4.0-canary.7',
+      latestAppSha256: sha256,
     });
   });
 

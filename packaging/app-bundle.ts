@@ -48,6 +48,9 @@ export async function addApp(
     throw new Error(`${metadataFile} names no APK file in its own directory`);
   }
   const apk = await readFile(path.join(apkDir, outputFile));
+  if (!hasSigningBlock(apk)) {
+    throw new Error(`${outputFile} is not signed, and Android would refuse to install it`);
+  }
   const manifest: AppManifest = {
     versionName,
     versionCode,
@@ -58,4 +61,25 @@ export async function addApp(
   await writeFile(path.join(appDir, 'motoservice.apk'), apk);
   await writeFile(path.join(appDir, 'app.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   return manifest;
+}
+
+const EOCD_SIGNATURE = 0x06054b50;
+const EOCD_SIZE = 22;
+const MAX_ZIP_COMMENT = 0xffff;
+const SIGNING_BLOCK_MAGIC = Buffer.from('APK Sig Block 42', 'latin1');
+
+/**
+ * Whether the APK carries an APK Signing Block (schemes v2 and later, which an app with minSdk 26 is
+ * signed with): its magic ends right where the ZIP central directory begins. An unsigned release
+ * build (app-release-unsigned.apk) has none.
+ */
+export function hasSigningBlock(apk: Buffer): boolean {
+  const lowest = Math.max(0, apk.length - EOCD_SIZE - MAX_ZIP_COMMENT);
+  for (let eocd = apk.length - EOCD_SIZE; eocd >= lowest; eocd -= 1) {
+    if (apk.readUInt32LE(eocd) !== EOCD_SIGNATURE) continue;
+    const centralDirectory = apk.readUInt32LE(eocd + 16);
+    const start = centralDirectory - SIGNING_BLOCK_MAGIC.length;
+    return start >= 0 && apk.subarray(start, centralDirectory).equals(SIGNING_BLOCK_MAGIC);
+  }
+  return false;
 }

@@ -65,6 +65,21 @@ class MotoServiceApiTest {
     }
 
     @Test
+    fun `reads the app's version name and SHA-256, which an older server doesn't send`() {
+        val sha256 = "ab".repeat(32)
+        answer(
+            200,
+            """{"serverVersion":"1.4.0","apiVersion":1,"minAppVersionCode":1,"latestAppVersionCode":10400007,""" +
+                """"latestAppVersionName":"1.4.0-canary.7","latestAppSha256":"$sha256"}""",
+        )
+
+        val meta = runBlocking { api.getMeta() }
+
+        assertEquals("1.4.0-canary.7", meta.latestAppVersionName)
+        assertEquals(sha256, meta.latestAppSha256)
+    }
+
+    @Test
     fun `reads a null the contract allows`() {
         answer(
             200,

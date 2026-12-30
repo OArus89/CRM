@@ -69,6 +69,10 @@ export interface components {
             minAppVersionCode: number;
             /** @description The version code of the APK this server offers; null when it has none */
             latestAppVersionCode: number | null;
+            /** @description The version name of that APK, such as 1.4.0-canary.7; absent when it has none */
+            latestAppVersionName?: string;
+            /** @description The SHA-256 of that APK as 64 lowercase hex digits, to check a download over plain HTTP against this trusted answer; absent when it has none */
+            latestAppSha256?: string;
         };
         ScanMatch: {
             /** @description The kind of record, such as work_order, vehicle, product or storage_location */

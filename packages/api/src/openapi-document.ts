@@ -6,7 +6,7 @@ import { openApiJson } from './platform/openapi.ts';
 export async function generateOpenApiJson(): Promise<string> {
   const app = Fastify();
   try {
-    await registerApi(app, { serverVersion: '0.0.0-dev', latestAppVersionCode: null });
+    await registerApi(app, { serverVersion: '0.0.0-dev', latestApp: null });
     await app.ready();
     return openApiJson(app);
   } finally {

@@ -52,7 +52,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   });
   await registerApi(api, {
     serverVersion: options.serverVersion,
-    latestAppVersionCode: appRelease?.versionCode ?? null,
+    latestApp: appRelease,
   });
   registerAppDownload(api, APP_PATH, appRelease);
   await registerWebUi(api, webDir);

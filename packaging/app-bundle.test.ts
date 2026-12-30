@@ -3,11 +3,11 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { addApp } from './app-bundle.ts';
-import { fakeApkDir } from './fake-apk.ts';
+import { addApp, hasSigningBlock } from './app-bundle.ts';
+import { fakeApkDir, fakeSignedApk } from './fake-apk.ts';
 
 let dir: string;
-const apk = Buffer.from('the release APK');
+const apk = fakeSignedApk('the release APK');
 
 beforeEach(async () => {
   dir = await mkdtemp(path.join(os.tmpdir(), 'motoservice-app-bundle-'));
@@ -15,6 +15,14 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
+});
+
+describe('hasSigningBlock', () => {
+  it('finds the block before the central directory, and nothing in an unsigned file', () => {
+    expect(hasSigningBlock(apk)).toBe(true);
+    expect(hasSigningBlock(Buffer.from('app-release-unsigned.apk, more or less'))).toBe(false);
+    expect(hasSigningBlock(Buffer.alloc(0))).toBe(false);
+  });
 });
 
 describe('addApp', () => {
@@ -44,6 +52,14 @@ describe('addApp', () => {
     await expect(
       addApp(path.join(dir, 'release'), path.join(dir, 'app'), '1.4.0-canary.7'),
     ).rejects.toThrow(/1\.4\.0-canary\.6, not 1\.4\.0-canary\.7/);
+  });
+
+  it('refuses an unsigned APK', async () => {
+    await fakeApkDir(path.join(dir, 'release'), '1.4.0', 10_400_999, Buffer.from('unsigned'));
+
+    await expect(addApp(path.join(dir, 'release'), path.join(dir, 'app'), '1.4.0')).rejects.toThrow(
+      /not signed/,
+    );
   });
 
   it('refuses split APKs and files outside the directory', async () => {
