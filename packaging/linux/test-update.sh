@@ -14,6 +14,7 @@ fi
 readonly STATE=/var/lib/motoservice/state.json
 readonly CONFIG=/etc/motoservice/config.json
 readonly CA=/var/lib/motoservice/tls/ca/ca.crt
+readonly DATABASE=/var/lib/motoservice/motoservice.db
 readonly VERSIONS=/opt/motoservice/versions
 readonly PORT=9080
 readonly TOKEN=ci-feed-token
@@ -107,6 +108,8 @@ expect "$new is current, after $old" "$(jq -c '[.current, .previous]' "$STATE")"
 grep -qF "GET /files/motoservice-$new-linux-x64.tar.gz 200" "$feed_dir/requests.log" ||
   fail "the tarball was not downloaded from the feed's file host"
 echo "ok: the tarball came from the feed's file host"
+# Its own binary of better-sqlite3 loaded, or it would not have started.
+expect "$new has its database" "$(stat -c '%U:%G' "$DATABASE")" motoservice:motoservice
 
 echo "--- A release that never gets ready is rolled back and left alone"
 cp "$feed_dir/canary-broken.json" "$feed_dir/canary.json"

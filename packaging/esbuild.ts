@@ -1,4 +1,5 @@
 import * as esbuild from 'esbuild';
+import { cp } from 'node:fs/promises';
 import path from 'node:path';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -21,14 +22,52 @@ const COMMON: esbuild.BuildOptions = {
   logLevel: 'warning',
 };
 
-/** The server and all its dependencies in one ES module, with `version` built in. */
-export async function bundleServer(outfile: string, version: string): Promise<void> {
+/**
+ * The server for PLATFORM, such as linux-x64, with `version` built in, in BUNDLE_DIR: server/main.mjs
+ * holds the server and all its JavaScript dependencies, and beside it is better-sqlite3's prebuilt
+ * binary for PLATFORM. The migrations go to migrations/, the place packages/db expects them relative
+ * to its code (MIGRATIONS_DIR).
+ */
+export async function bundleServer(
+  bundleDir: string,
+  version: string,
+  platform: string,
+): Promise<void> {
   await esbuild.build({
     ...COMMON,
     entryPoints: [path.join(ROOT, 'apps/server/src/main.ts')],
-    outfile,
+    outfile: path.join(bundleDir, 'server', 'main.mjs'),
     define: { __MOTOSERVICE_VERSION__: JSON.stringify(version) },
+    plugins: [sqliteFor(platform)],
+    // The binary goes beside main.mjs, which loads it by a path relative to itself.
+    loader: { '.node': 'copy' },
   });
+  // Its licence, which no comment in its code carries into main.mjs.LEGAL.txt.
+  await cp(
+    path.join(ROOT, 'packages/db/node_modules/better-sqlite3/LICENSE'),
+    path.join(bundleDir, 'server', 'better-sqlite3.LICENSE'),
+  );
+  await cp(path.join(ROOT, 'packages/db/migrations'), path.join(bundleDir, 'migrations'), {
+    recursive: true,
+  });
+}
+
+/**
+ * better-sqlite3 finds its binary at run time, by a path esbuild can't follow. Each platform's entry
+ * point, such as `better-sqlite3/linux-x64`, names its binary outright instead.
+ */
+function sqliteFor(platform: string): esbuild.Plugin {
+  return {
+    name: 'better-sqlite3-for-platform',
+    setup(build) {
+      build.onResolve({ filter: /^better-sqlite3$/ }, (args) =>
+        build.resolve(`better-sqlite3/${platform}`, {
+          kind: args.kind,
+          resolveDir: args.resolveDir,
+        }),
+      );
+    },
+  };
 }
 
 /** The launcher, which has no dependencies, in one ES module. */

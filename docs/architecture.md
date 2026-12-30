@@ -207,6 +207,7 @@ systemd: motoservice.service
   - **Pending version:** it gets three attempts. A version that reports ready only after its time is up still counts as failed.
     - If one gets ready, it becomes current.
     - If none does, the launcher starts the current version in its place, also with three attempts. Only if that one starts is the pending version marked failed, and then it is never tried again automatically.
+    - The launcher never touches the database. The current version, as it starts, puts back the database as the pending version found it (§8, step 6).
     - If neither starts, the machine may be at fault, not the release (an address not up yet at boot, a port taken). The launcher exits, and systemd starts it again later with the request still pending.
     - After at least three such runs in a row for the same request, spanning at least half an hour of the machine being up, the pending version is marked failed anyway, so that an update can't keep the server down. systemd restarts the launcher within seconds, so the half hour keeps a slow network at boot from using up the runs. It is measured on the boot clock (Linux's boot ID and uptime), which NTP setting the wall clock right can't move.
     - `state.json` keeps the count, how long the runs have spanned, and which request they are for (when `pending.json` was written). `install.sh` and the updater write a new request for each try, and each starts the count again.
@@ -341,12 +342,12 @@ A feed is where a server reads channel manifests and bundles. Both kinds serve t
 4. **Switch:** the server writes `pending.json` naming the new version and exits with code 75. The launcher then starts the new version (§6, The launcher).
    - **Beside install.sh:** while `install.sh` installs (its `.staging.*`, `.retired.*` or `.upgrade` folder in `/opt/motoservice`), or after it left an upgrade unfinished (`.upgrade`), the updater does nothing until it is done. After a download, and before it writes or withdraws a request, it checks again that `install.sh` hasn't started and that `pending.json` is as it read it.
 5. **Start-up of the new version:**
-   - If migrations are pending, it **always makes a pre-migration backup first**, however it was installed.
+   - If migrations are pending, it **always makes a pre-migration backup first**, however it was installed: a copy of the database in `backups/database/`, recorded in `database-changes.json` before it migrates (§9, Migrations).
    - It then migrates in one transaction (SQLite DDL is transactional), runs the integrity checks, and reports "ready" to the launcher.
 6. **Outcome:**
    - **Ready:** the launcher marks the version current.
-   - **Not ready after several attempts:** the launcher restores the pre-migration backup and starts the previous version. Once that one is ready, it marks the new one failed so it isn't retried automatically; if the previous version can't start either, the machine may be at fault and the new one stays pending, for about half an hour of such runs at most (§6, The launcher). The owner sees what happened. (The restore arrives with the first migrations: #20.)
-7. **Rolling back later is never automatic.** Once a version has served requests, going back means losing data written since the update. Only the owner can do it, after an explicit warning: `install.sh --downgrade` from the older release (§6). It records the version it went back from in `downgraded-from`, and the updater then takes only releases newer than that, so the version left doesn't come back by itself. Once a database exists, the older server refuses the newer schema (step 8) until the backup made before the update is restored, which #20 adds. Normally a fix is released forward instead.
+   - **Not ready after several attempts:** the launcher starts the previous version, which first puts back the copy made before the new one changed the database ([ADR 0002](adr/0002-undoing-a-failed-update.md)). Once that one is ready, the launcher marks the new one failed so it isn't retried automatically; if the previous version can't start either, the machine may be at fault and the new one stays pending, for about half an hour of such runs at most (§6, The launcher). The owner sees what happened.
+7. **Rolling back later is never automatic.** Once a version has served requests, going back means losing data written since the update. Only the owner can do it, after an explicit warning: `install.sh --downgrade` from the older release (§6). It records the version it went back from in `downgraded-from`, and the updater then takes only releases newer than that, so the version left doesn't come back by itself. The older server would refuse the newer schema (step 8), so `--downgrade` lets it put back the newest copy of the database at its schema: what was written since is lost, and the database it replaced is kept in `backups/database/` (ADR 0002). Normally a fix is released forward instead.
 8. **Schema guard:** an older server never opens a newer database.
 
 ### Clients
@@ -379,6 +380,8 @@ attachments/       files named by UUID; metadata lives in the `attachments` tabl
 tls/ca/            workshop CA; losing it means pairing every device again
 tls/server.*       server certificate and key, issued again whenever needed
 backups/           zipped backups with a manifest
+backups/database/  copies of the database made before each change to it, plain SQLite files (§8)
+database-changes.json  the latest changes to the database and their copies: kept, tentative or undone
 state.json         launcher state: the current, previous and failed versions
 pending.json       a version to try at the next start, from the updater or install.sh
 install-id         random ID made at the first update check; picks the rollout bucket (§8)
@@ -409,6 +412,7 @@ manifests-seen.json  when the newest manifest of each channel was signed; an old
   - **The runner** (`packages/db`) applies all pending migrations in one transaction and records each in `schema_migrations` with the SHA-256 of its file. The schema version is how many it holds.
   - Foreign keys are off while it migrates, as SQLite requires for recreating a table: dropping the old table would otherwise run its children's `ON DELETE` actions. `foreign_key_check` must find nothing before the commit.
   - **Schema guard:** a database holding a migration the server doesn't know, or one that differs from the server's, is refused (§8, step 8).
+  - **Undoing a failed update** ([ADR 0002](adr/0002-undoing-a-failed-update.md)): before migrating, the server copies the database and records the change in `database-changes.json`. A change is tentative until the launcher makes its version current. Each start keeps the changes of the current version, then undoes the tentative changes of any other version by putting back the copy made before the first of them, after checking it.
 
 **Enforcement inside the database** (what can be kept from spec §10.2 without RLS)
 - `PRAGMA foreign_keys=ON`. Composite foreign keys on `(workshop_id, id)` make references across workshops impossible.
@@ -608,7 +612,7 @@ Everything else stays in the web UI on PCs.
   - before every migration, which is mandatory and done by the server at start-up (§8);
   - on demand.
 - **Retention:**
-  - By default: 14 daily, 8 weekly, and the last 5 pre-migration backups.
+  - By default: 14 daily, 8 weekly, and the pre-migration copies of the last 5 changes to the database, with those of any change still tentative (§9, Migrations). Those copies hold the database alone.
   - A second destination (a mounted USB drive, or an SMB/NFS share) can be configured, and the wizard strongly recommends it.
 - **Restore:**
   - An owner-only screen.

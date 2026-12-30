@@ -135,8 +135,8 @@ It starts when `ci.yml` has passed on a push to `main` (`workflow_run`), in the 
 3. **Update-path test** (`packaging/linux/test-update.sh`, on the runner's systemd):
    - Install the latest stable release, following the canary channel. Before the first stable release, the latest canary is installed; before any release, this commit built as 0.0.0-dev. Only releases that hold a linux-x64 tarball count, and never the one being made. They are found among the repository's tags, so no list limit can hide a stable release behind newer canaries.
    - Point it at a local feed (`packaging/mock-feed.ts`) that serves this build with a manifest signed with the canary key (`packaging/linux/make-feed.sh`), and let it update itself.
-   - Verify that the server reached readiness and reports the new version. Once the server has a database, also verify that the pre-migration backup was made and the migrations ran.
-   - **Rollback test:** feed it a release that never gets ready. Verify that the launcher returns to the new version and marks the broken one failed, and that the updater then leaves it alone. Restoring the pre-migration backup is checked with #20.
+   - Verify that the server reached readiness, reports the new version and has its database.
+   - **Rollback test:** feed it a release that never gets ready. Verify that the launcher returns to the new version and marks the broken one failed, and that the updater then leaves it alone. That a broken release's changes to the database are undone is checked by the launcher bundle test (`packaging/bundle.test.ts`), with real server bundles.
 4. **App compatibility test** (with the app, #7): the previous stable APK on an emulator passes the API smoke suite against the new server, so phones that haven't updated keep working.
 5. **Publish:** a GitHub prerelease `vX.Y.Z-canary.N` with generated notes, holding the tarball and its `.sha256`. Then `apps/server/src/updates/sign-manifest.ts` signs `canary.json`, naming the tarball by its address in the GitHub API, and it replaces the one on the `channel-canary` release. The signer refuses a key the servers don't trust for the channel.
 
@@ -176,7 +176,7 @@ It is triggered by hand (`workflow_dispatch`) in the `stable` environment. Input
 3. **Start-up of the new version:**
    - It makes a pre-migration backup.
    - It migrates in one transaction, then runs the integrity checks and reports readiness.
-   - If the new version never gets ready, the launcher rolls back automatically (architecture §8).
+   - If the new version never gets ready, the launcher rolls back automatically, and the previous version puts back the database as the new one found it (architecture §8).
 4. **Schema guard:** an older server never opens a newer database.
 
 ### Clients
@@ -227,7 +227,7 @@ Record the result on the release issue.
 
 - **Versions:**
   - SemVer for the server, which also versions the web UI and the app.
-  - The schema version is the ID of the latest applied migration.
+  - The schema version is how many migrations the database holds (`schema_migrations`).
   - «О программе» shows the app version and the schema version.
 - **Changelog:** `CHANGELOG.md`, in English, generated from Conventional Commits.
 - **«Что нового»:**

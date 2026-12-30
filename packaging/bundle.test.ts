@@ -1,10 +1,11 @@
 // The real bundles, as `pnpm bundle` builds them, started the way the launcher and systemd start them.
 import { spawn, type ChildProcess } from 'node:child_process';
-import { copyFile, link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import https from 'node:https';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addApp } from './app-bundle.ts';
 import { fakeApkDir, fakeSignedApk } from './fake-apk.ts';
@@ -12,22 +13,79 @@ import { bundleLauncher, bundleServer } from './esbuild.ts';
 
 const VERSION = '9.8.7-canary.6';
 
+/** Migrations for the tests, in place of the committed ones: what a version finds, and an update. */
+const BEFORE = {
+  '0000_notes': [
+    'CREATE TABLE notes (id TEXT PRIMARY KEY) STRICT;',
+    "INSERT INTO notes (id) VALUES ('written before the update');",
+  ].join('\n--> statement-breakpoint\n'),
+};
+const UPDATE = { ...BEFORE, '0001_tags': 'CREATE TABLE tags (id TEXT PRIMARY KEY) STRICT;' };
+
 let root: string;
-let serverBundle: string;
+let serverBuild: string;
 let launcherBundle: string;
 const children: ChildProcess[] = [];
 
 beforeAll(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), 'motoservice-bundle-'));
-  serverBundle = path.join(root, 'build', 'server', 'main.mjs');
+  serverBuild = path.join(root, 'build', 'bundle');
   launcherBundle = path.join(root, 'build', 'launcher.mjs');
-  await bundleServer(serverBundle, VERSION);
+  // For this machine, so that the server bundle runs here too.
+  await bundleServer(serverBuild, VERSION, `${process.platform}-${process.arch}`);
   await bundleLauncher(launcherBundle);
 }, 60_000);
 
+/** A version in DIR: the server built above, with MIGRATIONS (tag: SQL) for the committed ones. */
+async function addVersion(dir: string, migrations: Record<string, string>): Promise<void> {
+  await cp(path.join(serverBuild, 'server'), path.join(dir, 'server'), { recursive: true });
+  await mkdir(path.join(dir, 'migrations', 'meta'), { recursive: true });
+  const entries = Object.keys(migrations).map((tag, idx) => ({
+    idx,
+    version: '6',
+    when: idx,
+    tag,
+    breakpoints: true,
+  }));
+  await writeFile(
+    path.join(dir, 'migrations', 'meta', '_journal.json'),
+    JSON.stringify({ version: '7', dialect: 'sqlite', entries }),
+  );
+  for (const [tag, sql] of Object.entries(migrations)) {
+    await writeFile(path.join(dir, 'migrations', `${tag}.sql`), sql);
+  }
+}
+
+/** What the database in DATA_DIR holds: its tables, and the rows of `notes`. */
+function readDatabase(dataDir: string): { tables: unknown[]; notes: unknown[] } {
+  const db = new DatabaseSync(path.join(dataDir, 'motoservice.db'), { readOnly: true });
+  try {
+    return {
+      tables: db
+        .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")
+        .all()
+        .map((row) => row.name),
+      notes: db
+        .prepare('SELECT id FROM notes ORDER BY id')
+        .all()
+        .map((row) => row.id),
+    };
+  } finally {
+    db.close();
+  }
+}
+
 afterAll(async () => {
-  for (const child of children) child.kill();
-  await rm(root, { recursive: true, force: true });
+  // Windows can't delete the SQLite binary while a server that loaded it is still exiting.
+  await Promise.all(
+    children.map(async (child) => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      const exited = new Promise((resolve) => child.once('exit', resolve));
+      child.kill();
+      await exited;
+    }),
+  );
+  await rm(root, { recursive: true, force: true, maxRetries: 5 });
 });
 
 /** Two ports that were free a moment ago. */
@@ -76,13 +134,16 @@ async function eventually<T>(attempt: () => Promise<T>, what: string): Promise<T
 }
 
 describe('server bundle', () => {
-  it('starts, tells the launcher it is ready, and serves its version and its app', async () => {
+  it('migrates its database, tells the launcher it is ready, and serves its version and its app', async () => {
     const dataDir = path.join(root, 'server-data');
     const appDir = path.join(root, 'server-app');
+    const versionDir = path.join(root, 'server-version');
+    await addVersion(versionDir, BEFORE);
     await fakeApkDir(path.join(root, 'apk'), VERSION, 90_807_006, fakeSignedApk('the app'));
     await addApp(path.join(root, 'apk'), appDir, VERSION);
     const [httpsPort, bootstrapPort] = await freePorts();
-    const child = spawn(process.execPath, ['--enable-source-maps', serverBundle], {
+    const server = path.join(versionDir, 'server', 'main.mjs');
+    const child = spawn(process.execPath, ['--enable-source-maps', server], {
       env: {
         ...process.env,
         MOTOSERVICE_PROFILE: 'development',
@@ -104,6 +165,11 @@ describe('server bundle', () => {
     const ca = await readFile(path.join(dataDir, 'tls', 'ca', 'ca.crt'), 'utf8');
 
     expect(ready).toEqual({ type: 'motoservice:ready', version: VERSION });
+    // better-sqlite3 loaded its binary, and the migrations beside the server ran.
+    expect(readDatabase(dataDir)).toEqual({
+      tables: ['notes', 'schema_migrations'],
+      notes: ['written before the update'],
+    });
     // What packaging writes is what the server reads.
     expect(await getMeta(httpsPort, ca)).toMatchObject({
       serverVersion: VERSION,
@@ -122,8 +188,7 @@ describe.skipIf(process.platform === 'win32')('launcher bundle', () => {
     const [httpsPort, bootstrapPort] = await freePorts();
 
     const good = path.join(installDir, 'versions', VERSION);
-    await mkdir(path.join(good, 'server'), { recursive: true });
-    await copyFile(serverBundle, path.join(good, 'server', 'main.mjs'));
+    await addVersion(good, {});
     await addRuntime(good);
     const broken = path.join(installDir, 'versions', '9.8.8');
     await mkdir(path.join(broken, 'server'), { recursive: true });
@@ -135,17 +200,7 @@ describe.skipIf(process.platform === 'win32')('launcher bundle', () => {
     await writeFile(path.join(dataDir, 'pending.json'), JSON.stringify({ version: '9.8.8' }));
     await writeFile(configFile, JSON.stringify({ httpsPort, bootstrapPort, listen: '127.0.0.1' }));
 
-    const launcher = spawn(process.execPath, [launcherBundle], {
-      env: {
-        ...process.env,
-        MOTOSERVICE_INSTALL_DIR: installDir,
-        MOTOSERVICE_DATA_DIR: dataDir,
-        MOTOSERVICE_CONFIG: configFile,
-        MOTOSERVICE_READY_TIMEOUT_MS: '1000',
-      },
-      stdio: ['ignore', 'ignore', 'inherit'],
-    });
-    children.push(launcher);
+    const launcher = startLauncher(installDir, dataDir, configFile);
 
     const ca = await eventually(
       () => readFile(path.join(dataDir, 'tls', 'ca', 'ca.crt'), 'utf8'),
@@ -165,12 +220,84 @@ describe.skipIf(process.platform === 'win32')('launcher bundle', () => {
 
     expect(meta.serverVersion).toBe(VERSION);
     expect(state).toEqual({ current: VERSION, failed: ['9.8.8'] });
-
-    const exit = new Promise<number | null>((resolve) => launcher.once('exit', resolve));
-    launcher.kill('SIGTERM');
-    expect(await exit).toBe(0);
+    expect(await stopLauncher(launcher)).toBe(0);
   }, 60_000);
+
+  it('puts the database back as it was when a version that migrated it never gets ready', async () => {
+    const installDir = path.join(root, 'opt-db');
+    const dataDir = path.join(root, 'launcher-db-data');
+    const configFile = path.join(root, 'config-db.json');
+    const [httpsPort, bootstrapPort] = await freePorts();
+    const good = path.join(installDir, 'versions', VERSION);
+    await addVersion(good, BEFORE);
+    await addRuntime(good);
+    // It migrates, then stops before it is ready: a broken app.json stops a server (architecture §6).
+    const broken = path.join(installDir, 'versions', '9.8.8');
+    await addVersion(broken, UPDATE);
+    await addRuntime(broken);
+    await mkdir(path.join(broken, 'app'), { recursive: true });
+    await writeFile(path.join(broken, 'app', 'app.json'), '{');
+    await mkdir(dataDir, { recursive: true });
+    await writeFile(path.join(dataDir, 'state.json'), JSON.stringify({ current: VERSION }));
+    await writeFile(configFile, JSON.stringify({ httpsPort, bootstrapPort, listen: '127.0.0.1' }));
+
+    // The current version runs first, and makes the database.
+    const before = startLauncher(installDir, dataDir, configFile);
+    const ca = await eventually(
+      () => readFile(path.join(dataDir, 'tls', 'ca', 'ca.crt'), 'utf8'),
+      'the workshop CA',
+    );
+    await eventually(() => getMeta(httpsPort, ca), 'the current version');
+    expect(await stopLauncher(before)).toBe(0);
+    // Then the update is asked for.
+    await writeFile(path.join(dataDir, 'pending.json'), JSON.stringify({ version: '9.8.8' }));
+    const after = startLauncher(installDir, dataDir, configFile);
+    await eventually(async () => {
+      const state = JSON.parse(await readFile(path.join(dataDir, 'state.json'), 'utf8')) as {
+        failed?: unknown;
+      };
+      if (!Array.isArray(state.failed) || state.failed.length === 0) throw new Error('No verdict');
+    }, 'the verdict on 9.8.8');
+    const meta = await getMeta(httpsPort, ca);
+    expect(await stopLauncher(after)).toBe(0);
+
+    expect(meta.serverVersion).toBe(VERSION);
+    expect(readDatabase(dataDir)).toEqual({
+      tables: ['notes', 'schema_migrations'],
+      notes: ['written before the update'],
+    });
+    const { changes } = JSON.parse(
+      await readFile(path.join(dataDir, 'database-changes.json'), 'utf8'),
+    ) as { changes: { by: string; kept: boolean; undone?: { by: string } }[] };
+    expect(changes.map(({ by, kept, undone }) => [by, kept, undone?.by])).toEqual([
+      [VERSION, true, undefined],
+      ['9.8.8', false, VERSION],
+    ]);
+  }, 90_000);
 });
+
+/** The launcher bundle, as systemd starts it, with a short time to get ready. */
+function startLauncher(installDir: string, dataDir: string, configFile: string): ChildProcess {
+  const launcher = spawn(process.execPath, [launcherBundle], {
+    env: {
+      ...process.env,
+      MOTOSERVICE_INSTALL_DIR: installDir,
+      MOTOSERVICE_DATA_DIR: dataDir,
+      MOTOSERVICE_CONFIG: configFile,
+      MOTOSERVICE_READY_TIMEOUT_MS: '1000',
+    },
+    stdio: ['ignore', 'ignore', 'inherit'],
+  });
+  children.push(launcher);
+  return launcher;
+}
+
+/** Stops the launcher as systemd does, and resolves to its exit code. */
+async function stopLauncher(launcher: ChildProcess): Promise<number | null> {
+  const exit = new Promise<number | null>((resolve) => launcher.once('exit', resolve));
+  launcher.kill('SIGTERM');
+  return exit;
+}
 
 /** A version's node/bin/node: the test's own Node, linked rather than copied where possible. */
 async function addRuntime(bundleDir: string): Promise<void> {

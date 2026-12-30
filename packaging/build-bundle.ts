@@ -30,7 +30,7 @@ const launcherDir = path.join(ROOT, 'dist/launcher');
 await rm(bundleDir, { recursive: true, force: true });
 await rm(launcherDir, { recursive: true, force: true });
 
-await bundleServer(path.join(bundleDir, 'server/main.mjs'), version);
+await bundleServer(bundleDir, version, PLATFORM);
 await bundleLauncher(path.join(launcherDir, 'launcher.mjs'));
 await cp(webDir, path.join(bundleDir, 'web'), { recursive: true });
 // The app of the same release (architecture §13), from the output directory of the Android release

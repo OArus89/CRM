@@ -33,11 +33,30 @@ export function openDatabase(file: string): Sqlite {
 
 /**
  * Copies the database into `file` through SQLite's online backup API: a consistent copy, WAL
- * included, while the database stays open. The copy is a plain database file, which the launcher
- * can put back without knowing SQLite (#20). It overwrites `file`.
+ * included, while the database stays open. The copy is a plain database file. It overwrites `file`.
  */
 export async function backupDatabase(db: Sqlite, file: string): Promise<void> {
   await db.backup(file);
+}
+
+/**
+ * Closes the database after folding its WAL into the file, so that the file alone holds every
+ * committed change and can be copied or replaced. Closing the last connection removes the WAL and
+ * shared-memory files. It fails if another connection keeps the checkpoint from completing.
+ */
+export function closeDatabase(db: Sqlite): void {
+  try {
+    const [result] = db.pragma('wal_checkpoint(TRUNCATE)') as CheckpointResult[];
+    if (result !== undefined && result.busy !== 0) {
+      throw new Error(`Another connection holds ${db.name}, so its WAL can't be folded in`);
+    }
+  } finally {
+    db.close();
+  }
+}
+
+interface CheckpointResult {
+  busy: number;
 }
 
 /**

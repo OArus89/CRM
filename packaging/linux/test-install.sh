@@ -20,6 +20,7 @@ readonly UNIT=/etc/systemd/system/motoservice.service
 readonly TOKEN=/var/lib/motoservice/feed-token
 readonly HELD=/var/lib/motoservice/downgraded-from
 readonly CA=/var/lib/motoservice/tls/ca/ca.crt
+readonly DATABASE=/var/lib/motoservice/motoservice.db
 readonly DROP_IN=/etc/systemd/system/motoservice.service.d
 
 work=$(mktemp -d)
@@ -145,6 +146,8 @@ expect "the channel given before is kept" "$(jq -r .channel "$CONFIG")" canary
 expect "the stand-in feed is kept" "$(jq -r .feedUrl "$CONFIG")" http://127.0.0.1:9/repos/none
 expect "the service runs as motoservice" \
   "$(ps -o user:32= -p "$(systemctl show --property MainPID --value motoservice)")" motoservice
+# Under the unit's sandbox and umask, so no other user reads it.
+expect "the server made its database" "$(stat -c '%U:%G %a' "$DATABASE")" "motoservice:motoservice 640"
 systemd-analyze security motoservice --no-pager | tail -n 1
 
 refused "--no-start on an installed server" "MotoService is already installed here" \
@@ -320,6 +323,7 @@ refused "going back without --downgrade" "run install.sh with --downgrade to go 
   "$work/second/install.sh"
 "$work/second/install.sh" --downgrade
 expect "the API serves $v2" "$(served)" "$v2"
+expect "the request lets $v2 put back an older database" "$(jq -c . "$PENDING")" "{\"version\":\"$v2\",\"downgrade\":true}"
 expect "$v2 is current, after 9.9.5" "$(jq -c '[.current, .previous]' "$STATE")" "[\"$v2\",\"9.9.5\"]"
 expect "the updater is told to leave 9.9.5 alone" "$(cat "$HELD")" 9.9.5
 expect "in a file of the service" "$(stat -c '%U:%G %a' "$HELD")" "motoservice:motoservice 640"

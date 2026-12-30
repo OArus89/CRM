@@ -47,8 +47,9 @@ Options:
   --feed-token-file FILE   token for the update feed; its public releases need none
   --open-firewall          open both ports in ufw or firewalld
   --no-start               enable the service for the next boot without starting it
-  --downgrade              install a release older than the installed one, which can lose
-                           data written since the installed one started
+  --downgrade              install a release older than the installed one; the database goes
+                           back to its copy from before a newer version changed it, losing
+                           what was written since
   -h, --help               show this help
 USAGE
 }
@@ -594,9 +595,9 @@ if [ -e "$DATA_DIR/state.json" ]; then
   order=$(compare_versions "$version" "$current")
   if [ "$order" -lt 0 ]; then
     if ! $downgrade; then
-      fail "this release, $version, is older than the installed $current. Going back can lose data written since $current started (architecture §8): install $current or a newer release, or run install.sh with --downgrade to go back anyway"
+      fail "this release, $version, is older than the installed $current. Going back puts back the copy of the database made before a newer version changed it, so what was written since is lost (architecture §8): install $current or a newer release, or run install.sh with --downgrade to go back anyway"
     fi
-    echo "install.sh: going back from $current to $version; data written since $current started can be lost (architecture §8)" >&2
+    echo "install.sh: going back from $current to $version; if a newer version changed the database, it goes back to the copy made before, and what was written since is lost (architecture §8)" >&2
   fi
   case " $failed " in
     *" $version "*)
@@ -802,7 +803,13 @@ else
   #    version is withdrawn.
   swap_in_release
   systemctl enable --quiet "$SERVICE"
-  printf '{ "version": "%s" }\n' "$version" | write_data_file pending.json
+  if [ "$order" -lt 0 ]; then
+    # The owner accepted losing data with --downgrade, so the older version may put back the copy
+    # of the database made before a newer version changed it (architecture §8, step 7).
+    printf '{ "version": "%s", "downgrade": true }\n' "$version" | write_data_file pending.json
+  else
+    printf '{ "version": "%s" }\n' "$version" | write_data_file pending.json
+  fi
   sync
   step "Starting MotoService $version"
   start_and_wait "$version" "$probe_host" "$https_port"
