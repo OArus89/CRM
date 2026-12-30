@@ -11,8 +11,15 @@ import {
 import type { Credentials } from './credentials.ts';
 import { hashPassword, hashToken, newToken, verifyPassword } from './secrets.ts';
 
-const { devices, permissionSetPermissions, permissionSets, sessions, userPermissionSets, users } =
-  schema;
+const {
+  devices,
+  permissionSetPermissions,
+  permissionSets,
+  sessions,
+  userPermissionSets,
+  users,
+  workshops,
+} = schema;
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -44,10 +51,20 @@ export interface Caller {
   readonly permissions: ReadonlySet<PermissionCode>;
 }
 
-/** What a client learns about its caller: who is signed in, what they may do, and until when. */
-export function sessionOf(caller: Caller): Session {
+/**
+ * What a client learns about its caller: who is signed in, in which workshop, what they may do,
+ * and until when.
+ */
+export function sessionOf(db: Sqlite, caller: Caller): Session {
+  const workshop = ormOf(db)
+    .select({ name: workshops.name, timezone: workshops.timezone })
+    .from(workshops)
+    .where(eq(workshops.id, caller.workshopId))
+    .get();
+  if (workshop === undefined) throw new Error("The caller's workshop does not exist");
   return {
     user: caller.user,
+    workshop,
     permissions: [...caller.permissions].sort(),
     expiresAt: caller.session.expiresAt,
   };

@@ -12,3 +12,4 @@ export {
   type FieldControl,
   type FieldProps,
 } from './components/field.tsx';
+export { QrCode, type QrCodeProps } from './components/qr-code.tsx';

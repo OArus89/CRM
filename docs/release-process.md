@@ -201,7 +201,7 @@ It is triggered by hand (`workflow_dispatch`) in the `stable` environment. Input
 Run against the canary test server and phones. CI can't cover real phones, real cameras or the Windows desktop experience.
 
 1. **Fresh install:** `install.sh` on a clean Ubuntu LTS virtual machine (for example a KVM guest on the test host, never the shared host itself), and the production image. `install.sh` prints the setup code (the production image keeps it in `/var/lib/motoservice/setup-code` and the journal, architecture §19, O14). The code sets the server up from the browser's setup wizard: the owner is created and signed in, and the recovery code is shown once, with a sheet to print. Once the PC has used its credentials, the code is spent; sign out and in again. CI's `package` job checks the same through the API.
-2. **PC** (Chrome and Edge on Windows): bootstrap page, CA import, pairing, installing the PWA, printing a work order and labels, a USB barcode scanner.
+2. **PC** (Chrome and Edge on Windows): bootstrap page, CA import, pairing a second PC with the code from Settings → Устройства (the fingerprint on both screens matches), revoking it there (it drops to the pairing page), installing the PWA, printing a work order and labels, a USB barcode scanner.
 3. **Phone:**
    - Install the APK and pair by QR.
    - Sign in with a PIN and with a fingerprint.

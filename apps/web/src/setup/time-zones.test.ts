@@ -1,5 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { timeZoneOptions, usableTimeZone } from './time-zones.ts';
+import {
+  browserTimeZone,
+  timeZoneOptions,
+  usableTimeZone,
+  workshopTimeZone,
+} from './time-zones.ts';
+
+describe('workshopTimeZone', () => {
+  const workshop = (timezone: string) => ({ workshop: { name: 'Moto Garage', timezone } });
+
+  it("is the workshop's", () => {
+    expect(workshopTimeZone(workshop('Pacific/Chatham'))).toBe('Pacific/Chatham');
+  });
+
+  it("is the browser's for a session without one, or with one the browser can't use", () => {
+    expect(workshopTimeZone({})).toBe(browserTimeZone());
+    expect(workshopTimeZone(workshop('Etc/Unknown'))).toBe(browserTimeZone());
+  });
+});
 
 describe('usableTimeZone', () => {
   it('keeps a zone the browser can show times in', () => {

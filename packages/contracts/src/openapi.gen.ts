@@ -150,7 +150,7 @@ export interface paths {
         put?: never;
         /**
          * Pairs this device with a one-time pairing code
-         * @description A PC gets its device credential as a cookie; a phone gets it in the answer, to send in the X-Motoservice-Device header. A wrong, used or expired code always gets INVALID_PAIRING_CODE, and after too many an address gets RATE_LIMITED for a while. Then the user signs in.
+         * @description A PC gets its device credential as a cookie; a phone gets it in the answer, to send in the X-Motoservice-Device header. A wrong, used or expired code, or one whose user is deactivated or may no longer pair devices, always gets INVALID_PAIRING_CODE, and after too many an address gets RATE_LIMITED for a while. Then the user signs in.
          */
         post: operations["pairDevice"];
         delete?: never;
@@ -187,7 +187,7 @@ export interface paths {
         put?: never;
         /**
          * Revokes a device and ends its sessions at once
-         * @description A revoked device never reaches the API again; pairing it anew makes a new device. The version must be the one the client read, or the answer is CONFLICT. The device that sends this can not revoke itself: OWN_DEVICE.
+         * @description A revoked device never reaches the API again; pairing it anew makes a new device. The version must be the one the client read, or the answer is CONFLICT; a device revoked already is answered as it is, whatever the version, so that a retry after a lost answer succeeds. The device that sends this can not revoke itself: OWN_DEVICE.
          */
         post: operations["revokeDevice"];
         delete?: never;
@@ -252,6 +252,11 @@ export interface components {
             };
             device: components["schemas"]["SetupDeviceInput"];
         };
+        SessionWorkshop: {
+            name: string;
+            /** @description The IANA time zone, such as Europe/Moscow, in which a client shows the workshop's times */
+            timezone: string;
+        };
         Session: {
             user: {
                 id: string;
@@ -259,6 +264,8 @@ export interface components {
                 login: string;
                 displayName: string;
             };
+            /** @description The workshop signed in to; older servers send none */
+            workshop?: components["schemas"]["SessionWorkshop"];
             /** @description Every permission the user holds, such as scan.resolve. A client hides what the user may not do; the server checks it anyway. */
             permissions: string[];
             /** @description When the session ends at the latest, in epoch milliseconds. It also ends after a time unused. */
@@ -271,6 +278,8 @@ export interface components {
                 login: string;
                 displayName: string;
             };
+            /** @description The workshop signed in to; older servers send none */
+            workshop?: components["schemas"]["SessionWorkshop"];
             /** @description Every permission the user holds, such as scan.resolve. A client hides what the user may not do; the server checks it anyway. */
             permissions: string[];
             /** @description When the session ends at the latest, in epoch milliseconds. It also ends after a time unused. */
@@ -367,6 +376,8 @@ export interface components {
                 login: string;
                 displayName: string;
             };
+            /** @description The workshop signed in to; older servers send none */
+            workshop?: components["schemas"]["SessionWorkshop"];
             /** @description Every permission the user holds, such as scan.resolve. A client hides what the user may not do; the server checks it anyway. */
             permissions: string[];
             /** @description When the session ends at the latest, in epoch milliseconds. It also ends after a time unused. */

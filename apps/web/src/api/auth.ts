@@ -42,10 +42,10 @@ export async function setAccess(queryClient: QueryClient, access: Access): Promi
 
 /** POST /api/v1/auth/sign-in: the browser gets the session as a cookie. */
 export async function signIn(body: SignInRequest): Promise<Session> {
-  const { user, permissions, expiresAt } = await call(() =>
+  const { user, workshop, permissions, expiresAt } = await call(() =>
     api.POST('/api/v1/auth/sign-in', { body }),
   );
-  return { user, permissions, expiresAt };
+  return { user, workshop, permissions, expiresAt };
 }
 
 /** POST /api/v1/auth/sign-out: ends the session, and the server clears its cookie. */
