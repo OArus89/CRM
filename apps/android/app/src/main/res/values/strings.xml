@@ -4,6 +4,7 @@
     <string name="app_name" translatable="false">MotoService</string>
     <string name="back">Назад</string>
     <string name="cancel">Отмена</string>
+    <string name="open_settings">Открыть настройки</string>
 
     <string name="home_not_paired">Телефон ещё не подключён к серверу мастерской</string>
     <string name="home_pair_hint">На компьютере мастерской откройте страницу подключения к серверу MotoService и отсканируйте QR-код из раздела «Телефон».</string>
@@ -14,7 +15,6 @@
     <string name="home_server_online">Сервер на связи, версия %1$s</string>
     <string name="home_server_offline">Сервер недоступен. Телефон должен быть в сети мастерской.</string>
     <string name="home_server_wrong_certificate">Сервер предъявил чужой сертификат. Подключите телефон заново.</string>
-    <string name="home_app_outdated">Сервер требует более новую версию приложения. Обновите его со страницы подключения к серверу.</string>
     <string name="home_scan_button">Сканировать код</string>
     <string name="home_retry">Проверить связь</string>
     <string name="home_forget">Отключить от сервера</string>
@@ -35,7 +35,6 @@
     <string name="scan_camera_needed">Для сканирования нужен доступ к камере.</string>
     <string name="scan_allow_camera">Разрешить доступ к камере</string>
     <string name="scan_camera_blocked">Доступ к камере запрещён. Разрешите его в настройках приложения: «Разрешения» → «Камера».</string>
-    <string name="scan_open_settings">Открыть настройки</string>
     <string name="scan_torch_on">Включить фонарик</string>
     <string name="scan_torch_off">Выключить фонарик</string>
 
@@ -47,6 +46,26 @@
     <string name="result_unreachable">Сервер недоступен, код не отправлен.</string>
     <string name="result_failed">Сервер не смог обработать код (%1$s).</string>
     <string name="result_scan_again">Сканировать ещё</string>
+
+    <string name="update_available">Доступно обновление: версия %1$s.</string>
+    <string name="update_required">Сервер работает только с более новой версией приложения. Обновите его до версии %1$s, чтобы продолжить работу.</string>
+    <string name="update_required_unavailable">Сервер работает только с более новой версией приложения, но не предлагает её. Обратитесь к администратору мастерской.</string>
+    <string name="update_button">Обновить приложение</string>
+    <string name="update_permission">Чтобы обновиться, разрешите приложению MotoService устанавливать приложения: в настройках включите «Разрешить установку из этого источника».</string>
+    <string name="update_downloading">Загружаем обновление…</string>
+    <string name="update_confirm">Подтвердите обновление в окне Android. После обновления приложение закроется: откройте его снова.</string>
+    <string name="update_confirm_again">Открыть окно подтверждения</string>
+    <string name="update_cancelled">Обновление отменено.</string>
+    <string name="update_failed_network">Не удалось загрузить обновление: сервер недоступен.</string>
+    <string name="update_failed_certificate">Не удалось загрузить обновление: сервер предъявил чужой сертификат.</string>
+    <string name="update_failed_changed">Загруженный файл не совпал с описанием на сервере. Возможно, сервер только что обновился: попробуйте ещё раз.</string>
+    <string name="update_failed_unavailable">Сервер больше не предлагает это обновление.</string>
+    <string name="update_failed_busy">Сервер занят. Попробуйте обновиться через минуту.</string>
+    <string name="update_failed_conflict">Android не может заменить установленное приложение: новая версия подписана другим ключом. Удалите приложение и установите его заново со страницы подключения к серверу.</string>
+    <string name="update_failed_saving">Не удалось сохранить обновление на телефоне. Проверьте, хватает ли места, и попробуйте ещё раз.</string>
+    <string name="update_failed_storage">На телефоне не хватает места для обновления.</string>
+    <string name="update_failed_blocked">Установка приложений заблокирована на этом телефоне.</string>
+    <string name="update_failed">Android не смог установить обновление.</string>
 
     <!-- Barcode formats, by the names printed on labels. -->
     <string name="format_qr" translatable="false">QR</string>

@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import ru.motoservice.crm.BuildConfig
 import ru.motoservice.crm.R
 import ru.motoservice.crm.api.ApiException
 import ru.motoservice.crm.api.generated.Meta
@@ -25,6 +26,9 @@ import ru.motoservice.crm.server.PairingResult
 import ru.motoservice.crm.server.ServerConnection
 import ru.motoservice.crm.server.isCertificateRefusal
 import ru.motoservice.crm.server.pair
+import ru.motoservice.crm.update.AppUpdates
+import ru.motoservice.crm.update.UpdateCheck
+import ru.motoservice.crm.update.updateCheck
 import java.io.IOException
 
 sealed interface Screen {
@@ -79,7 +83,11 @@ data class UiState(
     val status: ServerStatus = ServerStatus.Checking,
     /** A message for the home screen, such as why pairing failed. */
     @StringRes val notice: Int? = null,
-)
+) {
+    /** What the server says about this app: a newer one, or one it requires. */
+    val updateCheck: UpdateCheck
+        get() = (status as? ServerStatus.Online)?.let { updateCheck(it.meta, BuildConfig.VERSION_CODE.toLong()) } ?: UpdateCheck.NONE
+}
 
 /**
  * The app's one screen state (architecture §13: MVVM). Pairing and scanning results show only once
@@ -93,6 +101,16 @@ class AppViewModel(
     private var pairing: Job? = null
     private val mutableState = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = mutableState.asStateFlow()
+
+    /** Updating the app from the paired server. */
+    val updates =
+        AppUpdates(
+            application,
+            viewModelScope,
+            connection = { connection },
+            offer = { mutableState.value.updateCheck.offer },
+            onServerChanged = { refreshStatus(quietly = true) },
+        )
 
     init {
         viewModelScope.launch {
@@ -171,9 +189,14 @@ class AppViewModel(
         }
     }
 
-    fun refreshStatus() {
+    /**
+     * Asks the server for its meta again. Done [quietly], when the app comes back to the front, the
+     * last status shows until the answer comes, and a check already under way is left to finish.
+     */
+    fun refreshStatus(quietly: Boolean = false) {
         val connection = connection ?: return
-        mutableState.update { it.copy(status = ServerStatus.Checking) }
+        if (quietly && mutableState.value.status == ServerStatus.Checking) return
+        if (!quietly) mutableState.update { it.copy(status = ServerStatus.Checking) }
         viewModelScope.launch {
             val status =
                 try {
@@ -192,6 +215,7 @@ class AppViewModel(
 
     fun forgetServer() {
         connection = null
+        updates.cancel()
         mutableState.update { it.copy(server = null, status = ServerStatus.Checking, notice = null) }
         viewModelScope.launch(Dispatchers.IO) { store.clear() }
     }

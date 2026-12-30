@@ -356,8 +356,14 @@ A feed is where a server reads channel manifests and bundles. Both kinds serve t
   - Each server bundle contains the APK built from the same commit.
   - The app reads `GET /api/v1/meta`: server version, API version, `minAppVersionCode` and `latestAppVersionCode`, plus `latestAppVersionName` and `latestAppSha256` when the server offers an app.
   - Fields added to a response after its first release are optional, so a newer app still reads an older server's answer (the generated Kotlin models give them defaults).
-  - When a newer APK exists, the app shows «Доступно обновление». It downloads the APK over the pinned connection, and Android asks for confirmation. Android also requires the same signing key as the installed app.
-  - Below `minAppVersionCode`, the app blocks work until it is updated.
+  - When a newer APK exists, the app shows «Доступно обновление» on its home screen, and updates when the person asks:
+    - It downloads the APK over the pinned connection from `/app/motoservice.apk`. Older apps know only that path, so it never changes.
+    - It installs nothing that doesn't match meta's `latestAppSha256`. A server offers an app only with its version name and SHA-256.
+    - Android's package installer takes it in a session restricted to the app's package. Android asks the person to confirm, and installs only an APK with the installed app's signing key and a higher version code.
+    - The first time, the person lets the app install apps (Android's «install unknown apps» setting); the update goes on when they come back.
+    - Android stops the app to replace it, so the person opens it again. The app checks meta again whenever it comes back to the front.
+  - Below `minAppVersionCode`, the app blocks work until it is updated: the home screen offers only the update.
+  - The development build (version code 1) is never offered an update, since a release carries another signing key.
 - **Compatibility rule:**
   - Changes to `/api/v1` are additive only.
   - A breaking change needs `/api/v2`, and v1 stays for at least one stable release. oasdiff enforces this in CI.
