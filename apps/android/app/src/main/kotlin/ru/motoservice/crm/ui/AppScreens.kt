@@ -2,6 +2,7 @@ package ru.motoservice.crm.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
@@ -46,7 +47,8 @@ fun MotoServiceApp(viewModel: AppViewModel) {
     Scaffold { innerPadding ->
         val modifier = Modifier.fillMaxSize().padding(innerPadding)
         when (val screen = state.screen) {
-            Screen.Home -> HomeScreen(state, viewModel, modifier)
+            // Nothing for the moment the stored pairing takes to read, rather than "not paired".
+            Screen.Home -> if (state.loaded) HomeScreen(state, viewModel, modifier) else Box(modifier.fillMaxSize())
             Screen.PairingScanner ->
                 ScannerScreen(R.string.scan_title_pairing, Barcode.FORMAT_QR_CODE, viewModel::onPairingCode, viewModel::goHome, modifier)
             Screen.CodeScanner ->

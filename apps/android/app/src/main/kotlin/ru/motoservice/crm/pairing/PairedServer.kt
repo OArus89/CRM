@@ -2,6 +2,7 @@ package ru.motoservice.crm.pairing
 
 import android.content.Context
 import androidx.core.content.edit
+import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.Base64
 
@@ -31,12 +32,33 @@ class PairedServerStore(
 ) {
     private val preferences = context.getSharedPreferences("paired_server", Context.MODE_PRIVATE)
 
+    /**
+     * The paired server, or null if there is none. A record the app can't read, half written or from
+     * a format it doesn't know, is cleared: the phone then shows as unpaired and can pair again.
+     */
     fun load(): PairedServer? {
         val ca = preferences.getString(CA, null) ?: return null
-        val hosts = preferences.getString(HOSTS, null)?.split('\n')?.filter { it.isNotEmpty() }
-        val port = preferences.getInt(PORT, 0)
-        if (hosts.isNullOrEmpty() || port == 0) return null
-        return PairedServer(Base64.getDecoder().decode(ca), port, hosts)
+        val server = readable(ca, preferences.getInt(PORT, 0), preferences.getString(HOSTS, null))
+        if (server == null) clear()
+        return server
+    }
+
+    private fun readable(
+        ca: String,
+        port: Int,
+        hosts: String?,
+    ): PairedServer? {
+        val usable = hosts?.split('\n')?.filter { PairingCode.usable(it) }
+        if (usable.isNullOrEmpty() || port !in 1..MAX_PORT) return null
+        return try {
+            val der = Base64.getDecoder().decode(ca)
+            WorkshopTls.certificate(der)
+            PairedServer(der, port, usable)
+        } catch (ignored: IllegalArgumentException) {
+            null
+        } catch (ignored: CertificateException) {
+            null
+        }
     }
 
     /** Writes [server] before it returns, so pairing reports success only once it is kept. */
@@ -56,5 +78,6 @@ class PairedServerStore(
         const val CA = "ca_certificate"
         const val PORT = "https_port"
         const val HOSTS = "hosts"
+        const val MAX_PORT = 65_535
     }
 }

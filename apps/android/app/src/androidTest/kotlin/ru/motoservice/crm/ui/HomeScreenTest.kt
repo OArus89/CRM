@@ -2,6 +2,7 @@ package ru.motoservice.crm.ui
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -25,8 +26,15 @@ class HomeScreenTest {
         PairedServerStore(context).clear()
 
         ActivityScenario.launch(MainActivity::class.java).use {
-            compose.onNodeWithText(context.getString(R.string.home_not_paired)).assertIsDisplayed()
+            val notPaired = context.getString(R.string.home_not_paired)
+            // Home shows once the stored pairing has been read, off the main thread.
+            compose.waitUntil(TIMEOUT_MILLIS) { compose.onAllNodesWithText(notPaired).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(notPaired).assertIsDisplayed()
             compose.onNodeWithText(context.getString(R.string.home_pair_button)).assertIsDisplayed()
         }
+    }
+
+    private companion object {
+        const val TIMEOUT_MILLIS = 5_000L
     }
 }

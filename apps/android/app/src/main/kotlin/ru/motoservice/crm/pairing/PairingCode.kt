@@ -42,7 +42,7 @@ sealed interface PairingCode {
         private val HOST = Regex("[A-Za-z0-9.:-]{1,253}")
 
         /** A host the app can connect to: made of HOST's characters, and one OkHttp, which builds the URL, accepts. */
-        private fun usable(host: String): Boolean =
+        fun usable(host: String): Boolean =
             HOST.matches(host) &&
                 try {
                     HttpUrl.Builder().host(host)

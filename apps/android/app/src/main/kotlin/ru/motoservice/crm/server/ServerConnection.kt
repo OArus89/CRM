@@ -11,7 +11,8 @@ import ru.motoservice.crm.pairing.PairedServer
 import ru.motoservice.crm.pairing.PairingLink
 import ru.motoservice.crm.pairing.WorkshopTls
 import java.io.IOException
-import javax.net.ssl.SSLException
+import java.security.cert.CertificateException
+import javax.net.ssl.SSLPeerUnverifiedException
 import javax.net.ssl.X509TrustManager
 
 /** `https://<host>:<port>/`, with an IPv6 address in brackets. */
@@ -42,8 +43,8 @@ class ServerConnection(
     private val client = clientFor(WorkshopTls.trusting(server.caCertificate))
 
     /**
-     * Runs [request] against the first host that answers. When none does, the error is the TLS
-     * one if any host failed TLS, since that may be another device on the server's old address.
+     * Runs [request] against the first host that answers. When none does, the error is a refused
+     * certificate if any host's was, since that may be another device on the server's old address.
      */
     suspend fun <T> call(request: suspend (MotoServiceApi) -> T): T {
         var failure: IOException? = null
@@ -53,7 +54,7 @@ class ServerConnection(
                 server = server.preferring(host)
                 return result
             } catch (error: IOException) {
-                if (failure !is SSLException) failure = error
+                if (failure == null || !isCertificateRefusal(failure)) failure = error
             }
         }
         throw failure ?: IOException("The paired server has no hosts")
@@ -110,11 +111,20 @@ private suspend fun firstContact(
         val meta = MotoServiceApi(ApiTransport(clientFor(trust), baseUrl(host, link.httpsPort))).getMeta()
         val ca = trust.ca ?: return PairingResult.WrongCertificate
         PairingResult.Paired(PairedServer(ca.encoded, link.httpsPort, link.hosts).preferring(host), meta)
-    } catch (ignored: SSLException) {
-        PairingResult.WrongCertificate
-    } catch (ignored: IOException) {
-        PairingResult.Unreachable
+    } catch (error: IOException) {
+        if (isCertificateRefusal(error)) PairingResult.WrongCertificate else PairingResult.Unreachable
     } catch (error: ApiException) {
         PairingResult.ServerError(error)
     }
 }
+
+private const val MAX_CAUSES = 16
+
+/**
+ * Whether [error] means the server's certificate isn't the workshop's, or isn't this host's: a trust
+ * manager refused the chain, or the name didn't match. Any other TLS failure, such as a connection
+ * reset during the handshake, is a network failure.
+ */
+fun isCertificateRefusal(error: Throwable): Boolean =
+    error is SSLPeerUnverifiedException ||
+        generateSequence(error) { it.cause }.take(MAX_CAUSES).any { it is CertificateException }

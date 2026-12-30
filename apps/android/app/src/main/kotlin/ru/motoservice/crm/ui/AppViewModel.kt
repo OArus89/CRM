@@ -5,6 +5,7 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,9 +23,9 @@ import ru.motoservice.crm.pairing.PairingCode
 import ru.motoservice.crm.scan.ScannedCode
 import ru.motoservice.crm.server.PairingResult
 import ru.motoservice.crm.server.ServerConnection
+import ru.motoservice.crm.server.isCertificateRefusal
 import ru.motoservice.crm.server.pair
 import java.io.IOException
-import javax.net.ssl.SSLException
 
 sealed interface Screen {
     data object Home : Screen
@@ -71,6 +72,8 @@ sealed interface ScanOutcome {
 }
 
 data class UiState(
+    /** Whether the stored pairing has been read: until then Home can't tell a paired phone from a new one. */
+    val loaded: Boolean = false,
     val screen: Screen = Screen.Home,
     val server: PairedServer? = null,
     val status: ServerStatus = ServerStatus.Checking,
@@ -87,6 +90,7 @@ class AppViewModel(
 ) : AndroidViewModel(application) {
     private val store = PairedServerStore(application)
     private var connection: ServerConnection? = null
+    private var pairing: Job? = null
     private val mutableState = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = mutableState.asStateFlow()
 
@@ -94,6 +98,7 @@ class AppViewModel(
         viewModelScope.launch {
             val server = withContext(Dispatchers.IO) { store.load() }
             if (server != null) connect(server, status = ServerStatus.Checking)
+            mutableState.update { it.copy(loaded = true) }
         }
     }
 
@@ -101,7 +106,11 @@ class AppViewModel(
 
     fun scanCode() = mutableState.update { it.copy(screen = Screen.CodeScanner, notice = null) }
 
-    fun goHome() = mutableState.update { it.copy(screen = Screen.Home) }
+    /** Back to Home. Leaving the pairing screen gives the pairing up: the person never saw it succeed. */
+    fun goHome() {
+        pairing?.cancel()
+        mutableState.update { it.copy(screen = Screen.Home) }
+    }
 
     fun onPairingCode(code: ScannedCode) {
         when (val parsed = PairingCode.parse(code.text)) {
@@ -109,18 +118,35 @@ class AppViewModel(
             is PairingCode.NewerFormat -> showHome(R.string.pairing_newer_format)
             is PairingCode.Valid -> {
                 mutableState.update { it.copy(screen = Screen.Pairing) }
-                viewModelScope.launch {
-                    when (val result = pair(parsed.link)) {
-                        is PairingResult.Paired -> {
-                            withContext(Dispatchers.IO) { store.save(result.server) }
-                            connect(result.server, ServerStatus.Online(result.meta))
-                            showHome(R.string.pairing_done)
-                        }
-                        PairingResult.WrongCertificate -> showHome(R.string.pairing_wrong_certificate)
-                        PairingResult.Unreachable -> showHome(R.string.pairing_unreachable)
-                        is PairingResult.ServerError -> showHome(R.string.pairing_server_error)
+                pairing?.cancel()
+                pairing =
+                    viewModelScope.launch {
+                        val result = pair(parsed.link)
+                        // Unless the person left the pairing screen meanwhile.
+                        if (mutableState.value.screen == Screen.Pairing) finishPairing(result)
                     }
-                }
+            }
+        }
+    }
+
+    private suspend fun finishPairing(result: PairingResult) {
+        when (result) {
+            is PairingResult.Paired -> {
+                withContext(Dispatchers.IO) { store.save(result.server) }
+                connect(result.server, ServerStatus.Online(result.meta))
+                showHome(R.string.pairing_done)
+            }
+
+            PairingResult.WrongCertificate -> {
+                showHome(R.string.pairing_wrong_certificate)
+            }
+
+            PairingResult.Unreachable -> {
+                showHome(R.string.pairing_unreachable)
+            }
+
+            is PairingResult.ServerError -> {
+                showHome(R.string.pairing_server_error)
             }
         }
     }
@@ -152,10 +178,8 @@ class AppViewModel(
             val status =
                 try {
                     ServerStatus.Online(connection.call { it.getMeta() })
-                } catch (ignored: SSLException) {
-                    ServerStatus.WrongCertificate
-                } catch (ignored: IOException) {
-                    ServerStatus.Offline
+                } catch (error: IOException) {
+                    if (isCertificateRefusal(error)) ServerStatus.WrongCertificate else ServerStatus.Offline
                 } catch (ignored: ApiException) {
                     ServerStatus.Offline
                 }
