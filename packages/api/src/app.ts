@@ -51,9 +51,28 @@ export async function registerApi(
     auth: { ...DEFAULT_AUTH_SETTINGS, ...options.auth },
     setupCode: options.setupCode,
   };
-  const routes = enforceRouteAccess(app, (request) =>
-    authenticate(context.db, credentialsOf(request), context.clock(), context.auth),
-  );
+  let setupCode = options.setupCode;
+  const routes = enforceRouteAccess(app, (request) => {
+    const authentication = authenticate(
+      context.db,
+      credentialsOf(request),
+      context.clock(),
+      context.auth,
+    );
+    // A device reached the server with its credential, so the setup is done (setupStage): its
+    // code is spent, once, so that install.sh and the journal stop showing it.
+    if (authentication.kind === 'signed-in' && setupCode !== undefined) {
+      const spent = setupCode;
+      setupCode = undefined;
+      void spent.spend().catch((error: unknown) => {
+        request.log.error(
+          { err: error },
+          'The setup is done, but its code stays in its file until the next start',
+        );
+      });
+    }
+    return authentication;
+  });
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   installErrorHandlers(app);

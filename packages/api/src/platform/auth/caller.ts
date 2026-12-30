@@ -267,6 +267,8 @@ export async function signIn(
       });
     }
     orm.insert(sessions).values(session).run();
+    // Its credential reached the server, as on any signed-in request.
+    orm.update(devices).set({ lastSeenAt: now }).where(eq(devices.id, device.id)).run();
     recordAudit(db, {
       ...audited,
       actorId: user.id,

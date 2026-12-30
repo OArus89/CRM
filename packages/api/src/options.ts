@@ -2,13 +2,13 @@ import type { Sqlite } from '@motoservice/db';
 import type { AuthSettings } from './platform/auth/caller.ts';
 
 /**
- * The one-time code that sets up a server not set up yet (architecture §6, First run). The server
- * makes it at start-up and keeps it in a file, so that it outlives restarts.
+ * The code that sets up a new server (architecture §6, First run). The server makes it at start-up
+ * and keeps it in a file, so that it outlives restarts, until the setup is done.
  */
 export interface SetupCode {
   /** As the server made it, such as 7KQ4-M2XD-9H3B. */
   readonly code: string;
-  /** Called once the server is set up, to forget the code. */
+  /** Called once the setup is done, when a device first reaches the server: forgets the code. */
   spend(): Promise<void>;
 }
 
@@ -24,7 +24,7 @@ export type ApiOptions = {
   } | null;
   /** The workshop's database, opened and migrated. */
   readonly database: Sqlite;
-  /** The setup code, while the server is not set up; without it, nothing can set it up. */
+  /** The setup code, until the setup is done (setupStage); without it, nothing can set it up. */
   readonly setupCode?: SetupCode;
   /** How long sessions last; the defaults otherwise. */
   readonly auth?: Partial<AuthSettings>;

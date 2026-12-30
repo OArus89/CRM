@@ -12,7 +12,7 @@ import {
 } from '../../platform/auth/credentials.ts';
 import { GuessThrottle } from '../../platform/auth/throttle.ts';
 import { ApiError } from '../../platform/errors.ts';
-import { isSetUp, setUp } from './set-up.ts';
+import { setUp, setupStage } from './set-up.ts';
 
 const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
 
@@ -38,10 +38,12 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
     schema: {
       operationId: 'getSetup',
       summary: 'Whether the server still waits to be set up',
+      description:
+        'True until the server has a workshop and has heard from a device it paired since: the answer to a setup may never have reached its PC, which then sets the server up again.',
       tags: ['setup'],
       response: { 200: setupState, default: errorResponse },
     },
-    handler: () => ({ needed: !isSetUp(db) }),
+    handler: () => ({ needed: setupStage(db) !== 'done' }),
   });
 
   app.route({
@@ -53,14 +55,14 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
       operationId: 'setUp',
       summary: 'Sets up a new server: its workshop, its owner, and the PC that sends this',
       description:
-        'Takes the one-time setup code that install.sh printed. The owner is signed in on this PC, which becomes the first paired device: a browser gets both credentials as cookies. A wrong code always gets INVALID_SETUP_CODE, and after too many an address gets RATE_LIMITED for a while. Once the server is set up, it answers ALREADY_SET_UP, and the code is gone.',
+        'Takes the setup code that install.sh printed. The owner is signed in on this PC, which becomes the first paired device: a browser gets both credentials as cookies. A wrong code always gets INVALID_SETUP_CODE, and after too many an address gets RATE_LIMITED for a while. Until a device reaches the server with its credential, a setup replaces the one before, as its answer may have been lost: the devices paired before are revoked. After that, the code is spent and the answer is ALREADY_SET_UP.',
       tags: ['setup'],
       body: setupRequest,
       response: { 200: setupResult, default: errorResponse },
     },
     handler: async (request, reply) => {
       const now = clock();
-      if (isSetUp(db)) throw alreadySetUp();
+      if (setupStage(db) === 'done') throw alreadySetUp();
       const { code, workshop, owner, device } = request.body;
       const timezone = canonicalTimeZone(workshop.timezone);
       if (timezone === undefined) {
@@ -99,14 +101,12 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
       attempt.succeeded();
       if (result.kind === 'already-set-up') throw alreadySetUp();
 
-      request.log.info('The server is set up');
-      // Spent: the workshop exists now, and every later setup is refused for it anyway.
-      await setupCode.spend().catch((error: unknown) => {
-        request.log.error(
-          { err: error },
-          'The setup code is spent, but its file stays until the next start',
-        );
-      });
+      // The code stays until a device reaches the server: the PC may never get this answer.
+      request.log.info(
+        result.replaced
+          ? 'The server is set up again: no device had used the setup before'
+          : 'The server is set up',
+      );
       setCookie(reply, DEVICE_COOKIE, result.deviceCredential, DEVICE_COOKIE_MAX_AGE_MS);
       setCookie(reply, SESSION_COOKIE, result.sessionToken, result.caller.session.expiresAt - now);
       return { ...sessionOf(result.caller), recoveryCode: result.recoveryCode };

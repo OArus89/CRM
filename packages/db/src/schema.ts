@@ -209,6 +209,10 @@ export const devices = sqliteTable(
     name: text('name').notNull(),
     /** The SHA-256 of the device's credential, which only the device holds. */
     credentialHash: text('credential_hash').notNull(),
+    /**
+     * When its credential last reached the server, to the minute or so; empty until it first does.
+     * Until a device's does, a server's setup is not done (architecture §6, First run).
+     */
     lastSeenAt: integer('last_seen_at'),
     revokedAt: integer('revoked_at'),
     version: integer('version').notNull().default(1),

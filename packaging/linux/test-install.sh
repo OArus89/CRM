@@ -50,6 +50,7 @@ setup_needed() {
 }
 
 # set_up CODE: sets the server up with CODE, as the first PC would, and prints the HTTP status.
+# The cookies it gets are in $work/cookies.
 set_up() {
   local body
   # shellcheck disable=SC2016
@@ -59,12 +60,30 @@ set_up() {
     owner: { displayName: "CI owner", login: "owner", password: "ci-password-2026" },
     device: { name: "CI" }
   }')
-  curl -sS --max-time 30 --cacert "$CA" -o /dev/null -w '%{http_code}' \
+  curl -sS --max-time 30 --cacert "$CA" -o /dev/null -w '%{http_code}' -c "$work/cookies" \
     -H 'content-type: application/json' --data "$body" https://localhost:8443/api/v1/setup
+}
+
+# signed_in JAR: the HTTP status of asking for the session with the cookies in JAR.
+signed_in() {
+  curl -sS --max-time 5 --cacert "$CA" -o /dev/null -w '%{http_code}' -b "$1" \
+    https://localhost:8443/api/v1/auth/session
 }
 
 exists() {
   if [ -e "$1" ]; then echo yes; else echo no; fi
+}
+
+# gone FILE: whether FILE is gone within five seconds.
+gone() {
+  for _ in $(seq 50); do
+    if [ ! -e "$1" ]; then
+      echo yes
+      return
+    fi
+    sleep 0.1
+  done
+  echo no
 }
 
 wait_served() {
@@ -189,8 +208,14 @@ expect "the file holds the code printed" "$(cat "$SETUP_CODE")" "$code"
 expect "the server waits to be set up" "$(setup_needed)" true
 expect "a wrong code is refused" "$(set_up 0000-0000-0000)" 401
 expect "the code sets the server up" "$(set_up "$code")" 200
-expect "the code's file is gone" "$(exists "$SETUP_CODE")" no
-expect "the code works once" "$(set_up "$code")" 409
+cp "$work/cookies" "$work/cookies-lost"
+# Until the PC uses what it got, as the answer may never have reached it.
+expect "the code stays" "$(exists "$SETUP_CODE")" yes
+expect "and sets the server up again" "$(set_up "$code")" 200
+expect "which revokes what the first setup gave" "$(signed_in "$work/cookies-lost")" 401
+expect "the PC is signed in" "$(signed_in "$work/cookies")" 200
+expect "so the code's file is gone" "$(gone "$SETUP_CODE")" yes
+expect "and the code works no more" "$(set_up "$code")" 409
 
 refused "--no-start on an installed server" "MotoService is already installed here" \
   "$work/second/install.sh" --no-start

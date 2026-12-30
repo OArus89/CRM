@@ -26,6 +26,9 @@ class MotoServiceApi(
     /**
      * Whether the server still waits to be set up
      *
+     * True until the server has a workshop and has heard from a device it paired since: the answer
+     * to a setup may never have reached its PC, which then sets the server up again.
+     *
      * `GET /api/v1/setup`
      */
     suspend fun getSetup(): SetupState =
@@ -38,10 +41,12 @@ class MotoServiceApi(
     /**
      * Sets up a new server: its workshop, its owner, and the PC that sends this
      *
-     * Takes the one-time setup code that install.sh printed. The owner is signed in on this PC,
-     * which becomes the first paired device: a browser gets both credentials as cookies. A wrong
-     * code always gets INVALID_SETUP_CODE, and after too many an address gets RATE_LIMITED for a
-     * while. Once the server is set up, it answers ALREADY_SET_UP, and the code is gone.
+     * Takes the setup code that install.sh printed. The owner is signed in on this PC, which
+     * becomes the first paired device: a browser gets both credentials as cookies. A wrong code
+     * always gets INVALID_SETUP_CODE, and after too many an address gets RATE_LIMITED for a while.
+     * Until a device reaches the server with its credential, a setup replaces the one before, as
+     * its answer may have been lost: the devices paired before are revoked. After that, the code is
+     * spent and the answer is ALREADY_SET_UP.
      *
      * `POST /api/v1/setup`
      */

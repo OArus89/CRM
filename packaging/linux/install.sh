@@ -881,6 +881,6 @@ echo "Workshop certificate SHA-256: $fingerprint"
 setup_code=$(read_data_file setup-code 2>/dev/null) || setup_code=
 if [[ $setup_code =~ ^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$ ]]; then
   echo "Setup code: $setup_code"
-  echo "  On the first PC, open the CRM and set up the workshop with it. It works once."
+  echo "  On the first PC, open the CRM and set up the workshop with it."
 fi
 echo "Log: journalctl -u motoservice"

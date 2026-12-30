@@ -94,7 +94,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     // O14), it is in the journal too, and in a file that install.sh prints.
     if (options.setupCode !== undefined) {
       api.log.info(
-        `Not set up yet. On the first PC, open the CRM and set up the workshop with the setup code ${options.setupCode.code}`,
+        `The setup is not done. On the first PC, open the CRM and set up the workshop with the setup code ${options.setupCode.code}`,
       );
     }
 

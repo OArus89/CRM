@@ -1,5 +1,5 @@
 export { registerApi, SERVER_VERSION_HEADER } from './app.ts';
-export { isSetUp } from './modules/setup/set-up.ts';
+export { setupStage } from './modules/setup/set-up.ts';
 export type { ApiOptions, SetupCode } from './options.ts';
 export { isSetupCode, newSetupCode } from './platform/auth/codes.ts';
 export { enforceRouteAccess, isRouteAccess } from './platform/access.ts';

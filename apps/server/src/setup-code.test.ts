@@ -5,6 +5,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { prepareSetupCode, SETUP_CODE_FILE } from './setup-code.ts';
 
 const CODE = /^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/;
+/** Whether the setup is open: not done yet. */
+const OPEN = true;
+const DONE = false;
 
 let dataDir: string;
 let file: string;
@@ -19,12 +22,12 @@ afterEach(async () => {
 });
 
 describe('prepareSetupCode', () => {
-  it('makes a code for a server that is not set up, and keeps it through restarts', async () => {
-    const first = await prepareSetupCode(dataDir, false);
+  it('makes a code for a server whose setup is not done, and keeps it through restarts', async () => {
+    const first = await prepareSetupCode(dataDir, OPEN);
 
     expect(first?.code).toMatch(CODE);
     expect(await readFile(file, 'utf8')).toBe(`${first?.code}\n`);
-    expect((await prepareSetupCode(dataDir, false))?.code).toBe(first?.code);
+    expect((await prepareSetupCode(dataDir, OPEN))?.code).toBe(first?.code);
     // Written through a temporary file, which is gone.
     expect(await readdir(dataDir)).toEqual([SETUP_CODE_FILE]);
   });
@@ -32,14 +35,14 @@ describe('prepareSetupCode', () => {
   it('replaces a file that holds no code', async () => {
     await writeFile(file, 'garbage\n');
 
-    const setup = await prepareSetupCode(dataDir, false);
+    const setup = await prepareSetupCode(dataDir, OPEN);
 
     expect(setup?.code).toMatch(CODE);
     expect(await readFile(file, 'utf8')).toBe(`${setup?.code}\n`);
   });
 
   it('forgets the code once it is spent', async () => {
-    const setup = await prepareSetupCode(dataDir, false);
+    const setup = await prepareSetupCode(dataDir, OPEN);
 
     await setup?.spend();
     await setup?.spend();
@@ -47,10 +50,10 @@ describe('prepareSetupCode', () => {
     expect(await readdir(dataDir)).toEqual([]);
   });
 
-  it('gives a server that is set up no code, and removes one its setup left behind', async () => {
+  it('gives a server whose setup is done no code, and removes one left behind', async () => {
     await writeFile(file, '7KQ4-M2XD-9H3B\n');
 
-    expect(await prepareSetupCode(dataDir, true)).toBeUndefined();
+    expect(await prepareSetupCode(dataDir, DONE)).toBeUndefined();
     expect(await readdir(dataDir)).toEqual([]);
   });
 });

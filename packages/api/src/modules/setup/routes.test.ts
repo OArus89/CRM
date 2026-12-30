@@ -8,6 +8,7 @@ import { verifyPassword } from '../../platform/auth/secrets.ts';
 import {
   buildFreshTestApi,
   buildTestApi,
+  signedInAs,
   TEST_NOW,
   TEST_SETUP_CODE,
   type FreshTestApi,
@@ -61,6 +62,18 @@ function cookiesSet(response: { headers: Record<string, unknown> }): string {
     .join('; ');
 }
 
+/** GET /auth/session with the cookies RESPONSE set: what the PC does with them next. */
+function sessionWith(
+  api: { app: FreshTestApi['app'] },
+  response: { headers: Record<string, unknown> },
+) {
+  return api.app.inject({
+    method: 'GET',
+    url: '/api/v1/auth/session',
+    headers: { cookie: cookiesSet(response) },
+  });
+}
+
 /** Every value the database holds, as one text. */
 function everything(api: FreshTestApi): string {
   const tables = api.db
@@ -70,13 +83,15 @@ function everything(api: FreshTestApi): string {
 }
 
 describe('GET /api/v1/setup', () => {
-  it('says a new server waits to be set up, and one that is set up does not', async () => {
+  it('says a server waits for its setup until it hears from the PC that sent it', async () => {
     const api = await freshApi();
 
     const before = await setupNeeded(api);
-    await setUp(api, setupBody());
+    const response = await setUp(api, setupBody());
+    const pending = await setupNeeded(api);
+    await sessionWith(api, response);
 
-    expect(before).toBe(true);
+    expect([before, pending]).toEqual([true, true]);
     expect(await setupNeeded(api)).toBe(false);
   });
 });
@@ -105,11 +120,7 @@ describe('POST /api/v1/setup', () => {
         /^motoservice_session=[\w-]{43}; Path=\/; Max-Age=2592000; HttpOnly; Secure; SameSite=Strict$/,
       ),
     ]);
-    const check = await api.app.inject({
-      method: 'GET',
-      url: '/api/v1/auth/session',
-      headers: { cookie: cookiesSet(response) },
-    });
+    const check = await sessionWith(api, response);
     expect(check.statusCode).toBe(200);
     expect(session.parse(check.json()).user.login).toBe('ivan.petrov');
   });
@@ -153,7 +164,13 @@ describe('POST /api/v1/setup', () => {
         .all(),
     ).toEqual([{ preset: 'owner' }]);
     const [device] = orm.select().from(schema.devices).all();
-    expect(device).toMatchObject({ kind: 'pc', name: 'Front desk', revokedAt: null });
+    // Not seen until its credential reaches the server.
+    expect(device).toMatchObject({
+      kind: 'pc',
+      name: 'Front desk',
+      lastSeenAt: null,
+      revokedAt: null,
+    });
     expect(
       orm
         .select()
@@ -174,25 +191,104 @@ describe('POST /api/v1/setup', () => {
     ]);
   });
 
-  it('spends the code, so that it sets the server up once', async () => {
+  it('spends the code once the PC that sent the setup uses what it got', async () => {
     const api = await freshApi();
 
     const first = await setUp(api, setupBody());
+    const spentBefore = api.spent();
+    const used = await sessionWith(api, first);
+    await sessionWith(api, first);
     const again = await setUp(api, setupBody());
 
     expect(first.statusCode).toBe(200);
-    expect(api.spent()).toBe(1);
+    expect(used.statusCode).toBe(200);
+    // Spent by the first request that used it, and only once.
+    expect([spentBefore, api.spent()]).toEqual([0, 1]);
     expect(again.statusCode).toBe(409);
     expect(errorCode(again)).toBe('ALREADY_SET_UP');
     expect(ormOf(api.db).select().from(schema.workshops).all()).toHaveLength(1);
   });
 
-  it('lets one of two setups sent at once through', async () => {
+  it('can be sent again when its answer never reached the PC, and replaces the setup', async () => {
+    const api = await freshApi();
+    const first = await setUp(api, setupBody());
+
+    // The answer was lost: the owner sends the setup again, and fixes the workshop's name.
+    const body = setupBody();
+    body.workshop.name = 'Moto Garage North';
+    body.owner.password = 'Another-password-2026';
+    const second = await setUp(api, body);
+
+    expect(second.statusCode).toBe(200);
+    expect(errorCode(await sessionWith(api, first))).toBe('DEVICE_NOT_PAIRED');
+    expect((await sessionWith(api, second)).statusCode).toBe(200);
+    const orm = ormOf(api.db);
+    expect(orm.select().from(schema.workshops).all()).toEqual([
+      expect.objectContaining({ name: 'Moto Garage North', version: 2 }),
+    ]);
+    const [owner, ...others] = orm.select().from(schema.users).all();
+    expect(others).toEqual([]);
+    expect(await verifyPassword('Another-password-2026', owner?.passwordHash ?? '')).toBe(true);
+    const { recoveryCode } = setupResult.parse(second.json());
+    const typed = canonicalCode(recoveryCode, RECOVERY_CODE_GROUPS) ?? '';
+    expect(await verifyPassword(typed, owner?.recoveryCodeHash ?? '')).toBe(true);
+    const [lost, kept, ...more] = orm
+      .select()
+      .from(schema.devices)
+      .orderBy(asc(schema.devices.id))
+      .all();
+    expect(more).toEqual([]);
+    expect(lost?.revokedAt).toBe(TEST_NOW);
+    expect(kept?.revokedAt).toBeNull();
+    expect(
+      orm
+        .select()
+        .from(schema.sessions)
+        .all()
+        .map(({ endedAt }) => endedAt),
+    ).toEqual([TEST_NOW, null]);
+    expect(
+      orm
+        .select()
+        .from(schema.auditLog)
+        .orderBy(asc(schema.auditLog.id))
+        .all()
+        .slice(4)
+        .map(({ action, entityId, deviceId }) => [action, entityId, deviceId]),
+    ).toEqual([
+      ['setup.repeated', owner?.workshopId, kept?.id],
+      ['device.revoked', lost?.id, kept?.id],
+      ['device.paired', kept?.id, kept?.id],
+      ['auth.signed_in', expect.any(String), kept?.id],
+    ]);
+  });
+
+  it('is refused once someone signs in on the PC it paired', async () => {
+    const api = await freshApi();
+    const first = await setUp(api, setupBody());
+    const device = cookiesSet(first).split('; ')[0] ?? '';
+
+    // The session cookie was lost, but the device's arrived: the owner signs in with it.
+    const signIn = await api.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/sign-in',
+      headers: { cookie: device },
+      payload: { login: 'ivan.petrov', password: PASSWORD },
+    });
+    const again = await setUp(api, setupBody());
+
+    expect(signIn.statusCode).toBe(200);
+    expect(errorCode(again)).toBe('ALREADY_SET_UP');
+  });
+
+  it('leaves one setup standing of two sent at once', async () => {
     const api = await freshApi();
 
     const responses = await Promise.all([setUp(api, setupBody()), setUp(api, setupBody())]);
 
-    expect(responses.map((response) => response.statusCode).sort()).toEqual([200, 409]);
+    expect(responses.map((response) => response.statusCode)).toEqual([200, 200]);
+    const answers = await Promise.all(responses.map((response) => sessionWith(api, response)));
+    expect(answers.map((answer) => answer.statusCode).sort()).toEqual([200, 401]);
     expect(ormOf(api.db).select().from(schema.workshops).all()).toHaveLength(1);
     expect(ormOf(api.db).select().from(schema.users).all()).toHaveLength(1);
   });
@@ -257,8 +353,10 @@ describe('POST /api/v1/setup', () => {
     expect((await setUp(api, setupBody())).statusCode).toBe(200);
   });
 
-  it('is refused once the server is set up', async () => {
+  it('is refused on a server in use', async () => {
     const api = await buildTestApi();
+    const headers = await signedInAs(api, { login: 'owner', presets: ['owner'] });
+    await api.app.inject({ method: 'GET', url: '/api/v1/auth/session', headers });
 
     const response = await api.app.inject({
       method: 'POST',
@@ -285,8 +383,11 @@ describe('POST /api/v1/setup', () => {
     const api = await freshApi({ spend: () => Promise.reject(new Error('EACCES')) });
 
     const response = await setUp(api, setupBody());
+    const first = await sessionWith(api, response);
+    const second = await sessionWith(api, response);
 
-    expect(response.statusCode).toBe(200);
+    expect([response.statusCode, first.statusCode, second.statusCode]).toEqual([200, 200, 200]);
+    // Tried once: the next start removes the file of a setup that is done.
     expect(api.spent()).toBe(1);
   });
 });
