@@ -905,7 +905,7 @@
         "tags": [
           "devices"
         ],
-        "description": "A PC gets its device credential as a cookie; a phone gets it in the answer, to send in the X-Motoservice-Device header. A wrong, used or expired code always gets INVALID_PAIRING_CODE, and after too many an address gets RATE_LIMITED for a while. Then the user signs in.",
+        "description": "A PC gets its device credential as a cookie; a phone gets it in the answer, to send in the X-Motoservice-Device header. A wrong, used or expired code, or one whose user is deactivated or may no longer pair devices, always gets INVALID_PAIRING_CODE, and after too many an address gets RATE_LIMITED for a while. Then the user signs in.",
         "requestBody": {
           "required": true,
           "content": {
@@ -978,7 +978,7 @@
         "tags": [
           "devices"
         ],
-        "description": "A revoked device never reaches the API again; pairing it anew makes a new device. The version must be the one the client read, or the answer is CONFLICT. The device that sends this can not revoke itself: OWN_DEVICE.",
+        "description": "A revoked device never reaches the API again; pairing it anew makes a new device. The version must be the one the client read, or the answer is CONFLICT; a device revoked already is answered as it is, whatever the version, so that a retry after a lost answer succeeds. The device that sends this can not revoke itself: OWN_DEVICE.",
         "requestBody": {
           "required": true,
           "content": {
