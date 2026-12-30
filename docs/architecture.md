@@ -323,7 +323,7 @@ One fine-grained token, with read-only access to this repository's contents, shi
 2. **Download:**
    - The tarball goes into `versions/` under a temporary name. The feed token goes only to the feed's own origin; GitHub's redirect to its file host is followed without it.
    - Its size and SHA-256 from the signed manifest are checked. Its `bundle/` is unpacked into `versions/<new>/` and flushed to disk before `pending.json` names it.
-   - **Cleanup:** each check also removes the versions the launcher no longer needs: those older than the running one, except the previous, and those that failed. A newer one stays, because `install.sh` may have just put it there.
+   - **Cleanup:** each check also removes the versions the launcher no longer needs: those that failed, and those older than the running one, except the previous and any folder changed in the last day. A newer one stays, and so does a recent older one, because `install.sh` may have just put it there to try or to go back to.
 3. **Schedule:**
    - The owner is told in the UI and picks when to install: now, or at a set time (default 22:00).
    - Connected clients get a warning 5 minutes before the restart.

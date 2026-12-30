@@ -1,4 +1,4 @@
-import { access, mkdtemp, readdir, readFile, rename, rm } from 'node:fs/promises';
+import { access, lstat, mkdtemp, readdir, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import * as tar from 'tar';
 import { z } from 'zod';
@@ -74,21 +74,26 @@ export async function stageRelease(
 }
 
 /**
- * Removes what an interrupted update left in versions/, and the version folders REMOVABLE
- * picks. Returns the versions it removed.
+ * Removes what an interrupted update left in versions/, and the version folders REMOVABLE picks,
+ * given each one's version and when the folder last changed (ms since the epoch). Returns the
+ * versions it removed.
  */
 export async function tidyVersions(
   versionsDir: string,
-  removable: (version: string) => boolean,
+  removable: (version: string, changedAt: number) => boolean,
 ): Promise<string[]> {
   const removed: string[] = [];
   for (const entry of await readdir(versionsDir, { withFileTypes: true })) {
-    const leftover = WORK_PREFIXES.some((prefix) => entry.name.startsWith(prefix));
-    const old =
-      !leftover && entry.isDirectory() && VERSION_PATTERN.test(entry.name) && removable(entry.name);
-    if (!leftover && !old) continue;
-    await rm(path.join(versionsDir, entry.name), { recursive: true, force: true });
-    if (old) removed.push(entry.name);
+    const target = path.join(versionsDir, entry.name);
+    if (WORK_PREFIXES.some((prefix) => entry.name.startsWith(prefix))) {
+      await rm(target, { recursive: true, force: true });
+    } else if (entry.isDirectory() && VERSION_PATTERN.test(entry.name)) {
+      // A rename changes the ctime too, so a folder just moved into place counts as changed.
+      const { mtimeMs, ctimeMs } = await lstat(target);
+      if (!removable(entry.name, Math.max(mtimeMs, ctimeMs))) continue;
+      await rm(target, { recursive: true, force: true });
+      removed.push(entry.name);
+    }
   }
   return removed;
 }

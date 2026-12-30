@@ -10,6 +10,7 @@ import { signManifest, type Channel, type Manifest, type TrustedKey } from './ma
 import { checkForUpdate, startUpdater, type UpdaterOptions } from './updater.ts';
 
 const TOKEN = 'ci-feed-token';
+const DAY_MS = 24 * 60 * 60_000;
 const PLATFORM = 'linux-x64';
 const canaryPair = generateKeyPairSync('ed25519');
 const stablePair = generateKeyPairSync('ed25519');
@@ -153,6 +154,7 @@ async function versions(): Promise<string[]> {
 beforeAll(async () => {
   feed = http.createServer((request, response) => {
     const url = request.url ?? '';
+    if (url === '/repos/test' && !routes.has(url)) routes.set(url, () => json({ private: true }));
     requests.push({ path: url, authorization: request.headers.authorization });
     const route = routes.get(url);
     if (url.startsWith('/repos/') && request.headers.authorization !== `Bearer ${TOKEN}`) {
@@ -384,6 +386,33 @@ describe('checkForUpdate', () => {
     expect(requests).toEqual([]);
   });
 
+  it('says when the feed token cannot see the repository, which GitHub answers with 404', async () => {
+    routes.set('/repos/test', () => ({ status: 404 }));
+
+    const { result, logs } = await check({
+      keys: KEYS.filter(({ channel }) => channel === 'canary'),
+    });
+
+    expect(result).toEqual({ outcome: 'up-to-date' });
+    expect(logs).toEqual([
+      "warning: Could not read the canary manifest: the feed token can't see /repos/test (HTTP 404)",
+    ]);
+  });
+
+  it('says when a channel release has no manifest', async () => {
+    publish('canary', manifest('canary', '1.1.0-canary.1'));
+    routes.set('/repos/test/releases/tags/channel-canary', () => json({ assets: [] }));
+
+    const { result, logs } = await check({
+      keys: KEYS.filter(({ channel }) => channel === 'canary'),
+    });
+
+    expect(result).toEqual({ outcome: 'up-to-date' });
+    expect(logs).toEqual([
+      'warning: Could not read the canary manifest: the canary release has no canary.json',
+    ]);
+  });
+
   it('is up to date while a channel has no release, and asks only for channels it has keys for', async () => {
     const { result, logs } = await check({
       keys: KEYS.filter(({ channel }) => channel === 'canary'),
@@ -393,6 +422,7 @@ describe('checkForUpdate', () => {
     expect(logs).toEqual([]);
     expect(requests.map(({ path: url }) => url)).toEqual([
       '/repos/test/releases/tags/channel-canary',
+      '/repos/test',
     ]);
   });
 
@@ -418,10 +448,24 @@ describe('checkForUpdate', () => {
       JSON.stringify({ current: '1.0.0', previous: '0.9.0', failed: ['1.0.5-canary.1'] }),
     );
 
-    const { logs } = await check();
+    const { logs } = await check({ now: () => Date.now() + 2 * DAY_MS });
 
     expect(await versions()).toEqual(['0.9.0', '1.0.0', '2.0.0', 'notes']);
     expect(logs).toEqual(['Removed versions no longer needed: 0.8.0, 1.0.5-canary.1']);
+  });
+
+  it('keeps an older version that changed in the last day, which install.sh may go back to', async () => {
+    await mkdir(path.join(versionsDir, '0.8.0'));
+    await mkdir(path.join(versionsDir, '1.0.5-canary.1'));
+    await writeFile(
+      path.join(dataDir, 'state.json'),
+      JSON.stringify({ current: '1.0.0', failed: ['1.0.5-canary.1'] }),
+    );
+
+    const { logs } = await check({ now: () => Date.now() + DAY_MS / 2 });
+
+    expect(await versions()).toEqual(['0.8.0', '1.0.0']);
+    expect(logs).toEqual(['Removed versions no longer needed: 1.0.5-canary.1']);
   });
 
   it('replaces a folder of the same version that an earlier update left', async () => {

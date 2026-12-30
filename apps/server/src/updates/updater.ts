@@ -35,7 +35,15 @@ export type UpdaterOptions = {
   readonly log: UpdateLog;
   /** Stops the server so that the launcher starts the version pending.json asks for. */
   readonly restart: () => void;
+  /** The time, in ms since the epoch; tests move it. */
+  readonly now?: () => number;
 };
+
+/**
+ * How long an older version's folder stays after it last changed. install.sh --downgrade puts the
+ * older version in place well before pending.json names it, and the server may check meanwhile.
+ */
+const RECENT_FOLDER_MS = 24 * 60 * 60_000;
 
 export type CheckResult =
   | { readonly outcome: 'no-token' }
@@ -71,14 +79,17 @@ export async function checkForUpdate(options: UpdaterOptions): Promise<CheckResu
   const pending = await readPending(dataDir);
   const held = await readHeld(dataDir);
 
-  // Older versions go, except the previous one, and so do versions that failed. A newer folder may
-  // be one install.sh has just put there to try, so it stays.
+  // Versions that failed go, which install.sh never installs again, and so do older versions
+  // except the previous one, unless install.sh may have just put one there to go back to. A newer
+  // folder may be one install.sh is about to try, so it stays.
   const keep = new Set([version, state.current, state.previous, pending]);
+  const now = (options.now ?? Date.now)();
   const removed = await tidyVersions(
     versionsDir,
-    (candidate) =>
+    (candidate, changedAt) =>
       !keep.has(candidate) &&
-      (state.failed.includes(candidate) || compareVersions(candidate, version) < 0),
+      (state.failed.includes(candidate) ||
+        (compareVersions(candidate, version) < 0 && now - changedAt > RECENT_FOLDER_MS)),
   );
   if (removed.length > 0) log.info(`Removed versions no longer needed: ${removed.join(', ')}`);
 

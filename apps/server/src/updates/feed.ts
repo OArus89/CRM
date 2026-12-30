@@ -61,6 +61,7 @@ export class GithubFeed {
     const response = await this.#withToken(url, 'application/vnd.github+json', 'follow', signal);
     if (response.status === 404) {
       await response.body?.cancel();
+      await this.#checkRepository(signal);
       return undefined;
     }
     await ok(response);
@@ -71,7 +72,7 @@ export class GithubFeed {
       throw new FeedError(`the ${channel} release is not described the way GitHub describes one`);
     }
     const asset = release.assets.find(({ name }) => name === `${channel}.json`);
-    if (asset === undefined) return undefined;
+    if (asset === undefined) throw new FeedError(`the ${channel} release has no ${channel}.json`);
     return await readText(await this.#open(asset.url, signal), MANIFEST_LIMIT_BYTES);
   }
 
@@ -108,6 +109,25 @@ export class GithubFeed {
     if (hash.digest('hex') !== expected.sha256) {
       throw new FeedError('its SHA-256 is not the one the manifest names');
     }
+  }
+
+  /**
+   * After a 404 for a release: GitHub answers 404 too for a private repository the token can't
+   * see, which must not pass for a channel that has no release yet.
+   */
+  async #checkRepository(signal: AbortSignal): Promise<void> {
+    const repository = new URL(this.#base.href.replace(/\/$/, ''));
+    const response = await this.#withToken(
+      repository,
+      'application/vnd.github+json',
+      'follow',
+      signal,
+    );
+    if (response.status === 404) {
+      await response.body?.cancel();
+      throw new FeedError(`the feed token can't see ${repository.pathname} (HTTP 404)`);
+    }
+    await (await ok(response)).body?.cancel();
   }
 
   /** A file of the feed: with the token on the feed's origin, without it anywhere else. */
