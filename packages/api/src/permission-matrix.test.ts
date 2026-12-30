@@ -1,10 +1,20 @@
 // The permission matrix (CLAUDE.md, Testing): every route of the API against every role preset,
 // and against callers who are not signed in. It stands in for the spec's RLS tests (§15).
 import { errorResponse } from '@motoservice/contracts';
+import { ormOf, schema } from '@motoservice/db';
+import { eq } from 'drizzle-orm';
 import { afterAll, describe, expect, it } from 'vitest';
 import { isRouteAccess, type RouteRecord } from './platform/access.ts';
 import { PRESETS, presetPermissions, type Preset } from '@motoservice/domain';
-import { addDevice, buildTestApi, credentialHeaders, signedInAs } from './testing.ts';
+import {
+  addDevice,
+  addUser,
+  buildTestApi,
+  credentialHeaders,
+  openSession,
+  signedInAs,
+} from './testing.ts';
+import { DEFAULT_AUTH_SETTINGS } from './platform/auth/caller.ts';
 
 const api = await buildTestApi();
 const { app, routes } = api;
@@ -64,6 +74,59 @@ describe('permission matrix', () => {
       expect(response.statusCode).toBe(401);
       expect(code(response)).toBe('UNAUTHENTICATED');
     });
+
+    it.skipIf(isPublic)(
+      'turns away a revoked device, an ended or expired session and a deactivated user',
+      async () => {
+        const orm = ormOf(api.db);
+        const { workshopId } = api;
+        const owner = (login: string) => addUser(api.db, workshopId, { login, presets: ['owner'] });
+        const session = (userId: string, at = api.clock.now) => {
+          const device = addDevice(api.db, workshopId);
+          const token = openSession(api.db, { workshopId, userId, deviceId: device.id, at });
+          return { device, headers: credentialHeaders(device, token) };
+        };
+        const name = label(route);
+
+        const revoked = session(await owner(`revoked ${name}`));
+        orm
+          .update(schema.devices)
+          .set({ revokedAt: api.clock.now })
+          .where(eq(schema.devices.id, revoked.device.id))
+          .run();
+        const ended = session(await owner(`ended ${name}`));
+        orm
+          .update(schema.sessions)
+          .set({ endedAt: api.clock.now })
+          .where(eq(schema.sessions.deviceId, ended.device.id))
+          .run();
+        const idle = session(
+          await owner(`idle ${name}`),
+          api.clock.now - DEFAULT_AUTH_SETTINGS.sessionIdleMs,
+        );
+        const deactivatedId = await owner(`deactivated ${name}`);
+        const deactivated = session(deactivatedId);
+        orm
+          .update(schema.users)
+          .set({ status: 'deactivated' })
+          .where(eq(schema.users.id, deactivatedId))
+          .run();
+
+        const answers = await Promise.all(
+          [revoked, ended, idle, deactivated].map(async ({ headers }) => {
+            const response = await request(route, headers);
+            return [response.statusCode, code(response)];
+          }),
+        );
+
+        expect(answers).toEqual([
+          [401, 'DEVICE_NOT_PAIRED'],
+          [401, 'UNAUTHENTICATED'],
+          [401, 'UNAUTHENTICATED'],
+          [401, 'UNAUTHENTICATED'],
+        ]);
+      },
+    );
 
     it.each(PRESETS)('answers the %s preset as its permissions say', async (preset) => {
       const headers = await signedInAs(api, {

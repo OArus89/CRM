@@ -166,6 +166,28 @@ describe('POST /api/v1/auth/sign-in', () => {
   });
 });
 
+describe('what the database keeps', () => {
+  it('holds no password, device credential or session token in plain text', async () => {
+    const password = 'Plain-text-would-show-2026';
+    await addUser(db, workshopId, { login: 'careful', password });
+    const device = addDevice(db, workshopId, { kind: 'phone' });
+    const response = await signIn(credentialHeaders(device), { login: 'careful', password });
+    const { token } = signInResult.parse(response.json());
+    if (token === undefined) throw new Error('No token');
+
+    const tables = db
+      .prepare<[], { name: string }>("SELECT name FROM sqlite_schema WHERE type = 'table'")
+      .all();
+    const everything = JSON.stringify(
+      tables.map(({ name }) => db.prepare(`SELECT * FROM "${name}"`).all()),
+    );
+
+    expect(everything).not.toContain(password);
+    expect(everything).not.toContain(device.credential);
+    expect(everything).not.toContain(token);
+  });
+});
+
 describe('POST /api/v1/auth/sign-out', () => {
   it('ends the session, so that the next request is turned away', async () => {
     const headers = await signedInAs(api, { login: 'leaving', presets: ['mechanic'] });
