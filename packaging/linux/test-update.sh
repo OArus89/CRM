@@ -60,8 +60,10 @@ serves() {
   [ "$(served 2>/dev/null || true)" = "$1" ]
 }
 
+# grep reads the whole journal: with -q it would stop at the first match, and journalctl, killed
+# by SIGPIPE, would fail the pipeline.
 logged() {
-  journalctl -u motoservice --no-pager -o cat | grep -qF -- "$1"
+  journalctl -u motoservice --no-pager -o cat | grep -F -- "$1" >/dev/null
 }
 
 has_failed() {
@@ -77,17 +79,20 @@ version_of() {
 }
 
 tar -xzf "$1" -C "$work"
-old=$(jq -r .version "$work"/motoservice-*/bundle/bundle.json)
+releases=("$work"/motoservice-*/)
+[ -d "${releases[0]}" ] || fail "$1 holds no motoservice-* folder"
+release=${releases[0]%/}
+old=$(jq -r .version "$release/bundle/bundle.json")
 new=$(version_of "$feed_dir/canary-new.json")
 broken=$(version_of "$feed_dir/canary-broken.json")
 
 echo "--- $old follows the canary channel of a local feed"
 # The runtime of the release: sudo leaves no other on the PATH.
-"$work"/motoservice-*/bundle/node/bin/node "$here/../mock-feed.ts" \
+"$release/bundle/node/bin/node" "$here/../mock-feed.ts" \
   --port "$PORT" --dir "$feed_dir" --token "$TOKEN" >"$feed_dir/requests.log" 2>&1 &
 feed=$!
 printf '%s\n' "$TOKEN" >"$work/token"
-"$work"/motoservice-*/install.sh --channel canary --feed-token-file "$work/token"
+"$release/install.sh" --channel canary --feed-token-file "$work/token"
 expect "the API serves $old" "$(served)" "$old"
 jq --arg feed "http://127.0.0.1:$PORT/repos/test" '. + { feedUrl: $feed, updateCheckMinutes: 1 }' \
   "$CONFIG" >"$work/config.json"

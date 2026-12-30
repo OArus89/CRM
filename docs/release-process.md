@@ -121,6 +121,7 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
 It starts when `ci.yml` has passed on a push to `main` (`workflow_run`), in the `release` concurrency group that the release workflows share.
 
 0. **Once per commit:** a commit that a release tag already contains is not released again. A re-run of an older CI run, or an older merge whose CI finished after a newer one's, would otherwise put older code out under a newer version, and servers would take it.
+   - **Finishing a stopped run:** if the commit's own canary is the newest release but `canary.json` doesn't name it, the run that made it stopped partway. A re-run then builds and tests that version again, uploads the build to the existing release and publishes `canary.json`.
 1. **Version:** `packaging/next-version.ts` computes the next SemVer from the Conventional Commits since the last stable tag, plus `-canary.N`.
    - Before the first stable release, the base is 0.0.0. While the major version is 0, a breaking change bumps the minor version.
    - N is one more than the highest existing `vX.Y.Z-canary.*` tag of that version, starting at 1. A workflow run number never resets, so it can't be used.
