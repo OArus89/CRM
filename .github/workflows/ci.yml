@@ -77,11 +77,13 @@ jobs:
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm typecheck
-      - name: openapi.json and the TypeScript client types match the routes (run pnpm api:generate)
+      - name: openapi.json and the TypeScript and Kotlin clients match the routes (run pnpm api:generate)
+        env:
+          GENERATED: packages/contracts apps/android/app/src/main/kotlin/ru/motoservice/crm/api/generated
         run: |
           pnpm api:generate
-          git status --porcelain -- packages/contracts
-          test -z "$(git status --porcelain -- packages/contracts)"
+          git status --porcelain -- $GENERATED
+          test -z "$(git status --porcelain -- $GENERATED)"
 
   # The repository is public: a secret in any commit is out for good (release-process §1). The scan
   # covers the whole history, which takes seconds, so a secret on any branch fails every PR.

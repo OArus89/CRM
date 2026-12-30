@@ -12,3 +12,6 @@ style:
   UnusedPrivateMember:
     # Compose previews are used by the IDE, not by code.
     ignoreAnnotated: ['Preview']
+  MaxLineLength:
+    # ktlint_official's limit, so that ktlintFormat and detekt agree.
+    maxLineLength: 140

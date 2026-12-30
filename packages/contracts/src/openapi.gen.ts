@@ -21,10 +21,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/scan/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What a scanned code refers to: a workshop label, a VIN or a barcode
+         * @description A workshop label names one record, a VIN may match vehicles, and a barcode may match products (architecture §11). Until those records exist, every code resolves to no matches.
+         */
+        post: operations["resolveScan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ScanResolveRequestInput: {
+            /** @description The text a scanner read: a workshop label (MS1:<type>:<id>), a VIN or a barcode */
+            code: string;
+        };
         Error: {
             error: {
                 /** @description A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, NOT_FOUND, INTERNAL */
@@ -45,6 +69,20 @@ export interface components {
             minAppVersionCode: number;
             /** @description The version code of the APK this server offers; null when it has none */
             latestAppVersionCode: number | null;
+        };
+        ScanMatch: {
+            /** @description The kind of record, such as work_order, vehicle, product or storage_location */
+            entity: string;
+            /** @description The id of the record */
+            id: string;
+            /** @description What to show for it: a work order number, a vehicle, a product */
+            title: string;
+        };
+        ScanResolution: {
+            /** @description What the code looks like, such as workshop_label, vin, barcode */
+            kind: string;
+            /** @description The records the code refers to. Empty when there are none, so a client may offer to create one or link the code */
+            matches: components["schemas"]["ScanMatch"][];
         };
     };
     responses: never;
@@ -71,6 +109,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Meta"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    resolveScan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScanResolveRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanResolution"];
                 };
             };
             /** @description Default Response */

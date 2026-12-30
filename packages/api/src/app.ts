@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 import { metaRoutes } from './modules/meta/routes.ts';
+import { scanRoutes } from './modules/scan/routes.ts';
 import type { ApiOptions } from './options.ts';
 import { enforceRouteAccess, type RouteRecord } from './platform/access.ts';
 import { installErrorHandlers } from './platform/errors.ts';
@@ -29,5 +30,6 @@ export async function registerApi(
   installErrorHandlers(app);
   await registerOpenApi(app);
   await app.register(metaRoutes, { ...options, prefix: '/api/v1' });
+  await app.register(scanRoutes, { prefix: '/api/v1' });
   return routes;
 }
