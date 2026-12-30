@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-Phase 0, the walking skeleton, is in progress: the R0 milestone in GitHub Issues tracks it (build order in `docs/agent-workflow.md` §7). So far the repository holds the TypeScript tooling, `packages/domain`, the Android skeleton, the server skeleton (HTTPS with the workshop CA, the bootstrap page, `GET /api/v1/meta`, the OpenAPI export), the web client skeleton (`apps/web`, `packages/ui`, Playwright in `e2e/`), the Linux release: bundle, launcher (`apps/launcher`), `install.sh` and the systemd unit (`packaging/`), and the server's self-updater (`apps/server/src/updates/`). Documents:
+Phase 0, the walking skeleton, is in progress: the R0 milestone in GitHub Issues tracks it (build order in `docs/agent-workflow.md` §7). So far the repository holds the TypeScript tooling, `packages/domain`, the Android skeleton with the generated API client, the server skeleton (HTTPS with the workshop CA, the bootstrap page with the pairing QR code, `GET /api/v1/meta`, a stub of `POST /api/v1/scan/resolve`, the OpenAPI export), the web client skeleton (`apps/web`, `packages/ui`, Playwright in `e2e/`), the Linux release: bundle, launcher (`apps/launcher`), `install.sh` and the systemd unit (`packaging/`), and the server's self-updater (`apps/server/src/updates/`). Documents:
 - `motoservice-prd-technical-spec-v1.md`: the product and technical spec, in Russian. It is the source of truth for business rules. Cite its section and requirement IDs when implementing (e.g. §9.4, `WO-003`).
 - `docs/architecture.md`: the platform decisions (§2), stack, decisions D1–D9, process model, TLS and pairing, the update mechanism, data and security model, the Android app, scanning, the spec deviations (§17) and the open decisions (§19).
 - `docs/release-process.md`: the Git workflow, CI jobs, canary and stable channels, signed update feed, keys, manual checklist, migrations.
@@ -46,14 +46,13 @@ Key points:
   - Run `pnpm build` first.
   - Once per machine: `pnpm --filter @motoservice/e2e exec playwright install --only-shell chromium`.
   - Tests take UI text from `@motoservice/i18n`, never as literals.
-- `pnpm api:generate`: rewrites `packages/contracts/openapi.json` and the TypeScript client types (`packages/contracts/src/openapi.gen.ts`) from the routes. Run it after changing a route or schema; CI fails when either is stale.
+- `pnpm api:generate`: rewrites, from the routes, `packages/contracts/openapi.json`, the TypeScript client types (`packages/contracts/src/openapi.gen.ts`) and the Android app's Kotlin client (`apps/android/app/src/main/kotlin/ru/motoservice/crm/api/generated/`). Run it after changing a route or schema; CI fails when any of them is stale.
 - `pnpm bundle`: builds the web client, then the linux-x64 server bundle in `dist/bundle/` and the launcher in `dist/launcher/` (architecture §6).
   - `MOTOSERVICE_VERSION` sets the version; the default is `0.0.0-dev`.
   - The Node runtime is downloaded once and checked against the SHA-256 in `packaging/node-runtime.json`.
 - `pnpm package:linux`: `pnpm bundle`, then the release tarball `dist/motoservice-<version>-linux-x64.tar.gz` (and its `.sha256`), with `install.sh` and the systemd unit.
   - The tarball sets its own modes and owners, so it can be built on Windows too.
   - `install.sh` and the systemd unit are checked only in CI (the package job), on a real systemd.
-- **Coming in Phase 0 steps 4–5:** the Kotlin client in `api:generate` (`docs/architecture.md` §16).
 
 **TypeScript conventions** (`tsconfig.base.json`):
 - Packages export their TypeScript source (`"exports": "./src/index.ts"`). Nothing is compiled per package: Vitest, Vite and the server bundler read the source directly.

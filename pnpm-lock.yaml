@@ -310,6 +310,9 @@ importers:
       '@motoservice/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@motoservice/domain':
+        specifier: workspace:*
+        version: link:../domain
       '@peculiar/asn1-schema':
         specifier: ^3.3.0
         version: 3.3.0(asn1js@4.1.0)

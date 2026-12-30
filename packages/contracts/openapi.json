@@ -7,6 +7,20 @@
   },
   "components": {
     "schemas": {
+      "ScanResolveRequestInput": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "description": "The text a scanner read: a workshop label (MS1:<type>:<id>), a VIN or a barcode"
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
       "Error": {
         "type": "object",
         "properties": {
@@ -68,6 +82,48 @@
           "minAppVersionCode",
           "latestAppVersionCode"
         ]
+      },
+      "ScanMatch": {
+        "type": "object",
+        "properties": {
+          "entity": {
+            "type": "string",
+            "description": "The kind of record, such as work_order, vehicle, product or storage_location"
+          },
+          "id": {
+            "type": "string",
+            "description": "The id of the record"
+          },
+          "title": {
+            "type": "string",
+            "description": "What to show for it: a work order number, a vehicle, a product"
+          }
+        },
+        "required": [
+          "entity",
+          "id",
+          "title"
+        ]
+      },
+      "ScanResolution": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "What the code looks like, such as workshop_label, vin, barcode"
+          },
+          "matches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScanMatch"
+            },
+            "description": "The records the code refers to. Empty when there are none, so a client may offer to create one or link the code"
+          }
+        },
+        "required": [
+          "kind",
+          "matches"
+        ]
       }
     }
   },
@@ -86,6 +142,48 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Meta"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/scan/resolve": {
+      "post": {
+        "operationId": "resolveScan",
+        "summary": "What a scanned code refers to: a workshop label, a VIN or a barcode",
+        "tags": [
+          "scan"
+        ],
+        "description": "A workshop label names one record, a VIN may match vehicles, and a barcode may match products (architecture §11). Until those records exist, every code resolves to no matches.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScanResolveRequestInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanResolution"
                 }
               }
             }

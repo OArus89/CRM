@@ -533,6 +533,11 @@ Everything else stays in the web UI on PCs.
 
 **Architecture**
 - Single activity, Jetpack Compose, MVVM (ViewModel + StateFlow), and a repository layer over the generated API client.
+- **The API client:** `pnpm api:generate` writes it from `openapi.json` into `ru.motoservice.crm.api.generated`, committed like the contract:
+  - kotlinx.serialization data classes for the schemas, and `MotoServiceApi` with one suspend function per operation;
+  - the hand-written `ApiTransport` sends the requests over the pinned OkHttp client, and turns error responses into `ApiException`, which carries the contract's error code;
+  - for an older app to keep working with a newer server, enums are plain strings, integers are all `Long`, and unknown properties are ignored;
+  - the generator (`packages/api/src/kotlin-client.ts`) covers what the routes' zod schemas produce, and fails on anything else rather than guess. It needs no JVM, so every TypeScript developer can run it.
 - A Room cache for lists.
 - **Upload queue:**
   - A WorkManager queue for photo uploads and postings, each carrying an idempotency key, so retries never double-post.

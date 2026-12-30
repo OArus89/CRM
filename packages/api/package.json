@@ -13,6 +13,7 @@
   "dependencies": {
     "@fastify/swagger": "^9.10.0",
     "@motoservice/contracts": "workspace:*",
+    "@motoservice/domain": "workspace:*",
     "@peculiar/asn1-schema": "^3.3.0",
     "@peculiar/asn1-x509": "^3.3.0",
     "@peculiar/x509": "^3.1.1",
