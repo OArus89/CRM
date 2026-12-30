@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@motoservice/contracts": "workspace:*",
+    "@motoservice/domain": "workspace:*",
     "@motoservice/i18n": "workspace:*",
     "@motoservice/ui": "workspace:*",
     "@tanstack/react-query": "^5.109.0",

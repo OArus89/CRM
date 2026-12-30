@@ -1,6 +1,7 @@
 import { ru } from '@motoservice/i18n';
 import type { QueryClient } from '@tanstack/react-query';
 import { createRootRouteWithContext, createRoute, createRouter } from '@tanstack/react-router';
+import { AuthGate } from './auth/auth-gate.tsx';
 import { AboutPage } from './routes/about-page.tsx';
 import { NotFoundPage } from './routes/not-found-page.tsx';
 import { PlaceholderPage } from './routes/placeholder-page.tsx';
@@ -10,7 +11,12 @@ import { SettingsPage } from './routes/settings-page.tsx';
 type RouterContext = { queryClient: QueryClient };
 
 const rootRoute = createRootRouteWithContext<RouterContext>()({
-  component: RootLayout,
+  // The CRM opens only once the browser is signed in (architecture §10).
+  component: () => (
+    <AuthGate>
+      <RootLayout />
+    </AuthGate>
+  ),
   notFoundComponent: NotFoundPage,
 });
 

@@ -6,6 +6,8 @@ export {
   formatPercent,
   formatQuantity,
   formatTime,
+  formatUtcOffset,
+  fill,
   plural,
   type PluralForms,
 } from './format.ts';

@@ -1,0 +1,383 @@
+// Types only from contracts: its zod schemas, which the page never needs, would load zod.
+import type { SetupRequest } from '@motoservice/contracts';
+import {
+  canonicalCode,
+  DEVICE_NAME_MAX_LENGTH,
+  isValidLogin,
+  LOGIN_MAX_LENGTH,
+  NAME_MAX_LENGTH,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  SETUP_CODE_GROUPS,
+} from '@motoservice/domain';
+import { fill, formatUtcOffset, plural, ru } from '@motoservice/i18n';
+import { Alert, Button, Field, Input, Select } from '@motoservice/ui';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ACCESS_KEY, currentSession, type Access } from '../api/auth.ts';
+import { endsSession, isRefusal, ServerUnreachableError } from '../api/client.ts';
+import { setUp, setupQuery } from '../api/setup.ts';
+import { AuthPage } from '../auth/auth-page.tsx';
+import { minutesToWait } from '../auth/sign-in-form.tsx';
+import type { FinishedSetup } from './recovery-code-screen.tsx';
+import { typedCode } from './typed-code.ts';
+
+interface Draft {
+  readonly code: string;
+  readonly workshopName: string;
+  readonly timezone: string;
+  readonly deviceName: string;
+  readonly displayName: string;
+  readonly login: string;
+  readonly password: string;
+  readonly passwordAgain: string;
+}
+
+type FieldName = keyof Draft;
+type Mistakes = Partial<Record<FieldName, string>>;
+
+const STEPS: readonly { readonly title: string; readonly fields: readonly FieldName[] }[] = [
+  { title: ru.app.setup.code.title, fields: ['code'] },
+  { title: ru.app.setup.workshop.title, fields: ['workshopName', 'timezone', 'deviceName'] },
+  {
+    title: ru.app.setup.owner.title,
+    fields: ['displayName', 'login', 'password', 'passwordAgain'],
+  },
+];
+
+/** Another setup replaced this one before the PC used it: the PC's cookies are no longer good. */
+class SupersededError extends Error {
+  constructor() {
+    super('Another setup replaced this one before the PC used it');
+    this.name = 'SupersededError';
+  }
+}
+
+/**
+ * Setting up a new server (AUTH-005, architecture §6, First run), in three steps: the setup code;
+ * the workshop, its time zone (the browser's own suggested) and a name for this PC; the owner.
+ * Every step keeps what was typed, whatever the server answers, until the setup goes through.
+ */
+export function SetupWizard({ onSetUp }: { readonly onSetUp: (setup: FinishedSetup) => void }) {
+  const queryClient = useQueryClient();
+  const [step, setStep] = useState(0);
+  const [draft, setDraft] = useState<Draft>(() => ({
+    code: '',
+    workshopName: '',
+    timezone: browserTimeZone(),
+    deviceName: '',
+    displayName: '',
+    login: '',
+    password: '',
+    passwordAgain: '',
+  }));
+  const [mistakes, setMistakes] = useState<Mistakes>({});
+  const form = useRef<HTMLFormElement>(null);
+  const settingUp = useMutation({
+    mutationFn: async (body: SetupRequest) => {
+      const result = await setUp(body);
+      // The PC's first request with what it got. It ends the setup's pending stage, so that the
+      // code is spent, and shows that the browser kept this answer's cookies, which go with the
+      // recovery code it carries (architecture §6).
+      try {
+        return { result, session: await currentSession() };
+      } catch (error) {
+        throw endsSession(error) ? new SupersededError() : error;
+      }
+    },
+    onSuccess: ({ result, session }) => {
+      onSetUp({
+        recoveryCode: result.recoveryCode,
+        workshopName: draft.workshopName.trim(),
+        timezone: draft.timezone,
+        login: session.user.login,
+        at: Date.now(),
+      });
+      queryClient.setQueryData<Access>(ACCESS_KEY, { kind: 'signed-in', session });
+    },
+    onError: (error) => {
+      if (isRefusal(error, 'INVALID_SETUP_CODE')) {
+        setStep(0);
+        setMistakes({ code: ru.app.setup.code.wrong });
+      }
+      // Set up meanwhile, and used: this PC isn't paired, and the gate says so.
+      if (isRefusal(error, 'ALREADY_SET_UP')) void queryClient.invalidateQueries(setupQuery);
+    },
+  });
+
+  // The first field with a mistake takes the focus, so that the keyboard goes where it is needed.
+  useEffect(() => {
+    form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [mistakes]);
+
+  const zones = useMemo(() => timeZoneOptions(draft.timezone), [draft.timezone]);
+  const current = STEPS[step] ?? STEPS[0];
+  const last = step === STEPS.length - 1;
+  const failure = settingUp.error === null ? undefined : setupFailure(settingUp.error);
+
+  function update(field: FieldName, value: string) {
+    setDraft((before) => ({ ...before, [field]: value }));
+    setMistakes((before) => {
+      const after = { ...before };
+      delete after[field];
+      return after;
+    });
+  }
+
+  /** The props of the control for FIELD in its Field. */
+  function bound(field: FieldName) {
+    return {
+      name: field,
+      value: draft[field],
+      onChange: (event: { target: { value: string } }) => update(field, event.target.value),
+    };
+  }
+
+  return (
+    <AuthPage title={ru.app.setup.heading}>
+      <div>
+        <p className="text-sm text-muted-foreground">
+          {fill(ru.app.setup.step, { step: step + 1, total: STEPS.length })}
+        </p>
+        <h2 className="text-lg font-semibold">{current?.title}</h2>
+      </div>
+      <form
+        ref={form}
+        noValidate
+        className="space-y-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const found = mistakesIn(draft, current?.fields ?? []);
+          setMistakes(found);
+          if (Object.keys(found).length > 0) return;
+          if (!last) {
+            setStep(step + 1);
+            return;
+          }
+          if (settingUp.isPending) return;
+          settingUp.mutate({
+            code: draft.code,
+            workshop: { name: draft.workshopName, timezone: draft.timezone },
+            owner: {
+              displayName: draft.displayName,
+              login: draft.login,
+              password: draft.password,
+            },
+            device: { name: draft.deviceName },
+          });
+        }}
+      >
+        <fieldset disabled={settingUp.isPending} className="space-y-4">
+          {step === 0 && (
+            <>
+              <p className="text-sm text-muted-foreground">{ru.app.setup.code.intro}</p>
+              <Field
+                label={ru.app.setup.code.label}
+                hint={ru.app.setup.code.hint}
+                error={mistakes.code}
+              >
+                {(control) => (
+                  <Input
+                    {...control}
+                    {...bound('code')}
+                    onChange={(event) =>
+                      update('code', typedCode(event.target.value, SETUP_CODE_GROUPS))
+                    }
+                    autoFocus
+                    autoComplete="off"
+                    autoCapitalize="characters"
+                    spellCheck={false}
+                    className="font-mono text-lg tracking-widest"
+                  />
+                )}
+              </Field>
+            </>
+          )}
+          {step === 1 && (
+            <>
+              <Field label={ru.app.setup.workshop.name} error={mistakes.workshopName}>
+                {(control) => (
+                  <Input
+                    {...control}
+                    {...bound('workshopName')}
+                    autoFocus
+                    autoComplete="organization"
+                    maxLength={NAME_MAX_LENGTH}
+                  />
+                )}
+              </Field>
+              <Field
+                label={ru.app.setup.workshop.timezone}
+                hint={ru.app.setup.workshop.timezoneHint}
+              >
+                {(control) => (
+                  <Select {...control} {...bound('timezone')}>
+                    {zones.map(({ zone, label }) => (
+                      <option key={zone} value={zone}>
+                        {label}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </Field>
+              <Field
+                label={ru.app.setup.workshop.device}
+                hint={ru.app.setup.workshop.deviceHint}
+                error={mistakes.deviceName}
+              >
+                {(control) => (
+                  <Input
+                    {...control}
+                    {...bound('deviceName')}
+                    autoComplete="off"
+                    maxLength={DEVICE_NAME_MAX_LENGTH}
+                  />
+                )}
+              </Field>
+            </>
+          )}
+          {step === 2 && (
+            <>
+              <p className="text-sm text-muted-foreground">{ru.app.setup.owner.intro}</p>
+              <Field label={ru.app.setup.owner.displayName} error={mistakes.displayName}>
+                {(control) => (
+                  <Input
+                    {...control}
+                    {...bound('displayName')}
+                    autoFocus
+                    autoComplete="name"
+                    maxLength={NAME_MAX_LENGTH}
+                  />
+                )}
+              </Field>
+              <Field
+                label={ru.app.setup.owner.login}
+                hint={ru.app.setup.owner.loginHint}
+                error={mistakes.login}
+              >
+                {(control) => (
+                  <Input
+                    {...control}
+                    {...bound('login')}
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    maxLength={LOGIN_MAX_LENGTH}
+                  />
+                )}
+              </Field>
+              <Field
+                label={ru.app.setup.owner.password}
+                hint={ru.app.setup.owner.passwordHint}
+                error={mistakes.password}
+              >
+                {(control) => (
+                  <Input
+                    {...control}
+                    {...bound('password')}
+                    type="password"
+                    autoComplete="new-password"
+                    maxLength={PASSWORD_MAX_LENGTH}
+                  />
+                )}
+              </Field>
+              <Field label={ru.app.setup.owner.passwordAgain} error={mistakes.passwordAgain}>
+                {(control) => (
+                  <Input
+                    {...control}
+                    {...bound('passwordAgain')}
+                    type="password"
+                    autoComplete="new-password"
+                    maxLength={PASSWORD_MAX_LENGTH}
+                  />
+                )}
+              </Field>
+            </>
+          )}
+          {failure !== undefined && <Alert variant="destructive">{failure}</Alert>}
+          <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
+            {step > 0 ? (
+              <Button variant="outline" onClick={() => setStep(step - 1)}>
+                {ru.app.setup.back}
+              </Button>
+            ) : (
+              <span />
+            )}
+            <Button type="submit">
+              {!last
+                ? ru.app.setup.next
+                : settingUp.isPending
+                  ? ru.app.setup.submitting
+                  : ru.app.setup.submit}
+            </Button>
+          </div>
+        </fieldset>
+      </form>
+    </AuthPage>
+  );
+}
+
+function mistakesIn(draft: Draft, fields: readonly FieldName[]): Mistakes {
+  const found: Mistakes = {};
+  for (const field of fields) {
+    const mistake = mistakeIn(draft, field);
+    if (mistake !== undefined) found[field] = mistake;
+  }
+  return found;
+}
+
+function mistakeIn(draft: Draft, field: FieldName): string | undefined {
+  switch (field) {
+    case 'code':
+      return canonicalCode(draft.code, SETUP_CODE_GROUPS) === undefined
+        ? ru.app.setup.code.incomplete
+        : undefined;
+    case 'workshopName':
+    case 'deviceName':
+    case 'displayName':
+      return draft[field].trim() === '' ? ru.app.form.required : undefined;
+    case 'timezone':
+      return undefined;
+    case 'login':
+      if (draft.login.trim() === '') return ru.app.form.required;
+      return isValidLogin(draft.login) ? undefined : ru.app.setup.invalidLogin;
+    case 'password':
+      return draft.password.length < PASSWORD_MIN_LENGTH
+        ? ru.app.setup.passwordTooShort
+        : undefined;
+    case 'passwordAgain':
+      return draft.passwordAgain === draft.password ? undefined : ru.app.setup.passwordMismatch;
+  }
+}
+
+/** What to say when the setup didn't go through; a wrong code shows at its field instead. */
+function setupFailure(error: Error): string | undefined {
+  if (isRefusal(error, 'INVALID_SETUP_CODE')) return undefined;
+  if (error instanceof ServerUnreachableError) return ru.app.setup.unreachable;
+  if (error instanceof SupersededError) return ru.app.setup.superseded;
+  if (isRefusal(error, 'RATE_LIMITED')) {
+    return plural(minutesToWait(error.retryAfterSeconds), ru.app.setup.rateLimited);
+  }
+  if (isRefusal(error, 'SETUP_IN_PROGRESS')) return ru.app.setup.inProgress;
+  if (isRefusal(error, 'VALIDATION_FAILED')) return ru.app.setup.rejected;
+  return ru.app.setup.failed;
+}
+
+/** The browser's own time zone, which the workshop is most likely in. */
+function browserTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+}
+
+/** Every time zone the browser knows, SELECTED among them, with its offset from UTC now. */
+function timeZoneOptions(selected: string): { zone: string; label: string }[] {
+  const now = Date.now();
+  const zones = new Set(Intl.supportedValuesOf('timeZone'));
+  zones.add(selected);
+  return [...zones].sort().map((zone) => ({
+    zone,
+    label: fill(ru.app.setup.workshop.zoneOption, {
+      zone: zone.replaceAll('_', ' '),
+      offset: formatUtcOffset(zone, now),
+    }),
+  }));
+}

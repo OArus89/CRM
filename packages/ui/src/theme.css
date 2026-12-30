@@ -49,6 +49,20 @@
   --radius-xl: calc(var(--radius) + 4px);
 }
 
+/* Paper is white: a printed page gets dark text on white whatever the screen shows. */
+@media print {
+  :root {
+    color-scheme: light;
+    --background: #ffffff;
+    --foreground: #000000;
+    --card: #ffffff;
+    --card-foreground: #000000;
+    --muted: #f2f2f2;
+    --muted-foreground: #404040;
+    --border: #a0a0a0;
+  }
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

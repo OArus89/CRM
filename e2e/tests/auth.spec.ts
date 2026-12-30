@@ -1,0 +1,145 @@
+import { plural, ru } from '@motoservice/i18n';
+import type { Page } from '@playwright/test';
+import { expect, NEW_PC, OWNER, test } from '../fixtures.ts';
+import { heading, scan, scrollsSideways, userPanel } from '../helpers.ts';
+
+/** The sign-out button, in the sidebar or, on a narrow screen, the menu. */
+async function signOutButton(page: Page) {
+  return (await userPanel(page)).getByRole('button', { name: ru.app.auth.signOut.action });
+}
+
+async function signInWith(page: Page, password: string) {
+  await page.getByLabel(ru.app.auth.signIn.login).fill(OWNER.login);
+  await page.getByLabel(ru.app.auth.signIn.password).fill(password);
+  await page.getByRole('button', { name: ru.app.auth.signIn.submit }).click();
+}
+
+test.describe('a PC that is not paired', () => {
+  test.use({ storageState: NEW_PC, signedIn: false });
+
+  test('says so, and who can pair it, on a server that is set up', async ({ page }) => {
+    await page.goto('/work-orders');
+
+    await expect(heading(page, ru.app.auth.unpaired.heading)).toBeVisible();
+    await expect(page.getByText(ru.app.auth.unpaired.howTo)).toBeVisible();
+    await expect(page.getByRole('navigation')).toHaveCount(0);
+    expect(await scrollsSideways(page)).toBe(false);
+  });
+});
+
+test.describe('signing in', () => {
+  test.use({ signedIn: false });
+
+  test('a wrong password says so; the right one opens the page asked for, signed in', async ({
+    page,
+  }) => {
+    await page.goto('/work-orders');
+    await expect(heading(page, ru.app.auth.signIn.heading)).toBeVisible();
+    expect(await scrollsSideways(page)).toBe(false);
+    // The server's refusal, without a real wrong guess: those count against the paired PC that
+    // every test shares. The setup test makes a real one, on a server of its own.
+    await page.route(
+      '**/api/v1/auth/sign-in',
+      (route) =>
+        route.fulfill({
+          status: 401,
+          json: { error: { code: 'INVALID_CREDENTIALS', message: 'Wrong login or password' } },
+        }),
+      { times: 1 },
+    );
+
+    await signInWith(page, 'not-the-password');
+
+    await expect(page.getByRole('alert')).toHaveText(ru.app.auth.signIn.invalid);
+    await expect(page.getByLabel(ru.app.auth.signIn.login)).toHaveValue(OWNER.login);
+    await expect(page.getByLabel(ru.app.auth.signIn.password)).toHaveValue('');
+    await expect(heading(page, ru.app.auth.signIn.heading)).toBeVisible();
+
+    await signInWith(page, OWNER.password);
+
+    await expect(heading(page, ru.app.sections.workOrders)).toBeVisible();
+    const panel = await userPanel(page);
+    await expect(panel.getByText(OWNER.displayName)).toBeVisible();
+    await expect(panel.getByRole('button', { name: ru.app.auth.signOut.action })).toBeVisible();
+  });
+
+  test('too many tries says how long to wait', async ({ page }) => {
+    await page.route('**/api/v1/auth/sign-in', (route) =>
+      route.fulfill({
+        status: 429,
+        headers: { 'retry-after': '840' },
+        json: { error: { code: 'RATE_LIMITED', message: 'Too many failed sign-ins' } },
+      }),
+    );
+    await page.goto('/');
+
+    await signInWith(page, OWNER.password);
+
+    await expect(page.getByRole('alert')).toHaveText(plural(14, ru.app.auth.signIn.rateLimited));
+    await expect(heading(page, ru.app.auth.signIn.heading)).toBeVisible();
+  });
+
+  test('a lost connection says so, and nothing looks signed in', async ({ page }) => {
+    await page.goto('/');
+    await expect(heading(page, ru.app.auth.signIn.heading)).toBeVisible();
+    await page.route('**/api/v1/auth/sign-in', (route) => route.abort('connectionrefused'));
+
+    await signInWith(page, OWNER.password);
+
+    await expect(page.getByRole('alert')).toHaveText(ru.app.auth.signIn.unreachable);
+    await expect(heading(page, ru.app.auth.signIn.heading)).toBeVisible();
+    await expect(page.getByLabel(ru.app.auth.signIn.login)).toHaveValue(OWNER.login);
+  });
+});
+
+test.describe('signed in', () => {
+  test('signing out shows the sign-in screen, and the session is over', async ({ page }) => {
+    await page.goto('/');
+    await expect(heading(page, ru.app.sections.home)).toBeVisible();
+
+    await (await signOutButton(page)).click();
+
+    await expect(heading(page, ru.app.auth.signIn.heading)).toBeVisible();
+    await page.reload();
+    await expect(heading(page, ru.app.auth.signIn.heading)).toBeVisible();
+  });
+
+  test('a lost connection keeps the user signed in, and says so', async ({ page }) => {
+    await page.goto('/');
+    await expect(heading(page, ru.app.sections.home)).toBeVisible();
+    await page.route('**/api/v1/auth/sign-out', (route) => route.abort('connectionrefused'));
+
+    await (await signOutButton(page)).click();
+
+    await expect(page.getByText(ru.app.auth.signOut.failed)).toBeVisible();
+    await expect(heading(page, ru.app.sections.home)).toBeVisible();
+  });
+
+  test('a session that ends asks to sign in again over the page, which keeps what was typed', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await expect(heading(page, ru.app.sections.home)).toBeVisible();
+    await page.evaluate(() => {
+      const input = document.createElement('input');
+      input.id = 'draft';
+      document.querySelector('main')?.append(input);
+    });
+    await page.locator('#draft').fill('typed before the session ended');
+
+    // The session ends on the server; the next request that needs it finds out.
+    await page.request.post('/api/v1/auth/sign-out');
+    await page.locator('#draft').blur();
+    await scan(page, 'MS1:wo:0194b3a0');
+
+    const dialog = page.getByRole('dialog', { name: ru.app.auth.sessionEnded.heading });
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel(ru.app.auth.signIn.login).fill(OWNER.login);
+    await dialog.getByLabel(ru.app.auth.signIn.password).fill(OWNER.password);
+    await dialog.getByRole('button', { name: ru.app.auth.signIn.submit }).click();
+
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator('#draft')).toHaveValue('typed before the session ended');
+    await expect(heading(page, ru.app.sections.home)).toBeVisible();
+  });
+});

@@ -6,6 +6,16 @@ export function normalizeLogin(login: string): string {
 /** The most characters a login may have. */
 export const LOGIN_MAX_LENGTH = 64;
 
+/** The shortest password a new account may have (architecture §10), and the longest. */
+export const PASSWORD_MIN_LENGTH = 8;
+export const PASSWORD_MAX_LENGTH = 1024;
+
+/** The longest name of a workshop or a person. */
+export const NAME_MAX_LENGTH = 120;
+
+/** The longest name of a device. */
+export const DEVICE_NAME_MAX_LENGTH = 64;
+
 /**
  * Letters of any script, each with the marks that follow it, digits, and `.`, `_`, `-` and `@`: no
  * spaces, and no look-alike punctuation.

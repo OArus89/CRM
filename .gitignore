@@ -33,6 +33,7 @@ Thumbs.db
 # Development server data (pnpm dev): database, TLS material
 .data/
 
-# Playwright output
+# Playwright output, and the paired browser its tests start from
 test-results/
 playwright-report/
+.auth/

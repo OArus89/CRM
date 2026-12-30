@@ -1,10 +1,5 @@
 // Making and comparing the codes people copy by hand; what a code is lives in packages/domain.
-import {
-  canonicalCode,
-  CODE_ALPHABET,
-  formatCode,
-  SETUP_CODE_GROUPS,
-} from '@motoservice/domain';
+import { canonicalCode, CODE_ALPHABET, formatCode, SETUP_CODE_GROUPS } from '@motoservice/domain';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 
 /** A new code of GROUPS groups. */

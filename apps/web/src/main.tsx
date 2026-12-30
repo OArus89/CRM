@@ -1,13 +1,27 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider } from '@tanstack/react-router';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { ACCESS_KEY } from './api/auth.ts';
+import { endsSession, ServerResponseError } from './api/client.ts';
 import { createAppRouter } from './router.tsx';
 import './styles.css';
 
-const queryClient = new QueryClient({
-  // One quick retry, so that a lost connection shows within seconds.
-  defaultOptions: { queries: { retry: 1 } },
+/** A request refused for want of a session or a paired device: the sign-in gate asks again. */
+function askAccessAgain(error: Error) {
+  if (endsSession(error)) void queryClient.invalidateQueries({ queryKey: ACCESS_KEY });
+}
+
+const queryClient: QueryClient = new QueryClient({
+  queryCache: new QueryCache({ onError: askAccessAgain }),
+  mutationCache: new MutationCache({ onError: askAccessAgain }),
+  defaultOptions: {
+    queries: {
+      // One quick retry, so that a lost connection shows within seconds. A refusal stays one.
+      retry: (failures, error) =>
+        failures < 1 && !(error instanceof ServerResponseError && error.status < 500),
+    },
+  },
 });
 const router = createAppRouter(queryClient);
 

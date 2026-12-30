@@ -1,0 +1,94 @@
+// What the tests share: the workshop's owner, signing in, and servers of their own.
+import { request, test as base, type Page } from '@playwright/test';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+/** The owner the setup project creates on the shared server (tests/global.setup.ts). */
+export const OWNER = {
+  displayName: 'E2E Owner',
+  login: 'owner',
+  password: 'e2e-password-2026',
+} as const;
+
+/** The browser state the setup project leaves: a PC paired with the shared server, signed out. */
+export const PAIRED_PC = path.join(import.meta.dirname, '.auth', 'paired-pc.json');
+
+/** A browser that has never reached the server: no cookies at all. */
+export const NEW_PC = { cookies: [], origins: [] };
+
+/** Below Tailwind's lg breakpoint, the menu is behind a button. */
+export const narrow = (page: Page): boolean => (page.viewportSize()?.width ?? 0) < 1024;
+
+/** A server of a test's own, which no one has set up: its address, and its setup code. */
+export interface FreshServer {
+  readonly baseURL: string;
+  readonly code: string;
+}
+
+export const test = base.extend<{ signedIn: boolean; freshServer: FreshServer }>({
+  /** Whether the test starts signed in as the owner, in a session of its own. */
+  signedIn: [true, { option: true }],
+  page: async ({ page, signedIn }, use) => {
+    if (signedIn) {
+      // Through the page's own cookies: the session cookie lands in its browser.
+      const response = await page.request.post('/api/v1/auth/sign-in', {
+        data: { login: OWNER.login, password: OWNER.password },
+      });
+      if (!response.ok()) throw new Error(`Signing in failed: ${response.status()}`);
+    }
+    await use(page);
+  },
+  // eslint-disable-next-line no-empty-pattern -- Playwright reads what a fixture needs from it.
+  freshServer: async ({}, use, testInfo) => {
+    // Ports apart from the shared server's, one pair for each worker running at once.
+    const httpsPort = 19_443 + testInfo.parallelIndex * 2;
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), 'motoservice-e2e-'));
+    const server = spawn(process.execPath, ['start-server.ts'], {
+      cwd: import.meta.dirname,
+      env: {
+        ...process.env,
+        MOTOSERVICE_HTTPS_PORT: String(httpsPort),
+        MOTOSERVICE_BOOTSTRAP_PORT: String(httpsPort + 1),
+        MOTOSERVICE_LISTEN: '127.0.0.1',
+        E2E_DATA_DIR: dataDir,
+      },
+      stdio: 'ignore',
+    });
+    const exited = once(server, 'exit');
+    try {
+      const baseURL = `https://127.0.0.1:${httpsPort}`;
+      await serving(baseURL, () => server.exitCode !== null);
+      // Written before the server listens (architecture §6, First run).
+      const code = (await readFile(path.join(dataDir, 'setup-code'), 'utf8')).trim();
+      await use({ baseURL, code });
+    } finally {
+      server.kill();
+      await exited;
+      await rm(dataDir, { recursive: true, force: true, maxRetries: 5 });
+    }
+  },
+});
+
+/** Waits until the server at BASE_URL answers, unless it has STOPPED. */
+async function serving(baseURL: string, stopped: () => boolean): Promise<void> {
+  const client = await request.newContext({ baseURL, ignoreHTTPSErrors: true });
+  try {
+    for (let attempt = 0; attempt < 150; attempt += 1) {
+      if (stopped()) throw new Error(`The server for ${baseURL} stopped`);
+      const ok = await client
+        .get('/api/v1/meta', { timeout: 1_000 })
+        .then((response) => response.ok())
+        .catch(() => false);
+      if (ok) return;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    throw new Error(`The server for ${baseURL} never answered`);
+  } finally {
+    await client.dispose();
+  }
+}
+
+export { expect } from '@playwright/test';

@@ -235,7 +235,7 @@ systemd: motoservice.service
    - **The setup code:** 60 random bits, as three groups of four characters of Crockford's base32, such as `7KQ4-M2XD-9H3B`. Its alphabet leaves out I, L, O and U, and the code is read whatever its case and hyphens, with I and L taken for 1 and O for 0.
    - **Where it is:** the server makes it at a start that finds the setup not done, before it listens, and keeps it in `<data dir>/setup-code`, readable by the service user alone, so that restarts keep the code that `install.sh` printed. Until the setup is done, every start also writes it to the journal (`journalctl -u motoservice`), and `pnpm dev` logs it.
    - **`install.sh`** prints it after the addresses, once the service is ready. How the owner of a production image gets it, since nobody runs `install.sh` on that box, is open (§19, O14).
-2. From a PC, the owner opens the bootstrap page, installs the CA, then opens the HTTPS setup page and enters the code.
+2. From a PC, the owner opens the bootstrap page, installs the CA, then opens the CRM over HTTPS. While the server waits for its setup, a browser that isn't paired gets the setup wizard (`apps/web/src/setup/`), whose first step takes the code. It reads the code as typed on a US keyboard, so that it comes out right with the Russian layout on, and checks it has every character before anything is sent.
 3. The owner creates the workshop and the owner account (AUTH-005), sets the timezone and chooses a backup destination.
    - **`POST /api/v1/setup`** (public; `GET /api/v1/setup` says whether the server still waits for it) takes the code, the workshop's name and IANA timezone, the owner's name, login and password, and a name for the PC. In one transaction it creates the workshop, with RUB as its currency, its five preset permission sets, the owner with the owner preset, this PC as the first paired device (§7.3), the owner's session on it, and the audit entries.
    - The browser gets the device and session cookies, and the owner is signed in. The answer carries the owner's recovery code (§10), shown this once.
@@ -244,6 +244,9 @@ systemd: motoservice.service
      - A device's `last_seen_at` stays empty until its credential first reaches the server, by a signed-in request or by signing in. So the database alone says whether the setup is done.
      - Then the code is spent: its file is removed, and every setup gets `ALREADY_SET_UP`. A start that finds the setup done removes a file left behind.
    - One setup is made at a time: one sent while another is being made, such as by a double click, gets `SETUP_IN_PROGRESS` instead of replacing it, so that the browser never keeps one answer's cookies with the other's recovery code.
+   - **In the wizard:** the code, then the workshop (its name, the timezone, which defaults to the browser's, and the PC's name), then the owner. It sends one setup at a time, and keeps what was entered through any error. A wrong code takes it back to the first step.
+     - It shows the recovery code only once its session works (`GET /api/v1/auth/session`). If another setup replaced the one it sent, it says so and asks to send it again, so that it never shows a code that doesn't work.
+     - The recovery code comes with a sheet to print: the code, the workshop, the owner's login and the date, on a light page. The CRM opens once the owner ticks that the code is kept safe.
    - A wrong code always gets the same `INVALID_SETUP_CODE`. Ten wrong codes in 15 minutes stop an address, with `RATE_LIMITED` and `Retry-After`, as for signing in. The rest of the request is checked first, so that no other answer tells whether the code was right.
    - The backup destination comes with backups.
 
@@ -567,7 +570,15 @@ Rules:
   - The service worker caches only static assets. There is no offline data (spec §1.3).
   - When the server is unreachable, a clear «Нет связи с сервером» banner appears.
 - **Serving:** the server serves the built client from its HTTPS origin. Any path outside `/api/` without a file extension gets `index.html`, so client-side routes load. Hashed assets are cached for a year, and a Content-Security-Policy allows scripts and styles only from the origin.
+  - The client imports only types from `packages/contracts`, which lint enforces. Its zod schemas would load zod, which tries `new Function` when it loads; the CSP refuses that, and Chrome reports it in the console. The limits the forms check, such as the password's length, are in `packages/domain`, which the contracts take them from.
 - **Saving:** a mutation shows success only after the server confirms it. On failure, the UI shows a clear Russian message and keeps the user's input (spec §13).
+- **Signing in** (`apps/web/src/auth/`): the client asks `GET /api/v1/auth/session` what the browser may do, and keeps the answer in the query cache.
+  - **A signed-in PC** gets the CRM, with the user's name and «Выйти» below the menu.
+  - **A paired PC without a session** gets the sign-in screen, which then opens the page that was asked for. A wrong password clears the password and keeps the login. `RATE_LIMITED` says how many minutes to wait, from `Retry-After`.
+  - **A PC that isn't paired** gets the setup wizard while the server waits for its setup (§6, First run), and otherwise a page that says it isn't paired and who can pair it (PC pairing, §7.3).
+  - **A request refused** with `UNAUTHENTICATED` or `DEVICE_NOT_PAIRED` makes the client ask again. A session that ends while the CRM is open (it ran out, or someone ended it) gets a sign-in dialog over the page, which stays as it was, so nothing typed is lost. If someone else signs in there, the page goes to the start, and the previous user's data leaves the cache.
+  - **Signing out** shows the sign-in screen once the server confirms. A network error says so, and the user stays signed in.
+  - Refusals (4xx) are never retried. A network error is retried once, then shown, and the last answer stays on screen.
 
 ## 13. Android app
 

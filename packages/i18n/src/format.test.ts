@@ -8,6 +8,8 @@ import {
   formatPercent,
   formatQuantity,
   formatTime,
+  formatUtcOffset,
+  fill,
   plural,
 } from './format.ts';
 
@@ -96,5 +98,45 @@ describe('dates and times', () => {
     for (const date of ['30.12.2026', '2026-12-3', '2026-02-29', '2026-13-01', '0099-01-01']) {
       expect(() => formatCalendarDate(date), date).toThrow(RangeError);
     }
+  });
+});
+
+describe('formatUtcOffset', () => {
+  // Winter and summer north of the equator.
+  const winter = Date.UTC(2026, 11, 30, 21, 30);
+  const summer = Date.UTC(2026, 6, 1, 12);
+
+  it('shows how far a timezone is from UTC, to the minute', () => {
+    expect(formatUtcOffset('Europe/Moscow', winter)).toBe('GMT+3');
+    expect(formatUtcOffset('Asia/Kolkata', winter)).toBe('GMT+5:30');
+    expect(formatUtcOffset('America/St_Johns', winter)).toBe('GMT-3:30');
+  });
+
+  it('shows the offset at the moment given, which daylight saving time changes', () => {
+    expect(formatUtcOffset('Europe/Berlin', winter)).toBe('GMT+1');
+    expect(formatUtcOffset('Europe/Berlin', summer)).toBe('GMT+2');
+  });
+
+  it('refuses a timezone that does not exist', () => {
+    expect(() => formatUtcOffset('Europe/Nowhere', winter)).toThrow(RangeError);
+  });
+});
+
+describe('fill', () => {
+  it('puts each value in its placeholders', () => {
+    expect(fill('Step {step} of {total}', { step: 1, total: 3 })).toBe('Step 1 of 3');
+    expect(fill('{zone} ({zone})', { zone: 'Europe/Moscow' })).toBe(
+      'Europe/Moscow (Europe/Moscow)',
+    );
+  });
+
+  it('leaves a placeholder it has no value for, even one an object inherits', () => {
+    expect(fill('{step} of {total}', { step: 2 })).toBe('2 of {total}');
+    expect(fill('{toString}', {})).toBe('{toString}');
+  });
+
+  it('puts values in as they are, without reading them as patterns or placeholders', () => {
+    expect(fill('{a}', { a: '$& $1' })).toBe('$& $1');
+    expect(fill('{a} {b}', { a: '{b}', b: 'x' })).toBe('{b} x');
   });
 });
