@@ -62,6 +62,43 @@ step() {
   echo "==> $*"
 }
 
+# Runs apt-get without questions. needrestart is kept out of it: a new library needs no service
+# restarted, and the other services on the machine are not ours.
+apt_get() {
+  NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive \
+    apt-get -q -y -o DPkg::Lock::Timeout=300 "$@" >/dev/null
+}
+
+# Whether something else uses apt now: the daily update or upgrade, which also runs on a machine's
+# first boot (oneshot units, so "activating" while they run), or another apt-get or dpkg.
+apt_busy() {
+  local states
+  states=$(systemctl show -p ActiveState --value apt-daily.service apt-daily-upgrade.service) || true
+  grep -Eqx 'active|activating|deactivating|reloading' <<<"$states" ||
+    pgrep -x 'apt|apt-get|dpkg' >/dev/null 2>&1
+}
+
+# Installs libatomic1 for x86-64, which the release's Node runtime needs. The package lists are
+# fetched only when the install fails without them, as on a fresh image. apt-get waits for the dpkg
+# lock but not for the lists and archives locks, which apt-daily can hold for minutes, so while apt
+# is busy it keeps trying, for up to half an hour.
+install_libatomic() {
+  local deadline=$((SECONDS + 1800)) told=false
+  local install=(apt_get install --no-install-recommends libatomic1:amd64)
+  until "${install[@]}" 2>/dev/null || { apt_get update 2>/dev/null && "${install[@]}" 2>/dev/null; }; do
+    if ! apt_busy || [ "$SECONDS" -ge "$deadline" ]; then
+      # Once more, showing why it fails.
+      apt_get update && "${install[@]}"
+      return
+    fi
+    if ! $told; then
+      step "apt is busy, perhaps with the daily update; waiting for it, for up to half an hour"
+      told=true
+    fi
+    sleep 10
+  done
+}
+
 # Runs a JavaScript module on the release's own Node runtime: js CODE [ARGUMENT...]
 js() {
   local code=$1
@@ -494,6 +531,14 @@ esac
 if ! { [ -x "$NODE" ] && [ -f "$HERE/launcher/launcher.mjs" ] && [ -f "$HERE/motoservice.service" ]; }; then
   fail "$HERE is not a complete release; unpack the whole tarball and run install.sh from it"
 fi
+# The checks below run on the release's Node runtime, which needs libatomic, missing from a minimal
+# Ubuntu or Debian. Installing it is the one change made before them.
+if [ "$(dpkg-query -W -f="\${db:Status-Status}" libatomic1:amd64 2>/dev/null)" != installed ]; then
+  step "Installing libatomic1, which the release's Node.js needs"
+  install_libatomic || fail "apt-get could not install libatomic1; install it, then run install.sh again"
+fi
+"$NODE" --version >/dev/null 2>&1 ||
+  fail "the release's Node.js does not run on this machine: $("$NODE" --version 2>&1 | head -n 1)"
 
 release=$(js '
 import fs from "node:fs";
