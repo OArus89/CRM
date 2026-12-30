@@ -1,6 +1,6 @@
 import type os from 'node:os';
 import { describe, expect, it } from 'vitest';
-import { httpsUrls, lanHosts, serverNames } from './server-names.ts';
+import { httpsUrls, lanHosts, pairingHosts, serverNames } from './server-names.ts';
 
 const nic = (address: string, internal = false): os.NetworkInterfaceInfo =>
   ({
@@ -37,6 +37,28 @@ describe('serverNames', () => {
   it('leaves out a host name that is not a DNS label', () => {
     expect(serverNames('192.168.1.236', INTERFACES, 'my_pc').dnsNames).toEqual([]);
   });
+
+  it('puts the likeliest LAN address first: virtual interfaces last, IPv4 before IPv6', () => {
+    const interfaces = {
+      'vEthernet (WSL)': [nic('172.29.16.1'), nic('fd5e::1')],
+      docker0: [nic('172.17.0.1')],
+      wg0: [nic('10.8.0.2')],
+      eth0: [nic('fd00::5'), nic('192.168.1.236')],
+      br0: [nic('10.0.0.4')],
+    };
+
+    expect(serverNames(undefined, interfaces, 'workshop').ipAddresses).toEqual([
+      '127.0.0.1',
+      '::1',
+      '192.168.1.236',
+      '10.0.0.4',
+      'fd00::5',
+      '172.29.16.1',
+      '172.17.0.1',
+      '10.8.0.2',
+      'fd5e::1',
+    ]);
+  });
 });
 
 describe('httpsUrls', () => {
@@ -68,5 +90,16 @@ describe('lanHosts', () => {
     expect(lanHosts({ dnsNames: ['localhost', 'shop.local'], ipAddresses: ['127.0.0.1'] })).toEqual(
       [],
     );
+  });
+});
+
+describe('pairingHosts', () => {
+  it('names only the first three LAN addresses, then the mDNS name', () => {
+    const names = {
+      dnsNames: ['localhost', 'shop.local'],
+      ipAddresses: ['127.0.0.1', '::1', '192.168.1.5', '10.0.0.4', 'fd00::5', 'fd00::6', 'fd00::7'],
+    };
+
+    expect(pairingHosts(names)).toEqual(['192.168.1.5', '10.0.0.4', 'fd00::5', 'shop.local']);
   });
 });

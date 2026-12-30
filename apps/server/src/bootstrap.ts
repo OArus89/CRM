@@ -5,7 +5,7 @@ import { pairingQrText } from './pairing-qr.ts';
 
 export type BootstrapData = Omit<BootstrapPageData, 'pairingQr'> & {
   readonly caCertificatePem: string;
-  /** Where a phone reaches the HTTPS server (lanHosts), for the pairing QR code. */
+  /** Where a phone reaches the HTTPS server (pairingHosts), for the pairing QR code. */
   readonly pairing: { readonly hosts: readonly string[]; readonly httpsPort: number };
 };
 

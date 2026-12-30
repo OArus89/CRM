@@ -43,7 +43,7 @@ a { color: #ff6b6b; }
 .button { display: inline-block; padding: 0.75rem 1.25rem; border-radius: 0.5rem; background: #d32f2f; color: #fff; text-decoration: none; }
 code { font-size: 0.9rem; overflow-wrap: anywhere; }
 .hint { color: #9d9da6; }
-.qr svg { display: block; width: 16rem; max-width: 100%; height: auto; border-radius: 0.5rem; shape-rendering: crispEdges; }
+.qr svg { display: block; width: 20rem; max-width: 100%; height: auto; border-radius: 0.5rem; shape-rendering: crispEdges; }
 </style>
 </head>
 <body>

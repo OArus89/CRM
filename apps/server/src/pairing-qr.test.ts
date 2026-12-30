@@ -50,6 +50,22 @@ describe('pairingQrText', () => {
 
     expect(fragmentOf(text).get('c')).toBe('K7Q2-M9XD');
   });
+
+  // pairingHosts names at most three addresses and the mDNS name. Version 15 is 77 modules a
+  // side: about 1 mm each on a PC screen, which any phone camera reads.
+  it('stays easy to scan with the most a server puts in it', () => {
+    const ipv6 = (last: string) => `fd12:3456:789a:bcde:f012:3456:789a:${last}`;
+    const text = pairingQrText({
+      hosts: [ipv6('0001'), ipv6('0002'), ipv6('0003'), `${'w'.repeat(63)}.local`],
+      httpsPort: 65535,
+      bootstrapPort: 65535,
+      caFingerprint: FINGERPRINT,
+      code: 'K7Q2-M9XD',
+    });
+
+    const side = Number(/viewBox="-4 -4 (\d+)/.exec(qrSvg(text))?.[1]) - 8;
+    expect(side).toBeLessThanOrEqual(77);
+  });
 });
 
 describe('qrSvg', () => {

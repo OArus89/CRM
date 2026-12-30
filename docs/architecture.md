@@ -283,12 +283,14 @@ systemd: motoservice.service
 - `v`: the format version. An app that meets a higher one asks to be updated.
 - `ca`: the SHA-256 of the workshop CA certificate (DER), as 64 lowercase hex digits. The server sends the CA certificate after its own in the TLS chain, so the app checks it on the first connection.
 - `p`: the HTTPS port.
-- `h`, repeated: every LAN address, then the mDNS name, the preferred one first. The link itself uses the first.
+- `h`, repeated: up to three LAN addresses, then the mDNS name. The link itself uses the first.
+  - The likeliest LAN address comes first: addresses on interfaces that look like containers, virtual machines or VPN tunnels (Docker, Hyper-V, WireGuard and the like) go last, and IPv4 goes before IPv6.
+  - Three keep the code easy to scan; the app needs only one that answers. Where the order guesses wrong, the server's listen address (`install.sh --listen`) settles it.
 - `c`: the one-time pairing code.
 - The app ignores parameters it doesn't know, so version 1 can still gain some.
 - A phone's camera app opens the link, which leads to the bootstrap page and its APK download. A browser never sends the fragment, so the code never crosses the network in plain text.
 
-**Until devices arrive** (R0, with sign-in): the bootstrap page shows the QR code, with no code in it, and pairing only pins the CA, after which the app reads `GET /api/v1/meta`. The owner's screen, with a one-time code, replaces it. Since the bootstrap page is plain HTTP, whoever controls the LAN at that moment could swap in their own CA. That is acceptable only while no server holds data.
+**Until devices arrive** (R0, with sign-in): the bootstrap page shows the QR code, with no code in it, and pairing only pins the CA, after which the app reads `GET /api/v1/meta`. The owner's screen, with a one-time code, replaces it. Since the bootstrap page is plain HTTP, whoever controls the LAN at that moment could swap in their own CA. That is acceptable only while no server holds data, so the QR code leaves the bootstrap page when devices arrive (#32).
 
 ### 7.5 Device control and scope
 
