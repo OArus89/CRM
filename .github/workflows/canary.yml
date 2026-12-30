@@ -33,8 +33,13 @@ jobs:
   # - skip: a release already contains it. Releasing it again, after a re-run of an older CI run or
   #   an older merge whose CI finished after a newer one's, would put older code out under a newer
   #   version, and the servers would take it.
+  # The repository is public, and this workflow runs with its secrets whoever opened the CI run, so
+  # it acts only on CI runs of pushes to this repository, never on a pull request from a fork.
   check:
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -215,7 +220,7 @@ jobs:
               ;;
             *) create ;;
           esac
-          # Servers download the asset through the API with the feed token (architecture §8).
+          # Servers download the asset through the API (architecture §8, Feeds).
           url=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$VERSION" \
             --jq ".assets[] | select(.name == \"$(basename "$tarball")\") | .url")
           node apps/server/src/updates/sign-manifest.ts --channel canary --version "$VERSION" \

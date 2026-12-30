@@ -2,6 +2,7 @@
   "name": "motoservice",
   "version": "0.0.0",
   "private": true,
+  "license": "AGPL-3.0-only",
   "description": "MotoService CRM for motorcycle and powersports workshops",
   "type": "module",
   "packageManager": "pnpm@12.11.2",

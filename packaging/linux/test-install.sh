@@ -123,6 +123,13 @@ expect "the service is not running" "$(systemctl is-active motoservice || true)"
 expect "nothing unique to a server exists yet" "$(ls -A /var/lib/motoservice)" state.json
 expect "state.json names $v1" "$(jq -r .current "$STATE")" "$v1"
 
+# The public Releases need no token (architecture §8, Feeds), so this server would otherwise update
+# itself from the real canary channel partway through the test. A closed port on this machine
+# stands in for the feed. Every later install keeps the setting, and rewriting the file in place
+# keeps its owner and mode.
+offline=$(jq '. + { feedUrl: "http://127.0.0.1:9/repos/none" }' "$CONFIG")
+printf '%s\n' "$offline" >"$CONFIG"
+
 echo "--- Listen addresses the server can't use are refused"
 refused "a public address" "203.0.113.7 is not a private address" \
   "$work/first/install.sh" --listen 203.0.113.7
@@ -135,6 +142,7 @@ expect "the API serves $v1 under the workshop CA" "$(served)" "$v1"
 expect "the bootstrap page answers" \
   "$(curl -fsS -o /dev/null -w '%{http_code}' http://localhost:8088/)" 200
 expect "the channel given before is kept" "$(jq -r .channel "$CONFIG")" canary
+expect "the stand-in feed is kept" "$(jq -r .feedUrl "$CONFIG")" http://127.0.0.1:9/repos/none
 expect "the service runs as motoservice" \
   "$(ps -o user:32= -p "$(systemctl show --property MainPID --value motoservice)")" motoservice
 systemd-analyze security motoservice --no-pager | tail -n 1
@@ -243,7 +251,7 @@ expect "it is still the service's alone" "$(stat -c '%U:%G %a' "$TOKEN")" \
 expect "the API serves $v2 from the folder moved aside" "$(served)" "$v2"
 expect "nothing is left over" "$(leftovers)" 0
 
-echo "--- A feed token the service replaced since stays when the upgrade is put back"
+echo "--- A feed token written since stays when the upgrade is put back"
 # The same, except that the service, running again after the power came back, replaced the token
 # the install wrote, as a signed manifest can ask; finishing first then leaves the token alone.
 systemctl stop motoservice
