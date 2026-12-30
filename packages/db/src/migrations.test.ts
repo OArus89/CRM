@@ -10,6 +10,7 @@ import {
   SchemaMismatchError,
 } from './migrations.ts';
 import { migrationsFolder, temporaryDatabase, temporaryDirectory } from './test-support.ts';
+import { transaction } from './transaction.ts';
 
 const CLIENTS = [
   'CREATE TABLE clients (id TEXT PRIMARY KEY, name TEXT NOT NULL) STRICT;',
@@ -190,6 +191,27 @@ describe('planMigrations and applyMigrations', () => {
     expect(() =>
       db.prepare("INSERT INTO vehicles (id, client_id) VALUES ('v2', 'nobody')").run(),
     ).toThrow(/FOREIGN KEY/);
+  });
+
+  it('refuses to migrate inside a transaction, where foreign keys stay on', () => {
+    const db = temporaryDatabase();
+    migrate(db, migrationsFolder({ '0000_clients': CLIENTS, '0001_vehicles': VEHICLES }));
+    db.prepare("INSERT INTO clients (id, name) VALUES ('c1', 'Ivanov')").run();
+    db.prepare("INSERT INTO vehicles (id, client_id) VALUES ('v1', 'c1')").run();
+    const recreating = loadMigrations(
+      migrationsFolder({
+        '0000_clients': CLIENTS,
+        '0001_vehicles': VEHICLES,
+        '0002_phone': RECREATE_CLIENTS,
+      }),
+    );
+
+    expect(() =>
+      transaction(db, () => applyMigrations(db, planMigrations(db, recreating), NOW)),
+    ).toThrow('Migrations must be applied outside a transaction');
+
+    expect(db.prepare('SELECT count(*) AS n FROM vehicles').get()).toEqual({ n: 1 });
+    expect(planMigrations(db, recreating).schemaVersion).toBe(2);
   });
 
   it('refuses migrations that leave a row referring to a missing one', () => {

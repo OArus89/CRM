@@ -10,13 +10,18 @@ type NotAPromise<T> = T extends PromiseLike<unknown> ? never : T;
  *
  * `work` must not await: what runs after an `await` would run after the commit, outside the
  * transaction. Do file IO and other async work before or after it. The type refuses an async
- * function; a promise that gets through anyway rolls the transaction back.
+ * function. One that gets through anyway is refused with an error, and what it did before its
+ * first `await` is rolled back; what it does after that can't be stopped, and isn't in any
+ * transaction.
  */
 export function transaction<T>(db: Sqlite, work: () => NotAPromise<T>): T {
   return db
     .transaction((): T => {
       const result = work();
       if (isThenable(result)) {
+        // The error below reports the bug. The promise's own failure, left unhandled, would stop
+        // the process.
+        Promise.resolve(result).catch(() => undefined);
         throw new TypeError('A transaction must not await: do async work before or after it');
       }
       return result;

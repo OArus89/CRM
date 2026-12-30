@@ -141,7 +141,9 @@ function appliedMigrations(db: Sqlite): AppliedMigration[] {
  */
 export function applyMigrations(db: Sqlite, plan: MigrationPlan, appliedAt: number): void {
   if (plan.pending.length === 0) return;
-  // Only outside a transaction does this take effect.
+  // SQLite turns foreign keys off only outside a transaction. Inside one this would do nothing,
+  // and dropping a table that a migration recreates would run its children's ON DELETE actions.
+  if (db.inTransaction) throw new Error('Migrations must be applied outside a transaction');
   db.pragma('foreign_keys = OFF');
   try {
     db.transaction(() => {

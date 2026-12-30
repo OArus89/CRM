@@ -55,6 +55,22 @@ describe('transaction', () => {
     expect(count(db)).toBe(0);
   });
 
+  it('leaves no failure of refused work unhandled, which would stop the process', async () => {
+    const db = clientsTable();
+
+    expect(() =>
+      // @ts-expect-error The type refuses an async function too.
+      transaction(db, async () => {
+        db.prepare("INSERT INTO clients VALUES ('c1', 'Ivanov')").run();
+        throw new Error('the posting failed');
+      }),
+    ).toThrow(/must not await/);
+    // Vitest fails the run on an unhandled rejection, which surfaces by the next macrotask.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(count(db)).toBe(0);
+  });
+
   it('takes the write lock when it starts, before its first write', () => {
     const db = clientsTable();
     const other = new Database(db.name, { timeout: 0 });
