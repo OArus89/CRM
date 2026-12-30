@@ -1,10 +1,12 @@
 // The composition root: `pnpm dev` runs this file directly, and the server bundle is built from it.
+import { setupStage } from '@motoservice/api';
 import { closeDatabase, loadMigrations, MIGRATIONS_DIR } from '@motoservice/db';
 import { keepChangesOnceCurrent, openServiceDatabase } from './database/open.ts';
 import { currentHostProfile } from './host/index.ts';
 import { readLauncherState, readPending } from './launcher-files.ts';
 import { connectToLauncher, RESTART_EXIT_CODE } from './launcher-link.ts';
 import { startServer } from './server.ts';
+import { prepareSetupCode } from './setup-code.ts';
 import { TRUSTED_KEYS } from './updates/keys.ts';
 import { startUpdater, type Updater } from './updates/updater.ts';
 import { SERVER_VERSION } from './version.ts';
@@ -26,9 +28,12 @@ const database = await openServiceDatabase({
         },
   log: (message) => console.log(message),
 });
+// Before the server listens, so that install.sh finds it once the server is ready.
+const setupCode = await prepareSetupCode(profile.dataDir, setupStage(database) !== 'done');
 const server = await startServer({
   profile,
   database,
+  setupCode,
   serverVersion: SERVER_VERSION,
   logger: true,
 });

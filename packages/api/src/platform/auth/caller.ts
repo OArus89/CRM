@@ -1,8 +1,10 @@
 import { newId, ormOf, recordAudit, schema, transaction, type Sqlite } from '@motoservice/db';
 import { and, eq, isNull } from 'drizzle-orm';
+import type { Session } from '@motoservice/contracts';
 import {
   isPermissionCode,
   isPreset,
+  normalizeLogin,
   presetPermissions,
   type PermissionCode,
 } from '@motoservice/domain';
@@ -40,6 +42,15 @@ export interface Caller {
   readonly session: { readonly id: string; readonly expiresAt: number };
   readonly user: { readonly id: string; readonly login: string; readonly displayName: string };
   readonly permissions: ReadonlySet<PermissionCode>;
+}
+
+/** What a client learns about its caller: who is signed in, what they may do, and until when. */
+export function sessionOf(caller: Caller): Session {
+  return {
+    user: caller.user,
+    permissions: [...caller.permissions].sort(),
+    expiresAt: caller.session.expiresAt,
+  };
 }
 
 export type Authentication =
@@ -152,11 +163,6 @@ export function permissionsOf(
   return granted;
 }
 
-/** A login as the server keeps and compares it: unique in a workshop whatever its case. */
-export function normalizeLogin(login: string): string {
-  return login.normalize('NFKC').trim().toLowerCase();
-}
-
 /**
  * Compared against when no user has the login, so that a sign-in takes as long whether or not the
  * login exists, and its timing gives nothing away.
@@ -261,6 +267,8 @@ export async function signIn(
       });
     }
     orm.insert(sessions).values(session).run();
+    // Its credential reached the server, as on any signed-in request.
+    orm.update(devices).set({ lastSeenAt: now }).where(eq(devices.id, device.id)).run();
     recordAudit(db, {
       ...audited,
       actorId: user.id,

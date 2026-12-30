@@ -106,12 +106,17 @@ export const users = sqliteTable(
     /** How the user signs in, as the server normalizes it: unique in the workshop, whatever its case. */
     login: text('login').notNull(),
     displayName: text('display_name').notNull(),
-    /** scrypt, with its parameters and salt (packages/api, passwords.ts); never the password. */
+    /** scrypt, with its parameters and salt (packages/api, secrets.ts); never the password. */
     passwordHash: text('password_hash').notNull(),
     status: text('status').notNull().default('active'),
     version: integer('version').notNull().default(1),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
+    /**
+     * The owner's one-time recovery code, given at setup (architecture §10), hashed like a
+     * password; none for anyone else. Last, as a column added later.
+     */
+    recoveryCodeHash: text('recovery_code_hash'),
   },
   (table) => [
     // What composite foreign keys refer to, so that nothing names another workshop's user.
@@ -204,6 +209,10 @@ export const devices = sqliteTable(
     name: text('name').notNull(),
     /** The SHA-256 of the device's credential, which only the device holds. */
     credentialHash: text('credential_hash').notNull(),
+    /**
+     * When its credential last reached the server, to the minute or so; empty until it first does.
+     * Until a device's does, a server's setup is not done (architecture §6, First run).
+     */
     lastSeenAt: integer('last_seen_at'),
     revokedAt: integer('revoked_at'),
     version: integer('version').notNull().default(1),

@@ -876,4 +876,11 @@ for host in "${hosts[@]}"; do
   echo "  CRM               https://$host:$https_port"
 done
 echo "Workshop certificate SHA-256: $fingerprint"
+# A server that is not set up yet keeps its one-time setup code in its data folder until the first
+# PC sets it up (architecture §6, First run).
+setup_code=$(read_data_file setup-code 2>/dev/null) || setup_code=
+if [[ $setup_code =~ ^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$ ]]; then
+  echo "Setup code: $setup_code"
+  echo "  On the first PC, open the CRM and set up the workshop with it."
+fi
 echo "Log: journalctl -u motoservice"

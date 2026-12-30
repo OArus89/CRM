@@ -3,6 +3,7 @@ import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod
 import { authRoutes } from './modules/auth/routes.ts';
 import { metaRoutes } from './modules/meta/routes.ts';
 import { scanRoutes } from './modules/scan/routes.ts';
+import { setupRoutes } from './modules/setup/routes.ts';
 import type { ApiContext, ApiOptions } from './options.ts';
 import { enforceRouteAccess, type RouteRecord } from './platform/access.ts';
 import { authenticate, DEFAULT_AUTH_SETTINGS } from './platform/auth/caller.ts';
@@ -48,16 +49,37 @@ export async function registerApi(
     db: options.database,
     clock: options.clock ?? Date.now,
     auth: { ...DEFAULT_AUTH_SETTINGS, ...options.auth },
+    setupCode: options.setupCode,
   };
-  const routes = enforceRouteAccess(app, (request) =>
-    authenticate(context.db, credentialsOf(request), context.clock(), context.auth),
-  );
+  let setupCode = options.setupCode;
+  const routes = enforceRouteAccess(app, (request) => {
+    const authentication = authenticate(
+      context.db,
+      credentialsOf(request),
+      context.clock(),
+      context.auth,
+    );
+    // A device reached the server with its credential, so the setup is done (setupStage): its
+    // code is spent, once, so that install.sh and the journal stop showing it.
+    if (authentication.kind === 'signed-in' && setupCode !== undefined) {
+      const spent = setupCode;
+      setupCode = undefined;
+      void spent.spend().catch((error: unknown) => {
+        request.log.error(
+          { err: error },
+          'The setup is done, but its code stays in its file until the next start',
+        );
+      });
+    }
+    return authentication;
+  });
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   installErrorHandlers(app);
   acceptEmptyJsonBodies(app);
   await registerOpenApi(app);
   await app.register(metaRoutes, { ...options, prefix: '/api/v1' });
+  await app.register(setupRoutes, { ...context, prefix: '/api/v1' });
   await app.register(authRoutes, { ...context, prefix: '/api/v1' });
   await app.register(scanRoutes, { prefix: '/api/v1' });
   return routes;

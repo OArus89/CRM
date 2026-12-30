@@ -1,12 +1,12 @@
 /**
- * Slows down password guessing (architecture §10, Login is rate-limited): after LIMIT failed
- * sign-ins within WINDOW_MS for a key, such as a device or an address, the key is refused until
- * the oldest of them is WINDOW_MS old. An attempt counts as failed from its start until it
- * succeeds, so that attempts made all at once can't get past the limit while their passwords are
- * checked. A success takes back only its own attempt, so that a valid account can't cover for
- * guesses at others. The count lives in memory: a restart forgets it.
+ * Slows down guessing (architecture §10, Login is rate-limited): of passwords at sign-in, and of
+ * the setup code. After LIMIT failed attempts within WINDOW_MS for a key, such as a device or an
+ * address, the key is refused until the oldest of them is WINDOW_MS old. An attempt counts as
+ * failed from its start until it succeeds, so that attempts made all at once can't get past the
+ * limit while they are checked. A success takes back only its own attempt, so that a valid account
+ * can't cover for guesses at others. The count lives in memory: a restart forgets it.
  */
-export class SignInThrottle {
+export class GuessThrottle {
   readonly #limit: number;
   readonly #windowMs: number;
   readonly #failures = new Map<string, number[]>();

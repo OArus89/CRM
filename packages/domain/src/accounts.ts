@@ -1,0 +1,33 @@
+/** A login as the server keeps and compares it: unique in a workshop whatever its case. */
+export function normalizeLogin(login: string): string {
+  return login.normalize('NFKC').trim().toLowerCase();
+}
+
+/** The most characters a login may have. */
+export const LOGIN_MAX_LENGTH = 64;
+
+/**
+ * Letters of any script, each with the marks that follow it, digits, and `.`, `_`, `-` and `@`: no
+ * spaces, and no look-alike punctuation.
+ */
+const LOGIN = /^(?:[\p{L}\p{N}._@-]\p{M}*)+$/u;
+
+/**
+ * Characters that show nothing, such as variation selectors: some of them are marks, and two
+ * logins that differ only by them would look the same.
+ */
+const INVISIBLE = /\p{Default_Ignorable_Code_Point}/u;
+
+/**
+ * Whether LOGIN may name a new account, as normalizeLogin leaves it, of at most LOGIN_MAX_LENGTH
+ * characters. Signing in takes any text, so that an account keeps working whatever this rule
+ * becomes.
+ */
+export function isValidLogin(login: string): boolean {
+  const normalized = normalizeLogin(login);
+  return (
+    [...normalized].length <= LOGIN_MAX_LENGTH &&
+    LOGIN.test(normalized) &&
+    !INVISIBLE.test(normalized)
+  );
+}

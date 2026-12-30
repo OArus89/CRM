@@ -1,0 +1,65 @@
+import { z } from 'zod';
+import { session } from './auth.ts';
+
+export const setupState = z
+  .object({
+    needed: z
+      .boolean()
+      .describe(
+        'Whether the server still waits to be set up. Until it is, nobody can sign in, and the first PC sets it up with the setup code.',
+      ),
+  })
+  .meta({ id: 'SetupState' });
+
+export const setupRequest = z
+  .object({
+    code: z
+      .string()
+      .min(1)
+      .max(64)
+      .describe(
+        'The setup code, such as 7KQ4-M2XD-9H3B, in any case and with or without its hyphens',
+      ),
+    workshop: z.object({
+      name: z.string().trim().min(1).max(120),
+      timezone: z
+        .string()
+        .min(1)
+        .max(64)
+        .describe('An IANA time zone, such as Europe/Moscow: the workshop shows its times in it'),
+    }),
+    owner: z.object({
+      displayName: z.string().trim().min(1).max(120).describe('How the CRM names the owner'),
+      login: z
+        .string()
+        .min(1)
+        .max(64)
+        .describe(
+          'Letters of any script, digits, and . _ - @. The server keeps it in lowercase, and signing in ignores case.',
+        ),
+      password: z.string().min(8).max(1024),
+    }),
+    device: z.object({
+      name: z
+        .string()
+        .trim()
+        .min(1)
+        .max(64)
+        .describe('A name for the PC that sets the server up, which becomes its first device'),
+    }),
+  })
+  .meta({ id: 'SetupRequest' });
+
+export const setupResult = session
+  .extend({
+    recoveryCode: z
+      .string()
+      .describe(
+        "The owner's recovery code, such as 7KQ4-M2XD-9H3B-0PWE-5RNA: shown this once and never again, for the owner to keep in case the password is lost. The server keeps only its hash.",
+      ),
+  })
+  .meta({ id: 'SetupResult' });
+
+export type SetupState = z.infer<typeof setupState>;
+export type SetupRequest = z.infer<typeof setupRequest>;
+export type SetupResult = z.infer<typeof setupResult>;

@@ -73,12 +73,15 @@ describe('POST /api/v1/auth/sign-in', () => {
 
     expect(response.statusCode).toBe(200);
     expect(signInResult.parse(response.json()).token).toBeUndefined();
-    const cookie = String(response.headers['set-cookie']);
-    expect(cookie).toMatch(
-      /^motoservice_session=[\w-]{43}; Path=\/; Max-Age=2592000; HttpOnly; Secure; SameSite=Strict$/,
-    );
+    // And the device cookie again, since a browser keeps a cookie at most 400 days.
+    expect(response.headers['set-cookie']).toEqual([
+      expect.stringMatching(
+        /^motoservice_session=[\w-]{43}; Path=\/; Max-Age=2592000; HttpOnly; Secure; SameSite=Strict$/,
+      ),
+      `motoservice_device=${device.credential}; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Strict`,
+    ]);
 
-    const token = /^motoservice_session=([\w-]+)/.exec(cookie)?.[1] ?? '';
+    const token = sessionCookie(response);
     const check = await app.inject({
       method: 'GET',
       url: '/api/v1/auth/session',

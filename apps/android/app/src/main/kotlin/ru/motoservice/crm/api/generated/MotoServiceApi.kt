@@ -24,6 +24,42 @@ class MotoServiceApi(
         )
 
     /**
+     * Whether the server still waits to be set up
+     *
+     * True until the server has a workshop and has heard from a device it paired since: the answer
+     * to a setup may never have reached its PC, which then sets the server up again.
+     *
+     * `GET /api/v1/setup`
+     */
+    suspend fun getSetup(): SetupState =
+        transport.call(
+            method = "GET",
+            path = listOf("api", "v1", "setup"),
+            response = SetupState.serializer(),
+        )
+
+    /**
+     * Sets up a new server: its workshop, its owner, and the PC that sends this
+     *
+     * Takes the setup code that install.sh printed. The owner is signed in on this PC, which
+     * becomes the first paired device: a browser gets both credentials as cookies. A wrong code
+     * always gets INVALID_SETUP_CODE, and after too many an address gets RATE_LIMITED for a while.
+     * While another setup is being made, the answer is SETUP_IN_PROGRESS. Until a device reaches
+     * the server with its credential, a setup replaces the one before, as its answer may have been
+     * lost: the devices paired before are revoked. After that, the code is spent and the answer is
+     * ALREADY_SET_UP.
+     *
+     * `POST /api/v1/setup`
+     */
+    suspend fun setUp(body: SetupRequestInput): SetupResult =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "setup"),
+            body = ApiBody(body, SetupRequestInput.serializer()),
+            response = SetupResult.serializer(),
+        )
+
+    /**
      * Signs a user in on a paired device
      *
      * A wrong password, an unknown login and a deactivated user get the same INVALID_CREDENTIALS.

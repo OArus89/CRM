@@ -15,7 +15,6 @@ import { PERMISSIONS } from '@motoservice/domain';
 import {
   authenticate,
   DEFAULT_AUTH_SETTINGS,
-  normalizeLogin,
   pairedDevice,
   permissionsOf,
   signIn,
@@ -268,13 +267,6 @@ describe('signIn', () => {
       .run();
 
     expect(await pending).toEqual({ kind: 'refused' });
-  });
-});
-
-describe('normalizeLogin', () => {
-  it('ignores case, surrounding spaces and Unicode forms', () => {
-    expect(normalizeLogin('  Ivan.Petrov ')).toBe('ivan.petrov');
-    expect(normalizeLogin('\uff29\uff36\uff21\uff2e')).toBe('ivan');
   });
 });
 

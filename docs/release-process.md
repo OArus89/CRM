@@ -199,7 +199,7 @@ It is triggered by hand (`workflow_dispatch`) in the `stable` environment. Input
 
 Run against the canary test server and phones. CI can't cover real phones, real cameras or the Windows desktop experience.
 
-1. **Fresh install:** `install.sh` on a clean Ubuntu LTS virtual machine (for example a KVM guest on the test host, never the shared host itself), and the production image. The setup code works, and the owner is created.
+1. **Fresh install:** `install.sh` on a clean Ubuntu LTS virtual machine (for example a KVM guest on the test host, never the shared host itself), and the production image. `install.sh` prints the setup code (the production image keeps it in `/var/lib/motoservice/setup-code` and the journal, architecture §19, O14). The code sets the server up from the browser, and the owner is created and signed in; once the PC has used its credentials, the code is spent. CI's `package` job checks the same through the API.
 2. **PC** (Chrome and Edge on Windows): bootstrap page, CA import, pairing, installing the PWA, printing a work order and labels, a USB barcode scanner.
 3. **Phone:**
    - Install the APK and pair by QR.

@@ -1,10 +1,4 @@
-import {
-  errorResponse,
-  session,
-  signInRequest,
-  signInResult,
-  type Session,
-} from '@motoservice/contracts';
+import { errorResponse, session, signInRequest, signInResult } from '@motoservice/contracts';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { ApiContext } from '../../options.ts';
@@ -12,17 +6,19 @@ import { callerOf } from '../../platform/access.ts';
 import {
   pairedDevice,
   prepareSignIn,
+  sessionOf,
   signIn,
   signOut,
-  type Caller,
 } from '../../platform/auth/caller.ts';
 import {
   clearCookie,
   credentialsOf,
+  DEVICE_COOKIE,
+  DEVICE_COOKIE_MAX_AGE_MS,
   SESSION_COOKIE,
   setCookie,
 } from '../../platform/auth/credentials.ts';
-import { SignInThrottle } from '../../platform/auth/throttle.ts';
+import { GuessThrottle } from '../../platform/auth/throttle.ts';
 import { ApiError } from '../../platform/errors.ts';
 
 const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
@@ -30,8 +26,8 @@ const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
 /** Sign-in and sign-out (AUTH-001, architecture §10). */
 export const authRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clock, auth }) => {
   // Five wrong passwords a quarter of an hour on one device, twenty from one address.
-  const byDevice = new SignInThrottle(5, FIFTEEN_MINUTES_MS);
-  const byAddress = new SignInThrottle(20, FIFTEEN_MINUTES_MS);
+  const byDevice = new GuessThrottle(5, FIFTEEN_MINUTES_MS);
+  const byAddress = new GuessThrottle(20, FIFTEEN_MINUTES_MS);
   prepareSignIn();
 
   app.route({
@@ -74,6 +70,10 @@ export const authRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clock, 
       for (const attempt of attempts) attempt.succeeded();
       if (credentials.inHeaders) return { ...sessionOf(result.caller), token: result.token };
       setCookie(reply, SESSION_COOKIE, result.token, result.caller.session.expiresAt - now);
+      // A browser keeps a cookie at most 400 days, so each sign-in starts the device's anew.
+      if (credentials.device !== undefined) {
+        setCookie(reply, DEVICE_COOKIE, credentials.device, DEVICE_COOKIE_MAX_AGE_MS);
+      }
       return sessionOf(result.caller);
     },
   });
@@ -110,11 +110,3 @@ export const authRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clock, 
 
   return Promise.resolve();
 };
-
-function sessionOf(caller: Caller): Session {
-  return {
-    user: caller.user,
-    permissions: [...caller.permissions].sort(),
-    expiresAt: caller.session.expiresAt,
-  };
-}
