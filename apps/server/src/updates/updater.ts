@@ -265,7 +265,11 @@ function refusal(
 export type Updater = {
   /** Checks now, or joins the check under way. */
   check(): Promise<CheckResult>;
-  stop(): void;
+  /**
+   * Checks no more. Settles once a check under way has ended, so that nothing writes to the data
+   * folder after it; a server that is stopping doesn't wait for that.
+   */
+  stop(): Promise<void>;
 };
 
 /** Checks soon after the server starts, then every CHECK_EVERY_MS (architecture §8). */
@@ -295,9 +299,11 @@ export function startUpdater(
 
   return {
     check,
-    stop: () => {
+    stop: async () => {
       stopped = true;
       clearTimeout(timer);
+      // Its failure was told where the check began.
+      await running?.catch(() => undefined);
     },
   };
 }
