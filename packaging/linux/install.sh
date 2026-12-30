@@ -118,7 +118,11 @@ cleanup() {
   if [ -n "$staging" ]; then
     rm -rf -- "$staging"
   fi
+  # A version folder moved aside goes back if its new copy never took its place.
   if [ -n "$retired" ]; then
+    if [ -e "$retired/version" ] && [ ! -e "$INSTALL_DIR/versions/$version" ]; then
+      mv -T "$retired/version" "$INSTALL_DIR/versions/$version"
+    fi
     rm -rf -- "$retired"
   fi
   # Stopped partway through an upgrade, by a failed command, a signal or a lost ssh session:

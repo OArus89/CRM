@@ -66,10 +66,11 @@ export async function runLauncher(options: LauncherOptions): Promise<number> {
   const { dataDir, signal, log } = options;
   while (!signal.aborted) {
     const state = await readState(dataDir);
-    const candidate = await pendingVersion(options, state);
+    const request = await pendingRequest(options, state);
 
     let exited: Promise<Exit>;
-    if (candidate !== undefined) {
+    if (request !== undefined) {
+      const candidate = request.version;
       const started = await startWithAttempts(options, candidate);
       if (signal.aborted) return stopped(started);
       if (started.ready) {
@@ -89,7 +90,12 @@ export async function runLauncher(options: LauncherOptions): Promise<number> {
         // The run counts as doubtful before the current version starts, so that a stop or a
         // reboot during that start can't leave the pending version without a verdict.
         const clock = options.now ?? Date.now;
-        const earlier = state.inconclusive?.version === candidate ? state.inconclusive : undefined;
+        // Runs count for one request: install.sh and the updater write a new one for each try.
+        const earlier =
+          state.inconclusive?.version === candidate &&
+          state.inconclusive.request === request.requestedAt
+            ? state.inconclusive
+            : undefined;
         const runs = (earlier?.runs ?? 0) + 1;
         // A clock set back makes the window start again.
         const startedAt = clock();
@@ -97,7 +103,7 @@ export async function runLauncher(options: LauncherOptions): Promise<number> {
           earlier !== undefined && earlier.since <= startedAt ? earlier.since : startedAt;
         await updateState(dataDir, (fresh) => ({
           ...fresh,
-          inconclusive: { version: candidate, runs, since },
+          inconclusive: { version: candidate, request: request.requestedAt, runs, since },
         }));
         log(
           `${candidate} never became ready (${started.reason}). Starting ${state.current} in its place`,
@@ -159,20 +165,25 @@ export async function runLauncher(options: LauncherOptions): Promise<number> {
 }
 
 /** The version pending.json asks for, unless that request is spent: current, or failed before. */
-async function pendingVersion(
+async function pendingRequest(
   options: LauncherOptions,
   state: LauncherState,
-): Promise<string | undefined> {
+): Promise<{ version: string; requestedAt: number } | undefined> {
   const pending = await readPending(options.dataDir);
   if (pending.problem !== undefined) {
     options.log(`Ignoring ${PENDING_FILE}: ${pending.problem}`);
     return undefined;
   }
-  const { version } = pending;
-  if (version === undefined || version === state.current || state.failed.includes(version)) {
+  const { version, requestedAt } = pending;
+  if (
+    version === undefined ||
+    requestedAt === undefined ||
+    version === state.current ||
+    state.failed.includes(version)
+  ) {
     return undefined;
   }
-  return version;
+  return { version, requestedAt };
 }
 
 /** After a stop request: waits until the server has exited, so systemd never has to kill it. */

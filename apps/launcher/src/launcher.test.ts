@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -107,6 +107,15 @@ async function until(condition: () => boolean, what: string): Promise<void> {
 
 const logged = (logs: string[], text: string) => () => logs.some((line) => line.includes(text));
 
+/** When pending.json was written: what tells one request from the next. */
+async function requestOf(dirs: Setup): Promise<number> {
+  return (await stat(path.join(dirs.dataDir, 'pending.json'))).mtimeMs;
+}
+
+async function writeState(dirs: Setup, state: Record<string, unknown>): Promise<void> {
+  await writeFile(path.join(dirs.dataDir, 'state.json'), JSON.stringify(state));
+}
+
 async function stateOf(dirs: Setup): Promise<Record<string, unknown>> {
   return JSON.parse(await readFile(path.join(dirs.dataDir, 'state.json'), 'utf8')) as Record<
     string,
@@ -205,7 +214,7 @@ describe('runLauncher', () => {
     expect(await stateOf(dirs)).toEqual({
       current: '1.0.0',
       failed: [],
-      inconclusive: { version: '1.0.1', runs: 1, since: T0 },
+      inconclusive: { version: '1.0.1', request: await requestOf(dirs), runs: 1, since: T0 },
     });
   });
 
@@ -245,29 +254,61 @@ describe('runLauncher', () => {
     expect(await stateOf(dirs)).toEqual({
       current: '1.0.0',
       failed: [],
-      inconclusive: { version: '1.0.1', runs: 1, since: T0 },
+      inconclusive: { version: '1.0.1', request: await requestOf(dirs), runs: 1, since: T0 },
     });
   });
 
   it('starts the window again when the clock was set back', async () => {
     const dirs = await setup(
       { '1.0.0': 'crashes', '1.0.1': 'crashes' },
-      { current: '1.0.0', failed: [], inconclusive: { version: '1.0.1', runs: 5, since: T0 } },
+      { current: '1.0.0' },
       JSON.stringify({ version: '1.0.1' }),
     );
+    const request = await requestOf(dirs);
+    await writeState(dirs, {
+      current: '1.0.0',
+      failed: [],
+      inconclusive: { version: '1.0.1', request, runs: 5, since: T0 },
+    });
 
     expect(await launch(dirs, { attempts: 1, now: () => T0 - 60 * 60_000 }).result).toBe(1);
     expect(await stateOf(dirs)).toEqual({
       current: '1.0.0',
       failed: [],
-      inconclusive: { version: '1.0.1', runs: 6, since: T0 - 60 * 60_000 },
+      inconclusive: { version: '1.0.1', request, runs: 6, since: T0 - 60 * 60_000 },
+    });
+  });
+
+  it('counts again from one for a new request of the same version', async () => {
+    const dirs = await setup(
+      { '1.0.0': 'crashes', '1.0.1': 'crashes' },
+      { current: '1.0.0' },
+      JSON.stringify({ version: '1.0.1' }),
+    );
+    const request = await requestOf(dirs);
+    // Five doubtful runs over an hour, but for an earlier request: an earlier install.sh try.
+    await writeState(dirs, {
+      current: '1.0.0',
+      failed: [],
+      inconclusive: { version: '1.0.1', request: request - 1000, runs: 5, since: T0 - 60 * 60_000 },
+    });
+
+    expect(await launch(dirs, { attempts: 1, now: () => T0 }).result).toBe(1);
+    expect(await stateOf(dirs)).toEqual({
+      current: '1.0.0',
+      failed: [],
+      inconclusive: { version: '1.0.1', request, runs: 1, since: T0 },
     });
   });
 
   it('forgets a doubtful run once the request is withdrawn and the current version starts', async () => {
     const dirs = await setup(
       { '1.0.0': 'ready', '1.0.1': 'crashes' },
-      { current: '1.0.0', failed: [], inconclusive: { version: '1.0.1', runs: 2, since: T0 } },
+      {
+        current: '1.0.0',
+        failed: [],
+        inconclusive: { version: '1.0.1', request: 1, runs: 2, since: T0 },
+      },
       JSON.stringify({ version: '1.0.0' }),
     );
     const { controller, logs, result } = launch(dirs);

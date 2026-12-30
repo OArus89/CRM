@@ -207,7 +207,7 @@ systemd: motoservice.service
     - If one gets ready, it becomes current.
     - If none does, the launcher starts the current version in its place, also with three attempts. Only if that one starts is the pending version marked failed, and then it is never tried again automatically.
     - If neither starts, the machine may be at fault, not the release (an address not up yet at boot, a port taken). The launcher exits, and systemd starts it again later with the request still pending.
-    - After at least three such runs in a row, spanning at least half an hour, the pending version is marked failed anyway, so that an update can't keep the server down. systemd restarts the launcher within seconds, so the half hour keeps a slow network at boot from using up the runs. `state.json` keeps the count and when it started.
+    - After at least three such runs in a row for the same request, spanning at least half an hour, the pending version is marked failed anyway, so that an update can't keep the server down. systemd restarts the launcher within seconds, so the half hour keeps a slow network at boot from using up the runs. `state.json` keeps the count, when it started, and which request it is for (when `pending.json` was written): `install.sh` and the updater write a new request for each try, and each starts the count again.
   - **Current version:** never rolled back automatically. When it can't start or it stops, the launcher exits and systemd starts it again.
   - **Restart:** the server exits with code 75 to be started again, for instance into an update it staged.
   - **Launcher gone:** the server stops when the launcher goes away and the IPC channel closes.

@@ -13,11 +13,18 @@ export type LauncherState = {
   /** Versions that never became ready, which are never tried again automatically. */
   readonly failed: readonly string[];
   /**
-   * A pending version, how many launcher runs in a row ended with neither it nor the current
-   * version ready, and when the first of them did, in epoch milliseconds (see runLauncher).
+   * A pending request (its version, and when pending.json was written, which tells one request
+   * from the next), how many launcher runs in a row ended with neither it nor the current version
+   * ready, and when the first of them did, in epoch milliseconds (see runLauncher).
    */
   readonly inconclusive?:
-    { readonly version: string; readonly runs: number; readonly since: number } | undefined;
+    | {
+        readonly version: string;
+        readonly request: number;
+        readonly runs: number;
+        readonly since: number;
+      }
+    | undefined;
 };
 
 export const STATE_FILE = 'state.json';
@@ -54,13 +61,26 @@ export async function updateState(
 }
 
 /** The version pending.json asks for, if any. A broken request is reported, never fatal. */
-export async function readPending(
-  dataDir: string,
-): Promise<{ readonly version?: string; readonly problem?: string }> {
+/**
+ * The pending request: its version, and when it was written (the file's modification time, read
+ * from the same open file as its content), which tells one request from the next.
+ */
+export async function readPending(dataDir: string): Promise<{
+  readonly version?: string;
+  readonly requestedAt?: number;
+  readonly problem?: string;
+}> {
   const file = path.join(dataDir, PENDING_FILE);
   let text: string;
+  let requestedAt: number;
   try {
-    text = await readFile(file, 'utf8');
+    const handle = await open(file, 'r');
+    try {
+      requestedAt = (await handle.stat()).mtimeMs;
+      text = await handle.readFile('utf8');
+    } finally {
+      await handle.close();
+    }
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return {};
     throw error;
@@ -69,7 +89,7 @@ export async function readPending(
     const parsed: unknown = JSON.parse(text);
     if (typeof parsed === 'object' && parsed !== null && 'version' in parsed) {
       const { version } = parsed;
-      if (typeof version === 'string' && VERSION.test(version)) return { version };
+      if (typeof version === 'string' && VERSION.test(version)) return { version, requestedAt };
     }
   } catch {
     // Reported below.
@@ -114,12 +134,14 @@ function parseState(document: Record<string, unknown>, dataDir: string): Launche
 /** Only a count, so a malformed value is dropped rather than refused. */
 function parseInconclusive(value: unknown): LauncherState['inconclusive'] {
   if (typeof value !== 'object' || value === null) return undefined;
-  const { version, runs, since } = value as Record<string, unknown>;
+  const { version, request, runs, since } = value as Record<string, unknown>;
   return typeof version === 'string' &&
     VERSION.test(version) &&
+    typeof request === 'number' &&
+    Number.isFinite(request) &&
     Number.isSafeInteger(runs) &&
     Number.isSafeInteger(since)
-    ? { version, runs: Number(runs), since: Number(since) }
+    ? { version, request, runs: Number(runs), since: Number(since) }
     : undefined;
 }
 
