@@ -109,7 +109,7 @@ These apply to every module. Breaking one is a bug even if the UI appears to wor
   - Composite foreign keys `(workshop_id, id)` block references across workshops.
   - A `workshop_id` sent by a client is never trusted.
 - **Authorization is enforced in the server, never only in a client.**
-  - Every API route declares `requires: [<permission codes>]`, or `public: true` for setup, pairing, login and meta. A route-walk test fails on any route without one.
+  - Every API route declares `requires: [<permission codes>]`, or `public: true` for setup, pairing, login, meta and the app download. A route-walk test fails on any route without one.
   - Finance and cost fields are removed from responses on the server when the caller lacks the permission.
   - There is no RLS (SQLite). DB constraints and triggers enforce what they can.
 - **Access:**
@@ -118,7 +118,7 @@ These apply to every module. Breaking one is a bug even if the UI appears to wor
 - **Android app:**
   - It trusts only the pinned workshop CA for the server, never the system store, and never uses cleartext.
   - The device credential is encrypted with an Android Keystore key, and the local cache is wiped on sign-out and when the device is revoked.
-- **Files:** served only through the authenticated API, after a permission and entity check. No public links.
+- **Files:** served only through the authenticated API, after a permission and entity check. No public links. The app's APK isn't such a file: it is the public release artifact.
 
 **API contract**
 - **Generated contract:** `packages/contracts/openapi.json` is generated from the route schemas and committed. It and the generated TypeScript and Kotlin clients are never edited by hand.

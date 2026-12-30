@@ -442,7 +442,7 @@ Spec §2 and §12 assume a hosted backend with RLS. In this edition:
   - There is no self-registration; the first owner is created with the setup code.
   - The owner receives a one-time recovery code during setup. It is the local stand-in for AUTH-006.
 - **Authorization:**
-  - Enforced on the server, and enforced structurally. Every route declares `requires: [<permission codes>]` in its config, or `public: true` for setup, pairing, login and meta.
+  - Enforced on the server, and enforced structurally. Every route declares `requires: [<permission codes>]` in its config, or `public: true` for setup, pairing, login, meta and the app download.
   - A test walks the registered routes and fails on any route without a declaration.
   - Permission-matrix tests (every route × every role preset) replace the spec's RLS tests.
   - When the caller lacks the permission, the server removes finance and cost fields from responses (spec §15, critical case 1).
@@ -451,6 +451,7 @@ Spec §2 and §12 assume a hosted backend with RLS. In this edition:
   - It records the changed fields, not full copies of personal data.
 - **Files:**
   - Served only by `GET /api/v1/files/:id`, after checking the session, the device, the permission and the linked entity.
+  - The app's APK is no such file: it is the release artifact, public on GitHub Releases too, and a phone downloads it before it is paired (§7.4). So both of its routes are public.
   - Upload type and size are limited.
   - Images are downscaled on the device before upload.
 - **Updates:**

@@ -72,7 +72,8 @@ ${pairingQr === undefined && app === undefined ? '' : phoneSection(pairingQr, ap
 /**
  * The part of the page for a phone: the app to install (architecture §7.4, step 1), with its
  * SHA-256 in groups of four, then the pairing QR code, which the app scans. This page comes over
- * plain HTTP, so the SHA-256 to trust is the one the web client shows over HTTPS.
+ * plain HTTP, so the SHA-256 to trust is the one the web client shows over HTTPS. The pairing QR code
+ * is a link to this page (pairing-qr.ts), so a phone without the app opens the page with its camera.
  */
 function phoneSection(pairingQr: string | undefined, app: BootstrapPageData['app']): string {
   const text = ru.bootstrap;
@@ -80,7 +81,7 @@ function phoneSection(pairingQr: string | undefined, app: BootstrapPageData['app
     app === undefined
       ? ''
       : `<p>${escapeHtml(text.appIntro)}</p>
-<p><a class="button" href="/motoservice.apk" download>${escapeHtml(text.downloadApp)}</a></p>
+${pairingQr === undefined ? '' : `<p>${escapeHtml(text.appQrHint)}</p>\n`}<p><a class="button" href="/motoservice.apk" download>${escapeHtml(text.downloadApp)}</a></p>
 <p>${escapeHtml(text.appVersionLabel)}: <code>${escapeHtml(app.versionName)}</code><br>
 ${escapeHtml(text.appChecksumLabel)}:<br><code>${escapeHtml(app.sha256.replace(/(.{4})(?!$)/g, '$1 '))}</code></p>
 <p class="hint">${escapeHtml(text.appChecksumHint)}</p>
