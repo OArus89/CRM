@@ -1,8 +1,8 @@
 import { newId, ormOf, recordAudit, schema, transaction, type Sqlite } from '@motoservice/db';
-import { PRESETS } from '@motoservice/domain';
+import { PRESETS, RECOVERY_CODE_GROUPS } from '@motoservice/domain';
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { permissionsOf, type AuthSettings, type Caller } from '../../platform/auth/caller.ts';
-import { newCode, RECOVERY_CODE_GROUPS } from '../../platform/auth/codes.ts';
+import { newCode } from '../../platform/auth/codes.ts';
 import { hashPassword, hashToken, newToken } from '../../platform/auth/secrets.ts';
 
 const { devices, permissionSets, sessions, userPermissionSets, users, workshops } = schema;

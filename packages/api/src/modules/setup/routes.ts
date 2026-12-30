@@ -1,9 +1,14 @@
 import { errorResponse, setupRequest, setupResult, setupState } from '@motoservice/contracts';
-import { canonicalTimeZone, isValidLogin, normalizeLogin } from '@motoservice/domain';
+import {
+  canonicalTimeZone,
+  isValidLogin,
+  normalizeLogin,
+  SETUP_CODE_GROUPS,
+} from '@motoservice/domain';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { ApiContext } from '../../options.ts';
 import { sessionOf } from '../../platform/auth/caller.ts';
-import { codeMatches, SETUP_CODE_GROUPS } from '../../platform/auth/codes.ts';
+import { codeMatches } from '../../platform/auth/codes.ts';
 import {
   DEVICE_COOKIE,
   DEVICE_COOKIE_MAX_AGE_MS,
