@@ -71,11 +71,30 @@ function revoke(deviceId: string, version: number, headers = owner) {
   });
 }
 
-function auditActions(): string[] {
+interface AuditRow {
+  readonly action: string;
+  readonly actor_id: string | null;
+  readonly device_id: string | null;
+  readonly entity_type: string;
+  readonly entity_id: string;
+  readonly changes: string | null;
+}
+
+function auditRows(): AuditRow[] {
   return api.db
-    .prepare<[], { action: string }>('SELECT action FROM audit_log ORDER BY at, id')
-    .all()
-    .map(({ action }) => action);
+    .prepare<[], AuditRow>(
+      'SELECT action, actor_id, device_id, entity_type, entity_id, changes FROM audit_log ORDER BY at, id',
+    )
+    .all();
+}
+
+/** The id of the user with LOGIN. */
+function userId(login: string): string {
+  const row = api.db
+    .prepare<[string], { id: string }>('SELECT id FROM users WHERE login = ?')
+    .get(login);
+  if (row === undefined) throw new Error(`No user ${login}`);
+  return row.id;
 }
 
 describe('pairing codes', () => {
@@ -108,6 +127,35 @@ describe('pairing codes', () => {
     });
     expect((await pair(second.code)).statusCode).toBe(200);
     expect((await pair(phone.code, { kind: 'phone' })).statusCode).toBe(200);
+  });
+
+  it("leaves another user's code for the same kind alone", async () => {
+    const anna = await signedInAs(api, { login: 'anna', presets: ['owner'] });
+    const theirs = await pairingCode('pc', anna);
+    await pairingCode('pc');
+
+    expect((await pair(theirs.code)).statusCode).toBe(200);
+  });
+
+  it('are refused, and none is kept, while the server is still starting', async () => {
+    const starting = await buildTestApi({ pairing: () => undefined });
+    try {
+      const headers = await signedInAs(starting, { login: 'owner', presets: ['owner'] });
+
+      const response = await starting.app.inject({
+        method: 'POST',
+        url: '/api/v1/devices/pairing-codes',
+        headers,
+        payload: { kind: 'pc' },
+      });
+
+      expect(response.statusCode).toBe(503);
+      expect(starting.db.prepare('SELECT count(*) AS codes FROM pairing_codes').get()).toEqual({
+        codes: 0,
+      });
+    } finally {
+      await starting.app.close();
+    }
   });
 
   it('needs devices.manage, as listing and revoking devices do', async () => {
@@ -260,9 +308,19 @@ describe("another workshop's devices", () => {
 
 describe('revoking', () => {
   it('revokes a device and ends its sessions at once: it is refused from then on', async () => {
-    const userId = await addUser(api.db, api.workshopId, { login: 'anna', presets: ['mechanic'] });
+    const anna = await addUser(api.db, api.workshopId, { login: 'anna', presets: ['mechanic'] });
     const phone = addDevice(api.db, api.workshopId, { kind: 'phone' });
-    const token = openSession(api.db, { workshopId: api.workshopId, userId, deviceId: phone.id });
+    const token = openSession(api.db, {
+      workshopId: api.workshopId,
+      userId: anna,
+      deviceId: phone.id,
+    });
+    const otherPhone = addDevice(api.db, api.workshopId, { kind: 'phone' });
+    const otherToken = openSession(api.db, {
+      workshopId: api.workshopId,
+      userId: anna,
+      deviceId: otherPhone.id,
+    });
     api.clock.now += 5000;
 
     const response = await revoke(phone.id, 1);
@@ -286,6 +344,27 @@ describe('revoking', () => {
       )
       .get(phone.id);
     expect(ended?.ended_at).toBe(TEST_NOW + 5000);
+    // Her session on another phone goes on.
+    const other = await api.app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/session',
+      headers: credentialHeaders(otherPhone, otherToken),
+    });
+    expect(other.statusCode).toBe(200);
+  });
+
+  it('ends the unused codes asked for from the device it revokes, and no others', async () => {
+    const anna = await signedInAs(api, { login: 'anna', presets: ['owner'] });
+    const fromHers = await pairingCode('pc', anna);
+    const fromOurs = await pairingCode('phone');
+    const hers = (await devices()).find(({ current }) => !current);
+
+    expect((await revoke(hers?.id ?? '', 1)).statusCode).toBe(200);
+
+    expect((await pair(fromHers.code)).json()).toMatchObject({
+      error: { code: 'INVALID_PAIRING_CODE' },
+    });
+    expect((await pair(fromOurs.code, { kind: 'phone' })).statusCode).toBe(200);
   });
 
   it('changes nothing for a device revoked already, at its new version', async () => {
@@ -322,15 +401,43 @@ describe('revoking', () => {
   });
 });
 
-it('records codes given, devices paired and devices revoked in the audit log', async () => {
-  const before = auditActions().length;
+it('records codes given, devices paired and devices revoked in the audit log, never a code', async () => {
+  const before = auditRows().length;
   const { code } = await pairingCode('phone');
   const { device } = (await pair(code, { kind: 'phone' })).json<PairResult>();
   await revoke(device.id, 1);
 
-  expect(auditActions().slice(before)).toEqual([
-    'device.pairing_code_issued',
-    'device.paired',
-    'device.revoked',
+  const owner = userId('owner');
+  const ownDevice = (await devices()).find(({ current }) => current)?.id;
+  const rows = auditRows();
+  expect(rows.slice(before)).toEqual([
+    {
+      action: 'device.pairing_code_issued',
+      actor_id: owner,
+      device_id: ownDevice,
+      entity_type: 'pairing_code',
+      entity_id: expect.any(String) as string,
+      changes: JSON.stringify({ kind: [null, 'phone'] }),
+    },
+    // The user who showed the code let the device in.
+    {
+      action: 'device.paired',
+      actor_id: owner,
+      device_id: device.id,
+      entity_type: 'device',
+      entity_id: device.id,
+      changes: null,
+    },
+    {
+      action: 'device.revoked',
+      actor_id: owner,
+      device_id: ownDevice,
+      entity_type: 'device',
+      entity_id: device.id,
+      changes: null,
+    },
   ]);
+  const logged = JSON.stringify(rows);
+  expect(logged).not.toContain(code);
+  expect(logged).not.toContain(code.replace('-', ''));
 });

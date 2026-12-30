@@ -72,6 +72,7 @@ export function issuePairingCode(
         kind,
         codeHash: hashCode(canonical),
         createdBy: caller.user.id,
+        issuingDeviceId: caller.device.id,
         createdAt: now,
         expiresAt,
       })
@@ -174,9 +175,10 @@ export type Revocation =
   | { readonly kind: 'own-device' };
 
 /**
- * Revokes a device of CALLER's workshop, as of VERSION, and ends its sessions at once. CALLER's
- * own device is refused, so that nobody locks themselves out with a click. Revoking a device
- * revoked already changes nothing.
+ * Revokes a device of CALLER's workshop, as of VERSION, and ends its sessions at once, and the
+ * unused pairing codes asked for from it, as from a stolen phone. CALLER's own device is refused,
+ * so that nobody locks themselves out with a click. Revoking a device revoked already changes
+ * nothing.
  */
 export function revokeDevice(
   db: Sqlite,
@@ -206,6 +208,18 @@ export function revokeDevice(
           eq(sessions.workshopId, caller.workshopId),
           eq(sessions.deviceId, deviceId),
           isNull(sessions.endedAt),
+        ),
+      )
+      .run();
+    orm
+      .update(pairingCodes)
+      .set({ expiresAt: now })
+      .where(
+        and(
+          eq(pairingCodes.workshopId, caller.workshopId),
+          eq(pairingCodes.issuingDeviceId, deviceId),
+          isNull(pairingCodes.usedAt),
+          gt(pairingCodes.expiresAt, now),
         ),
       )
       .run();

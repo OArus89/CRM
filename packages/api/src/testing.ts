@@ -230,7 +230,11 @@ export const TEST_PAIRING: PairingInfo = {
 
 /** A ready API instance for `inject()` tests, with a database that holds one workshop. */
 export async function buildTestApi(
-  options: { readonly auth?: Partial<AuthSettings> } = {},
+  options: {
+    readonly auth?: Partial<AuthSettings>;
+    /** How new devices find the server; TEST_PAIRING unless given. */
+    readonly pairing?: () => PairingInfo | undefined;
+  } = {},
 ): Promise<TestApi> {
   const db = migratedDatabase();
   const workshopId = addWorkshop(db);
@@ -242,7 +246,7 @@ export async function buildTestApi(
     database: db,
     auth: options.auth,
     clock: () => clock.now,
-    pairing: () => TEST_PAIRING,
+    pairing: options.pairing ?? (() => TEST_PAIRING),
   });
   app.addHook('onClose', () => db.close());
   await app.ready();

@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "b823f774-8c4b-4a79-a0ed-ae37855879b5",
+  "id": "9a1db241-3511-4cbf-aa72-7a6c988de1f3",
   "prevId": "d95e3ee4-b571-4d30-ac6d-9daf34698f03",
   "tables": {
     "audit_log": {
@@ -345,6 +345,13 @@
           "notNull": true,
           "autoincrement": false
         },
+        "issuing_device_id": {
+          "name": "issuing_device_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "integer",
@@ -388,6 +395,13 @@
             "created_by"
           ],
           "isUnique": false
+        },
+        "pairing_codes_issuing_device": {
+          "name": "pairing_codes_issuing_device",
+          "columns": [
+            "issuing_device_id"
+          ],
+          "isUnique": false
         }
       },
       "foreignKeys": {
@@ -411,6 +425,21 @@
           "columnsFrom": [
             "workshop_id",
             "created_by"
+          ],
+          "columnsTo": [
+            "workshop_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "pairing_codes_workshop_id_issuing_device_id_devices_workshop_id_id_fk": {
+          "name": "pairing_codes_workshop_id_issuing_device_id_devices_workshop_id_id_fk",
+          "tableFrom": "pairing_codes",
+          "tableTo": "devices",
+          "columnsFrom": [
+            "workshop_id",
+            "issuing_device_id"
           ],
           "columnsTo": [
             "workshop_id",

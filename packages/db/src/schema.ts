@@ -266,8 +266,8 @@ export const sessions = sqliteTable(
 /**
  * One-time codes that pair a new PC or phone (architecture §7.3, §7.4). Only a code's hash is
  * kept. A code works once, for a device of its kind, until it expires; a newer one from the same
- * user for the same kind makes it expire at once. Codes are never deleted, so that the device a
- * code paired keeps its history.
+ * user for the same kind, or revoking the device it was asked from, makes it expire at once.
+ * Codes are never deleted, so that the device a code paired keeps its history.
  */
 export const pairingCodes = sqliteTable(
   'pairing_codes',
@@ -281,6 +281,8 @@ export const pairingCodes = sqliteTable(
     codeHash: text('code_hash').notNull(),
     /** The user who asked for it. */
     createdBy: text('created_by').notNull(),
+    /** The device they asked from: revoking it ends its unused codes. */
+    issuingDeviceId: text('issuing_device_id').notNull(),
     createdAt: integer('created_at').notNull(),
     expiresAt: integer('expires_at').notNull(),
     /** When it paired a device, which is then `device_id`. */
@@ -294,10 +296,15 @@ export const pairingCodes = sqliteTable(
       foreignColumns: [users.workshopId, users.id],
     }),
     foreignKey({
+      columns: [table.workshopId, table.issuingDeviceId],
+      foreignColumns: [devices.workshopId, devices.id],
+    }),
+    foreignKey({
       columns: [table.workshopId, table.deviceId],
       foreignColumns: [devices.workshopId, devices.id],
     }),
     index('pairing_codes_code_hash').on(table.codeHash),
     index('pairing_codes_created_by').on(table.createdBy),
+    index('pairing_codes_issuing_device').on(table.issuingDeviceId),
   ],
 );
