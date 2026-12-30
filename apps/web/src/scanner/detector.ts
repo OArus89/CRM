@@ -26,13 +26,20 @@ export class ScanDetector {
   readonly #settings: ScannerSettings;
   #characters: string[] = [];
   #lastAt = Number.NEGATIVE_INFINITY;
+  #continues = false;
 
   constructor(settings: ScannerSettings) {
     this.#settings = settings;
   }
 
+  /** Whether the last key press went on with a scan: a quick character after another. */
+  get continuesScan(): boolean {
+    return this.#continues;
+  }
+
   /** Takes every keydown; returns the code when this one is the Enter that ends a scan. */
   press(press: KeyPress): string | undefined {
+    this.#continues = false;
     if (MODIFIER_KEYS.has(press.key)) return undefined;
     const quick = press.timeStamp - this.#lastAt <= this.#settings.maxKeyGapMs;
     this.#lastAt = press.timeStamp;
@@ -44,6 +51,7 @@ export class ScanDetector {
     }
     const character = scannedCharacter(press);
     if (character !== undefined) {
+      this.#continues = typed.length > 0;
       typed.push(character);
       this.#characters = typed;
     }

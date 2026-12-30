@@ -7,6 +7,9 @@ const CODE = 'MS1:wo:0194b3a0';
 /** Where each character of CODE is on a US keyboard, and whether it takes Shift. */
 const US_PLACES: Readonly<Record<string, readonly [string, boolean]>> = {
   ':': ['Semicolon', true],
+  ' ': ['Space', false],
+  A: ['KeyA', true],
+  B: ['KeyB', true],
   ...Object.fromEntries(
     Array.from('0123456789', (digit) => [digit, [`Digit${digit}`, false] as const]),
   ),
@@ -102,6 +105,23 @@ describe('ScanDetector', () => {
     );
 
     expect(scans(withControl)).toEqual([CODE.slice(4)]);
+  });
+
+  it('tells which keys go on with a scan, so that they can be kept from the page', () => {
+    const detector = new ScanDetector(DEFAULT_SCANNER_SETTINGS);
+    const going = keydowns('AB 1', { gap: 5 }).map((press) => {
+      detector.press(press);
+      return detector.continuesScan;
+    });
+    const slow = new ScanDetector(DEFAULT_SCANNER_SETTINGS);
+    const typed = keydowns('AB', { gap: 120 }).map((press) => {
+      slow.press(press);
+      return slow.continuesScan;
+    });
+
+    // The first key, then B, space and 1 going on with it, then the Enter that ends it.
+    expect(going).toEqual([false, true, true, true, false]);
+    expect(typed).toEqual([false, false, false]);
   });
 
   it('goes by its settings', () => {

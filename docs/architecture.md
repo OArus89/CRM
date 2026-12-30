@@ -603,6 +603,11 @@ Everything else stays in the web UI on PCs.
   - ML Kit reads 1920 × 1080 frames (sensor coordinates; the closest smaller ones on a phone without them), so a 17-character Code 39 VIN label across the frame gets 3–4 px per module. CameraX's default, 640 × 480, leaves it under the 2 px ML Kit needs.
   - **Misreads:** QR, Data Matrix, Aztec and PDF417 correct errors, and EAN, UPC, Code 128 and Code 93 carry check characters. Code 39, Codabar and ITF carry none, and a blurred frame can turn one code into another valid one (CI saw a VIN read with two characters wrong). Like a hand-held scanner's redundancy setting, the app accepts a code of those formats only once it reads the same text twice in a row.
 - **PCs:** keyboard-wedge USB/Bluetooth scanners. The browser has no camera scanning.
+  - How the web client tells a scan from typing, whatever the keyboard layout: §12.
+  - **Letter case:** a scanner in its default mode presses Shift for every capital. One set to make up for Caps Lock (an option on Honeywell and Zebra scanners) turns the case of every letter around while the PC's Caps Lock is on. The client can't tell the two apart, so the server matches codes regardless of case:
+    - a label's `MS1` and type are read in any case;
+    - a VIN comes back in capitals;
+    - ids and product barcodes are looked up ignoring case. UUIDs, ULIDs and location codes all allow this.
 - **Workshop labels:**
   - Each label encodes an opaque payload, `MS1:<type>:<id>`, with no URL or IP address in it. Labels survive address changes and reveal nothing to an outside scanner app.
   - Labels print from a PC through the browser (O7).

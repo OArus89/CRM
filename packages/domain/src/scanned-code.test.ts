@@ -18,7 +18,21 @@ describe('classifyScannedCode', () => {
     });
   });
 
-  it.each(['MS1:work_order:', 'MS1::7', 'MS1:Work:7', 'ms1:loc:7', 'MS1:loc:7:8', 'MS2:loc:7'])(
+  it('reads a workshop label whatever the case its letters arrive in', () => {
+    // A scanner that makes up for Caps Lock, while the PC's Caps Lock is on.
+    expect(classifyScannedCode('ms1:WORK_ORDER:01jh8zq4')).toEqual({
+      kind: 'workshop_label',
+      type: 'work_order',
+      id: '01jh8zq4',
+    });
+    expect(classifyScannedCode('Ms1:Loc:a-12')).toEqual({
+      kind: 'workshop_label',
+      type: 'loc',
+      id: 'a-12',
+    });
+  });
+
+  it.each(['MS1:work_order:', 'MS1::7', 'MS1:1st:7', 'MS1:loc:7:8', 'MS2:loc:7', 'MS1:loc:7 8'])(
     'takes %j, which is no workshop label, for a barcode',
     (text) => {
       expect(classifyScannedCode(text).kind).toBe('barcode');

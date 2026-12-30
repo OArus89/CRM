@@ -26,20 +26,26 @@ const heading = (page: Page, name: string) => page.getByRole('heading', { level:
 /**
  * Types TEXT and Enter as a USB scanner does: every key within a millisecond, as a US keyboard
  * sends it. The events are made in the page, so that a slow CI machine can't space them out.
+ * Returns, for each key, whether the page let it act: false where it was kept from acting.
  */
-async function scan(page: Page, text: string): Promise<void> {
-  await page.evaluate((characters) => {
+async function scan(page: Page, text: string): Promise<boolean[]> {
+  return page.evaluate((characters) => {
     const target = document.activeElement ?? document.body;
     const press = (key: string, code: string, shiftKey: boolean) =>
       target.dispatchEvent(
         new KeyboardEvent('keydown', { key, code, shiftKey, bubbles: true, cancelable: true }),
       );
-    for (const character of characters) {
-      if (character === ':') press(character, 'Semicolon', true);
-      else if (/\d/.test(character)) press(character, `Digit${character}`, false);
-      else press(character, `Key${character.toUpperCase()}`, character !== character.toLowerCase());
-    }
-    press('Enter', 'Enter', false);
+    const acted = Array.from(characters, (character) => {
+      if (character === ':') return press(character, 'Semicolon', true);
+      if (character === ' ') return press(character, 'Space', false);
+      if (/\d/.test(character)) return press(character, `Digit${character}`, false);
+      return press(
+        character,
+        `Key${character.toUpperCase()}`,
+        character !== character.toLowerCase(),
+      );
+    });
+    return [...acted, press('Enter', 'Enter', false)];
   }, text);
 }
 
@@ -143,13 +149,35 @@ test('a scan into a text field stays typing there, unless the field is scan-awar
   });
   await page.locator('#field').focus();
 
-  await scan(page, CODE);
+  const typed = await scan(page, CODE);
   await expect(page.getByRole('status', { name: ru.app.scan.heading })).toHaveCount(0);
+  expect(typed.every(Boolean)).toBe(true);
 
   await page.locator('#field').evaluate((input) => input.setAttribute('data-scan-input', ''));
-  await scan(page, CODE);
+  const scanned = await scan(page, CODE);
   await expect(page.getByRole('status', { name: ru.app.scan.heading })).toContainText(CODE);
   expect(codes).toEqual([CODE]);
+  // The field gets the characters, and clears them itself; the Enter submits nothing.
+  expect(scanned).toEqual([...Array<boolean>(CODE.length).fill(true), false]);
+});
+
+test('the keys of a scan never act on the focused control', async ({ page }) => {
+  const codes = await answerScans(page);
+  await page.goto('/');
+  await expect(heading(page, ru.app.sections.home)).toBeVisible();
+  await page.evaluate(() => {
+    const button = document.createElement('button');
+    button.id = 'focused';
+    document.querySelector('main')?.append(button);
+  });
+  await page.locator('#focused').focus();
+
+  const acted = await scan(page, 'AB 12345');
+
+  // All but the first, which comes before anything can tell it from a key pressed by hand. A
+  // space let through would press the button.
+  expect(acted).toEqual([true, ...Array<boolean>(8).fill(false)]);
+  expect(codes).toEqual(['AB 12345']);
 });
 
 test('a scan the server refuses says why, and keeps the code', async ({ page }) => {

@@ -57,7 +57,10 @@ const US_KEYS: ReadonlyMap<string, string> = new Map([
 
 /**
  * The character a scanner meant by a key press, or nothing for a key that types none. It goes by
- * the key's place on a US keyboard and by Shift, never by Caps Lock, which a scanner doesn't use.
+ * the key's place on a US keyboard and by Shift, never by Caps Lock: a scanner in its default
+ * mode presses Shift for every capital, whatever the Caps Lock light says. One set to make up for
+ * Caps Lock turns the letters' case around while the light is on, so the server matches codes
+ * regardless of case (architecture §14).
  */
 export function scannedCharacter(press: KeyPress): string | undefined {
   if (press.ctrlKey || press.altKey || press.metaKey) return undefined;
