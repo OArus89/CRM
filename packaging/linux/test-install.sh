@@ -1,11 +1,10 @@
 #!/bin/bash
 # CI only: installs two releases on this machine's systemd and checks the image install on a
 # machine without libatomic1, the first start, an upgrade, refusing a feed token where unpublished
-# builds kept it, refusing an older release, a repair,
-# changed network settings, undoing a release whose launcher fails or whose unit systemd rejects,
-# recovering what an install that died left aside, the rollback of a release that never gets
-# ready, keeping a release that became current even when the install is stopped, going back by
-# hand, and a clean stop (architecture §6).
+# builds kept it, refusing an older release, a repair, changed network settings, undoing a release
+# whose launcher fails or whose unit systemd rejects, recovering what an install that died left
+# aside, the rollback of a release that never gets ready, keeping a release that became current
+# even when the install is stopped, going back by hand, and a clean stop (architecture §6).
 # It changes the machine, so run it as root on a disposable one:
 #   test-install.sh FIRST.tar.gz SECOND.tar.gz
 set -euo pipefail
