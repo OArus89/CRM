@@ -89,6 +89,7 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
 - Every server reads them through the `github` feed with a read-only token: the test server on canary, production images on stable (O3).
 - **Contents:**
   - the version and minimum version for a direct upgrade;
+  - `issuedAt`, when it was signed, so that servers refuse a stale copy (architecture §8);
   - per-platform (`linux-x64`) URLs, sizes and SHA-256;
   - `rolloutPercent` and `paused`;
   - the Russian «Что нового» text;

@@ -76,10 +76,14 @@ function offer(version: string, bytes = tarballs.get(version)): Manifest['platfo
   };
 }
 
+let signedAt = 1_767_000_000_000;
+
 function manifest(channel: Channel, version: string, changes: Partial<Manifest> = {}): Manifest {
+  signedAt += 1000;
   return {
     format: 1,
     channel,
+    issuedAt: signedAt,
     version,
     rolloutPercent: 100,
     paused: false,
@@ -366,6 +370,23 @@ describe('checkForUpdate', () => {
       outcome: 'staged',
       version: '1.2.0-canary.1',
       restarting: true,
+    });
+  });
+
+  it('refuses a manifest signed before one it has seen, so a stale copy cannot lift a pause', async () => {
+    const before = manifest('canary', '1.1.0-canary.1');
+    publish('canary', manifest('canary', '1.1.0-canary.1', { paused: true }));
+    expect((await check()).logs).toEqual(['Not updating to 1.1.0-canary.1: its rollout is paused']);
+
+    publish('canary', before);
+    const { result, logs } = await check();
+
+    expect(result).toEqual({ outcome: 'up-to-date' });
+    expect(logs).toEqual([
+      `warning: Refused the canary manifest: it was signed before one seen already, at ${new Date(signedAt).toISOString()}`,
+    ]);
+    expect(JSON.parse(await readFile(path.join(dataDir, 'manifests-seen.json'), 'utf8'))).toEqual({
+      canary: signedAt,
     });
   });
 

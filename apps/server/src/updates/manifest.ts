@@ -30,6 +30,11 @@ const versionSchema = z.string().regex(VERSION_PATTERN);
 export const manifestSchema = z.object({
   format: z.literal(1),
   channel: z.enum(['canary', 'stable']),
+  /**
+   * When the release workflow signed it, in ms since the epoch. A server refuses a manifest older
+   * than one it has seen, so that a stale copy can't undo a pause or a lower rollout.
+   */
+  issuedAt: z.number().int().positive(),
   version: versionSchema,
   /** The oldest version that may update to this one directly. */
   minimumVersion: versionSchema.optional(),

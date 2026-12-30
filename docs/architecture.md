@@ -319,6 +319,7 @@ One fine-grained token, with read-only access to this repository's contents, shi
    - The server reads its channel manifest from its feed 30 seconds after start, then every `updateCheckMinutes` (default 240, so every 4 hours). The feed is `feedUrl` in config.json, by default this repository's releases. A canary server reads `stable.json` too (release-process §3).
    - It verifies the manifest's Ed25519 signature against public keys built into the server (`apps/server/src/updates/keys.ts`). Each key belongs to one channel, so the canary key can't vouch for `stable.json`.
    - **Format:** a manifest is an envelope: `{"signed": "<the manifest, as a JSON string>", "signatures": [{"keyId": …, "signature": …}]}`. A signature covers the UTF-8 bytes of `signed` exactly as served, so nothing needs canonicalizing. Several signatures let a new key sign beside the old one until every server knows it.
+   - **Stale copies:** each manifest carries `issuedAt`, when it was signed. A server remembers the newest it has seen of each channel (`manifests-seen.json`) and refuses an older one, so a replayed copy can't undo a pause or a lower rollout.
    - **Choice:** the newest version that is newer than its own, hasn't failed here, isn't paused, needs no newer `minimumVersion`, has a build for this platform (`linux-x64`), and whose rollout includes this server: `hash(installId, version) mod 100 < rolloutPercent`, with the ID from `install-id` (§9).
 2. **Download:**
    - The tarball goes into `versions/` under a temporary name. The feed token goes only to the feed's own origin; GitHub's redirect to its file host is followed without it.
@@ -365,6 +366,7 @@ state.json         launcher state: the current, previous and failed versions
 pending.json       a version to try at the next start, from the updater or install.sh
 install-id         random ID made at the first update check; picks the rollout bucket (§8)
 downgraded-from    the newest version install.sh --downgrade went back from; the updater skips it and older ones (§8)
+manifests-seen.json  when the newest manifest of each channel was signed; an older copy is refused (§8)
 ```
 
 **Conventions**

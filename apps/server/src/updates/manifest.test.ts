@@ -22,6 +22,7 @@ const KEYS: TrustedKey[] = [
 const MANIFEST: Manifest = {
   format: 1,
   channel: 'canary',
+  issuedAt: 1_767_000_000_000,
   version: '1.2.0-canary.3',
   rolloutPercent: 100,
   paused: false,

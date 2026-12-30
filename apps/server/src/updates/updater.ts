@@ -117,6 +117,21 @@ export async function checkForUpdate(options: UpdaterOptions): Promise<CheckResu
       log.warn(`Refused the ${channel} manifest: ${error.message}`);
       continue;
     }
+    const seen = await readSeen(dataDir);
+    const newest = seen[channel] ?? 0;
+    if (manifest.issuedAt < newest) {
+      log.warn(
+        `Refused the ${channel} manifest: it was signed before one seen already, at ${new Date(newest).toISOString()}`,
+      );
+      continue;
+    }
+    if (manifest.issuedAt > newest) {
+      await writeDurably(
+        dataDir,
+        SEEN_FILE,
+        `${JSON.stringify({ ...seen, [channel]: manifest.issuedAt })}\n`,
+      );
+    }
     if (compareVersions(manifest.version, version) <= 0) continue;
     const reason = refusal(manifest, { version, failed: state.failed, held, id, platform });
     if (reason !== undefined) {
@@ -273,19 +288,41 @@ async function readPending(dataDir: string): Promise<string | undefined> {
   }
 }
 
-/** Asks the launcher for VERSION at its next start, durably: the launcher only reads the file. */
+/** When the newest manifest seen of each channel was signed: a copy older than that is stale. */
+const SEEN_FILE = 'manifests-seen.json';
+
+const seenSchema = z.object({
+  canary: z.number().optional(),
+  stable: z.number().optional(),
+});
+
+async function readSeen(dataDir: string): Promise<z.output<typeof seenSchema>> {
+  try {
+    return seenSchema.parse(JSON.parse(await readFile(path.join(dataDir, SEEN_FILE), 'utf8')));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    throw error;
+  }
+}
+
+/** Asks the launcher for VERSION at its next start: the launcher only reads the file. */
 async function writePending(dataDir: string, version: string): Promise<void> {
-  const file = path.join(dataDir, 'pending.json');
+  await writeDurably(dataDir, 'pending.json', `${JSON.stringify({ version })}\n`);
+}
+
+/** Replaces NAME in DIR with TEXT, so that a power loss leaves either the old file or the new. */
+async function writeDurably(dir: string, name: string, text: string): Promise<void> {
+  const file = path.join(dir, name);
   const temporary = `${file}.${randomBytes(6).toString('hex')}`;
   const handle = await open(temporary, 'wx');
   try {
-    await handle.writeFile(`${JSON.stringify({ version })}\n`);
+    await handle.writeFile(text);
     await handle.sync();
   } finally {
     await handle.close();
   }
   await rename(temporary, file);
-  await syncToDisk(dataDir);
+  await syncToDisk(dir);
 }
 
 async function isStaged(versionsDir: string, version: string): Promise<boolean> {
