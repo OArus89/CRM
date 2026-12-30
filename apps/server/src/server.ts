@@ -54,7 +54,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     serverVersion: options.serverVersion,
     latestApp: appRelease,
   });
-  registerAppDownload(api, APP_PATH, appRelease);
+  await registerAppDownload(api, APP_PATH, appRelease);
   await registerWebUi(api, webDir);
   await api.listen({ port: config.httpsPort, host });
 

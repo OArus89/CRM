@@ -10,6 +10,7 @@ export const ERROR_CODES = [
   'VALIDATION_FAILED',
   'UNAUTHENTICATED',
   'NOT_FOUND',
+  'RATE_LIMITED',
   'INTERNAL',
 ] as const;
 

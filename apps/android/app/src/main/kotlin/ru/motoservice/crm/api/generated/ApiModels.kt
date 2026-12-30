@@ -11,7 +11,7 @@ data class ApiError(
     data class Error(
         /**
          * A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED,
-         * NOT_FOUND, INTERNAL
+         * NOT_FOUND, RATE_LIMITED, INTERNAL
          */
         val code: String,
         /**

@@ -451,7 +451,7 @@ Spec §2 and §12 assume a hosted backend with RLS. In this edition:
   - It records the changed fields, not full copies of personal data.
 - **Files:**
   - Served only by `GET /api/v1/files/:id`, after checking the session, the device, the permission and the linked entity.
-  - The app's APK is no such file: it is the release artifact, public on GitHub Releases too, and a phone downloads it before it is paired (§7.4). So both of its routes are public.
+  - The app's APK is no such file: it is the release artifact, public on GitHub Releases too, and a phone downloads it before it is paired (§7.4). So both of its routes are public, and each address may start 10 downloads a minute (429 `RATE_LIMITED` after that).
   - Upload type and size are limited.
   - Images are downscaled on the device before upload.
 - **Updates:**

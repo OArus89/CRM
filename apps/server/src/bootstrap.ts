@@ -45,7 +45,7 @@ export async function createBootstrapApp(
       .header('content-disposition', 'attachment; filename="motoservice-ca.crt"')
       .send(caDer),
   );
-  registerAppDownload(app, BOOTSTRAP_APP_PATH, data.appRelease);
+  await registerAppDownload(app, BOOTSTRAP_APP_PATH, data.appRelease);
   await app.ready();
   return app;
 }
