@@ -92,7 +92,7 @@ export async function checkForUpdate(options: UpdaterOptions): Promise<CheckResu
   const state = stateSchema.parse(
     JSON.parse(await readFile(path.join(dataDir, 'state.json'), 'utf8')),
   );
-  const pending = await readPending(dataDir);
+  let pending = await readPending(dataDir);
   const held = await readHeld(dataDir);
   // install.sh writes pending.json itself, so the updater changes it only while install.sh hasn't
   // started since and the file is as it was read.
@@ -105,10 +105,15 @@ export async function checkForUpdate(options: UpdaterOptions): Promise<CheckResu
     );
   };
 
+  // A request for a version that failed here is spent: the launcher never starts it again.
+  const spent = pending !== undefined && state.failed.includes(pending.version);
+
   // Versions that failed go, which install.sh never installs again, and so do older versions
   // except the previous one, unless install.sh may have just put one there to go back to. A newer
-  // folder may be one install.sh is about to try, so it stays.
-  const keep = new Set([version, state.current, state.previous, pending?.version]);
+  // folder may be one install.sh is about to try, so it stays, as does the one pending.json asks
+  // for while that request isn't spent.
+  const keep = new Set([version, state.current, state.previous]);
+  if (pending !== undefined && !spent) keep.add(pending.version);
   const now = (options.now ?? Date.now)();
   const removed = await tidyVersions(
     versionsDir,
@@ -176,20 +181,26 @@ export async function checkForUpdate(options: UpdaterOptions): Promise<CheckResu
     if (best === undefined || compareVersions(manifest.version, best.version) > 0) best = manifest;
   }
 
-  // A request this updater left for the next restart is withdrawn once no channel offers this
-  // server a newer version, say because the rollout was paused. Never after a check that couldn't
-  // read every channel, and never a request install.sh made. When a newer version is offered, the
-  // request stays until that version is staged and replaces it.
+  // A request this updater left for the next restart is withdrawn once it is spent, whatever the
+  // channels say. One that isn't is withdrawn once no channel offers this server a newer version,
+  // say because the rollout was paused, but never after a check that couldn't read every channel:
+  // while a newer version is offered, it stays until that version is staged and replaces it. A
+  // request install.sh made is never withdrawn.
   if (
-    best === undefined &&
     pending?.byUpdater === true &&
-    complete &&
     pending.version !== version &&
+    (spent || (best === undefined && complete)) &&
     (await undisturbed())
   ) {
+    const withdrawn = pending.version;
     await rm(path.join(dataDir, PENDING_FILE), { force: true });
     await syncToDisk(dataDir);
-    log.info(`Withdrew the update to ${pending.version}: no channel offers it to this server now`);
+    pending = undefined;
+    log.info(
+      spent
+        ? `Withdrew the update to ${withdrawn}: it failed to start here`
+        : `Withdrew the update to ${withdrawn}: no channel offers it to this server now`,
+    );
   }
   if (best === undefined) return { outcome: 'up-to-date' };
 

@@ -1,0 +1,229 @@
+name: canary
+
+# Every merge to main becomes a canary release once ci.yml has passed on it (release-process §5):
+# the next version, a build, the update path and a rollback on systemd, then the prerelease and
+# the signed canary.json that the test server follows.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+
+# The release workflows replace the channel manifests, so they run one at a time. A newer merge
+# waits for the run in progress, and GitHub keeps only the newest run waiting: the one it replaced
+# is released with it, since each run releases the newest commit on main whose CI passed.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+# bash -eo pipefail: a command that fails inside a pipeline fails its step.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # Which commit to release (release-process §5, step 0): the newest on main whose CI passed,
+  # usually the one this run is for. Then what it needs:
+  # - new: no release contains it yet;
+  # - resume: its own canary is the newest, but canary.json doesn't name it, because the run that
+  #   made it stopped partway: this run finishes it;
+  # - skip: a release already contains it. Releasing it again, after a re-run of an older CI run or
+  #   an older merge whose CI finished after a newer one's, would put older code out under a newer
+  #   version, and the servers would take it.
+  check:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      mode: ${{ steps.check.outputs.mode }}
+      version: ${{ steps.check.outputs.version }}
+      sha: ${{ steps.check.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          # Walking main back from its tip, the first commit whose CI passed: this run's commit at
+          # the latest.
+          green=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main \
+            --event push --status success --limit 100 --json headSha --jq '.[].headSha')
+          SHA=$HEAD_SHA
+          for commit in $(git rev-list --first-parent --max-count=500 origin/main); do
+            if [ "$commit" = "$HEAD_SHA" ] || grep -qxF "$commit" <<<"$green"; then
+              SHA=$commit
+              break
+            fi
+          done
+          [ "$SHA" = "$HEAD_SHA" ] || echo "Releasing $SHA, the newest commit whose CI passed"
+          echo "sha=$SHA" >>"$GITHUB_OUTPUT"
+          containing=$(git tag --list 'v*' --contains "$SHA")
+          if [ -z "$containing" ]; then
+            echo "mode=new" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          own=$(git tag --list 'v*-canary.*' --points-at "$SHA" --sort=-v:refname | sed -n 1p)
+          newest=$(git tag --list 'v*-canary.*' --sort=-v:refname | sed -n 1p)
+          if [ -z "$own" ] || [ "$own" != "$newest" ]; then
+            echo "$SHA is already released, in $(tr '\n' ' ' <<<"$containing")"
+            echo "mode=skip" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The version canary.json names: none while channel-canary or its canary.json doesn't
+          # exist. Any other failure stops the run, so that an error never passes for a release
+          # left unfinished.
+          published=
+          if release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/channel-canary" 2>"$RUNNER_TEMP/error"); then
+            if jq -e 'any(.assets[]; .name == "canary.json")' <<<"$release" >/dev/null; then
+              published=$(gh release download channel-canary --repo "$GITHUB_REPOSITORY" \
+                --pattern canary.json --output - | jq -r '.signed | fromjson | .version')
+            fi
+          elif ! grep -qF 'HTTP 404' "$RUNNER_TEMP/error"; then
+            cat "$RUNNER_TEMP/error" >&2
+            exit 1
+          fi
+          if [ "v$published" = "$own" ]; then
+            echo "$SHA is already released, as $own"
+            echo "mode=skip" >>"$GITHUB_OUTPUT"
+          else
+            echo "$own was made from $SHA, but canary.json names ${published:-nothing}: finishing it"
+            echo "mode=resume" >>"$GITHUB_OUTPUT"
+            echo "version=${own#v}" >>"$GITHUB_OUTPUT"
+          fi
+
+  canary:
+    needs: check
+    if: needs.check.outputs.mode == 'new' || needs.check.outputs.mode == 'resume'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    env:
+      SHA: ${{ needs.check.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+          # Every commit and tag, for the version.
+          fetch-depth: 0
+          # The publishing steps use gh with their own token; pnpm install gets none.
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Version
+        id: version
+        env:
+          UNFINISHED: ${{ needs.check.outputs.version }}
+        run: |
+          if [ -n "$UNFINISHED" ]; then
+            echo "version=$UNFINISHED" | tee -a "$GITHUB_OUTPUT"
+          else
+            node packaging/next-version.ts | tee -a "$GITHUB_OUTPUT"
+          fi
+      - name: Build
+        env:
+          MOTOSERVICE_VERSION: ${{ steps.version.outputs.version }}
+        run: pnpm package:linux
+      - name: The release to update from
+        id: old
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        # The newest stable release, or before the first one the newest canary: of those that hold
+        # a linux-x64 tarball, other than the one being made. Before any, this commit as 0.0.0-dev.
+        run: |
+          mapfile -t stable < <(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$')
+          mapfile -t canaries < <(git tag --list 'v*-canary.*' --sort=-v:refname |
+            grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-canary\.[0-9]+$')
+          old=
+          for tag in "${stable[@]}" "${canaries[@]}"; do
+            [ "$tag" != "v$VERSION" ] || continue
+            # A tag without a release is passed over; any other error stops the step, so that the
+            # test never quietly starts from an older release.
+            if names=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets \
+              --jq 'select(.isDraft | not) | .assets[].name' 2>"$RUNNER_TEMP/error"); then
+              if grep -qE -- '-linux-x64\.tar\.gz$' <<<"$names"; then
+                old=$tag
+                break
+              fi
+            elif ! grep -qF 'release not found' "$RUNNER_TEMP/error"; then
+              cat "$RUNNER_TEMP/error" >&2
+              exit 1
+            fi
+          done
+          if [ -n "$old" ]; then
+            gh release download "$old" --repo "$GITHUB_REPOSITORY" --pattern '*-linux-x64.tar.gz' \
+              --dir dist/old
+            echo "tarball=$(ls dist/old/*-linux-x64.tar.gz)" >>"$GITHUB_OUTPUT"
+          else
+            MOTOSERVICE_VERSION=0.0.0-dev node packaging/build-bundle.ts
+            node packaging/package-linux.ts
+            echo "tarball=dist/motoservice-0.0.0-dev-linux-x64.tar.gz" >>"$GITHUB_OUTPUT"
+          fi
+      - name: A local feed with this build and a broken one
+        env:
+          MANIFEST_KEY: ${{ secrets.CANARY_MANIFEST_KEY }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: packaging/linux/make-feed.sh "dist/motoservice-$VERSION-linux-x64.tar.gz" dist/feed
+      - name: Update path and rollback on systemd
+        env:
+          OLD: ${{ steps.old.outputs.tarball }}
+        run: sudo packaging/linux/test-update.sh "$OLD" dist/feed
+      - if: failure()
+        run: |
+          sudo journalctl -u motoservice --no-pager -n 300
+          cat dist/feed/requests.log || true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANIFEST_KEY: ${{ secrets.CANARY_MANIFEST_KEY }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          tarball=dist/motoservice-$VERSION-linux-x64.tar.gz
+          create() {
+            gh release create "v$VERSION" "$tarball" "$tarball.sha256" --repo "$GITHUB_REPOSITORY" \
+              --target "$SHA" --prerelease --title "$VERSION" --generate-notes
+          }
+          state=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft \
+            --jq 'if .isDraft then "draft" else "published" end' 2>/dev/null || echo none)
+          case $state in
+            published)
+              # Left by a run that stopped partway: it gets this build, then the manifest names it.
+              gh release upload "v$VERSION" "$tarball" "$tarball.sha256" --repo "$GITHUB_REPOSITORY" \
+                --clobber
+              ;;
+            draft)
+              # gh release create uploads to a draft and publishes it last. A run that stopped
+              # meanwhile left this one, which has no tag and nobody could see.
+              gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --yes
+              create
+              ;;
+            *) create ;;
+          esac
+          # Servers download the asset through the API with the feed token (architecture §8).
+          url=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$VERSION" \
+            --jq ".assets[] | select(.name == \"$(basename "$tarball")\") | .url")
+          node apps/server/src/updates/sign-manifest.ts --channel canary --version "$VERSION" \
+            --platform linux-x64 --file "$tarball" --url "$url" >canary.json
+          if ! gh release view channel-canary --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create channel-canary --repo "$GITHUB_REPOSITORY" --target "$SHA" \
+              --prerelease --title "Canary channel" \
+              --notes "canary.json: the signed manifest of the newest canary release (release-process §4)."
+          fi
+          gh release upload channel-canary canary.json --repo "$GITHUB_REPOSITORY" --clobber
+          echo "Published $VERSION on the canary channel"

@@ -357,7 +357,7 @@ finish_died_install() {
 
 # Opens both ports, once the install went through, so that a failed one leaves no rule behind.
 open_firewall_ports() {
-  if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
+  if command -v ufw >/dev/null 2>&1 && grep -q '^Status: active' < <(ufw status); then
     step "Opening ports $https_port and $bootstrap_port in ufw"
     ufw allow "$https_port/tcp" comment MotoService >/dev/null
     ufw allow "$bootstrap_port/tcp" comment MotoService >/dev/null
@@ -463,7 +463,7 @@ start_and_wait() {
   restarts=$(systemctl show --property NRestarts --value "$SERVICE")
   deadline=$((SECONDS + $(start_timeout)))
   notice=$((SECONDS + 30))
-  outcome=timeout
+  outcome='timeout'
   while [ "$SECONDS" -lt "$deadline" ]; do
     if state=$(read_state); then
       IFS=, read -r current failed <<<"$state"
@@ -661,7 +661,7 @@ const family = net.isIP(address);
 process.exit(family !== 0 && permitted.check(address, family === 6 ? "ipv6" : "ipv4") ? 0 : 1);
 ' "$listen" "$PRIVATE_RANGES" ||
     fail "$listen is not a private address; the workshop serves its LAN only"
-  if ! ip -o address show | awk '{ split($4, address, "/"); print address[1] }' | grep -Fxq -- "$listen"; then
+  if ! grep -Fxq -- "$listen" < <(ip -o address show | awk '{ split($4, address, "/"); print address[1] }'); then
     if [ -z "$opt_listen" ]; then
       fail "$listen, kept from the earlier install, is not an address of this machine now (see: ip -brief address). Give --listen with the address to serve on, or --listen all for every interface"
     fi
@@ -686,7 +686,7 @@ for port in "$https_port" "$bootstrap_port"; do
   if $running && { [ "$port" = "$old_https_port" ] || [ "$port" = "$old_bootstrap_port" ]; }; then
     continue
   fi
-  if ss -Hltn "sport = :$port" | grep -q .; then
+  if grep -q . < <(ss -Hltn "sport = :$port"); then
     fail "port $port is in use by another program; choose another with --https-port or --bootstrap-port"
   fi
 done
