@@ -316,21 +316,28 @@ One fine-grained token, with read-only access to this repository's contents, shi
 ### Server
 
 1. **Check:**
-   - The server reads its channel manifest (`canary.json` or `stable.json`) from its configured feed on start and every 4 hours.
-   - It verifies the manifest's Ed25519 signature against public keys built into the server.
-   - It checks whether its rollout bucket is included: `hash(installId, version) mod 100 < rolloutPercent`.
-2. **Download:** the bundle. The SHA-256 from the signed manifest is verified, and the bundle is unpacked into `versions/<new>/`.
+   - The server reads its channel manifest from its feed 30 seconds after start, then every `updateCheckMinutes` (default 240, so every 4 hours). The feed is `feedUrl` in config.json, by default this repository's releases. A canary server reads `stable.json` too (release-process §3).
+   - It verifies the manifest's Ed25519 signature against public keys built into the server (`apps/server/src/updates/keys.ts`). Each key belongs to one channel, so the canary key can't vouch for `stable.json`.
+   - **Format:** a manifest is an envelope: `{"signed": "<the manifest, as a JSON string>", "signatures": [{"keyId": …, "signature": …}]}`. A signature covers the UTF-8 bytes of `signed` exactly as served, so nothing needs canonicalizing. Several signatures let a new key sign beside the old one until every server knows it.
+   - **Stale copies:** each manifest carries `issuedAt`, when it was signed. A server remembers the newest it has seen of each channel (`manifests-seen.json`) and refuses an older one, so a replayed copy can't undo a pause or a lower rollout.
+   - **Choice:** the newest version that is newer than its own, hasn't failed here, isn't paused, needs no newer `minimumVersion`, has a build for this platform (`linux-x64`), and whose rollout includes this server: `hash(installId, version) mod 100 < rolloutPercent`, with the ID from `install-id` (§9).
+2. **Download:**
+   - The tarball goes into `versions/` under a temporary name. The server follows every redirect itself: each address must be HTTPS (or this machine, for tests), and only those on the feed's own origin get the feed token. So GitHub's redirect for a moved repository keeps it, and its redirect to its file host goes without it.
+   - Its size and SHA-256 from the signed manifest are checked. Its `bundle/` is unpacked into `versions/<new>/` and flushed to disk before `pending.json` names it.
+   - **Cleanup:** each check also removes the versions the launcher no longer needs: those that failed, and those older than the running one, except the previous and any folder changed in the last day. A newer one stays, and so does a recent older one, because `install.sh` may have just put it there to try or to go back to.
 3. **Schedule:**
    - The owner is told in the UI and picks when to install: now, or at a set time (default 22:00).
    - Connected clients get a warning 5 minutes before the restart.
+   - **Until the settings exist (#24):** a canary server restarts into the update at once; a stable server installs it at its next restart. If no channel offers the server a newer version before then, for instance because the rollout was paused, the updater withdraws its request from `pending.json`. It marks its requests (`"by": "updater"`), so it never withdraws one from `install.sh`, and it acts only on a check that read a verified manifest from every channel. A newer version replaces the request only once it is staged.
 4. **Switch:** the server writes `pending.json` naming the new version and exits with code 75. The launcher then starts the new version (§6, The launcher).
+   - **Beside install.sh:** while `install.sh` installs (its `.staging.*`, `.retired.*` or `.upgrade` folder in `/opt/motoservice`), or after it left an upgrade unfinished (`.upgrade`), the updater does nothing until it is done. After a download, and before it writes or withdraws a request, it checks again that `install.sh` hasn't started and that `pending.json` is as it read it.
 5. **Start-up of the new version:**
    - If migrations are pending, it **always makes a pre-migration backup first**, however it was installed.
    - It then migrates in one transaction (SQLite DDL is transactional), runs the integrity checks, and reports "ready" to the launcher.
 6. **Outcome:**
    - **Ready:** the launcher marks the version current.
    - **Not ready after several attempts:** the launcher restores the pre-migration backup and starts the previous version. Once that one is ready, it marks the new one failed so it isn't retried automatically; if the previous version can't start either, the machine may be at fault and the new one stays pending, for about half an hour of such runs at most (§6, The launcher). The owner sees what happened. (The restore arrives with the first migrations: #20.)
-7. **Rolling back later is never automatic.** Once a version has served requests, going back means losing data written since the update. Only the owner can do it, after an explicit warning: `install.sh --downgrade` from the older release (§6). Once a database exists, the older server refuses the newer schema (step 8) until the backup made before the update is restored, which #20 adds. Normally a fix is released forward instead.
+7. **Rolling back later is never automatic.** Once a version has served requests, going back means losing data written since the update. Only the owner can do it, after an explicit warning: `install.sh --downgrade` from the older release (§6). It records the version it went back from in `downgraded-from`, and the updater then takes only releases newer than that, so the version left doesn't come back by itself. Once a database exists, the older server refuses the newer schema (step 8) until the backup made before the update is restored, which #20 adds. Normally a fix is released forward instead.
 8. **Schema guard:** an older server never opens a newer database.
 
 ### Clients
@@ -358,7 +365,9 @@ tls/server.*       server certificate and key, issued again whenever needed
 backups/           zipped backups with a manifest
 state.json         launcher state: the current, previous and failed versions
 pending.json       a version to try at the next start, from the updater or install.sh
-install-id         random ID made at the first start; picks the rollout bucket (§8)
+install-id         random ID made at the first update check; picks the rollout bucket (§8)
+downgraded-from    the newest version install.sh --downgrade went back from; the updater skips it and older ones (§8)
+manifests-seen.json  when the newest manifest of each channel was signed; an older copy is refused (§8)
 ```
 
 **Conventions**

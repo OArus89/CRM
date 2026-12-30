@@ -136,6 +136,14 @@ write_token() {
   write_data_file feed-token 077
 }
 
+# Starts the service, or restarts it: start_service [restart]. systemd refuses a unit started more
+# than 5 times in 10 seconds, as installs that try a release and then the previous one can. That
+# limit is for crash loops, which the launcher handles itself, so it is reset first.
+start_service() {
+  systemctl reset-failed "$SERVICE" 2>/dev/null || true
+  systemctl "${1:-start}" "$SERVICE"
+}
+
 # Puts a fresh copy of the version at versions/<version>, which the service owns so that the
 # updater can remove old versions. The copy is prepared in a root-owned folder and renamed in; one
 # already there, perhaps damaged, is first moved where the service can't reach, then deleted. The
@@ -178,12 +186,12 @@ cleanup() {
     systemctl stop "$SERVICE"
     if promoted; then
       keep_upgrade
-      systemctl start "$SERVICE"
+      start_service
       echo "install.sh: stopped partway, but $version had already become current, so it stays. Its log: journalctl -u motoservice" >&2
     else
       echo "install.sh: stopped partway; putting back what the upgrade to $version changed" >&2
       put_back_upgrade
-      systemctl start "$SERVICE"
+      start_service
       echo "install.sh: $previous_version is starting again. Its log: journalctl -u motoservice" >&2
     fi
   fi
@@ -344,7 +352,7 @@ finish_died_install() {
   else
     put_back_upgrade
   fi
-  systemctl start "$SERVICE"
+  start_service
 }
 
 # Opens both ports, once the install went through, so that a failed one leaves no rule behind.
@@ -451,7 +459,7 @@ start_timeout() {
 
 start_and_wait() {
   local version=$1 host=$2 port=$3 restarts deadline notice state active sub now_restarts key value
-  systemctl restart "$SERVICE"
+  start_service restart
   restarts=$(systemctl show --property NRestarts --value "$SERVICE")
   deadline=$((SECONDS + $(start_timeout)))
   notice=$((SECONDS + 30))
@@ -734,6 +742,17 @@ if [ -n "$feed_token_file" ]; then
   write_token <"$feed_token_file"
 fi
 
+# Going back: the updater must not bring back what was left, so it takes only releases newer than
+# the newest version install.sh went back from (architecture §8, step 7). Should this install fail,
+# that version still runs, and the updater only takes newer ones anyway.
+if [ "$order" -lt 0 ]; then
+  held=$(read_data_file downgraded-from 2>/dev/null) || held=
+  if ! [[ $held =~ $VERSION_PATTERN ]] || [ "$(compare_versions "$current" "$held")" -gt 0 ]; then
+    held=$current
+  fi
+  printf '%s\n' "$held" | write_data_file downgraded-from
+fi
+
 probe_host=${listen:-127.0.0.1}
 
 if ! $installed; then
@@ -796,7 +815,7 @@ else
     if promoted; then
       keep_upgrade
       in_flight=false
-      systemctl start "$SERVICE"
+      start_service
       journalctl -u "$SERVICE" -n 30 --no-pager >&2 || true
       back="go back to $previous_version with its install.sh"
       if [ "$order" -gt 0 ]; then

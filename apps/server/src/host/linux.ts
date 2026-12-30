@@ -23,5 +23,6 @@ export function linuxProfile(env: NodeJS.ProcessEnv): HostProfile {
     dataDir: env.MOTOSERVICE_DATA_DIR || '/var/lib/motoservice',
     webDir: path.join(bundleDir, 'web'),
     config: serverConfigSchema.parse(config),
+    updates: { versionsDir: path.dirname(bundleDir), platform: `linux-${process.arch}` },
   };
 }

@@ -8,4 +8,9 @@ export type HostProfile = {
   /** The built web client (apps/web), served from the HTTPS origin. */
   readonly webDir: string;
   readonly config: ServerConfig;
+  /**
+   * Where the updater puts new versions and which release tarballs it takes, such as linux-x64.
+   * None in development, which never updates itself.
+   */
+  readonly updates?: { readonly versionsDir: string; readonly platform: string } | undefined;
 };

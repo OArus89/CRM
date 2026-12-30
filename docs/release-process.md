@@ -79,8 +79,8 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
 
 | Artifact | Use |
 |---|---|
-| `motoservice-server-<version>-linux-x64.tar.gz` | first install (`install.sh` inside) and update bundle |
-| `motoservice-server-<version>-linux-arm64.tar.gz` | once arm64 is enabled (O6) |
+| `motoservice-<version>-linux-x64.tar.gz` | first install (`install.sh` inside) and update bundle |
+| `motoservice-<version>-linux-arm64.tar.gz` | once arm64 is enabled (O6) |
 | `motoservice-app-<version>.apk` | internal testing; customers get the same APK from their own server's bootstrap page |
 | `SHA256SUMS` | checksums of every artifact |
 
@@ -89,11 +89,12 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
 - Every server reads them through the `github` feed with a read-only token: the test server on canary, production images on stable (O3).
 - **Contents:**
   - the version and minimum version for a direct upgrade;
-  - per-platform URLs, sizes and SHA-256;
+  - `issuedAt`, when it was signed, so that servers refuse a stale copy (architecture §8);
+  - per-platform (`linux-x64`) URLs, sizes and SHA-256;
   - `rolloutPercent` and `paused`;
   - the Russian «Что нового» text;
   - optionally `feedToken`, a replacement for the read-only feed token (architecture §8, Feed token);
-  - an Ed25519 signature.
+  - Ed25519 signatures, in an envelope around the signed text (architecture §8, Server).
 
 **Android versionCode**
 - It is derived from SemVer: `major·10⁷ + minor·10⁵ + patch·10³ + (canary ? N : 999)`, with N ≤ 998. N therefore counts the canaries of one version, never runs of a workflow (§5).
@@ -104,8 +105,8 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
 
 | Key | Used by | Protection |
 |---|---|---|
-| canary manifest key | `canary.yml` | signs only `canary.json` |
-| stable manifest key | `promote.yml`, `rollout.yml` | a secret of the `stable` environment, which only `main` can use (a deployment branch policy), so a workflow on a PR branch can't read it. Only these two workflows name that environment, and a change to that needs the owner's approval. GitHub Free can't require a reviewer there, so the gate is who starts the workflow (§5) |
+| canary manifest key | `canary.yml` | signs only `canary.json`. The secret `CANARY_MANIFEST_KEY`; servers know its public half as `canary-1` |
+| stable manifest key | `promote.yml`, `rollout.yml` | a secret of the `stable` environment, which only `main` can use (a deployment branch policy), so a workflow on a PR branch can't read it. Only these two workflows name that environment, and a change to that needs the owner's approval. GitHub Free can't require a reviewer there, so the gate is who starts the workflow (§5). It is made with `promote.yml`; until then, servers trust no `stable.json` |
 | feed token | the test server, production images | a fine-grained token with read-only access to this repository's contents, in `/var/lib/motoservice/feed-token` (mode 0600). Its planned replacement travels in the signed manifests; after a leak, every server is re-keyed by hand (architecture §8, Feed token) |
 | APK signing keystore | `canary.yml`, `promote.yml` | one key for every channel. The owner keeps an offline backup: if it is lost, every phone must uninstall and reinstall the app |
 
@@ -157,10 +158,11 @@ It is triggered by hand (`workflow_dispatch`) in the `stable` environment. Input
 
 ### Server
 
-1. **Checking:** on start and every 4 hours; the bundle downloads in the background.
+1. **Checking:** 30 seconds after start, then every 4 hours; the bundle downloads in the background.
 2. **Installing:**
    - It never restarts mid-work. The owner chooses to install now, or at a set time (default 22:00).
    - Connected clients get a warning 5 minutes before the restart.
+   - **Until the owner can choose (#24):** a canary server restarts into an update at once, and a stable server installs it at its next restart.
 3. **Start-up of the new version:**
    - It makes a pre-migration backup.
    - It migrates in one transaction, then runs the integrity checks and reports readiness.

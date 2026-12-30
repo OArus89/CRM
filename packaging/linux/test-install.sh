@@ -18,6 +18,7 @@ readonly CONFIG=/etc/motoservice/config.json
 readonly PENDING=/var/lib/motoservice/pending.json
 readonly UNIT=/etc/systemd/system/motoservice.service
 readonly TOKEN=/var/lib/motoservice/feed-token
+readonly HELD=/var/lib/motoservice/downgraded-from
 readonly CA=/var/lib/motoservice/tls/ca/ca.crt
 readonly DROP_IN=/etc/systemd/system/motoservice.service.d
 
@@ -312,6 +313,8 @@ refused "going back without --downgrade" "run install.sh with --downgrade to go 
 "$work/second/install.sh" --downgrade
 expect "the API serves $v2" "$(served)" "$v2"
 expect "$v2 is current, after 9.9.5" "$(jq -c '[.current, .previous]' "$STATE")" "[\"$v2\",\"9.9.5\"]"
+expect "the updater is told to leave 9.9.5 alone" "$(cat "$HELD")" 9.9.5
+expect "in a file of the service" "$(stat -c '%U:%G %a' "$HELD")" "motoservice:motoservice 640"
 
 echo "--- An upgrade stopped after its version became current keeps it"
 cp -R "$work/second" "$work/silent"
@@ -342,6 +345,7 @@ expect "the service runs" "$(systemctl is-active motoservice)" active
 expect "nothing is left over" "$(leftovers)" 0
 "$work/second/install.sh" --downgrade
 expect "the API serves $v2" "$(served)" "$v2"
+expect "the updater still leaves 9.9.5 alone, the newest version left" "$(cat "$HELD")" 9.9.5
 
 echo "--- Stop and start"
 systemctl stop motoservice

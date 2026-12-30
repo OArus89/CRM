@@ -1,5 +1,9 @@
 import { registerApi } from '@motoservice/api';
-import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
+import Fastify, {
+  type FastifyBaseLogger,
+  type FastifyInstance,
+  type FastifyServerOptions,
+} from 'fastify';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { createBootstrapApp } from './bootstrap.ts';
@@ -21,6 +25,7 @@ export type RunningServer = {
   readonly httpsUrls: readonly string[];
   readonly caCertificatePem: string;
   readonly caFingerprint: string;
+  readonly log: FastifyBaseLogger;
   close(): Promise<void>;
 };
 
@@ -65,6 +70,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
       httpsUrls: urls,
       caCertificatePem: tls.caCertificatePem,
       caFingerprint: tls.caFingerprint,
+      log: api.log,
       close: async () => {
         await Promise.all([api.close(), running.close()]);
       },

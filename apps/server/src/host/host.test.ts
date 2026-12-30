@@ -44,7 +44,15 @@ describe('currentHostProfile', () => {
       name: 'linux',
       dataDir: path.join(dir, 'data'),
       webDir: path.join(dir, 'versions', '1.4.0', 'web'),
-      config: { httpsPort: 8443, bootstrapPort: 8088, listen: '192.168.1.236', channel: 'canary' },
+      config: {
+        httpsPort: 8443,
+        bootstrapPort: 8088,
+        listen: '192.168.1.236',
+        channel: 'canary',
+        feedUrl: 'https://api.github.com/repos/OArus89/CRM',
+        updateCheckMinutes: 240,
+      },
+      updates: { versionsDir: path.join(dir, 'versions'), platform: `linux-${process.arch}` },
     });
   });
 
@@ -64,6 +72,19 @@ describe('currentHostProfile', () => {
         MOTOSERVICE_CONFIG: missing,
       }),
     ).toThrow(missing);
+  });
+
+  it('refuses an update feed that is neither HTTPS nor on this machine', async () => {
+    const configFile = path.join(dir, 'plain-feed.json');
+    await writeFile(configFile, JSON.stringify({ feedUrl: 'http://192.168.1.10/feed' }));
+
+    expect(() =>
+      currentHostProfile({
+        MOTOSERVICE_PROFILE: 'linux',
+        MOTOSERVICE_BUNDLE_DIR: dir,
+        MOTOSERVICE_CONFIG: configFile,
+      }),
+    ).toThrow('the update feed must be HTTPS, or on this machine');
   });
 
   it('refuses an unknown profile instead of falling back to development', () => {

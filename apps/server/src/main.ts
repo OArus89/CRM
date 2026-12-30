@@ -1,28 +1,63 @@
 // The composition root: `pnpm dev` runs this file directly, and the server bundle is built from it.
 import { currentHostProfile } from './host/index.ts';
-import { connectToLauncher } from './launcher-link.ts';
+import { connectToLauncher, RESTART_EXIT_CODE } from './launcher-link.ts';
 import { startServer } from './server.ts';
+import { TRUSTED_KEYS } from './updates/keys.ts';
+import { startUpdater, type Updater } from './updates/updater.ts';
 import { SERVER_VERSION } from './version.ts';
 
+const profile = currentHostProfile();
 const server = await startServer({
-  profile: currentHostProfile(),
+  profile,
   serverVersion: SERVER_VERSION,
   latestAppVersionCode: null,
   logger: true,
 });
 
+let updater: Updater | undefined;
 let stopping = false;
-const stop = (): void => {
+/**
+ * How long closing may take: less than the launcher gives a server told to stop (STOP_GRACE_MS in
+ * apps/launcher/src/launcher.ts, 10 s), so that the server exits by itself first.
+ */
+const CLOSE_GRACE_MS = 8_000;
+const shutDown = (code: number): void => {
   if (stopping) return;
   stopping = true;
+  updater?.stop();
+  // A request that never ends must not keep the server from exiting, nor a restart from happening.
+  setTimeout(() => process.exit(code), CLOSE_GRACE_MS).unref();
+  // The exit code is the request to the launcher, so it stands even when closing fails.
   server.close().then(
-    () => process.exit(0),
+    () => process.exit(code),
     (error: unknown) => {
       console.error(error);
-      process.exit(1);
+      process.exit(code);
     },
   );
 };
+const stop = (): void => shutDown(0);
 process.once('SIGINT', stop);
 process.once('SIGTERM', stop);
 connectToLauncher(SERVER_VERSION, stop);
+
+// An installed server updates itself (architecture §8); a development one never does.
+if (profile.updates !== undefined) {
+  const { config, dataDir, updates } = profile;
+  updater = startUpdater({
+    version: SERVER_VERSION,
+    channel: config.channel,
+    platform: updates.platform,
+    dataDir,
+    versionsDir: updates.versionsDir,
+    feedUrl: config.feedUrl,
+    keys: TRUSTED_KEYS,
+    log: {
+      info: (message) => server.log.info(message),
+      warn: (message) => server.log.warn(message),
+    },
+    restart: () => shutDown(RESTART_EXIT_CODE),
+    firstCheckAfterMs: 30_000,
+    checkEveryMs: config.updateCheckMinutes * 60_000,
+  });
+}
