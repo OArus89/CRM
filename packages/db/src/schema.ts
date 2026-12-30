@@ -4,7 +4,16 @@
 // express and a test requires, and what Drizzle can't express at all, such as triggers, goes into a
 // custom migration (`--custom`). Table and column names are the spec's (§10).
 import { sql } from 'drizzle-orm';
-import { check, index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import {
+  check,
+  foreignKey,
+  index,
+  integer,
+  primaryKey,
+  sqliteTable,
+  text,
+  unique,
+} from 'drizzle-orm/sqlite-core';
 
 /** The workshop the install serves (spec §10, `workshops`). Every business table refers to it. */
 export const workshops = sqliteTable(
@@ -80,5 +89,167 @@ export const auditLog = sqliteTable(
   (table) => [
     index('audit_log_entity').on(table.workshopId, table.entityType, table.entityId, table.at),
     index('audit_log_at').on(table.workshopId, table.at),
+  ],
+);
+
+/**
+ * The people who sign in (spec §2, §9.1). A user is never deleted: deactivating one blocks their
+ * sign-in and keeps every row that names them (AUTH-003).
+ */
+export const users = sqliteTable(
+  'users',
+  {
+    id: text('id').primaryKey(),
+    workshopId: text('workshop_id')
+      .notNull()
+      .references(() => workshops.id),
+    /** How the user signs in, as the server normalizes it: unique in the workshop, whatever its case. */
+    login: text('login').notNull(),
+    displayName: text('display_name').notNull(),
+    /** scrypt, with its parameters and salt (packages/api, passwords.ts); never the password. */
+    passwordHash: text('password_hash').notNull(),
+    status: text('status').notNull().default('active'),
+    version: integer('version').notNull().default(1),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    // What composite foreign keys refer to, so that nothing names another workshop's user.
+    unique('users_workshop_id').on(table.workshopId, table.id),
+    unique('users_login').on(table.workshopId, table.login),
+    check('users_status', sql`status IN ('active', 'deactivated')`),
+  ],
+);
+
+/**
+ * Named sets of permissions that users hold, one or more each (spec §2). A preset's permissions
+ * come from the code, so that a release can extend them; a set the workshop made lists its own in
+ * permission_set_permissions.
+ */
+export const permissionSets = sqliteTable(
+  'permission_sets',
+  {
+    id: text('id').primaryKey(),
+    workshopId: text('workshop_id')
+      .notNull()
+      .references(() => workshops.id),
+    /** The preset this set is, such as owner; none for a set the workshop made. */
+    preset: text('preset'),
+    /** The name of a set the workshop made; a preset's name is in the string catalog. */
+    name: text('name'),
+    version: integer('version').notNull().default(1),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    unique('permission_sets_workshop_id').on(table.workshopId, table.id),
+    unique('permission_sets_preset').on(table.workshopId, table.preset),
+    unique('permission_sets_name').on(table.workshopId, table.name),
+    check('permission_sets_preset_or_name', sql`(preset IS NULL) <> (name IS NULL)`),
+  ],
+);
+
+/** The permissions of a set the workshop made: codes of the permission catalog. */
+export const permissionSetPermissions = sqliteTable(
+  'permission_set_permissions',
+  {
+    workshopId: text('workshop_id').notNull(),
+    permissionSetId: text('permission_set_id').notNull(),
+    permission: text('permission').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.permissionSetId, table.permission] }),
+    foreignKey({
+      columns: [table.workshopId, table.permissionSetId],
+      foreignColumns: [permissionSets.workshopId, permissionSets.id],
+    }),
+  ],
+);
+
+/** Which permission sets each user holds. */
+export const userPermissionSets = sqliteTable(
+  'user_permission_sets',
+  {
+    workshopId: text('workshop_id').notNull(),
+    userId: text('user_id').notNull(),
+    permissionSetId: text('permission_set_id').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.permissionSetId] }),
+    foreignKey({
+      columns: [table.workshopId, table.userId],
+      foreignColumns: [users.workshopId, users.id],
+    }),
+    foreignKey({
+      columns: [table.workshopId, table.permissionSetId],
+      foreignColumns: [permissionSets.workshopId, permissionSets.id],
+    }),
+    index('user_permission_sets_set').on(table.permissionSetId),
+  ],
+);
+
+/**
+ * The PCs and phones paired with the server (architecture §7.3–7.5). Only a paired device reaches
+ * the API, and a revoked one never again. A device is never deleted, so that its sessions and the
+ * audit log keep naming it.
+ */
+export const devices = sqliteTable(
+  'devices',
+  {
+    id: text('id').primaryKey(),
+    workshopId: text('workshop_id')
+      .notNull()
+      .references(() => workshops.id),
+    kind: text('kind').notNull(),
+    name: text('name').notNull(),
+    /** The SHA-256 of the device's credential, which only the device holds. */
+    credentialHash: text('credential_hash').notNull(),
+    lastSeenAt: integer('last_seen_at'),
+    revokedAt: integer('revoked_at'),
+    version: integer('version').notNull().default(1),
+    /** When it was paired. */
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    unique('devices_workshop_id').on(table.workshopId, table.id),
+    unique('devices_credential_hash').on(table.credentialHash),
+    check('devices_kind', sql`kind IN ('pc', 'phone')`),
+  ],
+);
+
+/**
+ * Sessions: a user signed in on a paired device (architecture §10). One ends when the user signs
+ * out, after a time unused, at its absolute limit, or when its device is revoked or its user
+ * deactivated.
+ */
+export const sessions = sqliteTable(
+  'sessions',
+  {
+    id: text('id').primaryKey(),
+    workshopId: text('workshop_id').notNull(),
+    userId: text('user_id').notNull(),
+    deviceId: text('device_id').notNull(),
+    /** The SHA-256 of the session token, which only the device holds. */
+    tokenHash: text('token_hash').notNull(),
+    createdAt: integer('created_at').notNull(),
+    lastSeenAt: integer('last_seen_at').notNull(),
+    /** When it ends at the latest, used or not. */
+    expiresAt: integer('expires_at').notNull(),
+    /** When it was ended: by signing out, or by the owner. */
+    endedAt: integer('ended_at'),
+  },
+  (table) => [
+    unique('sessions_token_hash').on(table.tokenHash),
+    foreignKey({
+      columns: [table.workshopId, table.userId],
+      foreignColumns: [users.workshopId, users.id],
+    }),
+    foreignKey({
+      columns: [table.workshopId, table.deviceId],
+      foreignColumns: [devices.workshopId, devices.id],
+    }),
+    index('sessions_user').on(table.userId),
+    index('sessions_device').on(table.deviceId),
   ],
 );

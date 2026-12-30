@@ -42,6 +42,7 @@
     <string name="result_format">Формат: %1$s</string>
     <string name="result_resolving">Ищем на сервере…</string>
     <string name="result_none">Записей с этим кодом не найдено.</string>
+    <string name="result_pairing">Код прочитан. Чтобы найти запись, телефон нужно подключить к MotoService по коду от владельца: это появится в одной из следующих версий.</string>
     <string name="result_sign_in">Код прочитан. Чтобы найти запись, нужен вход в систему: он появится в одной из следующих версий.</string>
     <string name="result_unreachable">Сервер недоступен, код не отправлен.</string>
     <string name="result_failed">Сервер не смог обработать код (%1$s).</string>

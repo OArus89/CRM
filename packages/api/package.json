@@ -5,7 +5,8 @@
   "description": "REST routes, use cases and platform services (route access, OpenAPI export, TLS)",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
   },
   "scripts": {
     "test": "vitest run"
@@ -13,10 +14,12 @@
   "dependencies": {
     "@fastify/swagger": "^9.10.0",
     "@motoservice/contracts": "workspace:*",
+    "@motoservice/db": "workspace:*",
     "@motoservice/domain": "workspace:*",
     "@peculiar/asn1-schema": "^3.3.0",
     "@peculiar/asn1-x509": "^3.3.0",
     "@peculiar/x509": "^3.1.1",
+    "drizzle-orm": "^0.45.4",
     "fastify": "^5.12.10",
     "fastify-type-provider-zod": "^7.0.0",
     "reflect-metadata": "^0.2.2",

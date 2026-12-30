@@ -6,13 +6,20 @@ import {
   createJsonSchemaTransformObject,
 } from 'fastify-type-provider-zod';
 
-/**
- * Responses never promise `additionalProperties: false`: `/api/v1` only grows, so a newer server
- * may send fields an older client doesn't know, and clients must ignore them.
- */
+/** What this file reads and changes as zod turns a schema into JSON Schema. */
+type OverrideContext = {
+  zodSchema: { _zod: { def: { type: string } } };
+  jsonSchema: { additionalProperties?: unknown; type?: unknown };
+};
+
 const zodToJsonConfig = {
-  override: ({ jsonSchema }: { jsonSchema: { additionalProperties?: unknown } }) => {
+  override: ({ zodSchema, jsonSchema }: OverrideContext) => {
+    // Responses never promise `additionalProperties: false`: `/api/v1` only grows, so a newer
+    // server may send fields an older client doesn't know, and clients must ignore them.
     if (jsonSchema.additionalProperties === false) delete jsonSchema.additionalProperties;
+    // A response without a body, such as a 204, is z.undefined(): @fastify/swagger leaves out the
+    // content of a response only when its type is 'null'.
+    if (zodSchema._zod.def.type === 'undefined') jsonSchema.type = 'null';
   },
 };
 

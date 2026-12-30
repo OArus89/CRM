@@ -1,7 +1,7 @@
 import { API_VERSION, MIN_APP_VERSION_CODE, metaResponse } from '@motoservice/contracts';
 import { afterAll, describe, expect, it } from 'vitest';
 import { SERVER_VERSION_HEADER } from '../../app.ts';
-import { buildTestApi, TEST_APP, TEST_SERVER_VERSION } from '../../test-app.ts';
+import { buildTestApi, TEST_APP, TEST_SERVER_VERSION } from '../../testing.ts';
 
 const { app } = await buildTestApi();
 afterAll(() => app.close());

@@ -4,6 +4,7 @@ import Fastify, {
   type FastifyInstance,
   type FastifyServerOptions,
 } from 'fastify';
+import type { Sqlite } from '@motoservice/db';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { registerAppDownload } from './app-download.ts';
@@ -16,6 +17,8 @@ import { registerWebUi } from './web-ui.ts';
 
 export type StartOptions = {
   readonly profile: HostProfile;
+  /** The workshop's database, opened and migrated (database/open.ts). The caller closes it. */
+  readonly database: Sqlite;
   readonly serverVersion: string;
   readonly logger: FastifyServerOptions['logger'];
 };
@@ -53,6 +56,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   await registerApi(api, {
     serverVersion: options.serverVersion,
     latestApp: appRelease,
+    database: options.database,
   });
   await registerAppDownload(api, APP_PATH, appRelease);
   await registerWebUi(api, webDir);

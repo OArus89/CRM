@@ -11,7 +11,7 @@ data class ApiError(
     data class Error(
         /**
          * A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED,
-         * NOT_FOUND, RATE_LIMITED, INTERNAL
+         * DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, FORBIDDEN, NOT_FOUND, RATE_LIMITED, INTERNAL
          */
         val code: String,
         /**
@@ -86,3 +86,66 @@ data class ScanResolveRequestInput(
      */
     val code: String,
 )
+
+@Serializable
+data class Session(
+    val user: User,
+    /**
+     * Every permission the user holds, such as scan.resolve. A client hides what the user may not
+     * do; the server checks it anyway.
+     */
+    val permissions: List<String>,
+    /**
+     * When the session ends at the latest, in epoch milliseconds. It also ends after a time unused.
+     */
+    val expiresAt: Long,
+) {
+    @Serializable
+    data class User(
+        val id: String,
+        /**
+         * As the server keeps it: in lowercase
+         */
+        val login: String,
+        val displayName: String,
+    )
+}
+
+@Serializable
+data class SignInRequestInput(
+    /**
+     * The login, in any case
+     */
+    val login: String,
+    val password: String,
+)
+
+@Serializable
+data class SignInResult(
+    val user: User,
+    /**
+     * Every permission the user holds, such as scan.resolve. A client hides what the user may not
+     * do; the server checks it anyway.
+     */
+    val permissions: List<String>,
+    /**
+     * When the session ends at the latest, in epoch milliseconds. It also ends after a time unused.
+     */
+    val expiresAt: Long,
+    /**
+     * The session token, for a client that sends its device credential in the X-Motoservice-Device
+     * header, as the app does; it sends the token back in X-Motoservice-Session. A browser gets it
+     * as a cookie instead.
+     */
+    val token: String? = null,
+) {
+    @Serializable
+    data class User(
+        val id: String,
+        /**
+         * As the server keeps it: in lowercase
+         */
+        val login: String,
+        val displayName: String,
+    )
+}

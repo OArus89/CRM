@@ -184,6 +184,7 @@ class ApiException(
 ) : Exception(message, cause) {
     companion object {
         const val INTERNAL = "INTERNAL"
+        const val DEVICE_NOT_PAIRED = "DEVICE_NOT_PAIRED"
         const val UNAUTHENTICATED = "UNAUTHENTICATED"
     }
 }

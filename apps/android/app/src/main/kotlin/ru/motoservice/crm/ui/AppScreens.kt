@@ -191,6 +191,7 @@ private fun ScanResultScreen(
                 } else {
                     outcome.resolution.matches.forEach { Text(it.title, style = MaterialTheme.typography.bodyLarge) }
                 }
+            ScanOutcome.PairingRequired -> Text(stringResource(R.string.result_pairing), style = MaterialTheme.typography.bodyLarge)
             ScanOutcome.SignInRequired -> Text(stringResource(R.string.result_sign_in), style = MaterialTheme.typography.bodyLarge)
             ScanOutcome.Unreachable ->
                 Text(

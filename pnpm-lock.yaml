@@ -319,6 +319,9 @@ importers:
       '@motoservice/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@motoservice/db':
+        specifier: workspace:*
+        version: link:../db
       '@motoservice/domain':
         specifier: workspace:*
         version: link:../domain
@@ -331,6 +334,9 @@ importers:
       '@peculiar/x509':
         specifier: ^3.1.1
         version: 3.1.1(@peculiar/asn1-schema@3.3.0(asn1js@4.1.0))(asn1js@4.1.0)
+      drizzle-orm:
+        specifier: ^0.45.4
+        version: 0.45.4(@types/better-sqlite3@9.6.0)(better-sqlite3@13.2.0)
       fastify:
         specifier: ^5.12.10
         version: 5.12.10
