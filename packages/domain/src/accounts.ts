@@ -7,15 +7,27 @@ export function normalizeLogin(login: string): string {
 export const LOGIN_MAX_LENGTH = 64;
 
 /**
- * Letters of any script with their marks, digits, and `.`, `_`, `-` and `@`: no spaces, no
- * invisible or look-alike punctuation.
+ * Letters of any script, each with the marks that follow it, digits, and `.`, `_`, `-` and `@`: no
+ * spaces, and no look-alike punctuation.
  */
-const LOGIN = new RegExp(`^[\\p{L}\\p{M}\\p{N}._@-]{1,${LOGIN_MAX_LENGTH}}$`, 'u');
+const LOGIN = /^(?:[\p{L}\p{N}._@-]\p{M}*)+$/u;
 
 /**
- * Whether LOGIN may name a new account, as normalizeLogin leaves it. Signing in takes any text, so
- * that an account keeps working whatever this rule becomes.
+ * Characters that show nothing, such as variation selectors: some of them are marks, and two
+ * logins that differ only by them would look the same.
+ */
+const INVISIBLE = /\p{Default_Ignorable_Code_Point}/u;
+
+/**
+ * Whether LOGIN may name a new account, as normalizeLogin leaves it, of at most LOGIN_MAX_LENGTH
+ * characters. Signing in takes any text, so that an account keeps working whatever this rule
+ * becomes.
  */
 export function isValidLogin(login: string): boolean {
-  return LOGIN.test(normalizeLogin(login));
+  const normalized = normalizeLogin(login);
+  return (
+    [...normalized].length <= LOGIN_MAX_LENGTH &&
+    LOGIN.test(normalized) &&
+    !INVISIBLE.test(normalized)
+  );
 }

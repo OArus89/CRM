@@ -42,6 +42,14 @@ describe('isValidLogin', () => {
     }
   });
 
+  it('takes a mark after a letter, but no mark on its own and nothing that shows nothing', () => {
+    // q with an acute accent, which has no single character to compose into.
+    expect(isValidLogin('q\u0301uinn')).toBe(true);
+    for (const login of ['\u0301ivan', 'ivan\ufe0f', 'iv\u034fan', 'ivan\u180b']) {
+      expect(isValidLogin(login), JSON.stringify(login)).toBe(false);
+    }
+  });
+
   it(`takes up to ${LOGIN_MAX_LENGTH} characters, counting each letter once`, () => {
     expect(isValidLogin('a'.repeat(LOGIN_MAX_LENGTH))).toBe(true);
     expect(isValidLogin('a'.repeat(LOGIN_MAX_LENGTH + 1))).toBe(false);

@@ -243,6 +243,7 @@ systemd: motoservice.service
      - Until then, the answer may never have reached the PC. So the code still works, and a setup with it replaces the one before: the workshop and the owner take the new details, password and recovery code, and the devices paired before are revoked, with their sessions.
      - A device's `last_seen_at` stays empty until its credential first reaches the server, by a signed-in request or by signing in. So the database alone says whether the setup is done.
      - Then the code is spent: its file is removed, and every setup gets `ALREADY_SET_UP`. A start that finds the setup done removes a file left behind.
+   - One setup is made at a time: one sent while another is being made, such as by a double click, gets `SETUP_IN_PROGRESS` instead of replacing it, so that the browser never keeps one answer's cookies with the other's recovery code.
    - A wrong code always gets the same `INVALID_SETUP_CODE`. Ten wrong codes in 15 minutes stop an address, with `RATE_LIMITED` and `Retry-After`, as for signing in. The rest of the request is checked first, so that no other answer tells whether the code was right.
    - The backup destination comes with backups.
 

@@ -30,6 +30,9 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
 ) => {
   // Ten wrong codes a quarter of an hour from one address. A code has 60 random bits.
   const byAddress = new GuessThrottle(10, FIFTEEN_MINUTES_MS);
+  // One setup at a time. Of two sent at once, such as by a double click, the later would replace
+  // the earlier, and the browser could keep one's cookies and show the other's recovery code.
+  let settingUp = false;
 
   app.route({
     method: 'GET',
@@ -55,7 +58,7 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
       operationId: 'setUp',
       summary: 'Sets up a new server: its workshop, its owner, and the PC that sends this',
       description:
-        'Takes the setup code that install.sh printed. The owner is signed in on this PC, which becomes the first paired device: a browser gets both credentials as cookies. A wrong code always gets INVALID_SETUP_CODE, and after too many an address gets RATE_LIMITED for a while. Until a device reaches the server with its credential, a setup replaces the one before, as its answer may have been lost: the devices paired before are revoked. After that, the code is spent and the answer is ALREADY_SET_UP.',
+        'Takes the setup code that install.sh printed. The owner is signed in on this PC, which becomes the first paired device: a browser gets both credentials as cookies. A wrong code always gets INVALID_SETUP_CODE, and after too many an address gets RATE_LIMITED for a while. While another setup is being made, the answer is SETUP_IN_PROGRESS. Until a device reaches the server with its credential, a setup replaces the one before, as its answer may have been lost: the devices paired before are revoked. After that, the code is spent and the answer is ALREADY_SET_UP.',
       tags: ['setup'],
       body: setupRequest,
       response: { 200: setupResult, default: errorResponse },
@@ -88,17 +91,26 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
       if (setupCode === undefined || !codeMatches(code, setupCode.code, SETUP_CODE_GROUPS)) {
         throw new ApiError('INVALID_SETUP_CODE', 401, 'Wrong setup code');
       }
-      const result = await setUp(
-        db,
-        {
-          workshop: { name: workshop.name, timezone },
-          owner: { ...owner, login: normalizeLogin(owner.login) },
-          device,
-        },
-        now,
-        auth,
-      );
       attempt.succeeded();
+      if (settingUp) {
+        throw new ApiError('SETUP_IN_PROGRESS', 409, 'Another setup is being made; try again soon');
+      }
+      settingUp = true;
+      let result;
+      try {
+        result = await setUp(
+          db,
+          {
+            workshop: { name: workshop.name, timezone },
+            owner: { ...owner, login: normalizeLogin(owner.login) },
+            device,
+          },
+          now,
+          auth,
+        );
+      } finally {
+        settingUp = false;
+      }
       if (result.kind === 'already-set-up') throw alreadySetUp();
 
       // The code stays until a device reaches the server: the PC may never get this answer.

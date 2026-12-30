@@ -281,16 +281,20 @@ describe('POST /api/v1/setup', () => {
     expect(errorCode(again)).toBe('ALREADY_SET_UP');
   });
 
-  it('leaves one setup standing of two sent at once', async () => {
+  it('makes one setup at a time, so that one sent at once cannot replace it', async () => {
     const api = await freshApi();
 
-    const responses = await Promise.all([setUp(api, setupBody()), setUp(api, setupBody())]);
+    const [first, second] = await Promise.all([setUp(api, setupBody()), setUp(api, setupBody())]);
 
-    expect(responses.map((response) => response.statusCode)).toEqual([200, 200]);
-    const answers = await Promise.all(responses.map((response) => sessionWith(api, response)));
-    expect(answers.map((answer) => answer.statusCode).sort()).toEqual([200, 401]);
-    expect(ormOf(api.db).select().from(schema.workshops).all()).toHaveLength(1);
-    expect(ormOf(api.db).select().from(schema.users).all()).toHaveLength(1);
+    expect(first?.statusCode).toBe(200);
+    expect(second?.statusCode).toBe(409);
+    expect(second && errorCode(second)).toBe('SETUP_IN_PROGRESS');
+    // Its code was right, so it was no wrong guess: the address may still make all ten.
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      expect((await setUp(api, setupBody(WRONG_CODE))).statusCode).toBe(401);
+    }
+    expect(first && (await sessionWith(api, first)).statusCode).toBe(200);
+    expect(ormOf(api.db).select().from(schema.devices).all()).toHaveLength(1);
   });
 
   it('answers every wrong code alike, and sets nothing up', async () => {

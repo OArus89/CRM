@@ -12,7 +12,7 @@ data class ApiError(
         /**
          * A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED,
          * DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, FORBIDDEN, ALREADY_SET_UP,
-         * NOT_FOUND, RATE_LIMITED, INTERNAL
+         * SETUP_IN_PROGRESS, NOT_FOUND, RATE_LIMITED, INTERNAL
          */
         val code: String,
         /**
