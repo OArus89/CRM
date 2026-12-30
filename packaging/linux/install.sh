@@ -69,19 +69,32 @@ apt_get() {
     apt-get -q -y -o DPkg::Lock::Timeout=300 "$@" >/dev/null
 }
 
+# Whether something else uses apt now: the daily update or upgrade, which also runs on a machine's
+# first boot (oneshot units, so "activating" while they run), or another apt-get or dpkg.
+apt_busy() {
+  local states
+  states=$(systemctl show -p ActiveState --value apt-daily.service apt-daily-upgrade.service) || true
+  grep -Eqx 'active|activating|deactivating|reloading' <<<"$states" ||
+    pgrep -x 'apt|apt-get|dpkg' >/dev/null 2>&1
+}
+
 # Installs libatomic1, which the release's Node runtime needs. The package lists are fetched only
-# when the install fails without them, as on a fresh image. On a machine's first boot apt-daily may
-# hold apt's locks, and apt-get waits for the dpkg lock only, so it tries for about two minutes.
+# when the install fails without them, as on a fresh image. apt-get waits for the dpkg lock but not
+# for the lists and archives locks, which apt-daily can hold for minutes, so while apt is busy it
+# keeps trying, for up to half an hour.
 install_libatomic() {
-  local attempt=1
+  local deadline=$((SECONDS + 1800)) told=false
   until apt_get install --no-install-recommends libatomic1 2>/dev/null ||
     { apt_get update 2>/dev/null && apt_get install --no-install-recommends libatomic1 2>/dev/null; }; do
-    if [ "$attempt" -ge 12 ]; then
+    if ! apt_busy || [ "$SECONDS" -ge "$deadline" ]; then
       # Once more, showing why it fails.
       apt_get update && apt_get install --no-install-recommends libatomic1
       return
     fi
-    attempt=$((attempt + 1))
+    if ! $told; then
+      step "apt is busy, perhaps with the daily update; waiting for it, for up to half an hour"
+      told=true
+    fi
     sleep 10
   done
 }
