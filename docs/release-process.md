@@ -70,7 +70,7 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
   - The owner's sudo password is kept in Windows Credential Manager on the development PC (target `ladoga-staging`).
   - `scripts/dev/test-server-sudo.ps1 '<command>'` writes it straight into ssh's stdin for `sudo -k -S`, and runs the command after `exec </dev/null`, so the command never sees it. The password is never written to a file, printed or logged.
   - So `install.sh` must run without prompts: every answer can be given as a flag.
-  - The feed token is kept there too (target `motoservice-feed-token`). `scripts/dev/test-server-secret.ps1` writes it the same way into a 0600 file on the server, for `install.sh --feed-token-file`, which is removed once used.
+  - The feed token is kept there too (target `motoservice-feed-token`). `scripts/dev/test-server-secret.ps1` writes it the same way into a 0600 file on the server, for `install.sh --feed-token-file`. Nothing removes that file: the agent deletes it once `install.sh` has run.
 - **Network:**
   - ufw is off on that host.
   - The host also has a WireGuard interface to Ladoga's VPS. So MotoService is installed with `--listen 192.168.1.236` and listens on the LAN address only (architecture §6).
