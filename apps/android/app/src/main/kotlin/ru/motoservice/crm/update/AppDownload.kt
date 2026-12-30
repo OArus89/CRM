@@ -9,7 +9,9 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody
 import okio.Buffer
+import okio.ForwardingSink
 import okio.HashingSink
+import okio.Sink
 import okio.sink
 import ru.motoservice.crm.server.ServerConnection
 import java.io.File
@@ -36,7 +38,8 @@ private const val DOWNLOAD_STALL_SECONDS = 30L
 /** The download failed, but the server answered: trying another of its addresses won't help. */
 sealed class AppDownloadException(
     message: String,
-) : Exception(message)
+    cause: Throwable? = null,
+) : Exception(message, cause)
 
 /** The server answered [status], such as 404 once it offers no app, or 429 RATE_LIMITED. */
 class AppUnavailableException(
@@ -47,6 +50,11 @@ class AppUnavailableException(
 class AppMismatchException(
     message: String,
 ) : AppDownloadException(message)
+
+/** The phone couldn't keep the file, mostly for want of space: the server isn't to blame. */
+class AppNotSavedException(
+    cause: Throwable,
+) : AppDownloadException("The phone could not keep the download", cause)
 
 /**
  * Downloads the app [offer] names into [target], from the paired server over its pinned TLS,
@@ -89,19 +97,29 @@ internal suspend fun OkHttpClient.download(
                     continuation.resumeWithException(e)
                 }
 
+                // Whatever breaks the download must reach the coroutine: thrown from here, it would
+                // stop OkHttp's thread, and the app with it, and leave the coroutine waiting.
+                @Suppress("TooGenericExceptionCaught")
                 override fun onResponse(
                     call: Call,
                     response: Response,
                 ) {
-                    try {
-                        response.use { save(it, sha256, target, maxBytes, onProgress) }
+                    val failure =
+                        try {
+                            response.use { save(it, sha256, target, maxBytes, onProgress) }
+                            null
+                        } catch (error: IOException) {
+                            error
+                        } catch (error: AppDownloadException) {
+                            error
+                        } catch (error: RuntimeException) {
+                            AppNotSavedException(error)
+                        }
+                    if (failure == null) {
                         continuation.resume(Unit)
-                    } catch (error: IOException) {
+                    } else {
                         target.delete()
-                        continuation.resumeWithException(error)
-                    } catch (error: AppDownloadException) {
-                        target.delete()
-                        continuation.resumeWithException(error)
+                        continuation.resumeWithException(failure)
                     }
                 }
             },
@@ -130,8 +148,7 @@ private fun write(
 ): String {
     val size = body.contentLength()
     val source = body.source()
-    target.parentFile?.mkdirs()
-    return HashingSink.sha256(target.sink()).use { sink ->
+    return HashingSink.sha256(phoneSink(target)).use { sink ->
         val buffer = Buffer()
         var done = 0L
         var shown = -1L
@@ -149,6 +166,29 @@ private fun write(
             }
         }
         sink.hash.hex()
+    }
+}
+
+/** Writes [target], telling the phone's failures, such as a full storage, from the network's. */
+private fun phoneSink(target: File): Sink {
+    target.parentFile?.mkdirs()
+    val file =
+        try {
+            target.sink()
+        } catch (error: IOException) {
+            throw AppNotSavedException(error)
+        }
+    return object : ForwardingSink(file) {
+        override fun write(
+            source: Buffer,
+            byteCount: Long,
+        ) {
+            try {
+                super.write(source, byteCount)
+            } catch (error: IOException) {
+                throw AppNotSavedException(error)
+            }
+        }
     }
 }
 

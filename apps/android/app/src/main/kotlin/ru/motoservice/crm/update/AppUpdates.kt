@@ -20,6 +20,7 @@ import ru.motoservice.crm.server.ServerConnection
 import ru.motoservice.crm.server.isCertificateRefusal
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 
 /** Where updating the app stands. */
 sealed interface UpdateState {
@@ -33,11 +34,19 @@ sealed interface UpdateState {
         val progress: Float?,
     ) : UpdateState
 
-    /** Android has the update, and asks the person to confirm it. */
+    /** Android has the update, and is about to ask the person to confirm it. */
     data object Installing : UpdateState
 
     /** Android's confirmation dialog, for the screen to open once. */
     data class Confirming(
+        val confirmation: Intent,
+    ) : UpdateState
+
+    /**
+     * The dialog is open, or the person closed it without an answer, after which some Android
+     * versions report nothing: [confirmation] opens it again.
+     */
+    data class AwaitingConfirmation(
         val confirmation: Intent,
     ) : UpdateState
 
@@ -61,7 +70,7 @@ class AppUpdates(
     /** Asks the server for its meta again, since it may have changed. */
     private val onServerChanged: () -> Unit,
 ) {
-    private val apk = File(application.cacheDir, UPDATE_FILE)
+    private val downloads = File(application.cacheDir, DOWNLOAD_DIRECTORY)
     private val installer = AppInstaller(application)
     private val mutableState = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = mutableState.asStateFlow()
@@ -71,7 +80,6 @@ class AppUpdates(
     private var installSession: Int? = null
 
     init {
-        scope.launch(Dispatchers.IO) { installer.abandonLeftovers() }
         scope.launch { AppInstaller.events.collect(::onInstallEvent) }
     }
 
@@ -84,10 +92,14 @@ class AppUpdates(
             mutableState.value = UpdateState.NeedsPermission
             return
         }
+        // A file of its own: a cancelled attempt's download may go on writing its file for a moment.
+        val apk = File(downloads, "${UUID.randomUUID()}.apk")
         updating =
             scope.launch {
                 try {
-                    if (download(connection, offer)) install()
+                    // What cancelled attempts, or a process that died, left behind.
+                    withContext(Dispatchers.IO) { downloads.listFiles()?.forEach { it.delete() } }
+                    if (download(connection, offer, apk)) install(apk)
                 } finally {
                     // Staging copied it into the session.
                     withContext(NonCancellable + Dispatchers.IO) { apk.delete() }
@@ -95,9 +107,16 @@ class AppUpdates(
             }
     }
 
-    /** The app is in front again: if the person has just let it install apps, their update goes on. */
+    /**
+     * The app is in front again: if the person has just let it install apps, their update goes on;
+     * if they closed Android's dialog, the session may have ended without a report.
+     */
     fun onResume() {
-        if (state.value == UpdateState.NeedsPermission && installer.mayInstall()) start()
+        when (state.value) {
+            UpdateState.NeedsPermission -> if (installer.mayInstall()) start()
+            UpdateState.Installing, is UpdateState.AwaitingConfirmation -> forgetEndedSession()
+            else -> Unit
+        }
     }
 
     /** Whether the screen could open Android's confirmation dialog: then Android has the next word. */
@@ -105,10 +124,18 @@ class AppUpdates(
         mutableState.update {
             when {
                 it !is UpdateState.Confirming -> it
-                shown -> UpdateState.Installing
+                shown -> UpdateState.AwaitingConfirmation(it.confirmation)
                 else -> UpdateState.Failed(R.string.update_failed)
             }
         }
+
+    /** Opens Android's dialog again, which the person closed without an answer. */
+    fun confirmAgain() = mutableState.update { if (it is UpdateState.AwaitingConfirmation) UpdateState.Confirming(it.confirmation) else it }
+
+    /** The phone has no settings screen where the person could let the app install apps. */
+    fun onSettingsMissing() {
+        mutableState.value = UpdateState.Failed(R.string.update_failed_blocked)
+    }
 
     /** The phone left the server: whatever was under way stops. */
     fun cancel() {
@@ -117,10 +144,11 @@ class AppUpdates(
         mutableState.value = UpdateState.Idle
     }
 
-    /** Downloads the offered app. False, with the reason shown, when that fails. */
+    /** Downloads the offered app into [apk]. False, with the reason shown, when that fails. */
     private suspend fun download(
         connection: ServerConnection,
         offer: AppOffer,
+        apk: File,
     ): Boolean {
         mutableState.value = UpdateState.Downloading(progress = null)
         val job = currentCoroutineContext().job
@@ -132,6 +160,9 @@ class AppUpdates(
             val reason = if (isCertificateRefusal(error)) R.string.update_failed_certificate else R.string.update_failed_network
             mutableState.value = UpdateState.Failed(reason)
             false
+        } catch (ignored: AppNotSavedException) {
+            mutableState.value = UpdateState.Failed(R.string.update_failed_saving)
+            false
         } catch (error: AppDownloadException) {
             mutableState.value = UpdateState.Failed(downloadFailure(error))
             // The server may have updated since its meta was read.
@@ -140,8 +171,8 @@ class AppUpdates(
         }
     }
 
-    /** Hands the APK to Android's installer, which asks the person to confirm. */
-    private suspend fun install() {
+    /** Hands [apk] to Android's installer, which asks the person to confirm. */
+    private suspend fun install(apk: File) {
         try {
             val session = withContext(Dispatchers.IO) { installer.stage(apk) }
             // Before the commit, since Android may report on the session at once.
@@ -151,6 +182,21 @@ class AppUpdates(
         } catch (ignored: IOException) {
             installSession = null
             mutableState.value = UpdateState.Failed(R.string.update_failed)
+        }
+    }
+
+    /**
+     * A session that is gone has ended: if no report came, the update can start again. A report
+     * that comes late still counts, since the session stays the one this waits for.
+     */
+    private fun forgetEndedSession() {
+        val session = installSession ?: return
+        scope.launch {
+            if (withContext(Dispatchers.IO) { installer.isAlive(session) }) return@launch
+            mutableState.update {
+                val waiting = it == UpdateState.Installing || it is UpdateState.AwaitingConfirmation
+                if (waiting && installSession == session) UpdateState.Idle else it
+            }
         }
     }
 
@@ -169,8 +215,8 @@ class AppUpdates(
     }
 
     private companion object {
-        /** In the cache directory: the file lives only until it is staged. */
-        const val UPDATE_FILE = "update/motoservice.apk"
+        /** In the cache directory: a download lives only until it is staged. */
+        const val DOWNLOAD_DIRECTORY = "update"
         const val HTTP_TOO_MANY_REQUESTS = 429
 
         @StringRes

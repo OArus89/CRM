@@ -94,6 +94,30 @@ class AppDownloadTest {
     }
 
     @Test
+    fun `tells a file the phone can't write from a network failure`() {
+        serveApk()
+        val blocked = File(folder.newFile("blocked"), "motoservice.apk")
+
+        val error =
+            assertThrows(AppNotSavedException::class.java) {
+                runBlocking { client.download(server.url("/app/motoservice.apk"), sha256, blocked) {} }
+            }
+        assertTrue(error.causes().any { it is IOException })
+    }
+
+    @Test
+    fun `hands any other failure while saving to the caller, and leaves nothing behind`() {
+        serveApk()
+
+        val error = assertThrows(AppNotSavedException::class.java) { downloadFromServer(onProgress = { error("broken") }) }
+        assertTrue(error.causes().any { it is IllegalStateException })
+        assertFalse(target.exists())
+    }
+
+    /** What caused this, under the copies coroutines make of an exception to recover its stack trace. */
+    private fun Throwable.causes() = generateSequence(cause) { it.cause }
+
+    @Test
     fun `leaves a network failure an IOException, so that the next address gets a try`() {
         server.start()
         val url = server.url("/app/motoservice.apk")

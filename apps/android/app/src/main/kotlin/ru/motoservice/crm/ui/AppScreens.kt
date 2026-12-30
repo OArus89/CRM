@@ -16,7 +16,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -42,10 +41,7 @@ import ru.motoservice.crm.pairing.PairedServer
 import ru.motoservice.crm.scan.BarcodeScanner
 import ru.motoservice.crm.scan.ScannedCode
 import ru.motoservice.crm.scan.formatName
-import ru.motoservice.crm.update.AppUpdates
-import ru.motoservice.crm.update.UpdateCheck
 import ru.motoservice.crm.update.UpdateState
-import ru.motoservice.crm.update.installPermissionSettings
 
 /** Every screen of the app, switched by [AppViewModel.state]. */
 @Composable
@@ -151,57 +147,6 @@ private fun PairedServerPanel(
     }
 }
 
-/** A newer app from the server (architecture §8, Clients), and where installing it stands. */
-@Composable
-private fun UpdatePanel(
-    check: UpdateCheck,
-    update: UpdateState,
-    updates: AppUpdates,
-) {
-    val offer = check.offer
-    when {
-        offer == null && check.required -> ErrorText(stringResource(R.string.update_required_unavailable))
-        offer == null -> Unit
-        check.required -> ErrorText(stringResource(R.string.update_required, offer.versionName))
-        else -> Text(stringResource(R.string.update_available, offer.versionName), style = MaterialTheme.typography.bodyLarge)
-    }
-    when (update) {
-        UpdateState.Idle -> {
-            if (offer != null) WideButton(R.string.update_button, updates::start)
-        }
-
-        UpdateState.NeedsPermission -> {
-            val context = LocalContext.current
-            Text(stringResource(R.string.update_permission), style = MaterialTheme.typography.bodyLarge)
-            WideButton(R.string.open_settings, { context.startActivity(installPermissionSettings(context)) })
-        }
-
-        is UpdateState.Downloading -> {
-            val progress = update.progress
-            if (progress == null) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-            } else {
-                LinearProgressIndicator({ progress }, Modifier.fillMaxWidth())
-            }
-            Text(stringResource(R.string.update_downloading), style = MaterialTheme.typography.bodyLarge)
-        }
-
-        UpdateState.Installing, is UpdateState.Confirming -> {
-            Text(stringResource(R.string.update_confirm), style = MaterialTheme.typography.bodyLarge)
-        }
-
-        is UpdateState.Failed -> {
-            ErrorText(stringResource(update.reason))
-            if (offer != null) WideButton(R.string.update_button, updates::start)
-        }
-    }
-}
-
-@Composable
-private fun ErrorText(text: String) {
-    Text(text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error)
-}
-
 @Composable
 private fun ScannerScreen(
     title: Int,
@@ -295,7 +240,7 @@ private fun Page(
 
 /** A full-width button, tall enough for gloved hands. */
 @Composable
-private fun WideButton(
+internal fun WideButton(
     text: Int,
     onClick: () -> Unit,
     primary: Boolean = true,

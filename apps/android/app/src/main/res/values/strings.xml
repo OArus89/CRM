@@ -54,6 +54,7 @@
     <string name="update_permission">Чтобы обновиться, разрешите приложению MotoService устанавливать приложения: в настройках включите «Разрешить установку из этого источника».</string>
     <string name="update_downloading">Загружаем обновление…</string>
     <string name="update_confirm">Подтвердите обновление в окне Android. После обновления приложение закроется: откройте его снова.</string>
+    <string name="update_confirm_again">Открыть окно подтверждения</string>
     <string name="update_cancelled">Обновление отменено.</string>
     <string name="update_failed_network">Не удалось загрузить обновление: сервер недоступен.</string>
     <string name="update_failed_certificate">Не удалось загрузить обновление: сервер предъявил чужой сертификат.</string>
@@ -61,6 +62,7 @@
     <string name="update_failed_unavailable">Сервер больше не предлагает это обновление.</string>
     <string name="update_failed_busy">Сервер занят. Попробуйте обновиться через минуту.</string>
     <string name="update_failed_conflict">Android не может заменить установленное приложение: новая версия подписана другим ключом. Удалите приложение и установите его заново со страницы подключения к серверу.</string>
+    <string name="update_failed_saving">Не удалось сохранить обновление на телефоне. Проверьте, хватает ли места, и попробуйте ещё раз.</string>
     <string name="update_failed_storage">На телефоне не хватает места для обновления.</string>
     <string name="update_failed_blocked">Установка приложений заблокирована на этом телефоне.</string>
     <string name="update_failed">Android не смог установить обновление.</string>

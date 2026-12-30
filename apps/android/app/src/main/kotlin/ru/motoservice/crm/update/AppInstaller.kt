@@ -1,6 +1,7 @@
 package ru.motoservice.crm.update
 
 import android.app.PendingIntent
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -50,31 +51,23 @@ class AppInstaller(
     /** Whether the person lets this app install apps (Android's «install unknown apps» setting). */
     fun mayInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
 
-    /** Gives up the sessions an earlier attempt left behind, such as one whose process died. */
-    fun abandonLeftovers() {
-        installer.mySessions.forEach { session ->
-            try {
-                installer.abandonSession(session.sessionId)
-            } catch (ignored: SecurityException) {
-                // Already finished: nothing to give up.
-            }
-        }
-    }
+    /** Whether Android still has session [sessionId]: it drops a session once the session ends. */
+    fun isAlive(sessionId: Int): Boolean = installer.getSessionInfo(sessionId) != null
 
-    /** Copies [apk] into a new session, and returns the session's ID for [commit]. */
+    /**
+     * Copies [apk] into a new session, and returns the session's ID for [commit]. First it gives up
+     * this app's other sessions: one update at a time, and an earlier attempt may have left one,
+     * such as one whose process died, or one whose dialog the person closed.
+     */
     fun stage(apk: File): Int {
+        installer.mySessions.forEach { abandon(it.sessionId) }
         val params =
             PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
                 setAppPackageName(context.packageName)
                 setSize(apk.length())
             }
-        val id = installer.createSession(params)
-        try {
-            write(id, apk)
-        } catch (error: IOException) {
-            installer.abandonSession(id)
-            throw error
-        }
+        val id = installerCall { installer.createSession(params) }
+        abandoningOnFailure(id) { write(id, apk) }
         return id
     }
 
@@ -89,12 +82,29 @@ class AppInstaller(
     }
 
     /** Hands the staged session to Android; [InstallStatusReceiver] gets what happens to it. */
-    fun commit(sessionId: Int) {
-        try {
+    fun commit(sessionId: Int) =
+        abandoningOnFailure(sessionId) {
             installer.openSession(sessionId).use { it.commit(statusReceiver(sessionId)) }
+        }
+
+    private inline fun <T> abandoningOnFailure(
+        sessionId: Int,
+        block: () -> T,
+    ): T =
+        try {
+            installerCall(block)
         } catch (error: IOException) {
-            installer.abandonSession(sessionId)
+            abandon(sessionId)
             throw error
+        }
+
+    private fun abandon(sessionId: Int) {
+        try {
+            installer.abandonSession(sessionId)
+        } catch (ignored: SecurityException) {
+            // Already ended: nothing to give up.
+        } catch (ignored: IllegalStateException) {
+            // Being installed: too late to give up.
         }
     }
 
@@ -119,9 +129,40 @@ class AppInstaller(
     }
 }
 
-/** Android's settings screen where the person lets this app install apps. */
-fun installPermissionSettings(context: Context): Intent =
-    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", context.packageName, null))
+/**
+ * Runs a call into Android's installer. Besides [IOException], it throws [SecurityException] and
+ * [IllegalStateException] for a session given up meanwhile or refused by a policy, and
+ * [IllegalArgumentException]: those become an [IOException] too, the one failure callers handle.
+ */
+private inline fun <T> installerCall(block: () -> T): T {
+    val failure =
+        try {
+            return block()
+        } catch (error: SecurityException) {
+            error
+        } catch (error: IllegalStateException) {
+            error
+        } catch (error: IllegalArgumentException) {
+            error
+        }
+    throw IOException(failure)
+}
+
+/**
+ * Opens Android's settings screen where the person lets this app install apps, or else the app's
+ * own settings, since some phones lack the first. False when neither opens.
+ */
+fun openInstallPermissionSettings(context: Context): Boolean {
+    val app = Uri.fromParts("package", context.packageName, null)
+    return listOf(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Settings.ACTION_APPLICATION_DETAILS_SETTINGS).any { action ->
+        try {
+            context.startActivity(Intent(action, app))
+            true
+        } catch (ignored: ActivityNotFoundException) {
+            false
+        }
+    }
+}
 
 /** Why the update didn't install, for a session that ended with [status]; null when it did. */
 @StringRes
