@@ -233,6 +233,7 @@ Scanned workshop labels encode `MS1:<type>:<id>`, never a URL or an IP address. 
 - **Never touch anything outside MotoService's own user, directories, unit and ports.** Ladoga's services, containers, nginx and firewall rules are off limits.
 - **Privileged steps:** agents run them themselves, from Git Bash, through one helper:
   `pwsh -NoProfile -File scripts/dev/test-server-sudo.ps1 '<command>'`
+  - Git Bash rewrites an absolute Linux path in an argument (`/tmp/x` becomes `C:/Users/.../Temp/x`), so prefix the call with `MSYS_NO_PATHCONV=1` when the command names one.
   - The owner's sudo password is in Windows Credential Manager on the development PC: a generic entry created with `cmdkey /generic:ladoga-staging /user:trakx /pass`. The helper writes it straight into ssh's stdin for `sudo -k -S`, so it never appears in any output.
   - Never read the password any other way, and never write it to a file, print it or log it.
   - The command runs under `sh` after `exec </dev/null`, so it never sees the password and can't be interactive. Give scripts such as `install.sh` their answers as flags, and copy files over with `scp` first.

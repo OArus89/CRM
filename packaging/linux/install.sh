@@ -62,6 +62,13 @@ step() {
   echo "==> $*"
 }
 
+# Installs libatomic1, which the release's Node runtime needs. needrestart is kept out of it: a new
+# library needs no service restarted, and the other services on the machine are not ours.
+install_libatomic() {
+  NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive \
+    apt-get -q -y -o DPkg::Lock::Timeout=300 install --no-install-recommends libatomic1 >/dev/null
+}
+
 # Runs a JavaScript module on the release's own Node runtime: js CODE [ARGUMENT...]
 js() {
   local code=$1
@@ -494,6 +501,17 @@ esac
 if ! { [ -x "$NODE" ] && [ -f "$HERE/launcher/launcher.mjs" ] && [ -f "$HERE/motoservice.service" ]; }; then
   fail "$HERE is not a complete release; unpack the whole tarball and run install.sh from it"
 fi
+# The checks below run on the release's Node runtime, which needs libatomic, missing from a minimal
+# Ubuntu or Debian. Installing it is the one change made before them.
+if [ "$(dpkg-query -W -f="\${db:Status-Status}" libatomic1 2>/dev/null)" != installed ]; then
+  step "Installing libatomic1, which the release's Node.js needs"
+  # The package lists may be missing or out of date, as on a fresh image: then fetch them first.
+  install_libatomic 2>/dev/null ||
+    { apt-get -q -o DPkg::Lock::Timeout=300 update >/dev/null && install_libatomic; } ||
+    fail "apt-get could not install libatomic1; install it, then run install.sh again"
+fi
+"$NODE" --version >/dev/null 2>&1 ||
+  fail "the release's Node.js does not run on this machine: $("$NODE" --version 2>&1 | head -n 1)"
 
 release=$(js '
 import fs from "node:fs";

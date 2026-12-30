@@ -1,6 +1,6 @@
 #!/bin/bash
-# CI only: installs two releases on this machine's systemd and checks the image install, the first
-# start, an upgrade, refusing an older release, a repair, changed network settings, undoing a
+# CI only: installs two releases on this machine's systemd and checks the image install on a machine
+# without libatomic1, the first start, an upgrade, refusing an older release, a repair, changed network settings, undoing a
 # release whose launcher fails or whose unit systemd rejects, recovering what an install that died
 # left aside, the rollback of a release that never gets ready, keeping a release that became
 # current even when the install is stopped, going back by hand, and a clean stop (architecture §6).
@@ -100,7 +100,16 @@ v1=$(jq -r .version "$work/first/bundle/bundle.json")
 v2=$(jq -r .version "$work/second/bundle/bundle.json")
 
 echo "--- The production image: installed and enabled, not started"
-"$work/first/install.sh" --no-start --channel canary
+# A minimal Ubuntu lacks libatomic1, which the release's Node.js needs. The runner has it, so it is
+# taken away, leaving what depends on it as it is, for install.sh to put back.
+for _ in 1 2 3 4 5 6; do
+  dpkg --remove --force-depends libatomic1 >/dev/null 2>&1 && break
+  sleep 10
+done
+image=$("$work/first/install.sh" --no-start --channel canary)
+echo "$image"
+grep -Fq "Installing libatomic1" <<<"$image" || fail "install.sh did not install libatomic1"
+expect "libatomic1 is installed" "$(dpkg-query -W -f="\${db:Status-Status}" libatomic1)" installed
 expect "the service is enabled" "$(systemctl is-enabled motoservice)" enabled
 expect "the service is not running" "$(systemctl is-active motoservice || true)" inactive
 expect "nothing unique to a server exists yet" "$(ls -A /var/lib/motoservice)" state.json
