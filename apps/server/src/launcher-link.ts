@@ -1,6 +1,9 @@
 /** The message the launcher waits for (apps/launcher/src/protocol.ts); keep the two in step. */
 export const READY_MESSAGE_TYPE = 'motoservice:ready';
 
+/** The exit code that asks the launcher to start the server again, into a staged update if any. */
+export const RESTART_EXIT_CODE = 75;
+
 export type LauncherChannel = {
   send?: (message: unknown) => boolean;
   channel?: { unref(): void } | undefined;

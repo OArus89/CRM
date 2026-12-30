@@ -1,0 +1,439 @@
+import { createHash, generateKeyPairSync, type KeyObject } from 'node:crypto';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import * as tar from 'tar';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { signManifest, type Channel, type Manifest, type TrustedKey } from './manifest.ts';
+import { checkForUpdate, startUpdater, type UpdaterOptions } from './updater.ts';
+
+const TOKEN = 'ci-feed-token';
+const PLATFORM = 'linux-x64';
+const canaryPair = generateKeyPairSync('ed25519');
+const stablePair = generateKeyPairSync('ed25519');
+const KEYS: TrustedKey[] = [
+  { id: 'canary-1', channel: 'canary', publicKey: canaryPair.publicKey },
+  { id: 'stable-1', channel: 'stable', publicKey: stablePair.publicKey },
+];
+
+type Reply = { status: number; headers?: Record<string, string>; body?: string | Buffer };
+
+/** A feed like GitHub's: the API wants the token and redirects asset downloads to /files/. */
+const routes = new Map<string, () => Reply>();
+const requests: { path: string; authorization: string | undefined }[] = [];
+let feed: http.Server;
+let base: string;
+
+let root: string;
+let dataDir: string;
+let versionsDir: string;
+const tarballs = new Map<string, Buffer>();
+
+async function makeTarball(version: string): Promise<Buffer> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'motoservice-release-'));
+  const top = `motoservice-${version}-${PLATFORM}`;
+  const files: Record<string, string> = {
+    'install.sh': '#!/bin/sh\n',
+    'bundle/bundle.json': JSON.stringify({ version, platform: PLATFORM }),
+    'bundle/node/bin/node': 'not really node',
+    'bundle/server/main.mjs': '',
+    'bundle/web/index.html': '<!doctype html>',
+  };
+  for (const [name, content] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(dir, top, name)), { recursive: true });
+    await writeFile(path.join(dir, top, name), content);
+  }
+  const file = path.join(dir, 'release.tar.gz');
+  await tar.c({ gzip: true, file, cwd: dir, portable: true }, [top]);
+  const bytes = await readFile(file);
+  await rm(dir, { recursive: true, force: true });
+  return bytes;
+}
+
+function json(value: unknown): Reply {
+  return {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(value),
+  };
+}
+
+/** Offers VERSION's tarball as an asset of its release; returns what a manifest says of it. */
+function offer(version: string, bytes = tarballs.get(version)): Manifest['platforms'][string] {
+  if (bytes === undefined) throw new Error(`no tarball for ${version}`);
+  routes.set(`/repos/test/releases/assets/${version}`, () => ({
+    status: 302,
+    headers: { location: `/files/${version}.tar.gz` },
+  }));
+  routes.set(`/files/${version}.tar.gz`, () => ({ status: 200, body: bytes }));
+  return {
+    url: `${base}/repos/test/releases/assets/${version}`,
+    size: bytes.length,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+  };
+}
+
+function manifest(channel: Channel, version: string, changes: Partial<Manifest> = {}): Manifest {
+  return {
+    format: 1,
+    channel,
+    version,
+    rolloutPercent: 100,
+    paused: false,
+    notes: '',
+    platforms: { [PLATFORM]: offer(version) },
+    ...changes,
+  };
+}
+
+/** Publishes TEXT, or MANIFEST signed with its channel's key, as the channel's manifest. */
+function publish(channel: Channel, content: Manifest | string, key?: KeyObject): void {
+  const text =
+    typeof content === 'string'
+      ? content
+      : signManifest(
+          content,
+          `${channel}-1`,
+          key ?? (channel === 'canary' ? canaryPair : stablePair).privateKey,
+        );
+  routes.set(`/repos/test/releases/tags/channel-${channel}`, () =>
+    json({
+      assets: [{ name: `${channel}.json`, url: `${base}/repos/test/releases/assets/${channel}` }],
+    }),
+  );
+  routes.set(`/repos/test/releases/assets/${channel}`, () => ({
+    status: 302,
+    headers: { location: `/files/${channel}.json` },
+  }));
+  routes.set(`/files/${channel}.json`, () => ({ status: 200, body: text }));
+}
+
+type Run = { logs: string[]; restarts: number };
+
+function options(run: Run, changes: Partial<UpdaterOptions> = {}): UpdaterOptions {
+  return {
+    version: '1.0.0',
+    channel: 'canary',
+    platform: PLATFORM,
+    dataDir,
+    versionsDir,
+    feedUrl: `${base}/repos/test`,
+    keys: KEYS,
+    log: {
+      info: (message) => run.logs.push(message),
+      warn: (message) => run.logs.push(`warning: ${message}`),
+    },
+    restart: () => {
+      run.restarts += 1;
+    },
+    ...changes,
+  };
+}
+
+async function check(changes: Partial<UpdaterOptions> = {}) {
+  const run: Run = { logs: [], restarts: 0 };
+  const result = await checkForUpdate(options(run, changes));
+  return { result, ...run };
+}
+
+async function pending(): Promise<unknown> {
+  try {
+    return JSON.parse(await readFile(path.join(dataDir, 'pending.json'), 'utf8'));
+  } catch {
+    return undefined;
+  }
+}
+
+async function versions(): Promise<string[]> {
+  return (await readdir(versionsDir)).sort();
+}
+
+beforeAll(async () => {
+  feed = http.createServer((request, response) => {
+    const url = request.url ?? '';
+    requests.push({ path: url, authorization: request.headers.authorization });
+    const route = routes.get(url);
+    if (url.startsWith('/repos/') && request.headers.authorization !== `Bearer ${TOKEN}`) {
+      response.writeHead(401).end();
+    } else if (route === undefined) {
+      response.writeHead(404).end();
+    } else {
+      const reply = route();
+      response.writeHead(reply.status, reply.headers).end(reply.body);
+    }
+  });
+  await new Promise<void>((resolve) => feed.listen(0, '127.0.0.1', resolve));
+  base = `http://127.0.0.1:${(feed.address() as AddressInfo).port}`;
+  for (const version of ['1.1.0-canary.1', '1.1.0', '1.2.0-canary.1']) {
+    tarballs.set(version, await makeTarball(version));
+  }
+});
+
+afterAll(async () => {
+  await new Promise((resolve) => feed.close(resolve));
+});
+
+beforeEach(async () => {
+  routes.clear();
+  requests.length = 0;
+  root = await mkdtemp(path.join(os.tmpdir(), 'motoservice-updater-'));
+  dataDir = path.join(root, 'data');
+  versionsDir = path.join(root, 'versions');
+  await mkdir(path.join(versionsDir, '1.0.0'), { recursive: true });
+  await mkdir(dataDir);
+  await writeFile(path.join(dataDir, 'feed-token'), `${TOKEN}\n`);
+  await writeFile(
+    path.join(dataDir, 'state.json'),
+    JSON.stringify({ current: '1.0.0', previous: '0.9.0', failed: [] }),
+  );
+});
+
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+
+describe('checkForUpdate', () => {
+  it('stages a newer canary, asks the launcher for it and restarts into it', async () => {
+    publish('canary', manifest('canary', '1.1.0-canary.1'));
+
+    const { result, logs, restarts } = await check();
+
+    expect(result).toEqual({ outcome: 'staged', version: '1.1.0-canary.1', restarting: true });
+    expect(await versions()).toEqual(['1.0.0', '1.1.0-canary.1']);
+    expect((await readdir(path.join(versionsDir, '1.1.0-canary.1'))).sort()).toEqual([
+      'bundle.json',
+      'node',
+      'server',
+      'web',
+    ]);
+    expect(await pending()).toEqual({ version: '1.1.0-canary.1' });
+    expect(restarts).toBe(1);
+    expect(logs).toEqual([
+      'Downloading 1.1.0-canary.1',
+      '1.1.0-canary.1 is ready; restarting into it',
+    ]);
+  });
+
+  it('sends the feed token to the feed only, never to the host it redirects to', async () => {
+    publish('canary', manifest('canary', '1.1.0-canary.1'));
+
+    await check();
+
+    const toFeed = requests.filter(({ path: url }) => url.startsWith('/repos/'));
+    const elsewhere = requests.filter(({ path: url }) => url.startsWith('/files/'));
+    expect(toFeed.length).toBeGreaterThan(0);
+    expect(toFeed.every(({ authorization }) => authorization === `Bearer ${TOKEN}`)).toBe(true);
+    expect(elsewhere.map(({ path: url }) => url)).toEqual([
+      '/files/canary.json',
+      '/files/1.1.0-canary.1.tar.gz',
+    ]);
+    expect(elsewhere.every(({ authorization }) => authorization === undefined)).toBe(true);
+  });
+
+  it('on the stable channel, stages an update for the next restart and fetches it once', async () => {
+    publish('stable', manifest('stable', '1.1.0'));
+
+    const first = await check({ channel: 'stable' });
+    const second = await check({ channel: 'stable' });
+
+    expect(first.result).toEqual({ outcome: 'staged', version: '1.1.0', restarting: false });
+    expect(first.restarts).toBe(0);
+    expect(first.logs).toContain('1.1.0 is ready and starts at the next restart');
+    expect(second.result).toEqual({ outcome: 'waiting', version: '1.1.0' });
+    expect(await pending()).toEqual({ version: '1.1.0' });
+    expect(requests.filter(({ path: url }) => url === '/files/1.1.0.tar.gz')).toHaveLength(1);
+  });
+
+  it('takes the newest of the canary and stable releases on the canary channel', async () => {
+    publish('canary', manifest('canary', '1.1.0-canary.1'));
+    publish('stable', manifest('stable', '1.1.0'));
+
+    expect((await check()).result).toEqual({
+      outcome: 'staged',
+      version: '1.1.0',
+      restarting: true,
+    });
+  });
+
+  it('refuses a manifest changed after it was signed', async () => {
+    const text = signManifest(
+      manifest('canary', '1.1.0-canary.1'),
+      'canary-1',
+      canaryPair.privateKey,
+    );
+    publish('canary', text.replace('1.1.0-canary.1', '1.2.0-canary.1'));
+
+    const { result, logs, restarts } = await check();
+
+    expect(result).toEqual({ outcome: 'up-to-date' });
+    expect(logs).toEqual([
+      'warning: Refused the canary manifest: no canary key it trusts signed it',
+    ]);
+    expect(restarts).toBe(0);
+    expect(await versions()).toEqual(['1.0.0']);
+    expect(await pending()).toBeUndefined();
+  });
+
+  it('refuses a manifest signed by a key it does not trust', async () => {
+    publish('canary', manifest('canary', '1.1.0-canary.1'), stablePair.privateKey);
+
+    const { result, logs } = await check();
+
+    expect(result).toEqual({ outcome: 'up-to-date' });
+    expect(logs).toEqual([
+      'warning: Refused the canary manifest: no canary key it trusts signed it',
+    ]);
+  });
+
+  it('refuses a tarball that is not the one the manifest names', async () => {
+    const release = manifest('canary', '1.1.0-canary.1');
+    const tampered = Buffer.from(tarballs.get('1.1.0-canary.1') ?? []);
+    tampered[100] = (tampered[100] ?? 0) ^ 0xff;
+    offer('1.1.0-canary.1', tampered);
+    publish('canary', release);
+
+    const { result, logs, restarts } = await check();
+
+    expect(result).toEqual({ outcome: 'failed', version: '1.1.0-canary.1' });
+    expect(logs).toContain(
+      'warning: Could not stage 1.1.0-canary.1: its SHA-256 is not the one the manifest names',
+    );
+    expect(restarts).toBe(0);
+    expect(await versions()).toEqual(['1.0.0']);
+    expect(await pending()).toBeUndefined();
+  });
+
+  it('stops a download larger than the manifest says', async () => {
+    const release = manifest('canary', '1.1.0-canary.1');
+    const named = release.platforms[PLATFORM];
+    if (named === undefined) throw new Error('fixture missing');
+    publish('canary', { ...release, platforms: { [PLATFORM]: { ...named, size: 100 } } });
+
+    const { result, logs } = await check();
+
+    expect(result).toEqual({ outcome: 'failed', version: '1.1.0-canary.1' });
+    expect(logs).toContain(
+      'warning: Could not stage 1.1.0-canary.1: it is larger than the 100 bytes the manifest names',
+    );
+    expect(await versions()).toEqual(['1.0.0']);
+  });
+
+  it.each([
+    ['failed to start here before', {}, ['1.1.0-canary.1'], 'it failed to start here before'],
+    ['is paused', { paused: true }, [], 'its rollout is paused'],
+    [
+      'is rolled out to no server yet',
+      { rolloutPercent: 0 },
+      [],
+      'its rollout does not include this server yet',
+    ],
+    [
+      'needs a newer version first',
+      { minimumVersion: '1.0.5' },
+      [],
+      'it needs 1.0.5 or later first',
+    ],
+    ['has no build for this platform', { platforms: {} }, [], 'it has no linux-x64 build'],
+  ] as const)('takes no version that %s', async (_, changes, failed, reason) => {
+    await writeFile(path.join(dataDir, 'state.json'), JSON.stringify({ current: '1.0.0', failed }));
+    publish('canary', manifest('canary', '1.1.0-canary.1', changes));
+
+    const { result, logs, restarts } = await check();
+
+    expect(result).toEqual({ outcome: 'up-to-date' });
+    expect(logs).toEqual([`Not updating to 1.1.0-canary.1: ${reason}`]);
+    expect(restarts).toBe(0);
+  });
+
+  it('takes no version older than the one running, and says nothing about it', async () => {
+    publish('canary', manifest('canary', '1.1.0-canary.1'));
+
+    const { result, logs } = await check({ version: '1.1.0' });
+
+    expect(result).toEqual({ outcome: 'up-to-date' });
+    expect(logs).toEqual([]);
+  });
+
+  it('does nothing without a feed token', async () => {
+    await rm(path.join(dataDir, 'feed-token'));
+    publish('canary', manifest('canary', '1.1.0-canary.1'));
+
+    expect((await check()).result).toEqual({ outcome: 'no-token' });
+    expect(requests).toEqual([]);
+  });
+
+  it('is up to date while a channel has no release, and asks only for channels it has keys for', async () => {
+    const { result, logs } = await check({
+      keys: KEYS.filter(({ channel }) => channel === 'canary'),
+    });
+
+    expect(result).toEqual({ outcome: 'up-to-date' });
+    expect(logs).toEqual([]);
+    expect(requests.map(({ path: url }) => url)).toEqual([
+      '/repos/test/releases/tags/channel-canary',
+    ]);
+  });
+
+  it('says when the feed refuses the token', async () => {
+    await writeFile(path.join(dataDir, 'feed-token'), 'revoked\n');
+
+    const { result, logs } = await check({
+      keys: KEYS.filter(({ channel }) => channel === 'canary'),
+    });
+
+    expect(result).toEqual({ outcome: 'up-to-date' });
+    expect(logs).toEqual([
+      'warning: Could not read the canary manifest: the feed refused the token (HTTP 401)',
+    ]);
+  });
+
+  it('removes older and failed versions, keeping the previous one and newer ones', async () => {
+    for (const name of ['0.8.0', '0.9.0', '1.0.5-canary.1', '2.0.0', '.staging-1.0.9-x', 'notes']) {
+      await mkdir(path.join(versionsDir, name));
+    }
+    await writeFile(
+      path.join(dataDir, 'state.json'),
+      JSON.stringify({ current: '1.0.0', previous: '0.9.0', failed: ['1.0.5-canary.1'] }),
+    );
+
+    const { logs } = await check();
+
+    expect(await versions()).toEqual(['0.9.0', '1.0.0', '2.0.0', 'notes']);
+    expect(logs).toEqual(['Removed versions no longer needed: 0.8.0, 1.0.5-canary.1']);
+  });
+
+  it('replaces a folder of the same version that an earlier update left', async () => {
+    await mkdir(path.join(versionsDir, '1.1.0-canary.1', 'stale'), { recursive: true });
+    publish('canary', manifest('canary', '1.1.0-canary.1'));
+
+    expect((await check()).result.outcome).toBe('staged');
+    expect((await readdir(path.join(versionsDir, '1.1.0-canary.1'))).sort()).toEqual([
+      'bundle.json',
+      'node',
+      'server',
+      'web',
+    ]);
+    expect(await versions()).toEqual(['1.0.0', '1.1.0-canary.1']);
+  });
+});
+
+describe('startUpdater', () => {
+  it('checks soon after the start, and says once that there is no feed token', async () => {
+    await rm(path.join(dataDir, 'feed-token'));
+    const run: Run = { logs: [], restarts: 0 };
+    const updater = startUpdater({
+      ...options(run),
+      firstCheckAfterMs: 0,
+      checkEveryMs: 10,
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    updater.stop();
+
+    expect(run.logs).toEqual([
+      'There is no feed token, so updates are off: give one with install.sh --feed-token-file',
+    ]);
+  });
+});

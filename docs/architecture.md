@@ -316,13 +316,18 @@ One fine-grained token, with read-only access to this repository's contents, shi
 ### Server
 
 1. **Check:**
-   - The server reads its channel manifest (`canary.json` or `stable.json`) from its configured feed on start and every 4 hours.
-   - It verifies the manifest's Ed25519 signature against public keys built into the server.
-   - It checks whether its rollout bucket is included: `hash(installId, version) mod 100 < rolloutPercent`.
-2. **Download:** the bundle. The SHA-256 from the signed manifest is verified, and the bundle is unpacked into `versions/<new>/`.
+   - The server reads its channel manifest from its feed 30 seconds after start, then every `updateCheckMinutes` (default 240, so every 4 hours). The feed is `feedUrl` in config.json, by default this repository's releases. A canary server reads `stable.json` too (release-process §3).
+   - It verifies the manifest's Ed25519 signature against public keys built into the server (`apps/server/src/updates/keys.ts`). Each key belongs to one channel, so the canary key can't vouch for `stable.json`.
+   - **Format:** a manifest is an envelope: `{"signed": "<the manifest, as a JSON string>", "signatures": [{"keyId": …, "signature": …}]}`. A signature covers the UTF-8 bytes of `signed` exactly as served, so nothing needs canonicalizing. Several signatures let a new key sign beside the old one until every server knows it.
+   - **Choice:** the newest version that is newer than its own, hasn't failed here, isn't paused, needs no newer `minimumVersion`, has a build for this platform (`linux-x64`), and whose rollout includes this server: `hash(installId, version) mod 100 < rolloutPercent`, with the ID from `install-id` (§9).
+2. **Download:**
+   - The tarball goes into `versions/` under a temporary name. The feed token goes only to the feed's own origin; GitHub's redirect to its file host is followed without it.
+   - Its size and SHA-256 from the signed manifest are checked. Its `bundle/` is unpacked into `versions/<new>/` and flushed to disk before `pending.json` names it.
+   - **Cleanup:** each check also removes the versions the launcher no longer needs: those older than the running one, except the previous, and those that failed. A newer one stays, because `install.sh` may have just put it there.
 3. **Schedule:**
    - The owner is told in the UI and picks when to install: now, or at a set time (default 22:00).
    - Connected clients get a warning 5 minutes before the restart.
+   - **Until the settings exist (#24):** a canary server restarts into the update at once; a stable server installs it at its next restart.
 4. **Switch:** the server writes `pending.json` naming the new version and exits with code 75. The launcher then starts the new version (§6, The launcher).
 5. **Start-up of the new version:**
    - If migrations are pending, it **always makes a pre-migration backup first**, however it was installed.
@@ -358,7 +363,7 @@ tls/server.*       server certificate and key, issued again whenever needed
 backups/           zipped backups with a manifest
 state.json         launcher state: the current, previous and failed versions
 pending.json       a version to try at the next start, from the updater or install.sh
-install-id         random ID made at the first start; picks the rollout bucket (§8)
+install-id         random ID made at the first update check; picks the rollout bucket (§8)
 ```
 
 **Conventions**

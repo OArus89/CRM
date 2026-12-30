@@ -8,6 +8,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { HostProfile } from './host/index.ts';
 import { startServer, type RunningServer } from './server.ts';
+import { DEFAULT_FEED_URL } from './updates/feed.ts';
 
 type Response = { status: number; headers: http.IncomingHttpHeaders; body: Buffer };
 
@@ -35,7 +36,14 @@ const profile = (dataDir: string): HostProfile => ({
   name: 'development',
   dataDir,
   webDir: path.join(dataDir, 'no-web-client'),
-  config: { httpsPort: 0, bootstrapPort: 0, listen: '127.0.0.1', channel: 'stable' },
+  config: {
+    httpsPort: 0,
+    bootstrapPort: 0,
+    listen: '127.0.0.1',
+    channel: 'stable',
+    feedUrl: DEFAULT_FEED_URL,
+    updateCheckMinutes: 240,
+  },
 });
 
 const start = (dataDir: string) =>

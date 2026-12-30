@@ -1,0 +1,268 @@
+import { randomBytes } from 'node:crypto';
+import { open, readFile, rename, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { z } from 'zod';
+import { syncToDisk } from '../host/index.ts';
+import { installId } from '../install-id.ts';
+import { GithubFeed } from './feed.ts';
+import {
+  ManifestError,
+  verifyManifest,
+  type Channel,
+  type Manifest,
+  type TrustedKey,
+} from './manifest.ts';
+import { inRollout } from './rollout.ts';
+import { compareVersions } from './semver.ts';
+import { stageRelease, tidyVersions } from './stage.ts';
+
+export type UpdateLog = {
+  info(message: string): void;
+  warn(message: string): void;
+};
+
+export type UpdaterOptions = {
+  /** The version running now. */
+  readonly version: string;
+  readonly channel: Channel;
+  /** Which tarball of a release to take, such as linux-x64. */
+  readonly platform: string;
+  readonly dataDir: string;
+  /** /opt/motoservice/versions, which the service owns (architecture §6). */
+  readonly versionsDir: string;
+  readonly feedUrl: string;
+  readonly keys: readonly TrustedKey[];
+  readonly log: UpdateLog;
+  /** Stops the server so that the launcher starts the version pending.json asks for. */
+  readonly restart: () => void;
+};
+
+export type CheckResult =
+  | { readonly outcome: 'no-token' }
+  | { readonly outcome: 'up-to-date' }
+  | { readonly outcome: 'waiting'; readonly version: string }
+  | { readonly outcome: 'failed'; readonly version: string }
+  | { readonly outcome: 'staged'; readonly version: string; readonly restarting: boolean };
+
+/** What the updater reads of the launcher's state.json, which only the launcher writes. */
+const stateSchema = z.object({
+  current: z.string(),
+  previous: z.string().optional(),
+  failed: z.array(z.string()).default([]),
+});
+
+/**
+ * One update check (architecture §8, Server): reads the channel manifests, takes the newest
+ * version it may install, downloads its tarball, unpacks the bundle into versions/ and asks the
+ * launcher for it in pending.json. A canary server also takes stable releases, which are newer
+ * than their canaries (release-process §3).
+ *
+ * Until the owner can choose when to install, which needs the settings, a canary server restarts
+ * into the update at once, and a stable one starts it at its next restart, so that an update never
+ * interrupts work.
+ */
+export async function checkForUpdate(options: UpdaterOptions): Promise<CheckResult> {
+  const { version, dataDir, versionsDir, platform, log } = options;
+  const token = await readToken(dataDir);
+  if (token === undefined) return { outcome: 'no-token' };
+  const state = stateSchema.parse(
+    JSON.parse(await readFile(path.join(dataDir, 'state.json'), 'utf8')),
+  );
+  const pending = await readPending(dataDir);
+
+  // Older versions go, except the previous one, and so do versions that failed. A newer folder may
+  // be one install.sh has just put there to try, so it stays.
+  const keep = new Set([version, state.current, state.previous, pending]);
+  const removed = await tidyVersions(
+    versionsDir,
+    (candidate) =>
+      !keep.has(candidate) &&
+      (state.failed.includes(candidate) || compareVersions(candidate, version) < 0),
+  );
+  if (removed.length > 0) log.info(`Removed versions no longer needed: ${removed.join(', ')}`);
+
+  const id = await installId(dataDir);
+  const feed = new GithubFeed({ url: options.feedUrl, token, userAgent: `MotoService/${version}` });
+  let best: Manifest | undefined;
+  for (const channel of options.channel === 'canary'
+    ? (['canary', 'stable'] as const)
+    : (['stable'] as const)) {
+    // Without a key for the channel, nothing it serves could be trusted.
+    if (!options.keys.some((key) => key.channel === channel)) continue;
+    let text: string | undefined;
+    try {
+      text = await feed.manifest(channel);
+    } catch (error) {
+      log.warn(`Could not read the ${channel} manifest: ${describe(error)}`);
+      continue;
+    }
+    if (text === undefined) continue;
+    let manifest: Manifest;
+    try {
+      manifest = verifyManifest(text, channel, options.keys);
+    } catch (error) {
+      if (!(error instanceof ManifestError)) throw error;
+      log.warn(`Refused the ${channel} manifest: ${error.message}`);
+      continue;
+    }
+    if (compareVersions(manifest.version, version) <= 0) continue;
+    const reason = refusal(manifest, { version, failed: state.failed, id, platform });
+    if (reason !== undefined) {
+      log.info(`Not updating to ${manifest.version}: ${reason}`);
+      continue;
+    }
+    if (best === undefined || compareVersions(manifest.version, best.version) > 0) best = manifest;
+  }
+  if (best === undefined) return { outcome: 'up-to-date' };
+
+  const target = best.platforms[platform];
+  if (target === undefined) throw new Error(`${best.version} has no ${platform} build`);
+  if (pending === best.version && (await isStaged(versionsDir, best.version))) {
+    return { outcome: 'waiting', version: best.version };
+  }
+  const download = path.join(
+    versionsDir,
+    `.download-${best.version}-${randomBytes(6).toString('hex')}.tar.gz`,
+  );
+  try {
+    log.info(`Downloading ${best.version}`);
+    await feed.download(target.url, download, target);
+    await stageRelease(versionsDir, download, best.version, platform);
+  } catch (error) {
+    log.warn(`Could not stage ${best.version}: ${describe(error)}`);
+    return { outcome: 'failed', version: best.version };
+  } finally {
+    await rm(download, { force: true });
+  }
+
+  await writePending(dataDir, best.version);
+  const restarting = options.channel === 'canary';
+  if (restarting) {
+    log.info(`${best.version} is ready; restarting into it`);
+    options.restart();
+  } else {
+    log.info(`${best.version} is ready and starts at the next restart`);
+  }
+  return { outcome: 'staged', version: best.version, restarting };
+}
+
+/** Why this server must not take MANIFEST's version, which is newer than its own. */
+function refusal(
+  manifest: Manifest,
+  here: { version: string; failed: readonly string[]; id: string; platform: string },
+): string | undefined {
+  if (here.failed.includes(manifest.version)) return 'it failed to start here before';
+  if (manifest.paused) return 'its rollout is paused';
+  if (!inRollout(here.id, manifest.version, manifest.rolloutPercent)) {
+    return 'its rollout does not include this server yet';
+  }
+  if (
+    manifest.minimumVersion !== undefined &&
+    compareVersions(here.version, manifest.minimumVersion) < 0
+  ) {
+    return `it needs ${manifest.minimumVersion} or later first`;
+  }
+  if (manifest.platforms[here.platform] === undefined) return `it has no ${here.platform} build`;
+  return undefined;
+}
+
+export type Updater = {
+  /** Checks now, or joins the check under way. */
+  check(): Promise<CheckResult>;
+  stop(): void;
+};
+
+/** Checks soon after the server starts, then every CHECK_EVERY_MS (architecture §8). */
+export function startUpdater(
+  options: UpdaterOptions & { readonly firstCheckAfterMs: number; readonly checkEveryMs: number },
+): Updater {
+  let timer: NodeJS.Timeout | undefined;
+  let stopped = false;
+  let running: Promise<CheckResult> | undefined;
+  let toldNoToken = false;
+
+  const check = (): Promise<CheckResult> => {
+    running ??= checkForUpdate(options).finally(() => {
+      running = undefined;
+    });
+    return running;
+  };
+  const schedule = (delay: number): void => {
+    if (stopped) return;
+    timer = setTimeout(() => {
+      check()
+        .then(
+          (result) => {
+            if (result.outcome === 'no-token' && !toldNoToken) {
+              toldNoToken = true;
+              options.log.info(
+                'There is no feed token, so updates are off: give one with install.sh --feed-token-file',
+              );
+            }
+          },
+          (error: unknown) => options.log.warn(`The update check failed: ${describe(error)}`),
+        )
+        .finally(() => schedule(options.checkEveryMs));
+    }, delay);
+    timer.unref();
+  };
+  schedule(options.firstCheckAfterMs);
+
+  return {
+    check,
+    stop: () => {
+      stopped = true;
+      clearTimeout(timer);
+    },
+  };
+}
+
+async function readToken(dataDir: string): Promise<string | undefined> {
+  try {
+    const token = (await readFile(path.join(dataDir, 'feed-token'), 'utf8')).trim();
+    return token === '' ? undefined : token;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+/** The version pending.json asks for, if it can be read. */
+async function readPending(dataDir: string): Promise<string | undefined> {
+  try {
+    const pending: unknown = JSON.parse(await readFile(path.join(dataDir, 'pending.json'), 'utf8'));
+    const version = (pending as { version?: unknown } | null)?.version;
+    return typeof version === 'string' ? version : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Asks the launcher for VERSION at its next start, durably: the launcher only reads the file. */
+async function writePending(dataDir: string, version: string): Promise<void> {
+  const file = path.join(dataDir, 'pending.json');
+  const temporary = `${file}.${randomBytes(6).toString('hex')}`;
+  const handle = await open(temporary, 'wx');
+  try {
+    await handle.writeFile(`${JSON.stringify({ version })}\n`);
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+  await rename(temporary, file);
+  await syncToDisk(dataDir);
+}
+
+async function isStaged(versionsDir: string, version: string): Promise<boolean> {
+  try {
+    const text = await readFile(path.join(versionsDir, version, 'bundle.json'), 'utf8');
+    return (JSON.parse(text) as { version?: unknown }).version === version;
+  } catch {
+    return false;
+  }
+}
+
+function describe(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  return error.cause instanceof Error ? `${error.message}: ${error.cause.message}` : error.message;
+}
