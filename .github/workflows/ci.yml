@@ -38,6 +38,7 @@ jobs:
               - 'packages/**'
               - 'e2e/**'
               - 'scripts/**'
+              - 'test-fixtures/**'
               - 'package.json'
               - 'pnpm-lock.yaml'
               - 'pnpm-workspace.yaml'
@@ -61,6 +62,7 @@ jobs:
               - '.github/workflows/ci.yml'
             android:
               - 'apps/android/**'
+              - 'test-fixtures/**'
               - '.editorconfig'
               - '.github/workflows/ci.yml'
 
@@ -250,11 +252,52 @@ jobs:
           path: apps/android/app/build/reports/
           retention-days: 7
 
+  # Instrumented tests on an emulator (architecture §13, Testing): ML Kit decoding on the barcode
+  # fixtures, CA pinning on Android's own certificate validation, and the UI. API 26 is the oldest
+  # Android the app supports, with an older TLS stack; 35 is a current one.
+  android-device:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        api-level: [26, 35]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Instrumented tests on API ${{ matrix.api-level }}
+        # A third-party action, pinned to the commit of its v2.38.0 tag.
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: ${{ matrix.api-level }}
+          arch: x86_64
+          target: google_apis
+          working-directory: apps/android
+          script: ./gradlew connectedDebugAndroidTest
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-device-reports-${{ matrix.api-level }}
+          path: apps/android/app/build/reports/androidTests/
+          retention-days: 7
+
   # The single check that decides whether a PR may merge. Path-skipped jobs count
   # as passed; failed or cancelled ones fail it.
   ci-ok:
     if: always()
-    needs: [changes, static, secrets, test, e2e, package, update-path, android]
+    needs: [changes, static, secrets, test, e2e, package, update-path, android, android-device]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed or was skipped

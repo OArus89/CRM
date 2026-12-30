@@ -1,4 +1,4 @@
-import { correction, generate } from 'lean-qr';
+import { type Bitmap2D, correction, generate } from 'lean-qr';
 import { toSvgSource } from 'lean-qr/extras/svg';
 import { urlHost } from './server-names.ts';
 
@@ -34,9 +34,14 @@ export function pairingQrText(qr: PairingQr): string {
   return `http://${urlHost(qr.hosts[0])}:${qr.bootstrapPort}/#${fragment.toString()}`;
 }
 
+/** TEXT as a QR code, with the error correction a phone camera on a screen needs. */
+export function qrCode(text: string): Bitmap2D {
+  return generate(text, { minCorrectionLevel: correction.M });
+}
+
 /** TEXT as an SVG QR code to put in a page: black on white, with the quiet zone it needs. */
 export function qrSvg(text: string): string {
-  return toSvgSource(generate(text, { minCorrectionLevel: correction.M }), {
+  return toSvgSource(qrCode(text), {
     on: '#000',
     off: '#fff',
     pad: 4,

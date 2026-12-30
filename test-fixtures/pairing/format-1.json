@@ -1,0 +1,26 @@
+{
+  "about": "Pairing QR codes, format 1 (docs/architecture.md §7.4): the text the server writes for each input, which the app must read back. barcodes/pairing-qr-format-1.png is the first one as the server draws it.",
+  "cases": [
+    {
+      "name": "the interim code, without a pairing code",
+      "input": {
+        "hosts": ["192.168.1.236", "fd00::5", "workshop.local"],
+        "httpsPort": 8443,
+        "bootstrapPort": 8088,
+        "caFingerprint": "08:FE:E1:18:C1:39:AD:DA:66:A4:79:39:B2:61:29:71:CB:9B:8E:BE:E7:18:27:7B:BD:BF:1E:FB:CC:E7:1B:F1"
+      },
+      "text": "http://192.168.1.236:8088/#v=1&ca=08fee118c139adda66a47939b2612971cb9b8ebee718277bbdbf1efbcce71bf1&p=8443&h=192.168.1.236&h=fd00%3A%3A5&h=workshop.local"
+    },
+    {
+      "name": "with a pairing code, on other ports, an IPv6 address first",
+      "input": {
+        "hosts": ["fd12:3456:789a::2", "10.0.0.2"],
+        "httpsPort": 9443,
+        "bootstrapPort": 9088,
+        "caFingerprint": "08:FE:E1:18:C1:39:AD:DA:66:A4:79:39:B2:61:29:71:CB:9B:8E:BE:E7:18:27:7B:BD:BF:1E:FB:CC:E7:1B:F1",
+        "code": "K7Q2-M9XD"
+      },
+      "text": "http://[fd12:3456:789a::2]:9088/#v=1&ca=08fee118c139adda66a47939b2612971cb9b8ebee718277bbdbf1efbcce71bf1&p=9443&h=fd12%3A3456%3A789a%3A%3A2&h=10.0.0.2&c=K7Q2-M9XD"
+    }
+  ]
+}

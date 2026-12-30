@@ -37,6 +37,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // Shared with the server's tests: the pairing QR format and barcode images (test-fixtures/).
+    sourceSets {
+        getByName("test").resources.srcDir(rootProject.file("../../test-fixtures"))
+        getByName("androidTest").assets.srcDir(rootProject.file("../../test-fixtures"))
+    }
+
     lint {
         abortOnError = true
         checkDependencies = true
@@ -52,13 +58,31 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.androidx.camera.mlkit.vision)
+    implementation(libs.androidx.camera.view)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    // The bundled model: scanning works without Google Play services (architecture §14).
+    implementation(libs.mlkit.barcode.scanning)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
     debugImplementation(libs.androidx.compose.ui.tooling)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.okhttp.tls)
+
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.okhttp.mockwebserver)
+    androidTestImplementation(libs.okhttp.tls)
+    androidTestImplementation(libs.zxing.core)
 }
 
 // `pnpm api:generate` writes the API client (architecture §13): its style is the generator's.
