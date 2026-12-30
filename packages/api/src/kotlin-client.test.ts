@@ -115,6 +115,61 @@ describe('kotlinClient models', () => {
     expect(text).toContain('    data class ListObject(\n        val size: Long,\n    )');
   });
 
+  it('keeps a comment marker in a description from opening or closing the comment', () => {
+    const text = models({
+      Path: {
+        type: 'object',
+        description: 'Paths like /api/v1/* and */ marks',
+        properties: { value: { type: 'string' } },
+        required: ['value'],
+      },
+    });
+
+    expect(text).toContain(' * Paths like /api/v1/&#42; and *&#47; marks');
+  });
+
+  it('prefixes a schema named like a type Kotlin or the client already has', () => {
+    const text = models({
+      Double: { type: 'object', properties: { value: { type: 'number' } }, required: ['value'] },
+    });
+
+    expect(text).toContain('data class ApiDouble(\n    val value: Double,');
+  });
+
+  it('refuses two schemas that would be the same class', () => {
+    const thing = { type: 'object', properties: { code: { type: 'string' } } };
+
+    expect(() => models({ Error: thing, ApiError: thing })).toThrow('ApiError, which is taken');
+  });
+
+  it('refuses an inline object whose class would hide a schema its siblings use', () => {
+    expect(() =>
+      models({
+        ScanMatch: { type: 'object', properties: { id: { type: 'string' } } },
+        Order: {
+          type: 'object',
+          properties: {
+            scanMatch: { type: 'object', properties: { id: { type: 'string' } } },
+            matches: { type: 'array', items: { $ref: '#/components/schemas/ScanMatch' } },
+          },
+        },
+      }),
+    ).toThrow('ScanMatch, which is taken');
+  });
+
+  it('refuses two inline objects that would be the same class', () => {
+    const inline = { type: 'object', properties: { id: { type: 'string' } } };
+
+    expect(() =>
+      models({
+        Order: {
+          type: 'object',
+          properties: { line: { type: 'array', items: inline }, lineItem: inline },
+        },
+      }),
+    ).toThrow('LineItem, which is taken');
+  });
+
   it('puts a keyword property name in backticks', () => {
     const text = models({
       Link: { type: 'object', properties: { object: { type: 'string' } }, required: ['object'] },
@@ -279,7 +334,40 @@ describe('kotlinClient api', () => {
           },
         },
       },
-      'name the schemas',
+      'named object schema',
+    ],
+    [
+      'a bare list as the response',
+      {
+        '/a': {
+          get: {
+            operationId: 'a',
+            responses: {
+              '200': {
+                content: {
+                  'application/json': {
+                    schema: { type: 'array', items: { $ref: '#/components/schemas/Thing' } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      'named object schema',
+    ],
+    [
+      'a bare value as the request body',
+      {
+        '/a': {
+          post: {
+            operationId: 'a',
+            requestBody: { content: { 'application/json': { schema: { type: 'string' } } } },
+            responses: OK,
+          },
+        },
+      },
+      'named object schema',
     ],
     [
       'no 2xx response',

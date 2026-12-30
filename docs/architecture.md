@@ -537,7 +537,8 @@ Everything else stays in the web UI on PCs.
   - kotlinx.serialization data classes for the schemas, and `MotoServiceApi` with one suspend function per operation;
   - the hand-written `ApiTransport` sends the requests over the pinned OkHttp client, and turns error responses into `ApiException`, which carries the contract's error code;
   - for an older app to keep working with a newer server, enums are plain strings, integers are all `Long`, and unknown properties are ignored;
-  - the generator (`packages/api/src/kotlin-client.ts`) covers what the routes' zod schemas produce, and fails on anything else rather than guess. It needs no JVM, so every TypeScript developer can run it.
+  - request and response bodies are named object schemas (`.meta({ id })`), which can gain properties later, where a bare list or value couldn't;
+  - the generator (`packages/api/src/kotlin-client.ts`) covers what the routes' zod schemas produce, and fails on anything else rather than guess: unsupported types, bodies that aren't named objects, class names that would collide. It needs no JVM, so every TypeScript developer can run it.
 - A Room cache for lists.
 - **Upload queue:**
   - A WorkManager queue for photo uploads and postings, each carrying an idempotency key, so retries never double-post.

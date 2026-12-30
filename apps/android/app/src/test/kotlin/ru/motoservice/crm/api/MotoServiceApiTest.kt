@@ -1,6 +1,7 @@
 package ru.motoservice.crm.api
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.Serializable
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
@@ -85,6 +86,23 @@ class MotoServiceApiTest {
         assertEquals("/api/v1/scan/resolve", request.url.encodedPath)
         assertEquals("""{"code":"MS1:work_order:7"}""", request.body?.utf8())
         assertEquals("application/json; charset=utf-8", request.headers["Content-Type"])
+    }
+
+    @Serializable
+    private data class Note(
+        val text: String?,
+        val author: String? = null,
+    )
+
+    @Test
+    fun `writes a required null, and leaves out an optional property without a value`() {
+        answer(200, "{}")
+
+        runBlocking {
+            transport.send(method = "POST", path = listOf("notes"), body = ApiBody(Note(text = null), Note.serializer()))
+        }
+
+        assertEquals("""{"text":null}""", server.takeRequest().body?.utf8())
     }
 
     @Test

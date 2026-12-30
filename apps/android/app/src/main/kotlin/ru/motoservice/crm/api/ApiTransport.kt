@@ -31,11 +31,9 @@ class ApiTransport(
     private val client: OkHttpClient,
     private val baseUrl: HttpUrl,
 ) {
-    private val json =
-        Json {
-            ignoreUnknownKeys = true
-            explicitNulls = false
-        }
+    // A required nullable property is always written, its null included; an optional one, which
+    // defaults to null, only when it has a value (encodeDefaults stays false).
+    private val json = Json { ignoreUnknownKeys = true }
 
     suspend fun <R> call(
         method: String,
