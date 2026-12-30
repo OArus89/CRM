@@ -347,6 +347,26 @@ describe('checkForUpdate', () => {
     expect(restarts).toBe(0);
   });
 
+  it('leaves the version install.sh --downgrade went back from, and older ones, alone', async () => {
+    await writeFile(path.join(dataDir, 'downgraded-from'), '1.1.0-canary.1\n');
+    publish('canary', manifest('canary', '1.1.0-canary.1'));
+
+    const left = await check();
+
+    expect(left.result).toEqual({ outcome: 'up-to-date' });
+    expect(left.logs).toEqual([
+      'Not updating to 1.1.0-canary.1: install.sh --downgrade went back from 1.1.0-canary.1',
+    ]);
+
+    publish('canary', manifest('canary', '1.2.0-canary.1'));
+
+    expect((await check()).result).toEqual({
+      outcome: 'staged',
+      version: '1.2.0-canary.1',
+      restarting: true,
+    });
+  });
+
   it('takes no version older than the one running, and says nothing about it', async () => {
     publish('canary', manifest('canary', '1.1.0-canary.1'));
 

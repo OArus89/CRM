@@ -13,7 +13,7 @@ import {
   type TrustedKey,
 } from './manifest.ts';
 import { inRollout } from './rollout.ts';
-import { compareVersions } from './semver.ts';
+import { compareVersions, VERSION_PATTERN } from './semver.ts';
 import { stageRelease, tidyVersions } from './stage.ts';
 
 export type UpdateLog = {
@@ -69,6 +69,7 @@ export async function checkForUpdate(options: UpdaterOptions): Promise<CheckResu
     JSON.parse(await readFile(path.join(dataDir, 'state.json'), 'utf8')),
   );
   const pending = await readPending(dataDir);
+  const held = await readHeld(dataDir);
 
   // Older versions go, except the previous one, and so do versions that failed. A newer folder may
   // be one install.sh has just put there to try, so it stays.
@@ -106,7 +107,7 @@ export async function checkForUpdate(options: UpdaterOptions): Promise<CheckResu
       continue;
     }
     if (compareVersions(manifest.version, version) <= 0) continue;
-    const reason = refusal(manifest, { version, failed: state.failed, id, platform });
+    const reason = refusal(manifest, { version, failed: state.failed, held, id, platform });
     if (reason !== undefined) {
       log.info(`Not updating to ${manifest.version}: ${reason}`);
       continue;
@@ -149,9 +150,18 @@ export async function checkForUpdate(options: UpdaterOptions): Promise<CheckResu
 /** Why this server must not take MANIFEST's version, which is newer than its own. */
 function refusal(
   manifest: Manifest,
-  here: { version: string; failed: readonly string[]; id: string; platform: string },
+  here: {
+    version: string;
+    failed: readonly string[];
+    held: string | undefined;
+    id: string;
+    platform: string;
+  },
 ): string | undefined {
   if (here.failed.includes(manifest.version)) return 'it failed to start here before';
+  if (here.held !== undefined && compareVersions(manifest.version, here.held) <= 0) {
+    return `install.sh --downgrade went back from ${here.held}`;
+  }
   if (manifest.paused) return 'its rollout is paused';
   if (!inRollout(here.id, manifest.version, manifest.rolloutPercent)) {
     return 'its rollout does not include this server yet';
@@ -221,6 +231,20 @@ async function readToken(dataDir: string): Promise<string | undefined> {
   try {
     const token = (await readFile(path.join(dataDir, 'feed-token'), 'utf8')).trim();
     return token === '' ? undefined : token;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+/**
+ * The newest version install.sh --downgrade went back from: the owner left it, so neither it nor
+ * an older one comes back by itself (architecture §8, step 7).
+ */
+async function readHeld(dataDir: string): Promise<string | undefined> {
+  try {
+    const held = (await readFile(path.join(dataDir, 'downgraded-from'), 'utf8')).trim();
+    return VERSION_PATTERN.test(held) ? held : undefined;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;

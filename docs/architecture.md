@@ -335,7 +335,7 @@ One fine-grained token, with read-only access to this repository's contents, shi
 6. **Outcome:**
    - **Ready:** the launcher marks the version current.
    - **Not ready after several attempts:** the launcher restores the pre-migration backup and starts the previous version. Once that one is ready, it marks the new one failed so it isn't retried automatically; if the previous version can't start either, the machine may be at fault and the new one stays pending, for about half an hour of such runs at most (§6, The launcher). The owner sees what happened. (The restore arrives with the first migrations: #20.)
-7. **Rolling back later is never automatic.** Once a version has served requests, going back means losing data written since the update. Only the owner can do it, after an explicit warning: `install.sh --downgrade` from the older release (§6). Once a database exists, the older server refuses the newer schema (step 8) until the backup made before the update is restored, which #20 adds. Normally a fix is released forward instead.
+7. **Rolling back later is never automatic.** Once a version has served requests, going back means losing data written since the update. Only the owner can do it, after an explicit warning: `install.sh --downgrade` from the older release (§6). It records the version it went back from in `downgraded-from`, and the updater then takes only releases newer than that, so the version left doesn't come back by itself. Once a database exists, the older server refuses the newer schema (step 8) until the backup made before the update is restored, which #20 adds. Normally a fix is released forward instead.
 8. **Schema guard:** an older server never opens a newer database.
 
 ### Clients
@@ -364,6 +364,7 @@ backups/           zipped backups with a manifest
 state.json         launcher state: the current, previous and failed versions
 pending.json       a version to try at the next start, from the updater or install.sh
 install-id         random ID made at the first update check; picks the rollout bucket (§8)
+downgraded-from    the newest version install.sh --downgrade went back from; the updater skips it and older ones (§8)
 ```
 
 **Conventions**
