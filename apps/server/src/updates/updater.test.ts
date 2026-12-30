@@ -22,11 +22,20 @@ const KEYS: TrustedKey[] = [
 
 type Reply = { status: number; headers?: Record<string, string>; body?: string | Buffer };
 
-/** A feed like GitHub's: the API wants the token and redirects asset downloads to /files/. */
+/**
+ * A feed like GitHub's: the API (feed) wants the token and redirects asset downloads to its file
+ * host (files), another origin. Both serve the same routes.
+ */
 const routes = new Map<string, () => Reply>();
-const requests: { path: string; authorization: string | undefined }[] = [];
+const requests: {
+  server: 'feed' | 'files';
+  path: string;
+  authorization: string | undefined;
+}[] = [];
 let feed: http.Server;
+let files: http.Server;
 let base: string;
+let filesBase: string;
 
 let root: string;
 let dataDir: string;
@@ -67,7 +76,7 @@ function offer(version: string, bytes = tarballs.get(version)): Manifest['platfo
   if (bytes === undefined) throw new Error(`no tarball for ${version}`);
   routes.set(`/repos/test/releases/assets/${version}`, () => ({
     status: 302,
-    headers: { location: `/files/${version}.tar.gz` },
+    headers: { location: `${filesBase}/files/${version}.tar.gz` },
   }));
   routes.set(`/files/${version}.tar.gz`, () => ({ status: 200, body: bytes }));
   return {
@@ -111,7 +120,7 @@ function publish(channel: Channel, content: Manifest | string, key?: KeyObject):
   );
   routes.set(`/repos/test/releases/assets/${channel}`, () => ({
     status: 302,
-    headers: { location: `/files/${channel}.json` },
+    headers: { location: `${filesBase}/files/${channel}.json` },
   }));
   routes.set(`/files/${channel}.json`, () => ({ status: 200, body: text }));
 }
@@ -156,13 +165,14 @@ async function versions(): Promise<string[]> {
   return (await readdir(versionsDir)).sort();
 }
 
-beforeAll(async () => {
-  feed = http.createServer((request, response) => {
+function serve(server: 'feed' | 'files'): http.Server {
+  return http.createServer((request, response) => {
     const url = request.url ?? '';
     if (url === '/repos/test' && !routes.has(url)) routes.set(url, () => json({ private: true }));
-    requests.push({ path: url, authorization: request.headers.authorization });
+    requests.push({ server, path: url, authorization: request.headers.authorization });
     const route = routes.get(url);
-    if (url.startsWith('/repos/') && request.headers.authorization !== `Bearer ${TOKEN}`) {
+    const api = url.startsWith('/repos/') || url.startsWith('/repositories/');
+    if (api && request.headers.authorization !== `Bearer ${TOKEN}`) {
       response.writeHead(401).end();
     } else if (route === undefined) {
       response.writeHead(404).end();
@@ -171,8 +181,18 @@ beforeAll(async () => {
       response.writeHead(reply.status, reply.headers).end(reply.body);
     }
   });
-  await new Promise<void>((resolve) => feed.listen(0, '127.0.0.1', resolve));
-  base = `http://127.0.0.1:${(feed.address() as AddressInfo).port}`;
+}
+
+async function listen(server: http.Server): Promise<string> {
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+beforeAll(async () => {
+  feed = serve('feed');
+  files = serve('files');
+  base = await listen(feed);
+  filesBase = await listen(files);
   for (const version of ['1.1.0-canary.1', '1.1.0', '1.2.0-canary.1']) {
     tarballs.set(version, await makeTarball(version));
   }
@@ -180,6 +200,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await new Promise((resolve) => feed.close(resolve));
+  await new Promise((resolve) => files.close(resolve));
 });
 
 beforeEach(async () => {
@@ -228,8 +249,8 @@ describe('checkForUpdate', () => {
 
     await check();
 
-    const toFeed = requests.filter(({ path: url }) => url.startsWith('/repos/'));
-    const elsewhere = requests.filter(({ path: url }) => url.startsWith('/files/'));
+    const toFeed = requests.filter(({ server }) => server === 'feed');
+    const elsewhere = requests.filter(({ server }) => server === 'files');
     expect(toFeed.length).toBeGreaterThan(0);
     expect(toFeed.every(({ authorization }) => authorization === `Bearer ${TOKEN}`)).toBe(true);
     expect(elsewhere.map(({ path: url }) => url)).toEqual([
@@ -237,6 +258,49 @@ describe('checkForUpdate', () => {
       '/files/1.1.0-canary.1.tar.gz',
     ]);
     expect(elsewhere.every(({ authorization }) => authorization === undefined)).toBe(true);
+  });
+
+  it('follows a redirect that stays on the feed with the token, as GitHub answers for a moved repository', async () => {
+    publish('canary', manifest('canary', '1.1.0-canary.1'));
+    const release = routes.get('/repos/test/releases/tags/channel-canary');
+    if (release === undefined) throw new Error('fixture missing');
+    routes.set('/repositories/7/releases/tags/channel-canary', release);
+    routes.set('/repos/test/releases/tags/channel-canary', () => ({
+      status: 301,
+      headers: { location: `${base}/repositories/7/releases/tags/channel-canary` },
+    }));
+
+    expect((await check()).result.outcome).toBe('staged');
+    expect(requests).toContainEqual({
+      server: 'feed',
+      path: '/repositories/7/releases/tags/channel-canary',
+      authorization: `Bearer ${TOKEN}`,
+    });
+  });
+
+  it('refuses a manifest redirected to plain HTTP on another machine', async () => {
+    routes.set('/repos/test/releases/tags/channel-canary', () => ({
+      status: 302,
+      headers: { location: 'http://example.invalid/channel-canary' },
+    }));
+
+    const { result, logs } = await check();
+
+    expect(result).toEqual({ outcome: 'up-to-date' });
+    expect(logs).toEqual([
+      'warning: Could not read the canary manifest: http://example.invalid is neither HTTPS nor this machine',
+    ]);
+  });
+
+  it('gives up on a feed that keeps redirecting', async () => {
+    routes.set('/repos/test/releases/tags/channel-canary', () => ({
+      status: 302,
+      headers: { location: '/repos/test/releases/tags/channel-canary' },
+    }));
+
+    const { logs } = await check();
+
+    expect(logs).toEqual(['warning: Could not read the canary manifest: more than 5 redirects']);
   });
 
   it('on the stable channel, stages an update for the next restart and fetches it once', async () => {

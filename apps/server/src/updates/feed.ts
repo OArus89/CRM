@@ -11,6 +11,7 @@ const MANIFEST_TIMEOUT_MS = 60_000;
 const DOWNLOAD_TIMEOUT_MS = 60 * 60_000;
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const MAX_REDIRECTS = 5;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 /** Why the feed could not serve what was asked. */
 export class FeedError extends Error {}
@@ -59,7 +60,7 @@ export class GithubFeed {
   async manifest(channel: Channel): Promise<string | undefined> {
     const signal = AbortSignal.timeout(MANIFEST_TIMEOUT_MS);
     const url = new URL(`releases/tags/channel-${channel}`, this.#base);
-    const response = await this.#withToken(url, 'application/vnd.github+json', 'follow', signal);
+    const response = await this.#fetch(url, 'application/vnd.github+json', signal);
     if (response.status === 404) {
       await response.body?.cancel();
       await this.#checkRepository(signal);
@@ -118,12 +119,7 @@ export class GithubFeed {
    */
   async #checkRepository(signal: AbortSignal): Promise<void> {
     const repository = new URL(this.#base.href.replace(/\/$/, ''));
-    const response = await this.#withToken(
-      repository,
-      'application/vnd.github+json',
-      'follow',
-      signal,
-    );
+    const response = await this.#fetch(repository, 'application/vnd.github+json', signal);
     if (response.status === 404) {
       await response.body?.cancel();
       throw new FeedError(`the feed token can't see ${repository.pathname} (HTTP 404)`);
@@ -131,51 +127,27 @@ export class GithubFeed {
     await (await ok(response)).body?.cancel();
   }
 
-  /** A file of the feed: with the token on the feed's origin, without it anywhere else. */
+  /** A release asset, or a file a signed manifest names. */
   async #open(url: string, signal: AbortSignal): Promise<Response> {
-    const target = new URL(url);
-    checkFeedUrl(target);
-    if (target.origin !== this.#base.origin)
-      return await ok(await this.#withoutToken(target, signal));
-    const response = await this.#withToken(target, 'application/octet-stream', 'manual', signal);
-    if (response.status < 300 || response.status > 399) return await ok(response);
-    await response.body?.cancel();
-    const location = response.headers.get('location');
-    if (location === null) throw new FeedError(`a redirect from ${target.origin} names no address`);
-    const next = new URL(location, target);
-    checkFeedUrl(next);
-    return await ok(await this.#withoutToken(next, signal));
+    return await ok(await this.#fetch(new URL(url), 'application/octet-stream', signal));
   }
 
-  #withToken(
-    url: URL,
-    accept: string,
-    redirect: 'follow' | 'manual',
-    signal: AbortSignal,
-  ): Promise<Response> {
-    return fetch(url, {
-      headers: {
-        accept,
-        authorization: `Bearer ${this.#token}`,
-        'user-agent': this.#userAgent,
-        'x-github-api-version': '2022-11-28',
-      },
-      redirect,
-      signal,
-    });
-  }
-
-  /** Follows redirects itself, so that each address must be HTTPS or this machine too. */
-  async #withoutToken(url: URL, signal: AbortSignal): Promise<Response> {
+  /**
+   * Fetches URL and follows its redirects itself. Every address must be HTTPS or this machine, and
+   * only those on the feed's own origin get the token: GitHub's redirect for a moved repository
+   * stays on it, and its redirect to its file host leaves it.
+   */
+  async #fetch(url: URL, accept: string, signal: AbortSignal): Promise<Response> {
     let next = url;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
       checkFeedUrl(next);
-      const response = await fetch(next, {
-        headers: { accept: 'application/octet-stream', 'user-agent': this.#userAgent },
-        redirect: 'manual',
-        signal,
-      });
-      if (response.status < 300 || response.status > 399) return response;
+      const headers: Record<string, string> = { accept, 'user-agent': this.#userAgent };
+      if (next.origin === this.#base.origin) {
+        headers.authorization = `Bearer ${this.#token}`;
+        headers['x-github-api-version'] = '2022-11-28';
+      }
+      const response = await fetch(next, { headers, redirect: 'manual', signal });
+      if (!REDIRECT_STATUSES.has(response.status)) return response;
       await response.body?.cancel();
       const location = response.headers.get('location');
       if (location === null) throw new FeedError(`a redirect from ${next.origin} names no address`);

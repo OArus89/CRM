@@ -322,7 +322,7 @@ One fine-grained token, with read-only access to this repository's contents, shi
    - **Stale copies:** each manifest carries `issuedAt`, when it was signed. A server remembers the newest it has seen of each channel (`manifests-seen.json`) and refuses an older one, so a replayed copy can't undo a pause or a lower rollout.
    - **Choice:** the newest version that is newer than its own, hasn't failed here, isn't paused, needs no newer `minimumVersion`, has a build for this platform (`linux-x64`), and whose rollout includes this server: `hash(installId, version) mod 100 < rolloutPercent`, with the ID from `install-id` (§9).
 2. **Download:**
-   - The tarball goes into `versions/` under a temporary name. The feed token goes only to the feed's own origin; GitHub's redirect to its file host is followed without it.
+   - The tarball goes into `versions/` under a temporary name. The server follows every redirect itself: each address must be HTTPS (or this machine, for tests), and only those on the feed's own origin get the feed token. So GitHub's redirect for a moved repository keeps it, and its redirect to its file host goes without it.
    - Its size and SHA-256 from the signed manifest are checked. Its `bundle/` is unpacked into `versions/<new>/` and flushed to disk before `pending.json` names it.
    - **Cleanup:** each check also removes the versions the launcher no longer needs: those that failed, and those older than the running one, except the previous and any folder changed in the last day. A newer one stays, and so does a recent older one, because `install.sh` may have just put it there to try or to go back to.
 3. **Schedule:**
