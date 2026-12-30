@@ -4,3 +4,7 @@ packages:
   - e2e
 allowBuilds:
   esbuild: false
+overrides:
+  # drizzle-kit's TypeScript loader (@esbuild-kit/core-utils, deprecated) pins esbuild 0.18, which
+  # has GHSA-67mh-4wv8-2f99 (Dependabot alert 1). drizzle-kit itself already uses 0.25.
+  '@esbuild-kit/core-utils>esbuild': ^0.25.12
