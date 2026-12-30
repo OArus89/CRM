@@ -17,7 +17,7 @@ readonly STATE=/var/lib/motoservice/state.json
 readonly CONFIG=/etc/motoservice/config.json
 readonly PENDING=/var/lib/motoservice/pending.json
 readonly UNIT=/etc/systemd/system/motoservice.service
-readonly TOKEN=/etc/motoservice/feed-token
+readonly TOKEN=/var/lib/motoservice/feed-token
 readonly CA=/var/lib/motoservice/tls/ca/ca.crt
 readonly DROP_IN=/etc/systemd/system/motoservice.service.d
 
@@ -146,8 +146,8 @@ printf 'ci-token-1\n' >"$work/token-1"
 printf 'ci-token-2\n' >"$work/token-2"
 "$work/second/install.sh" --feed-token-file "$work/token-1"
 expect "the API serves $v2" "$(served)" "$v2"
-expect "the feed token is root's, readable by the service" "$(stat -c '%U:%G %a' "$TOKEN")" \
-  "root:motoservice 640"
+expect "the feed token is the service's, readable by it alone" "$(stat -c '%U:%G %a' "$TOKEN")" \
+  "motoservice:motoservice 600"
 expect "$v2 is current, after $v1" "$(jq -c '[.current, .previous]' "$STATE")" "[\"$v2\",\"$v1\"]"
 
 echo "--- An older release is refused"
@@ -229,6 +229,8 @@ refused "a release whose launcher fails, after an install died" \
 expect "the launcher set aside is back" "$(sha256sum </opt/motoservice/launcher/launcher.mjs)" \
   "$(sha256sum <"$work/second/launcher/launcher.mjs")"
 expect "the feed token from before is back" "$(cat "$TOKEN")" ci-token-1
+expect "it is still the service's alone" "$(stat -c '%U:%G %a' "$TOKEN")" \
+  "motoservice:motoservice 600"
 expect "the API serves $v2 from the folder moved aside" "$(served)" "$v2"
 expect "nothing is left over" "$(leftovers)" 0
 
