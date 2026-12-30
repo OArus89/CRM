@@ -202,11 +202,16 @@ begin_upgrade() {
   mkdir -m 0700 "$UPGRADE_DIR.new"
   printf '%s %s\n' "$previous_version" "$version" >"$UPGRADE_DIR.new/versions"
   save_copy "$CONFIG_FILE" config.json
-  # The token is read as the service user, like every file of the data folder.
-  if runuser -u motoservice -- test -e "$DATA_DIR/feed-token"; then
-    (umask 077 && read_data_file feed-token >"$UPGRADE_DIR.new/feed-token")
-  else
-    : >"$UPGRADE_DIR.new/feed-token.absent"
+  # The service may replace the feed token itself, from a signed manifest, so only an upgrade that
+  # writes one keeps the token it replaces, read as the service user like every file of the data
+  # folder, and the one it writes: putting back restores the token only while it is still that one.
+  if [ -n "$feed_token_file" ]; then
+    if runuser -u motoservice -- test -e "$DATA_DIR/feed-token"; then
+      (umask 077 && read_data_file feed-token >"$UPGRADE_DIR.new/feed-token")
+    else
+      : >"$UPGRADE_DIR.new/feed-token.absent"
+    fi
+    (umask 077 && cat -- "$feed_token_file" >"$UPGRADE_DIR.new/feed-token.written")
   fi
   sync
   mv -T "$UPGRADE_DIR.new" "$UPGRADE_DIR"
@@ -271,10 +276,13 @@ put_back_upgrade() {
   fi
   read -r from _ <"$UPGRADE_DIR/versions"
   put_back_file config.json "$CONFIG_FILE"
-  if [ -e "$UPGRADE_DIR/feed-token" ]; then
-    write_token <"$UPGRADE_DIR/feed-token"
-  elif [ -e "$UPGRADE_DIR/feed-token.absent" ]; then
-    runuser -u motoservice -- rm -f -- "$DATA_DIR/feed-token"
+  if [ -e "$UPGRADE_DIR/feed-token.written" ] &&
+    read_data_file feed-token 2>/dev/null | cmp -s - "$UPGRADE_DIR/feed-token.written"; then
+    if [ -e "$UPGRADE_DIR/feed-token" ]; then
+      write_token <"$UPGRADE_DIR/feed-token"
+    elif [ -e "$UPGRADE_DIR/feed-token.absent" ]; then
+      runuser -u motoservice -- rm -f -- "$DATA_DIR/feed-token"
+    fi
   fi
   for name in runtime launcher motoservice.service; do
     case $name in

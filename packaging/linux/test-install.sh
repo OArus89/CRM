@@ -227,6 +227,7 @@ mkdir -m 0700 /opt/motoservice/.upgrade
 printf '%s 9.9.7\n' "$v2" >/opt/motoservice/.upgrade/versions
 cp -p /etc/motoservice/config.json /opt/motoservice/.upgrade/config.json
 cp -p "$TOKEN" /opt/motoservice/.upgrade/feed-token
+cp "$work/token-2" /opt/motoservice/.upgrade/feed-token.written
 cp "$work/token-2" "$TOKEN"
 mv -T /opt/motoservice/launcher /opt/motoservice/.upgrade/launcher
 mkdir "/opt/motoservice/.retired.$v2.ci"
@@ -240,6 +241,24 @@ expect "it is still the service's alone" "$(stat -c '%U:%G %a' "$TOKEN")" \
   "motoservice:motoservice 600"
 expect "the API serves $v2 from the folder moved aside" "$(served)" "$v2"
 expect "nothing is left over" "$(leftovers)" 0
+
+echo "--- A feed token the service replaced since stays when the upgrade is put back"
+# The same, except that the service, running again after the power came back, replaced the token
+# the install wrote, as a signed manifest can ask; finishing first then leaves the token alone.
+systemctl stop motoservice
+mkdir -m 0700 /opt/motoservice/.upgrade
+printf '%s 9.9.7\n' "$v2" >/opt/motoservice/.upgrade/versions
+cp -p /etc/motoservice/config.json /opt/motoservice/.upgrade/config.json
+cp -p "$TOKEN" /opt/motoservice/.upgrade/feed-token
+cp "$work/token-2" /opt/motoservice/.upgrade/feed-token.written
+printf 'ci-token-3\n' >"$TOKEN"
+refused "$v1 over $v2, after an install died" "this release, $v1, is older than the installed $v2" \
+  "$work/first/install.sh"
+expect "the token the service wrote stays" "$(cat "$TOKEN")" ci-token-3
+wait_served "$v2"
+expect "the API serves $v2" "$(served)" "$v2"
+expect "nothing is left over" "$(leftovers)" 0
+printf 'ci-token-1\n' >"$TOKEN"
 
 echo "--- An upgrade that stops partway is undone"
 cp -R "$work/second" "$work/bad-unit"
