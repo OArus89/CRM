@@ -17,6 +17,7 @@ const input: SignInput = {
   tarball,
   url: 'https://api.github.com/repos/OArus89/CRM/releases/assets/1',
   rolloutPercent: 100,
+  issuedAt: 1_767_000_000_000,
   notes: '',
   privateKey: pem(canary.privateKey),
   keys: KEYS,
@@ -29,6 +30,7 @@ describe('writeSignedManifest', () => {
     expect(manifest).toEqual({
       format: 1,
       channel: 'canary',
+      issuedAt: 1_767_000_000_000,
       version: '0.1.0-canary.1',
       rolloutPercent: 100,
       paused: false,
@@ -55,5 +57,6 @@ describe('writeSignedManifest', () => {
   it('refuses what is not a manifest', () => {
     expect(() => writeSignedManifest({ ...input, version: 'latest' })).toThrow();
     expect(() => writeSignedManifest({ ...input, rolloutPercent: Number('lots') })).toThrow();
+    expect(() => writeSignedManifest({ ...input, issuedAt: 0 })).toThrow();
   });
 });

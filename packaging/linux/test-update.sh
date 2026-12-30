@@ -110,7 +110,9 @@ eventually 120 "the API serves $new again" serves "$new"
 expect "$new is still current" "$(jq -r .current "$STATE")" "$new"
 eventually 120 "the updater leaves $broken alone" \
   logged "Not updating to $broken: it failed to start here before"
-eventually 30 "the folder of $broken is removed" is_gone "$VERSIONS/$broken"
+# The folder stays while pending.json names it: the check that withdraws the request comes first,
+# and the next one, a minute later, removes the folder.
+eventually 150 "the folder of $broken is removed" is_gone "$VERSIONS/$broken"
 expect "$new and $old are kept" "$(find "$VERSIONS" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | tr '\n' ' ')" \
   "$(printf '%s\n' "$new" "$old" | sort | tr '\n' ' ')"
 

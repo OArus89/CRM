@@ -25,6 +25,8 @@ export type SignInput = {
   /** Where the servers download it: for the github feed, the asset's address in the GitHub API. */
   readonly url: string;
   readonly rolloutPercent: number;
+  /** When it is signed, in ms since the epoch: servers refuse one older than one they have seen. */
+  readonly issuedAt: number;
   /** The release notes for the owner, in Russian ("what's new"), for stable releases. */
   readonly notes: string;
   /** PKCS#8 PEM. */
@@ -46,6 +48,7 @@ export function writeSignedManifest(input: SignInput): string {
   const manifest = manifestSchema.parse({
     format: 1,
     channel: input.channel,
+    issuedAt: input.issuedAt,
     version: input.version,
     rolloutPercent: input.rolloutPercent,
     paused: false,
@@ -90,6 +93,7 @@ if (import.meta.main) {
       tarball: await readFile(file),
       url,
       rolloutPercent: Number(values['rollout-percent']),
+      issuedAt: Date.now(),
       notes: values['notes-file'] === undefined ? '' : await readFile(values['notes-file'], 'utf8'),
       privateKey,
       keys: TRUSTED_KEYS,

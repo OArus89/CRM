@@ -11,7 +11,8 @@ on:
 
 # The release workflows replace the channel manifests, so they run one at a time. A newer merge
 # waits for the run in progress. Of those waiting only the newest runs, and it carries the changes
-# of the ones it replaced.
+# of the ones it replaced. Should an older merge's CI finish last, its run replaces the newer one,
+# which then waits for the next merge or a re-run.
 concurrency:
   group: release
   cancel-in-progress: false
@@ -20,8 +21,36 @@ permissions:
   contents: read
 
 jobs:
-  canary:
+  # A commit that a release already contains is not released again: a re-run of an older CI run,
+  # or a merge whose CI finished after a newer merge's, would put older code out under a newer
+  # version, and the servers would take it.
+  check:
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      release: ${{ steps.released.outputs.release }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: released
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          tags=$(git tag --list 'v*' --contains "$SHA")
+          if [ -n "$tags" ]; then
+            echo "$SHA is already released, in $(tr '\n' ' ' <<<"$tags")"
+            echo "release=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "release=true" >>"$GITHUB_OUTPUT"
+          fi
+
+  canary:
+    needs: check
+    if: needs.check.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
@@ -34,6 +63,8 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha }}
           # Every commit and tag, for the version.
           fetch-depth: 0
+          # The publishing steps use gh with their own token; pnpm install gets none.
+          persist-credentials: false
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
