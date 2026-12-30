@@ -1,0 +1,19 @@
+{
+  "name": "@motoservice/db",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The SQLite database: connection, migrations and their schema guard, transactions",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.2.0"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0"
+  }
+}

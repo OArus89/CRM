@@ -406,6 +406,9 @@ manifests-seen.json  when the newest manifest of each channel was signed; an old
 - **Migrations:**
   - The schema changes only through committed Drizzle migrations.
   - A migration that shipped in any release, canary or stable, is never edited again. CI enforces this.
+  - **The runner** (`packages/db`) applies all pending migrations in one transaction and records each in `schema_migrations` with the SHA-256 of its file. The schema version is how many it holds.
+  - Foreign keys are off while it migrates, as SQLite requires for recreating a table: dropping the old table would otherwise run its children's `ON DELETE` actions. `foreign_key_check` must find nothing before the commit.
+  - **Schema guard:** a database holding a migration the server doesn't know, or one that differs from the server's, is refused (§8, step 8).
 
 **Enforcement inside the database** (what can be kept from spec §10.2 without RLS)
 - `PRAGMA foreign_keys=ON`. Composite foreign keys on `(workshop_id, id)` make references across workshops impossible.
