@@ -4,20 +4,24 @@ import { useQuery } from '@tanstack/react-query';
 import { metaQuery } from '../api/meta.ts';
 
 /**
- * The start page for now: the server's version, as GET /api/v1/meta reports it, and the app it
+ * Settings → About: the server's version, as GET /api/v1/meta reports it, and the app it
  * offers phones. This page comes over the trusted HTTPS origin, so its SHA-256 is the one to check
- * the bootstrap page's download against (architecture §7.4).
+ * the bootstrap page's download against (architecture §7.4), and the bootstrap page says where
+ * to find it.
  */
-export function StatusPage() {
+export function AboutPage() {
   return (
-    <Card className="max-w-md">
-      <CardHeader>
-        <CardTitle>{ru.app.status.heading}</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <ServerStatus />
-      </CardContent>
-    </Card>
+    <div className="space-y-4">
+      <h1 className="text-2xl font-semibold tracking-tight">{ru.app.settings.about}</h1>
+      <Card className="max-w-lg">
+        <CardHeader>
+          <CardTitle>{ru.app.status.heading}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <ServerStatus />
+        </CardContent>
+      </Card>
+    </div>
   );
 }
 
@@ -25,16 +29,16 @@ function ServerStatus() {
   const meta = useQuery(metaQuery);
   if (meta.data !== undefined) {
     return (
-      <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
+      <dl className="grid gap-y-1 text-sm sm:grid-cols-[auto_1fr] sm:gap-x-6 sm:gap-y-2">
         <dt className="text-muted-foreground">{ru.app.status.serverVersion}</dt>
-        <dd className="font-mono break-all">{meta.data.serverVersion}</dd>
+        <dd className="mb-2 font-mono break-all sm:mb-0">{meta.data.serverVersion}</dd>
         <dt className="text-muted-foreground">{ru.app.status.apiVersion}</dt>
-        <dd className="font-mono">{meta.data.apiVersion}</dd>
+        <dd className="mb-2 font-mono sm:mb-0">{meta.data.apiVersion}</dd>
         {meta.data.latestAppVersionName !== undefined &&
           meta.data.latestAppSha256 !== undefined && (
             <>
               <dt className="text-muted-foreground">{ru.app.status.appVersion}</dt>
-              <dd className="font-mono break-all">{meta.data.latestAppVersionName}</dd>
+              <dd className="mb-2 font-mono break-all sm:mb-0">{meta.data.latestAppVersionName}</dd>
               <dt className="text-muted-foreground">{ru.app.status.appChecksum}</dt>
               <dd className="font-mono break-words">{inGroupsOfFour(meta.data.latestAppSha256)}</dd>
             </>

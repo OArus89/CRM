@@ -523,14 +523,22 @@ Rules:
 ## 12. Web client (PCs)
 
 - **The full CRM.** Desktop-first, but responsive (spec §4) so it still works on a tablet or a phone browser.
+- **Navigation (spec §4):**
+  - The eleven sections of the menu, each with its own route. A section that isn't built yet shows a placeholder.
+  - On a PC the menu is a sidebar. Below 1024 px it is a drawer behind a menu button: a modal `<dialog>`, because the drawers of component libraries inject a `<style>` element, which the CSP refuses.
 - **Strings and formatting:**
   - Every user-facing string lives in a typed Russian message catalog, `packages/i18n/src/ru.ts`. Lint bans string literals in JSX (`react/jsx-no-literals`).
-  - Currency, numbers, plurals and dates are formatted through `Intl` with `ru-RU`, and dates use the workshop's timezone.
+  - Currency, numbers, plurals and dates are formatted through `Intl` with `ru-RU`, by the formatters in `packages/i18n`. Dates use the workshop's timezone, which the formatters take as an argument.
+  - Money and quantities reach `Intl` as exact decimal strings, never through a float.
 - **Theme:** the dark theme tokens (graphite/black, red accent) are defined once in `packages/ui`, which is built on shadcn/ui.
-- **USB scanners:** scan-aware inputs detect a keyboard-wedge scanner's fast keystroke burst and route the code to `scan/resolve`.
+- **USB scanners:** a keyboard-wedge scanner types a code as a fast burst of keystrokes, which the client tells from typing and routes to `scan/resolve`.
+  - A scan is at least 6 characters, each within 40 ms of the last, ended by Enter. Both numbers are settings.
+  - Each character is read from `KeyboardEvent.code` as a US keyboard types it. A scanner sends US key codes whatever the PC's layout, so with the Russian layout on, `event.key` holds Cyrillic, and only the code is intact.
+  - A scan anywhere on the page while no text field has focus, or into a field marked scan-aware (`data-scan-input`), is resolved. A scan into any other field stays typing.
 - **Printing:**
   - Print views (work order, intake act, labels) are HTML pages with `@page` sizes, printed with `window.print()`.
   - «Сохранить как PDF» in the print dialog covers WO-012.
+  - The menu, the header and the banners are never printed, so any page prints its content alone.
 - **PWA:**
   - The service worker caches only static assets. There is no offline data (spec §1.3).
   - When the server is unreachable, a clear «Нет связи с сервером» banner appears.

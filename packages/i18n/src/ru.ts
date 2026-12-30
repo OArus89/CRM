@@ -18,7 +18,7 @@ export const ru = {
     appVersionLabel: 'Версия приложения',
     appChecksumLabel: 'Контрольная сумма файла (SHA-256)',
     appChecksumHint:
-      'Сверьте её с суммой на странице MotoService, открытой по защищённому адресу: эта страница открыта без защиты, и сумму на ней могли подменить.',
+      'Сверьте её с суммой в MotoService, открытом по защищённому адресу, в разделе «Настройки» → «О программе»: эта страница открыта без защиты, и сумму на ней могли подменить.',
     phoneIntro: 'Откройте на телефоне приложение MotoService и отсканируйте этот код.',
   },
   app: {
@@ -27,6 +27,44 @@ export const ru = {
     connection: {
       lost: 'Нет связи с сервером',
       lostHint: 'Проверьте сеть. Страница переподключится сама.',
+    },
+    menu: {
+      label: 'Разделы',
+      open: 'Открыть меню',
+      close: 'Закрыть меню',
+    },
+    /** The menu of spec §4, in its order. */
+    sections: {
+      home: 'Главная',
+      workOrders: 'Заказы',
+      calendar: 'Календарь',
+      clients: 'Клиенты',
+      vehicles: 'Техника',
+      inventory: 'Склад',
+      sales: 'Продажи',
+      storage: 'Хранение',
+      finance: 'Финансы',
+      reports: 'Отчёты',
+      settings: 'Настройки',
+    },
+    placeholder: 'Этот раздел появится в одном из следующих обновлений.',
+    settings: {
+      about: 'О программе',
+      aboutHint: 'Версии сервера и приложения для телефонов',
+    },
+    scan: {
+      heading: 'Отсканирован код',
+      searching: 'Ищем по коду…',
+      /** By the kind the server tells; any other kind is shown as a barcode. */
+      kinds: {
+        workshop_label: 'Этикетка мастерской',
+        vin: 'VIN',
+        barcode: 'Штрихкод',
+      },
+      noMatches: 'По этому коду ничего не найдено.',
+      unauthenticated: 'Чтобы найти запись по коду, войдите в MotoService.',
+      failed: 'Не удалось найти запись по коду. Попробуйте ещё раз.',
+      dismiss: 'Закрыть',
     },
     status: {
       heading: 'Сервер мастерской',

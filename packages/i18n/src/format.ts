@@ -1,0 +1,123 @@
+import { formatMoneyDecimal, type Money } from '@motoservice/domain';
+
+/*
+ * Numbers, money, plurals and dates in Russian, through Intl with ru-RU (architecture §12).
+ * Nothing here reads the host's timezone or locale: a time is shown in the workshop's timezone,
+ * which the caller passes in.
+ */
+
+const LOCALE = 'ru-RU';
+
+/** A decimal written out, which Intl formats exactly, never through a float. */
+type Decimal = `${number}`;
+
+const moneyFormats = new Map<string, Intl.NumberFormat>();
+
+/** An amount in the workshop's currency, such as «1 234,50 ₽». */
+export function formatMoney(amount: Money, currency: string): string {
+  let format = moneyFormats.get(currency);
+  if (format === undefined) {
+    format = new Intl.NumberFormat(LOCALE, { style: 'currency', currency });
+    moneyFormats.set(currency, format);
+  }
+  return format.format(formatMoneyDecimal(amount) as Decimal);
+}
+
+const quantityFormat = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 3 });
+
+/** A quantity, which is held in thousandths, such as «1,5» for 1500. */
+export function formatQuantity(thousandths: number): string {
+  return quantityFormat.format(scaled(thousandths, 3));
+}
+
+const percentFormat = new Intl.NumberFormat(LOCALE, { style: 'percent', maximumFractionDigits: 2 });
+
+/** A percentage, such as a discount, which is held in basis points: «12,5 %» for 1250. */
+export function formatPercent(basisPoints: number): string {
+  return percentFormat.format(scaled(basisPoints, 4));
+}
+
+/** The forms of a phrase for Russian plural categories; `{count}` stands for the number. */
+export interface PluralForms {
+  /** 1, 21, 31…: «{count} заказ». */
+  readonly one: string;
+  /** 2–4, 22–24…: «{count} заказа». */
+  readonly few: string;
+  /** 0, 5–20, 25–30…: «{count} заказов». */
+  readonly many: string;
+  /** Fractions: «{count} заказа». */
+  readonly other: string;
+}
+
+const countFormat = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 3 });
+const pluralRules = new Intl.PluralRules(LOCALE);
+
+/** The form of FORMS that goes with COUNT, with the number in it. */
+export function plural(count: number, forms: PluralForms): string {
+  const category = pluralRules.select(count);
+  const form =
+    category === 'one' || category === 'few' || category === 'many' ? forms[category] : forms.other;
+  return form.replaceAll('{count}', countFormat.format(count));
+}
+
+const TIME_STYLES = {
+  date: { dateStyle: 'short' },
+  time: { timeStyle: 'short' },
+  dateTime: { dateStyle: 'short', timeStyle: 'short' },
+} as const satisfies Record<string, Intl.DateTimeFormatOptions>;
+
+const timeFormats = new Map<string, Intl.DateTimeFormat>();
+
+function timeFormat(style: keyof typeof TIME_STYLES, timeZone: string): Intl.DateTimeFormat {
+  const id = `${style} ${timeZone}`;
+  let format = timeFormats.get(id);
+  if (format === undefined) {
+    format = new Intl.DateTimeFormat(LOCALE, { ...TIME_STYLES[style], timeZone });
+    timeFormats.set(id, format);
+  }
+  return format;
+}
+
+/** A moment, in epoch milliseconds, as a date and time in TIMEZONE: «30.12.2026, 15:17». */
+export function formatDateTime(epochMs: number, timeZone: string): string {
+  return timeFormat('dateTime', timeZone).format(moment(epochMs));
+}
+
+/** The date of a moment in TIMEZONE: «30.12.2026». */
+export function formatDate(epochMs: number, timeZone: string): string {
+  return timeFormat('date', timeZone).format(moment(epochMs));
+}
+
+/** The time of a moment in TIMEZONE: «15:17». */
+export function formatTime(epochMs: number, timeZone: string): string {
+  return timeFormat('time', timeZone).format(moment(epochMs));
+}
+
+const CALENDAR_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** A date without a time, `YYYY-MM-DD`, such as «30.12.2026». No timezone can shift it. */
+export function formatCalendarDate(date: string): string {
+  const match = CALENDAR_DATE.exec(date);
+  if (match === null) throw new RangeError(`Not a YYYY-MM-DD date: ${date}`);
+  const [, year = '', month = '', day = ''] = match;
+  const time = Date.UTC(Number(year), Number(month) - 1, Number(day));
+  // Date.UTC rolls 2026-02-30 over into March, and takes year 0099 for 1999.
+  if (new Date(time).toISOString().slice(0, 10) !== date) {
+    throw new RangeError(`No such date: ${date}`);
+  }
+  return timeFormat('date', 'UTC').format(time);
+}
+
+function moment(epochMs: number): number {
+  if (!Number.isSafeInteger(epochMs)) throw new RangeError(`Not epoch milliseconds: ${epochMs}`);
+  return epochMs;
+}
+
+/** VALUE, a whole number of 10^-DIGITS units, as a decimal: 1500 and 3 make "1.500". */
+function scaled(value: number, digits: number): Decimal {
+  if (!Number.isSafeInteger(value)) throw new RangeError(`Not a whole number of units: ${value}`);
+  const text = Math.abs(value)
+    .toString()
+    .padStart(digits + 1, '0');
+  return `${value < 0 ? '-' : ''}${text.slice(0, -digits)}.${text.slice(-digits)}` as Decimal;
+}

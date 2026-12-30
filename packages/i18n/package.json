@@ -9,5 +9,8 @@
   },
   "scripts": {
     "test": "vitest run"
+  },
+  "dependencies": {
+    "@motoservice/domain": "workspace:*"
   }
 }

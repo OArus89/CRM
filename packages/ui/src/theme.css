@@ -56,4 +56,8 @@
   body {
     @apply bg-background text-foreground antialiased;
   }
+  /* The page behind a modal dialog, such as the menu's drawer, stays put. */
+  html:has(dialog:modal) {
+    overflow: hidden;
+  }
 }
