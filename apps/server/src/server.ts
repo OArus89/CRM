@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { createBootstrapApp } from './bootstrap.ts';
 import type { HostProfile } from './host/index.ts';
-import { httpsUrls, serverNames } from './server-names.ts';
+import { httpsUrls, pairingHosts, serverNames } from './server-names.ts';
 import { loadTlsMaterial } from './tls-store.ts';
 import { registerWebUi } from './web-ui.ts';
 
@@ -53,7 +53,12 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     const httpsPort = (api.server.address() as AddressInfo).port;
     const urls = httpsUrls(names, httpsPort);
     bootstrap = await createBootstrapApp(
-      { caCertificatePem: tls.caCertificatePem, caFingerprint: tls.caFingerprint, httpsUrls: urls },
+      {
+        caCertificatePem: tls.caCertificatePem,
+        caFingerprint: tls.caFingerprint,
+        httpsUrls: urls,
+        pairing: { hosts: pairingHosts(names), httpsPort },
+      },
       options.logger,
     );
     await bootstrap.listen({ port: config.bootstrapPort, host });

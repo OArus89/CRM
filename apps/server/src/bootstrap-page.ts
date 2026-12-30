@@ -1,8 +1,11 @@
 import { ru } from '@motoservice/i18n';
+import { qrSvg } from './pairing-qr.ts';
 
 export type BootstrapPageData = {
   readonly caFingerprint: string;
   readonly httpsUrls: readonly string[];
+  /** The text of the pairing QR code for phones, or undefined when the server has no LAN address. */
+  readonly pairingQr?: string | undefined;
 };
 
 const HTML_ESCAPES: Record<string, string> = {
@@ -17,8 +20,11 @@ function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (char) => HTML_ESCAPES[char] ?? char);
 }
 
-/** The plain-HTTP page a new PC opens first (architecture §7.3): the CA, its fingerprint, links. */
-export function bootstrapPage({ caFingerprint, httpsUrls }: BootstrapPageData): string {
+/**
+ * The plain-HTTP page a new device opens first: for a PC, the CA, its fingerprint and the links
+ * (architecture §7.3); for a phone, the pairing QR code (§7.4).
+ */
+export function bootstrapPage({ caFingerprint, httpsUrls, pairingQr }: BootstrapPageData): string {
   const text = ru.bootstrap;
   const links = httpsUrls
     .map((url) => `<li><a href="${escapeHtml(url)}">${escapeHtml(url)}</a></li>`)
@@ -37,19 +43,30 @@ a { color: #ff6b6b; }
 .button { display: inline-block; padding: 0.75rem 1.25rem; border-radius: 0.5rem; background: #d32f2f; color: #fff; text-decoration: none; }
 code { font-size: 0.9rem; overflow-wrap: anywhere; }
 .hint { color: #9d9da6; }
+.qr svg { display: block; width: 20rem; max-width: 100%; height: auto; border-radius: 0.5rem; shape-rendering: crispEdges; }
 </style>
 </head>
 <body>
 <main>
 <h1>${escapeHtml(text.heading)}</h1>
+<h2>${escapeHtml(text.computerHeading)}</h2>
 <p>${escapeHtml(text.intro)}</p>
 <p><a class="button" href="/ca.crt" download>${escapeHtml(text.downloadCa)}</a></p>
 <p>${escapeHtml(text.fingerprintLabel)}:<br><code>${escapeHtml(caFingerprint).replaceAll(':', ':<wbr>')}</code></p>
 <p class="hint">${escapeHtml(text.fingerprintHint)}</p>
 <h2>${escapeHtml(text.addressesHeading)}</h2>
 <ul>${links}</ul>
-</main>
+${pairingQr === undefined ? '' : phoneSection(pairingQr)}</main>
 </body>
 </html>
+`;
+}
+
+/** The part of the page for a phone: the pairing QR code, which the app scans. */
+function phoneSection(pairingQr: string): string {
+  const text = ru.bootstrap;
+  return `<h2>${escapeHtml(text.phoneHeading)}</h2>
+<p>${escapeHtml(text.phoneIntro)}</p>
+<div class="qr">${qrSvg(pairingQr)}</div>
 `;
 }
