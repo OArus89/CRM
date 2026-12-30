@@ -16,10 +16,17 @@ const server = await startServer({
 
 let updater: Updater | undefined;
 let stopping = false;
+/**
+ * How long closing may take: less than the launcher gives a server told to stop (STOP_GRACE_MS in
+ * apps/launcher/src/launcher.ts, 10 s), so that the server exits by itself first.
+ */
+const CLOSE_GRACE_MS = 8_000;
 const shutDown = (code: number): void => {
   if (stopping) return;
   stopping = true;
   updater?.stop();
+  // A request that never ends must not keep the server from exiting, nor a restart from happening.
+  setTimeout(() => process.exit(code), CLOSE_GRACE_MS).unref();
   server.close().then(
     () => process.exit(code),
     (error: unknown) => {

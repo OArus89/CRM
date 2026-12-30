@@ -1,4 +1,5 @@
 import { createHash, generateKeyPairSync, type KeyObject } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -247,7 +248,7 @@ describe('checkForUpdate', () => {
     expect(first.result).toEqual({ outcome: 'staged', version: '1.1.0', restarting: false });
     expect(first.restarts).toBe(0);
     expect(first.logs).toContain('1.1.0 is ready and starts at the next restart');
-    expect(second.result).toEqual({ outcome: 'waiting', version: '1.1.0' });
+    expect(second.result).toEqual({ outcome: 'waiting', version: '1.1.0', restarting: false });
     expect(await pending()).toEqual({ version: '1.1.0', by: 'updater' });
     expect(requests.filter(({ path: url }) => url === '/files/1.1.0.tar.gz')).toHaveLength(1);
   });
@@ -299,6 +300,52 @@ describe('checkForUpdate', () => {
     expect(JSON.parse(await readFile(path.join(dataDir, 'manifests-seen.json'), 'utf8'))).toEqual({
       canary: signedAt,
     });
+  });
+
+  it('on the canary channel, restarts again into a staged update it is still waiting for', async () => {
+    publish('canary', manifest('canary', '1.1.0-canary.1'));
+    await check();
+
+    const { result, logs, restarts } = await check();
+
+    expect(result).toEqual({ outcome: 'waiting', version: '1.1.0-canary.1', restarting: true });
+    expect(logs).toEqual(['1.1.0-canary.1 is staged but not started; restarting into it']);
+    expect(restarts).toBe(1);
+  });
+
+  it('leaves everything alone while install.sh is upgrading the server', async () => {
+    await mkdir(path.join(root, '.upgrade'));
+    await mkdir(path.join(versionsDir, '0.1.0'));
+    publish('canary', manifest('canary', '1.1.0-canary.1'));
+
+    const { result, logs, restarts } = await check({ now: () => Date.now() + 2 * DAY_MS });
+
+    expect(result).toEqual({ outcome: 'installing' });
+    expect(logs).toEqual([
+      'warning: install.sh is upgrading this server, or left an upgrade unfinished: updates wait for it. If no install.sh runs, run it again to finish',
+    ]);
+    expect(restarts).toBe(0);
+    expect(await versions()).toEqual(['0.1.0', '1.0.0']);
+    expect(requests).toEqual([]);
+  });
+
+  it('leaves pending.json to install.sh when it starts during a download', async () => {
+    const release = manifest('canary', '1.1.0-canary.1');
+    const named = release.platforms[PLATFORM];
+    const bytes = tarballs.get('1.1.0-canary.1');
+    if (named === undefined || bytes === undefined) throw new Error('fixture missing');
+    publish('canary', release);
+    routes.set('/files/1.1.0-canary.1.tar.gz', () => {
+      // install.sh asks for its own version while the tarball downloads.
+      writeFileSync(path.join(dataDir, 'pending.json'), '{ "version": "1.0.9" }\n');
+      return { status: 200, body: bytes };
+    });
+
+    const { result, restarts } = await check();
+
+    expect(result).toEqual({ outcome: 'installing' });
+    expect(restarts).toBe(0);
+    expect(await pending()).toEqual({ version: '1.0.9' });
   });
 
   it('takes the newest of the canary and stable releases on the canary channel', async () => {

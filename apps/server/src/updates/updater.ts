@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { open, readFile, rename, rm } from 'node:fs/promises';
+import { lstat, open, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { syncToDisk } from '../host/index.ts';
@@ -47,8 +47,9 @@ const RECENT_FOLDER_MS = 24 * 60 * 60_000;
 
 export type CheckResult =
   | { readonly outcome: 'no-token' }
+  | { readonly outcome: 'installing' }
   | { readonly outcome: 'up-to-date' }
-  | { readonly outcome: 'waiting'; readonly version: string }
+  | { readonly outcome: 'waiting'; readonly version: string; readonly restarting: boolean }
   | { readonly outcome: 'failed'; readonly version: string }
   | { readonly outcome: 'staged'; readonly version: string; readonly restarting: boolean };
 
@@ -73,11 +74,27 @@ export async function checkForUpdate(options: UpdaterOptions): Promise<CheckResu
   const { version, dataDir, versionsDir, platform, log } = options;
   const token = await readToken(dataDir);
   if (token === undefined) return { outcome: 'no-token' };
+  if (await installing(versionsDir)) {
+    log.warn(
+      'install.sh is upgrading this server, or left an upgrade unfinished: updates wait for it. If no install.sh runs, run it again to finish',
+    );
+    return { outcome: 'installing' };
+  }
   const state = stateSchema.parse(
     JSON.parse(await readFile(path.join(dataDir, 'state.json'), 'utf8')),
   );
   const pending = await readPending(dataDir);
   const held = await readHeld(dataDir);
+  // install.sh writes pending.json itself, so the updater changes it only while install.sh hasn't
+  // started since and the file is as it was read.
+  const undisturbed = async (): Promise<boolean> => {
+    const now = await readPending(dataDir);
+    return (
+      !(await installing(versionsDir)) &&
+      now?.version === pending?.version &&
+      now?.byUpdater === pending?.byUpdater
+    );
+  };
 
   // Versions that failed go, which install.sh never installs again, and so do older versions
   // except the previous one, unless install.sh may have just put one there to go back to. A newer
@@ -153,7 +170,8 @@ export async function checkForUpdate(options: UpdaterOptions): Promise<CheckResu
     pending?.byUpdater === true &&
     complete &&
     pending.version !== version &&
-    pending.version !== best?.version
+    pending.version !== best?.version &&
+    (await undisturbed())
   ) {
     await rm(path.join(dataDir, PENDING_FILE), { force: true });
     await syncToDisk(dataDir);
@@ -164,7 +182,14 @@ export async function checkForUpdate(options: UpdaterOptions): Promise<CheckResu
   const target = best.platforms[platform];
   if (target === undefined) throw new Error(`${best.version} has no ${platform} build`);
   if (pending?.version === best.version && (await isStaged(versionsDir, best.version))) {
-    return { outcome: 'waiting', version: best.version };
+    // On a canary server, a staged request still waiting means the restart into it never came
+    // about, so it is asked for again.
+    const restarting = options.channel === 'canary' && (await undisturbed());
+    if (restarting) {
+      log.info(`${best.version} is staged but not started; restarting into it`);
+      options.restart();
+    }
+    return { outcome: 'waiting', version: best.version, restarting };
   }
   const download = path.join(
     versionsDir,
@@ -181,6 +206,12 @@ export async function checkForUpdate(options: UpdaterOptions): Promise<CheckResu
     await rm(download, { force: true });
   }
 
+  if (!(await undisturbed())) {
+    log.info(
+      `${best.version} is staged, but install.sh has started meanwhile, so it leaves pending.json to it`,
+    );
+    return { outcome: 'installing' };
+  }
   await writePending(dataDir, best.version);
   const restarting = options.channel === 'canary';
   if (restarting) {
@@ -294,6 +325,22 @@ async function readHeld(dataDir: string): Promise<string | undefined> {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
   }
+}
+
+/**
+ * Whether install.sh is upgrading this server, or left an upgrade unfinished, which the next
+ * install.sh finishes first (architecture §6): its .upgrade folder next to versions/.
+ */
+async function installing(versionsDir: string): Promise<boolean> {
+  for (const name of ['.upgrade', '.upgrade.new']) {
+    try {
+      await lstat(path.join(path.dirname(versionsDir), name));
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+  return false;
 }
 
 /** pending.json, which the launcher reads at its next start (architecture §6). */

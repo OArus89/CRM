@@ -330,6 +330,7 @@ One fine-grained token, with read-only access to this repository's contents, shi
    - Connected clients get a warning 5 minutes before the restart.
    - **Until the settings exist (#24):** a canary server restarts into the update at once; a stable server installs it at its next restart. If the channels stop offering that version to the server before then, for instance because its rollout was paused, the updater withdraws its request from `pending.json`. It marks its requests (`"by": "updater"`), so it never withdraws one from `install.sh`, and it never acts on a check that couldn't read every channel.
 4. **Switch:** the server writes `pending.json` naming the new version and exits with code 75. The launcher then starts the new version (§6, The launcher).
+   - **Beside install.sh:** while `install.sh` upgrades the server, or after it left an upgrade unfinished (`/opt/motoservice/.upgrade`), the updater does nothing until it is done. Before it writes or withdraws a request, it checks that `install.sh` hasn't started meanwhile and that `pending.json` is as it read it.
 5. **Start-up of the new version:**
    - If migrations are pending, it **always makes a pre-migration backup first**, however it was installed.
    - It then migrates in one transaction (SQLite DDL is transactional), runs the integrity checks, and reports "ready" to the launcher.
