@@ -1,13 +1,13 @@
 # Release process: Git, CI, canary and stable updates
 
-Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the CI, and the GitHub Releases that carry release bundles and signed channel manifests. The update mechanism and the feeds are described in [architecture.md](architecture.md) §8.
+Repository: <https://github.com/OArus89/CRM> (public, under AGPL-3.0-only). It hosts the source, the CI, and the GitHub Releases that carry release bundles and signed channel manifests. The update mechanism and the feeds are described in [architecture.md](architecture.md) §8.
 
 ## 1. Git workflow
 
 - **Trunk-based:** `main` is always releasable. Changes arrive only through PRs with a linear history, and nobody force-pushes.
-  - GitHub can't enforce this on a private repository on the Free plan: branch protection and rulesets need GitHub Pro.
-  - Until then, convention and the local pre-push hook in `.githooks/` enforce it (`git config core.hooksPath .githooks`). The hook refuses direct pushes to `main`.
-  - With GitHub Pro, turn on branch protection: PR required, `ci-ok` required, linear history, no force-push.
+  - A repository ruleset on `main` enforces it, and no one may bypass it: a PR is required, `ci-ok` must pass, merges are squash-only, and force-pushes and deleting `main` are blocked.
+  - No approving review is required. Agents act through the owner's account, which can't approve its own PRs; the reviewer-agent pass takes that place.
+  - The local pre-push hook in `.githooks/` refuses a direct push to `main` before it leaves (`git config core.hooksPath .githooks`).
 - **One monorepo:** the server, the web client and the Android app live in the same repository, under the same rules.
 - **One branch per issue:** `<type>/<issue>-<slug>`, for example `feat/42-work-order-status-history`.
 - **PR titles** follow Conventional Commits: `feat:`, `fix:`, `perf:`, `refactor:`, `test:`, `docs:`, `chore:`, with `!` marking a breaking change. PRs are squash-merged, so the PR title becomes the commit message, which drives the version bump and the changelog.
@@ -16,15 +16,19 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
 - **Access:**
   - The development PC pushes over SSH with a repository deploy key: host alias `github-crm` in `~/.ssh/config`, remote `git@github-crm:OArus89/CRM.git`.
   - CI uses the built-in `GITHUB_TOKEN`.
-- **The repository is private, but treat it as shared:**
-  - Never commit secrets, signing keys, tokens, real customer data or real workshop data.
+- **The repository is public** (owner decision, 2026-12-30), and so is its history:
+  - Never commit secrets, signing keys, tokens, real customer data or real workshop data. A pushed commit can't be taken back: treat a secret that reached GitHub as leaked, and replace it.
   - Test data and fixtures are synthetic.
+  - Commits carry the account's noreply address, never a personal one: `user.email` is `261634427+OArus89@users.noreply.github.com`, and merges pass it too (`gh pr merge --squash --author-email <address>`).
+  - **Guards:** the `secrets` CI job scans the whole history with gitleaks; GitHub secret scanning with push protection refuses a push that holds a known kind of token; vulnerabilities are reported privately (`SECURITY.md`).
+  - **Pull requests from forks:** their CI runs with a read-only `GITHUB_TOKEN` and no secrets, and only once the owner approves the run. `canary.yml` acts only on CI runs of pushes to this repository.
 
 ## 2. CI: `ci.yml` (every PR and every push to `main`)
 
 | Job | Runner | Checks |
 |---|---|---|
 | static | ubuntu-latest | lint, format, typecheck, the code-language check, shipped-migration immutability; `openapi.json` and the generated clients are up to date; oasdiff finds no breaking change to `/api/v1` against the latest stable release |
+| secrets | ubuntu-latest | gitleaks, pinned and checksum-verified, over the whole history: every branch and tag |
 | test | ubuntu-latest **and** windows-latest | Vitest: domain, use cases against real SQLite files, permission matrix, route permission declarations, optimistic-concurrency conflicts, launcher and updater logic. Windows runs because development happens on Windows |
 | migrations | ubuntu-latest | migrate an empty database; upgrade every database in `test-fixtures/db/` to the latest schema and run integrity checks; backup → restore round trip |
 | e2e | ubuntu-latest | Playwright (Chromium): the web client against a built server, at 1366 px and 360 px |
@@ -36,7 +40,7 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
 - One aggregate job, `ci-ok`, is the only required check for merging.
 - It fails if any job it depends on failed, and treats path-skipped jobs as passed. Without it, a skipped required job would block the merge forever.
 
-**Minutes budget.** A private repository has a limited monthly quota of GitHub-hosted runner minutes, and Windows minutes count double (check the current quota under Settings → Billing). So CI is economical:
+**Keeping CI quick.** GitHub-hosted runners cost nothing for a public repository, so what CI must save is waiting time:
 - **Path filters:**
   - the android job runs only when `apps/android/`, `packages/contracts/` or the workflows change;
   - the e2e and package jobs run only when server or web code changes;
@@ -46,7 +50,7 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
 
 **If hosted jobs stop starting,** check Settings → Billing first. A billing problem blocked them for this account in October 2026; they ran again by December 2026.
 
-**If the quota still runs short:** a self-hosted runner on the test host can take over the Linux jobs (`ladoga-staging` has KVM for the Android emulator). That needs the owner's approval, and the runner must be resource-limited so it doesn't disturb Ladoga staging.
+**No self-hosted runners,** not even on the test host: the repository is public, and a pull request from a fork could run its own code on one.
 
 ## 3. Channels
 
@@ -63,7 +67,7 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
 **Test server: `ladoga-staging`**
 - An Ubuntu 24.04 LTS machine in the developer's LAN (4 cores, 15 GB RAM, KVM) that also hosts Ladoga's staging environment.
 - MotoService runs there as its own systemd service, under its own user, on ports 8443/8088. Ports 80, 8080 and 5050 belong to Ladoga.
-- It follows the canary channel through the `github` feed, with a read-only fine-grained token.
+- It follows the canary channel through the `github` feed, with no token, and checks every 15 minutes (`"updateCheckMinutes": 15` in `/etc/motoservice/config.json`; the default is 240).
 - Synthetic data only (spec §20).
 - **Never touch anything outside MotoService's own user, directories, unit and ports.** Ladoga's services, containers, nginx and firewall rules are off limits.
 - **Privileged steps** (`sudo ./install.sh`, the `motoservice` unit) are run by agents themselves.
@@ -87,14 +91,13 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
 
 **Channel manifests:**
 - Each is an asset of a rolling release: `canary.json` on the `channel-canary` release, `stable.json` on `channel-stable`. Only the release workflows update them, under one shared `concurrency` group.
-- Every server reads them through the `github` feed with a read-only token: the test server on canary, production images on stable (O3).
+- Every server reads them through the `github` feed, with no token: the test server on canary, production images on stable (O3).
 - **Contents:**
   - the version and minimum version for a direct upgrade;
   - `issuedAt`, when it was signed, so that servers refuse a stale copy (architecture §8);
   - per-platform (`linux-x64`) URLs, sizes and SHA-256;
   - `rolloutPercent` and `paused`;
   - the Russian «Что нового» text;
-  - optionally `feedToken`, a replacement for the read-only feed token (architecture §8, Feed token);
   - Ed25519 signatures, in an envelope around the signed text (architecture §8, Server).
 
 **Android versionCode**
@@ -107,8 +110,8 @@ Repository: <https://github.com/OArus89/CRM> (private). It hosts the source, the
 | Key | Used by | Protection |
 |---|---|---|
 | canary manifest key | `canary.yml` | signs only `canary.json`. The secret `CANARY_MANIFEST_KEY`; servers know its public half as `canary-1` |
-| stable manifest key | `promote.yml`, `rollout.yml` | a secret of the `stable` environment, which only `main` can use (a deployment branch policy), so a workflow on a PR branch can't read it. Only these two workflows name that environment, and a change to that needs the owner's approval. GitHub Free can't require a reviewer there, so the gate is who starts the workflow (§5). It is made with `promote.yml`; until then, servers trust no `stable.json` |
-| feed token | the test server, production images | a fine-grained token with read-only access to this repository's contents, in `/var/lib/motoservice/feed-token` (mode 0600). Its planned replacement travels in the signed manifests; after a leak, every server is re-keyed by hand (architecture §8, Feed token) |
+| stable manifest key | `promote.yml`, `rollout.yml` | a secret of the `stable` environment, which only `main` can use (a deployment branch policy), so a workflow on a PR branch can't read it. Only these two workflows name that environment, and a change to that needs the owner's approval. The environment also waits for the owner's approval (§5). It is made with `promote.yml`; until then, servers trust no `stable.json` |
+| feed token | no server now | optional: a read-only token in `/var/lib/motoservice/feed-token` (mode 0600). The public Releases need none; a token raises GitHub's hourly request limit, or reads a private repository (architecture §8, Feeds) |
 | APK signing keystore | `canary.yml`, `promote.yml` | one key for every channel. The owner keeps an offline backup: if it is lost, every phone must uninstall and reinstall the app |
 
 - **Verification:** servers refuse a manifest that doesn't verify against the public keys built into them.
@@ -140,7 +143,7 @@ It starts when `ci.yml` has passed on a push to `main` (`workflow_run`), in the 
 
 It is triggered by hand (`workflow_dispatch`) in the `stable` environment. Input: a canary version the owner tested on the test server.
 
-**The gate:** only the owner starts it, from the Actions tab, or an agent the owner told to in the conversation. GitHub Free can't require a reviewer on the `stable` environment of a private repository, and agents act through the owner's account, so this rule is the gate.
+**The gate:** only the owner starts it, from the Actions tab, or an agent the owner told to in the conversation. The `stable` environment then waits for the owner's approval, under Review deployments. Agents act through the owner's account, so they could approve it too: an agent approves only a run the owner told it to start.
 
 1. **Checks:**
    - the canary has soaked for at least 3 days on the test server and phones (the owner may shorten this for a hotfix);
@@ -158,7 +161,6 @@ It is triggered by hand (`workflow_dispatch`) in the `stable` environment. Input
 ### `rollout.yml`: run by hand, in the `stable` environment
 
 - Changes `rolloutPercent`, or sets `paused: true` to stop a rollout.
-- Re-signs `stable.json` with a replacement feed token, without a new release (architecture §8, Feed token).
 - Problems are fixed forward with `X.Y.(Z+1)`. A published release is never silently replaced.
 
 ## 6. Update behaviour in the field
@@ -189,7 +191,7 @@ It is triggered by hand (`workflow_dispatch`) in the `stable` environment. Input
 - **No telemetry by default.**
 - **Problem reports:**
   - «Сообщить о проблеме» in the web UI and in the app collects a diagnostics zip on the server: logs, versions and settings, with no database and no personal data. The owner downloads it from the UI.
-  - Customers have no access to the private repository. They send the zip to the vendor, who files the GitHub issue. Diagnostics never contain personal data anyway.
+  - Customers send the zip to the vendor, who files the GitHub issue without attaching it, since issues are public. Diagnostics never contain personal data anyway.
 - **Crash reports:** an opt-in option may come later, after a privacy review.
 
 ## 7. Manual checklist (before every stable promotion)

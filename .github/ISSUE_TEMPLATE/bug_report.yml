@@ -1,0 +1,29 @@
+name: Bug report
+description: MotoService does something other than what the spec or the docs say.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Report a security problem privately instead, as SECURITY.md describes.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The server version from its status page or GET /api/v1/meta, and the app version when the app is involved.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The lines of journalctl -u motoservice around the problem. Remove anything private first, since issues are public.
+      render: text

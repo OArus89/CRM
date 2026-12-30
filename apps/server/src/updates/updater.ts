@@ -46,7 +46,6 @@ export type UpdaterOptions = {
 const RECENT_FOLDER_MS = 24 * 60 * 60_000;
 
 export type CheckResult =
-  | { readonly outcome: 'no-token' }
   | { readonly outcome: 'installing' }
   | { readonly outcome: 'up-to-date' }
   | { readonly outcome: 'waiting'; readonly version: string; readonly restarting: boolean }
@@ -82,7 +81,6 @@ const stateSchema = z.object({
 export async function checkForUpdate(options: UpdaterOptions): Promise<CheckResult> {
   const { version, dataDir, versionsDir, platform, log } = options;
   const token = await readToken(dataDir);
-  if (token === undefined) return { outcome: 'no-token' };
   if (await installing(versionsDir)) {
     log.warn(
       'install.sh is upgrading this server, or left an upgrade unfinished: updates wait for it. If no install.sh runs, run it again to finish',
@@ -295,7 +293,6 @@ export function startUpdater(
   let timer: NodeJS.Timeout | undefined;
   let stopped = false;
   let running: Promise<CheckResult> | undefined;
-  let toldNoToken = false;
 
   const check = (): Promise<CheckResult> => {
     running ??= checkForUpdate(options).finally(() => {
@@ -307,17 +304,7 @@ export function startUpdater(
     if (stopped) return;
     timer = setTimeout(() => {
       check()
-        .then(
-          (result) => {
-            if (result.outcome === 'no-token' && !toldNoToken) {
-              toldNoToken = true;
-              options.log.info(
-                'There is no feed token, so updates are off: give one with install.sh --feed-token-file',
-              );
-            }
-          },
-          (error: unknown) => options.log.warn(`The update check failed: ${describe(error)}`),
-        )
+        .catch((error: unknown) => options.log.warn(`The update check failed: ${describe(error)}`))
         .finally(() => schedule(options.checkEveryMs));
     }, delay);
     timer.unref();

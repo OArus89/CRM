@@ -23,8 +23,11 @@ const releaseSchema = z.object({
 export type FeedOptions = {
   /** The repository in the GitHub API, such as DEFAULT_FEED_URL. */
   readonly url: string;
-  /** The read-only feed token (architecture §8, Feed token). */
-  readonly token: string;
+  /**
+   * A read-only token, or undefined to read the feed anonymously, which this public repository
+   * allows (architecture §8, Feeds).
+   */
+  readonly token: string | undefined;
   readonly userAgent: string;
 };
 
@@ -41,12 +44,12 @@ function checkFeedUrl(url: URL): void {
  * The `github` feed (architecture §8, Feeds): a channel's manifest is an asset of its rolling
  * release, channel-canary or channel-stable, and a release tarball an asset of its release. It is
  * untrusted transport: what it serves counts only once the manifest's signature and the tarball's
- * SHA-256 check out. The token goes to the feed's own origin only. GitHub answers there with a
- * redirect to its file host, which is followed without the token.
+ * SHA-256 check out. A token, when there is one, goes to the feed's own origin only. GitHub
+ * answers there with a redirect to its file host, which is followed without the token.
  */
 export class GithubFeed {
   readonly #base: URL;
-  readonly #token: string;
+  readonly #token: string | undefined;
   readonly #userAgent: string;
 
   constructor(options: FeedOptions) {
@@ -66,7 +69,7 @@ export class GithubFeed {
       await this.#checkRepository(signal);
       return undefined;
     }
-    await ok(response);
+    await this.#ok(response);
     let release: z.output<typeof releaseSchema>;
     try {
       release = releaseSchema.parse(await response.json());
@@ -114,22 +117,34 @@ export class GithubFeed {
   }
 
   /**
-   * After a 404 for a release: GitHub answers 404 too for a private repository the token can't
-   * see, which must not pass for a channel that has no release yet.
+   * After a 404 for a release: GitHub answers 404 too for a repository that is private, to a token
+   * that can't see it or to no token at all, which must not pass for a channel that has no release
+   * yet.
    */
   async #checkRepository(signal: AbortSignal): Promise<void> {
     const repository = new URL(this.#base.href.replace(/\/$/, ''));
     const response = await this.#fetch(repository, 'application/vnd.github+json', signal);
     if (response.status === 404) {
       await response.body?.cancel();
-      throw new FeedError(`the feed token can't see ${repository.pathname} (HTTP 404)`);
+      throw new FeedError(
+        this.#token === undefined
+          ? `${repository.pathname} is missing, or private and needs a feed token (HTTP 404)`
+          : `the feed token can't see ${repository.pathname} (HTTP 404)`,
+      );
     }
-    await (await ok(response)).body?.cancel();
+    await (await this.#ok(response)).body?.cancel();
   }
 
   /** A release asset, or a file a signed manifest names. */
   async #open(url: string, signal: AbortSignal): Promise<Response> {
-    return await ok(await this.#fetch(new URL(url), 'application/octet-stream', signal));
+    return await this.#ok(await this.#fetch(new URL(url), 'application/octet-stream', signal));
+  }
+
+  /** RESPONSE if it succeeded, or else a FeedError that says why the feed refused. */
+  async #ok(response: Response): Promise<Response> {
+    if (response.ok) return response;
+    await response.body?.cancel();
+    throw new FeedError(refusal(response, this.#token !== undefined));
   }
 
   /**
@@ -143,7 +158,7 @@ export class GithubFeed {
       checkFeedUrl(next);
       const headers: Record<string, string> = { accept, 'user-agent': this.#userAgent };
       if (next.origin === this.#base.origin) {
-        headers.authorization = `Bearer ${this.#token}`;
+        if (this.#token !== undefined) headers.authorization = `Bearer ${this.#token}`;
         headers['x-github-api-version'] = '2022-11-28';
       }
       const response = await fetch(next, { headers, redirect: 'manual', signal });
@@ -157,14 +172,21 @@ export class GithubFeed {
   }
 }
 
-async function ok(response: Response): Promise<Response> {
-  if (response.ok) return response;
-  await response.body?.cancel();
-  throw new FeedError(
-    response.status === 401 || response.status === 403
-      ? `the feed refused the token (HTTP ${response.status})`
-      : `the feed answered HTTP ${response.status}`,
-  );
+/**
+ * Why the feed answered RESPONSE with an error. GitHub limits the requests of each address with no
+ * token, and of each token, per hour: it answers 403 or 429 once they are used up.
+ */
+function refusal(response: Response, withToken: boolean): string {
+  const { status, headers } = response;
+  if (status === 429 || headers.get('x-ratelimit-remaining') === '0') {
+    const reset = new Date(Number(headers.get('x-ratelimit-reset')) * 1000);
+    const until = reset.getTime() > 0 ? ` until ${reset.toISOString()}` : '';
+    return `the feed's rate limit is used up${until} (HTTP ${status})`;
+  }
+  if (withToken && (status === 401 || status === 403)) {
+    return `the feed refused the token (HTTP ${status})`;
+  }
+  return `the feed answered HTTP ${status}`;
 }
 
 async function readText(response: Response, limit: number): Promise<string> {

@@ -1,0 +1,16 @@
+name: Feature request
+description: Something a workshop needs that MotoService doesn't do yet.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What the workshop needs
+      description: The task, who does it, and how it's done today.
+    validations:
+      required: true
+  - type: input
+    id: spec
+    attributes:
+      label: Spec reference
+      description: The section or requirement ID in the product spec, if there is one, such as §9.4 or WO-003.

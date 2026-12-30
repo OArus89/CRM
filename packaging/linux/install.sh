@@ -44,7 +44,7 @@ Options:
   --https-port PORT        port of the CRM and its API (default 8443)
   --bootstrap-port PORT    port of the certificate page for new PCs (default 8088)
   --channel canary|stable  update channel (default stable)
-  --feed-token-file FILE   read-only token for the update feed
+  --feed-token-file FILE   token for the update feed; its public releases need none
   --open-firewall          open both ports in ufw or firewalld
   --no-start               enable the service for the next boot without starting it
   --downgrade              install a release older than the installed one, which can lose
@@ -130,8 +130,8 @@ write_data_file() {
   ' sh "$DATA_DIR/$1" "${2:-027}"
 }
 
-# The feed token lives in the data folder, readable by the service alone, which replaces it when a
-# signed channel manifest brings a new one (architecture §8, Feed token): write_token < TOKEN
+# The optional feed token lives in the data folder, readable by the service alone (architecture §8,
+# Feeds): write_token < TOKEN
 write_token() {
   write_data_file feed-token 077
 }
@@ -210,9 +210,9 @@ begin_upgrade() {
   mkdir -m 0700 "$UPGRADE_DIR.new"
   printf '%s %s\n' "$previous_version" "$version" >"$UPGRADE_DIR.new/versions"
   save_copy "$CONFIG_FILE" config.json
-  # The service may replace the feed token itself, from a signed manifest, so only an upgrade that
-  # writes one keeps the token it replaces, read as the service user like every file of the data
-  # folder, and the one it writes: putting back restores the token only while it is still that one.
+  # Only an upgrade that writes a feed token keeps the one it replaces, read as the service user
+  # like every file of the data folder, and the one it writes: putting back restores the token only
+  # while it is still that one, so a token someone wrote since is never undone.
   if [ -n "$feed_token_file" ]; then
     if runuser -u motoservice -- test -e "$DATA_DIR/feed-token"; then
       (umask 077 && read_data_file feed-token >"$UPGRADE_DIR.new/feed-token")

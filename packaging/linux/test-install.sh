@@ -243,7 +243,7 @@ expect "it is still the service's alone" "$(stat -c '%U:%G %a' "$TOKEN")" \
 expect "the API serves $v2 from the folder moved aside" "$(served)" "$v2"
 expect "nothing is left over" "$(leftovers)" 0
 
-echo "--- A feed token the service replaced since stays when the upgrade is put back"
+echo "--- A feed token written since stays when the upgrade is put back"
 # The same, except that the service, running again after the power came back, replaced the token
 # the install wrote, as a signed manifest can ask; finishing first then leaves the token alone.
 systemctl stop motoservice

@@ -23,8 +23,9 @@ const KEYS: TrustedKey[] = [
 type Reply = { status: number; headers?: Record<string, string>; body?: string | Buffer };
 
 /**
- * A feed like GitHub's: the API (feed) wants the token and redirects asset downloads to its file
- * host (files), another origin. Both serve the same routes.
+ * A feed like GitHub's: the API (feed) wants the token, or no token at all for a public repository,
+ * and redirects asset downloads to its file host (files), another origin. Both serve the same
+ * routes.
  */
 const routes = new Map<string, () => Reply>();
 const requests: {
@@ -32,6 +33,7 @@ const requests: {
   path: string;
   authorization: string | undefined;
 }[] = [];
+let publicRepository = false;
 let feed: http.Server;
 let files: http.Server;
 let base: string;
@@ -172,7 +174,9 @@ function serve(server: 'feed' | 'files'): http.Server {
     requests.push({ server, path: url, authorization: request.headers.authorization });
     const route = routes.get(url);
     const api = url.startsWith('/repos/') || url.startsWith('/repositories/');
-    if (api && request.headers.authorization !== `Bearer ${TOKEN}`) {
+    const authorization = request.headers.authorization;
+    const anonymous = publicRepository && authorization === undefined;
+    if (api && authorization !== `Bearer ${TOKEN}` && !anonymous) {
       response.writeHead(401).end();
     } else if (route === undefined) {
       response.writeHead(404).end();
@@ -206,6 +210,7 @@ afterAll(async () => {
 beforeEach(async () => {
   routes.clear();
   requests.length = 0;
+  publicRepository = false;
   root = await mkdtemp(path.join(os.tmpdir(), 'motoservice-updater-'));
   dataDir = path.join(root, 'data');
   versionsDir = path.join(root, 'versions');
@@ -654,12 +659,54 @@ describe('checkForUpdate', () => {
     expect(logs).toEqual([]);
   });
 
-  it('does nothing without a feed token', async () => {
+  it('reads a public repository without a token when the server has none', async () => {
+    publicRepository = true;
     await rm(path.join(dataDir, 'feed-token'));
     publish('canary', manifest('canary', '1.1.0-canary.1'));
 
-    expect((await check()).result).toEqual({ outcome: 'no-token' });
-    expect(requests).toEqual([]);
+    const { result, logs } = await check();
+
+    expect(result).toEqual({ outcome: 'staged', version: '1.1.0-canary.1', restarting: true });
+    expect(logs).toEqual([
+      'Downloading 1.1.0-canary.1',
+      '1.1.0-canary.1 is ready; restarting into it',
+    ]);
+    expect(requests.length).toBeGreaterThan(0);
+    expect(requests.every(({ authorization }) => authorization === undefined)).toBe(true);
+    expect(await pending()).toEqual({ version: '1.1.0-canary.1', by: 'updater' });
+  });
+
+  it('says when a repository read without a token is missing or private, which GitHub answers with 404', async () => {
+    publicRepository = true;
+    await rm(path.join(dataDir, 'feed-token'));
+    routes.set('/repos/test', () => ({ status: 404 }));
+
+    const { result, logs } = await check({
+      keys: KEYS.filter(({ channel }) => channel === 'canary'),
+    });
+
+    expect(result).toEqual({ outcome: 'up-to-date' });
+    expect(logs).toEqual([
+      'warning: Could not read the canary manifest: /repos/test is missing, or private and needs a feed token (HTTP 404)',
+    ]);
+  });
+
+  it('says until when the feed has used up its rate limit', async () => {
+    publicRepository = true;
+    await rm(path.join(dataDir, 'feed-token'));
+    routes.set('/repos/test/releases/tags/channel-canary', () => ({
+      status: 403,
+      headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1767000000' },
+    }));
+
+    const { result, logs } = await check({
+      keys: KEYS.filter(({ channel }) => channel === 'canary'),
+    });
+
+    expect(result).toEqual({ outcome: 'up-to-date' });
+    expect(logs).toEqual([
+      `warning: Could not read the canary manifest: the feed's rate limit is used up until ${new Date(1_767_000_000_000).toISOString()} (HTTP 403)`,
+    ]);
   });
 
   it('says when the feed token cannot see the repository, which GitHub answers with 404', async () => {
@@ -760,8 +807,7 @@ describe('checkForUpdate', () => {
 });
 
 describe('startUpdater', () => {
-  it('checks soon after the start, and says once that there is no feed token', async () => {
-    await rm(path.join(dataDir, 'feed-token'));
+  it('checks soon after the start, then again after each interval', async () => {
     const run: Run = { logs: [], restarts: 0 };
     const updater = startUpdater({
       ...options(run),
@@ -772,8 +818,29 @@ describe('startUpdater', () => {
     await new Promise((resolve) => setTimeout(resolve, 200));
     updater.stop();
 
-    expect(run.logs).toEqual([
-      'There is no feed token, so updates are off: give one with install.sh --feed-token-file',
-    ]);
+    const checks = requests.filter(
+      ({ path: url }) => url === '/repos/test/releases/tags/channel-canary',
+    );
+    expect(checks.length).toBeGreaterThan(1);
+    expect(run.logs).toEqual([]);
+  });
+
+  it('says when a check fails, and checks again later', async () => {
+    await rm(path.join(dataDir, 'feed-token'));
+    await mkdir(path.join(dataDir, 'feed-token'));
+    const run: Run = { logs: [], restarts: 0 };
+    const updater = startUpdater({
+      ...options(run),
+      firstCheckAfterMs: 0,
+      checkEveryMs: 10,
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    updater.stop();
+
+    expect(run.logs.length).toBeGreaterThan(1);
+    expect(run.logs.every((line) => line.startsWith('warning: The update check failed: '))).toBe(
+      true,
+    );
   });
 });

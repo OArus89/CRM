@@ -124,7 +124,7 @@ An implementer starts by reading CLAUDE.md, its issue, the module doc, and the s
    - pnpm, strict TypeScript, lint and format, Vitest, `.gitattributes` (LF).
    - A Gradle skeleton in `apps/android`.
    - `ci.yml` with the static, test (ubuntu + windows) and android jobs.
-   - Protecting `main`: a `prepare` script enables the pre-push hook from `.githooks/`. Branch protection too, if the account moves to GitHub Pro.
+   - Protecting `main`: a `prepare` script enables the pre-push hook from `.githooks/`, and a repository ruleset enforces PRs and `ci-ok` on GitHub (release-process §1).
 2. **Server skeleton:**
    - Fastify over HTTPS with a certificate from a generated CA, the HTTP bootstrap page, `GET /api/v1/meta`, and the OpenAPI export with client generation.
    - Configurable ports and listen address (architecture §6).
@@ -137,7 +137,7 @@ An implementer starts by reading CLAUDE.md, its issue, the module doc, and the s
    - Signed manifests on the rolling `channel-canary` release, and prerelease publishing.
    - Update-path and rollback tests.
    - **Test server:**
-     - An agent runs `sudo ./install.sh` on `ladoga-staging` once: `--listen 192.168.1.236`, ports 8443/8088, and the read-only feed token.
+     - An agent runs `sudo ./install.sh` on `ladoga-staging` once: `--channel canary --listen 192.168.1.236`, ports 8443/8088. No feed token: the Releases are public.
      - Privileged commands go through `scripts/dev/test-server-sudo.ps1`, which takes the sudo password from Windows Credential Manager (CLAUDE.md, Test server).
      - From then on the server follows canary by itself.
      - Agents never change anything on that host outside MotoService's own user, directories, unit and ports (release-process §3).
@@ -193,7 +193,7 @@ services (price list) ────────────┴─► work orders 
 - Work orders split into issues: core + status machine; items + totals; assignments; status history; print view.
 - The Android mobile workspace follows the work-order contract.
 - QA writes the E2E tests for spec scenarios A and B alongside.
-- **Production image** (O11): Ubuntu Server LTS with MotoService installed by `install.sh --channel stable --no-start`, plus the read-only feed token. The workshop CA, the setup code and the install ID are created on the customer's first boot, never in the image (architecture §6). The pilot runs on it.
+- **Production image** (O11): Ubuntu Server LTS with MotoService installed by `install.sh --channel stable --no-start`. The workshop CA, the setup code and the install ID are created on the customer's first boot, never in the image (architecture §6). The pilot runs on it.
 
 **Exit:**
 1. the spec §17 MVP criteria, as adapted for this edition;
@@ -212,7 +212,7 @@ Each module starts with its feature spec and contracts PR.
 ## 8. Tooling
 
 - Orca workers, or parallel Claude Code sessions with git worktrees, both fit this model.
-- Reviewer passes use `/code-review`, and all tests run in GitHub Actions. The repository is private, so Actions minutes are limited: keep workflows economical (release-process §2).
+- Reviewer passes use `/code-review`, and all tests run in GitHub Actions. Keep workflows quick: path filters behind one aggregate check (release-process §2).
 - **Before opening a PR:**
   - TypeScript implementers run `pnpm lint && pnpm typecheck && pnpm test`.
   - Android implementers run `./gradlew test` and the lint tasks.

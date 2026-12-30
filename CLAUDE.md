@@ -18,7 +18,7 @@ Key points:
 
   It replaces the cloud stack proposed in spec §8.
 - **Open decisions** (spec §19, architecture §19): ask the owner or keep the behaviour configurable. Never pick an answer silently.
-- **Private repository:** `github.com/OArus89/CRM`. Still never commit secrets, signing keys, tokens or real customer/workshop data; all test data is synthetic.
+- **Public repository:** `github.com/OArus89/CRM`, under AGPL-3.0-only. Anyone can read every commit, so never commit secrets, signing keys, tokens or real customer/workshop data; all test data is synthetic.
 - **Customers:** plan for several customer workshops, each running its own server.
 
 ## Commands
@@ -209,7 +209,8 @@ Scanned workshop labels encode `MS1:<type>:<id>`, never a URL or an IP address. 
 
 - **Branches and PRs:**
   - Trunk-based on `main`. **Never push to `main` directly**; every change goes through a PR.
-  - GitHub Free can't enforce this on a private repository, so the local pre-push hook in `.githooks/` does. Enable it with `git config core.hooksPath .githooks`.
+  - A ruleset on `main` enforces it: a PR, a green `ci-ok`, squash merges only, no force-push. The local pre-push hook in `.githooks/` refuses such a push before it leaves; enable it with `git config core.hooksPath .githooks`.
+  - **Commit email:** commits and merges carry the noreply address `261634427+OArus89@users.noreply.github.com`, never a personal one. Set it as `user.email`, and merge with `gh pr merge --squash --author-email <address>`.
   - Branch names: `<type>/<issue>-<slug>`.
   - PR titles are Conventional Commits, merged with squash. The PR body lists requirement IDs and closes the issue.
   - Merging needs green CI and a reviewer-agent pass with its findings fixed. Then the lead agent squash-merges; the owner may review any PR.
@@ -218,12 +219,13 @@ Scanned workshop labels encode `MS1:<type>:<id>`, never a URL or an IP address. 
 - **CI (GitHub Actions):**
   - Static checks (including OpenAPI freshness and oasdiff), migrations, web E2E, Android (lint, unit tests, emulator tests) and Linux packaging run on `ubuntu-latest`.
   - The TypeScript test suite also runs on `windows-latest`.
-  - The repository is private, so Actions minutes are limited. Jobs use path filters behind one required aggregate check, `ci-ok`.
+  - Jobs use path filters behind one required aggregate check, `ci-ok`, which also needs the `secrets` job: gitleaks over the whole history.
+  - **Never add a self-hosted runner:** a pull request from a fork could run its code on it.
 - **Channels:**
   - Every merge to `main` publishes an `X.Y.Z-canary.N` prerelease and a signed `canary.json`.
   - Stable `X.Y.Z` is a rebuild of a canary that the owner tested on the test server, with a signed `stable.json`.
-  - **Never start a stable promotion (`promote.yml`, `rollout.yml`) unless the owner says so in the conversation.** GitHub Free can't require a reviewer on the `stable` environment, and agents act through the owner's GitHub account.
-  - Manifests are assets of the rolling `channel-canary` / `channel-stable` releases. Every server, test and production, reads them through the GitHub API with a read-only token (O3).
+  - **Never start a stable promotion (`promote.yml`, `rollout.yml`) unless the owner says so in the conversation.** The `stable` environment waits for the owner's approval, but agents act through the owner's GitHub account: never approve a deployment there unless the owner says so either.
+  - Manifests are assets of the rolling `channel-canary` / `channel-stable` releases. Every server, test and production, reads them through the GitHub API with no token, since the Releases are public (O3).
 - **Details:** `docs/release-process.md`.
 
 ## Test server
