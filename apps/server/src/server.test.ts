@@ -110,6 +110,12 @@ describe('bootstrap server', () => {
     expect(html).toContain(`https://127.0.0.1:${server.httpsPort}/`);
   });
 
+  it('shows no pairing QR code while the server listens on loopback only', async () => {
+    const response = await get(`http://127.0.0.1:${server.bootstrapPort}/`);
+
+    expect(response.body.toString('utf8')).not.toContain('<svg');
+  });
+
   it('offers the CA certificate for download', async () => {
     const response = await get(`http://127.0.0.1:${server.bootstrapPort}/ca.crt`);
 

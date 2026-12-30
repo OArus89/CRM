@@ -46,12 +46,24 @@ export function serverNames(
 
 /** HTTPS addresses to show people: LAN addresses, or loopback when the server has no other. */
 export function httpsUrls(names: ServerNames, port: number): string[] {
+  const lan = lanHosts(names);
+  const hosts = lan.length > 0 ? lan : [...names.ipAddresses, ...names.dnsNames];
+  return hosts.map((host) => `https://${urlHost(host)}:${port}/`);
+}
+
+/**
+ * The names another device on the LAN may reach the server by: its LAN addresses first, then its
+ * mDNS name. None when the server has only loopback.
+ */
+export function lanHosts(names: ServerNames): string[] {
   const lanIps = names.ipAddresses.filter((ip) => !LOOPBACK.has(ip));
-  const hosts =
-    lanIps.length > 0
-      ? [...lanIps, ...names.dnsNames.filter((name) => !LOOPBACK.has(name))]
-      : [...names.ipAddresses, ...names.dnsNames];
-  return hosts.map((host) => `https://${host.includes(':') ? `[${host}]` : host}:${port}/`);
+  if (lanIps.length === 0) return [];
+  return [...lanIps, ...names.dnsNames.filter((name) => !LOOPBACK.has(name))];
+}
+
+/** HOST as a URL writes it: an IPv6 address in brackets. */
+export function urlHost(host: string): string {
+  return host.includes(':') ? `[${host}]` : host;
 }
 
 function unique(values: readonly string[]): string[] {

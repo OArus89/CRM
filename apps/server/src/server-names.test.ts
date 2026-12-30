@@ -1,6 +1,6 @@
 import type os from 'node:os';
 import { describe, expect, it } from 'vitest';
-import { httpsUrls, serverNames } from './server-names.ts';
+import { httpsUrls, lanHosts, serverNames } from './server-names.ts';
 
 const nic = (address: string, internal = false): os.NetworkInterfaceInfo =>
   ({
@@ -51,5 +51,22 @@ describe('httpsUrls', () => {
       'https://127.0.0.1:8443/',
       'https://localhost:8443/',
     ]);
+  });
+});
+
+describe('lanHosts', () => {
+  it('lists the LAN addresses, then the mDNS name, never loopback', () => {
+    const names = {
+      dnsNames: ['localhost', 'shop.local'],
+      ipAddresses: ['127.0.0.1', '::1', '192.168.1.5', 'fd00::5'],
+    };
+
+    expect(lanHosts(names)).toEqual(['192.168.1.5', 'fd00::5', 'shop.local']);
+  });
+
+  it('is empty when the server has only loopback', () => {
+    expect(lanHosts({ dnsNames: ['localhost', 'shop.local'], ipAddresses: ['127.0.0.1'] })).toEqual(
+      [],
+    );
   });
 });
