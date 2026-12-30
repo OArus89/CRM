@@ -68,13 +68,13 @@ export const authRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clock, 
         throw new ApiError('INVALID_CREDENTIALS', 401, 'Wrong login or password');
       }
       for (const attempt of attempts) attempt.succeeded();
-      if (credentials.inHeaders) return { ...sessionOf(result.caller), token: result.token };
+      if (credentials.inHeaders) return { ...sessionOf(db, result.caller), token: result.token };
       setCookie(reply, SESSION_COOKIE, result.token, result.caller.session.expiresAt - now);
       // A browser keeps a cookie at most 400 days, so each sign-in starts the device's anew.
       if (credentials.device !== undefined) {
         setCookie(reply, DEVICE_COOKIE, credentials.device, DEVICE_COOKIE_MAX_AGE_MS);
       }
-      return sessionOf(result.caller);
+      return sessionOf(db, result.caller);
     },
   });
 
@@ -105,7 +105,7 @@ export const authRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clock, 
       tags: ['auth'],
       response: { 200: session, default: errorResponse },
     },
-    handler: (request) => sessionOf(callerOf(request)),
+    handler: (request) => sessionOf(db, callerOf(request)),
   });
 
   return Promise.resolve();

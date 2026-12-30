@@ -63,7 +63,11 @@ describe('POST /api/v1/auth/sign-in', () => {
       url: '/api/v1/auth/session',
       headers: credentialHeaders(device, result.token),
     });
-    expect(session.parse(check.json()).user.login).toBe('petr');
+    expect(session.parse(check.json())).toMatchObject({
+      user: { login: 'petr' },
+      // The workshop's time zone, in which a client shows its times.
+      workshop: { name: 'Test workshop', timezone: 'Europe/Moscow' },
+    });
   });
 
   it("gives a browser a cookie its scripts can't read, and no token in the body", async () => {

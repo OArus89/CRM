@@ -13,6 +13,7 @@ import {
   type SentSetup,
 } from '../setup/recovery-code-screen.tsx';
 import { SetupWizard } from '../setup/setup-wizard.tsx';
+import { PairForm } from './pair-form.tsx';
 import { AuthPage, ConnectionScreen, Splash } from './auth-page.tsx';
 import { SignInForm } from './sign-in-form.tsx';
 import { forgetUserData, refreshUserData, SignedInContext, type SignedIn } from './signed-in.ts';
@@ -98,6 +99,7 @@ function UnpairedGate({
   readonly sent: SentSetup | null;
   readonly onSent: (setup: SentSetup | null) => void;
 }) {
+  const queryClient = useQueryClient();
   const setup = useQuery(setupQuery);
   if (setup.data?.needed === true) return <SetupWizard sent={sent} onSent={onSent} />;
   if (setup.data !== undefined) {
@@ -108,6 +110,8 @@ function UnpairedGate({
       >
         <p>{ru.app.auth.unpaired.body}</p>
         <p className="text-muted-foreground">{ru.app.auth.unpaired.howTo}</p>
+        {/* Paired, the PC has no session yet: the sign-in screen comes next. */}
+        <PairForm onPaired={() => void setAccess(queryClient, { kind: 'signed-out' })} />
       </AuthPage>
     );
   }

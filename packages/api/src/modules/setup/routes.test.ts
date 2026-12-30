@@ -106,6 +106,7 @@ describe('POST /api/v1/setup', () => {
     const { user, recoveryCode, ...rest } = setupResult.parse(response.json());
     expect(user).toMatchObject({ login: 'ivan.petrov', displayName: 'Ivan Petrov' });
     expect(rest).toEqual({
+      workshop: { name: 'Moto Garage', timezone: 'Europe/Moscow' },
       permissions: [...PERMISSIONS].sort(),
       expiresAt: TEST_NOW + 30 * 24 * 60 * 60 * 1000,
     });

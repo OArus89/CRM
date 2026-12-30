@@ -204,6 +204,7 @@ data class ScanResolveRequestInput(
 @Serializable
 data class Session(
     val user: User,
+    val workshop: SessionWorkshop,
     /**
      * Every permission the user holds, such as scan.resolve. A client hides what the user may not
      * do; the server checks it anyway.
@@ -224,6 +225,15 @@ data class Session(
         val displayName: String,
     )
 }
+
+@Serializable
+data class SessionWorkshop(
+    val name: String,
+    /**
+     * The IANA time zone, such as Europe/Moscow, in which a client shows the workshop's times
+     */
+    val timezone: String,
+)
 
 @Serializable
 data class SetupDeviceInput(
@@ -270,6 +280,7 @@ data class SetupRequestInput(
 @Serializable
 data class SetupResult(
     val user: User,
+    val workshop: SessionWorkshop,
     /**
      * Every permission the user holds, such as scan.resolve. A client hides what the user may not
      * do; the server checks it anyway.
@@ -317,6 +328,7 @@ data class SignInRequestInput(
 @Serializable
 data class SignInResult(
     val user: User,
+    val workshop: SessionWorkshop,
     /**
      * Every permission the user holds, such as scan.resolve. A client hides what the user may not
      * do; the server checks it anyway.

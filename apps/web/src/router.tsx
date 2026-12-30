@@ -2,6 +2,7 @@ import { ru } from '@motoservice/i18n';
 import type { QueryClient } from '@tanstack/react-query';
 import { createRootRouteWithContext, createRoute, createRouter } from '@tanstack/react-router';
 import { AuthGate } from './auth/auth-gate.tsx';
+import { DevicesPage } from './devices/devices-page.tsx';
 import { AboutPage } from './routes/about-page.tsx';
 import { NotFoundPage } from './routes/not-found-page.tsx';
 import { PlaceholderPage } from './routes/placeholder-page.tsx';
@@ -42,6 +43,11 @@ const routeTree = rootRoute.addChildren([
   placeholderRoute('/reports', ru.app.sections.reports),
   createRoute({ getParentRoute: () => rootRoute, path: '/settings', component: SettingsPage }),
   createRoute({ getParentRoute: () => rootRoute, path: '/settings/about', component: AboutPage }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/settings/devices',
+    component: DevicesPage,
+  }),
 ]);
 
 export function createAppRouter(queryClient: QueryClient) {

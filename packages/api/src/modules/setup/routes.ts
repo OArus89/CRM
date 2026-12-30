@@ -126,7 +126,7 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
       );
       setCookie(reply, DEVICE_COOKIE, result.deviceCredential, DEVICE_COOKIE_MAX_AGE_MS);
       setCookie(reply, SESSION_COOKIE, result.sessionToken, result.caller.session.expiresAt - now);
-      return { ...sessionOf(result.caller), recoveryCode: result.recoveryCode };
+      return { ...sessionOf(db, result.caller), recoveryCode: result.recoveryCode };
     },
   });
 

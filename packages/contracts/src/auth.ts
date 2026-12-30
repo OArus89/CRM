@@ -14,6 +14,17 @@ export const session = z
       login: z.string().describe('As the server keeps it: in lowercase'),
       displayName: z.string(),
     }),
+    workshop: z
+      .object({
+        name: z.string(),
+        timezone: z
+          .string()
+          .describe(
+            "The IANA time zone, such as Europe/Moscow, in which a client shows the workshop's times",
+          ),
+      })
+      // Named, since the setup request has a workshop object of its own.
+      .meta({ id: 'SessionWorkshop' }),
     permissions: z
       .array(z.string())
       .describe(
