@@ -48,7 +48,8 @@ const CLOSE_GRACE_MS = 8_000;
 const shutDown = (code: number): void => {
   if (stopping) return;
   stopping = true;
-  updater?.stop();
+  // Not waited for: a download under way must not hold up the exit.
+  void updater?.stop();
   // A request that never ends must not keep the server from exiting, nor a restart from happening.
   setTimeout(() => process.exit(code), CLOSE_GRACE_MS).unref();
   // The exit code is the request to the launcher, so it stands even when closing fails.
