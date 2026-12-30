@@ -5,8 +5,9 @@ import path from 'node:path';
 import * as tar from 'tar';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// The second rename of a staging (the new copy into place) fails when FAIL_INTO_PLACE is set.
-const control = vi.hoisted(() => ({ failIntoPlace: false }));
+// Moving the new copy into place fails when failIntoPlace is set; removing the old one when
+// failRemoval is.
+const control = vi.hoisted(() => ({ failIntoPlace: false, failRemoval: false }));
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof FsPromises>();
   return {
@@ -16,6 +17,12 @@ vi.mock('node:fs/promises', async (importOriginal) => {
         throw Object.assign(new Error('EXDEV: cross-device link not permitted'), { code: 'EXDEV' });
       }
       return actual.rename(from, to);
+    },
+    rm: async (target: string, options?: Parameters<typeof actual.rm>[1]) => {
+      if (control.failRemoval && path.basename(target).startsWith('.retired-')) {
+        throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+      }
+      return actual.rm(target, options);
     },
   };
 });
@@ -28,6 +35,7 @@ let tarball: string;
 
 beforeEach(async () => {
   control.failIntoPlace = false;
+  control.failRemoval = false;
   root = await mkdtemp(path.join(os.tmpdir(), 'motoservice-stage-'));
   versionsDir = path.join(root, 'versions');
   const top = path.join(root, 'release', 'motoservice-1.1.0-linux-x64');
@@ -59,6 +67,16 @@ describe('stageRelease', () => {
       JSON.parse(await readFile(path.join(versionsDir, '1.1.0', 'bundle.json'), 'utf8')),
     ).toEqual({ version: '1.1.0', platform: 'linux-x64' });
     expect(await readdir(versionsDir)).toEqual(['1.1.0']);
+  });
+
+  it('counts as staged once the new copy is in place, even when the old one fails to go', async () => {
+    control.failRemoval = true;
+
+    await stageRelease(versionsDir, tarball, '1.1.0', 'linux-x64');
+
+    expect(
+      JSON.parse(await readFile(path.join(versionsDir, '1.1.0', 'bundle.json'), 'utf8')),
+    ).toEqual({ version: '1.1.0', platform: 'linux-x64' });
   });
 
   it('puts the copy that was there back when the new one cannot take its place', async () => {

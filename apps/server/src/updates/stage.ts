@@ -1,4 +1,4 @@
-import { access, lstat, mkdtemp, readdir, readFile, rename, rm } from 'node:fs/promises';
+import { access, lstat, mkdtemp, readdir, readFile, rename, rm, rmdir } from 'node:fs/promises';
 import path from 'node:path';
 import * as tar from 'tar';
 import { z } from 'zod';
@@ -56,30 +56,37 @@ export async function stageRelease(
       }
     }
     await syncToDisk(staging);
+  } catch (error) {
+    await rm(staging, { recursive: true, force: true });
+    throw error;
+  }
 
-    const target = path.join(versionsDir, version);
-    const retired = await mkdtemp(path.join(versionsDir, `.retired-${version}-`));
-    let moved = false;
+  const target = path.join(versionsDir, version);
+  let retired: string | undefined;
+  let moved = false;
+  try {
+    retired = await mkdtemp(path.join(versionsDir, `.retired-${version}-`));
     try {
       await rename(target, path.join(retired, version));
       moved = true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
-    try {
-      await rename(staging, target);
-    } catch (error) {
-      // The folder that was there goes back, which pending.json may still name.
-      if (moved) await rename(path.join(retired, version), target).catch(() => undefined);
-      await rm(retired, { recursive: true, force: true });
-      throw error;
-    }
-    await syncToDisk(versionsDir);
-    await rm(retired, { recursive: true, force: true });
+    await rename(staging, target);
   } catch (error) {
+    if (retired !== undefined) {
+      // The copy that was there goes back, which pending.json may still name. Should that fail
+      // too, the copy stays in the folder it was moved to, until tidyVersions.
+      if (moved) await rename(path.join(retired, version), target).catch(() => undefined);
+      await rmdir(retired).catch(() => undefined);
+    }
     await rm(staging, { recursive: true, force: true });
     throw error;
   }
+  // The new copy is in place, once that is on the disk. The old one may fail to go without harm:
+  // tidyVersions removes what is left of it.
+  await syncToDisk(versionsDir);
+  await rm(retired, { recursive: true, force: true }).catch(() => undefined);
 }
 
 /**

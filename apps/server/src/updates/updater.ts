@@ -53,11 +53,20 @@ export type CheckResult =
   | { readonly outcome: 'failed'; readonly version: string }
   | { readonly outcome: 'staged'; readonly version: string; readonly restarting: boolean };
 
-/** What the updater reads of the launcher's state.json, which only the launcher writes. */
+/**
+ * What the updater reads of the launcher's state.json, which only the launcher writes. It takes
+ * whatever the launcher takes (apps/launcher/src/state.ts): `previous` and `failed` may be null.
+ */
 const stateSchema = z.object({
   current: z.string(),
-  previous: z.string().optional(),
-  failed: z.array(z.string()).default([]),
+  previous: z
+    .string()
+    .nullish()
+    .transform((value) => value ?? undefined),
+  failed: z
+    .array(z.string())
+    .nullish()
+    .transform((value) => value ?? []),
 });
 
 /**

@@ -534,6 +534,16 @@ describe('checkForUpdate', () => {
     });
   });
 
+  it('reads a state.json the launcher accepts, with previous and failed null', async () => {
+    await writeFile(
+      path.join(dataDir, 'state.json'),
+      JSON.stringify({ current: '1.0.0', previous: null, failed: null }),
+    );
+    publish('canary', manifest('canary', '1.1.0-canary.1'));
+
+    expect((await check()).result.outcome).toBe('staged');
+  });
+
   it('takes no version older than the one running, and says nothing about it', async () => {
     publish('canary', manifest('canary', '1.1.0-canary.1'));
 
