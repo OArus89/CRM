@@ -839,6 +839,40 @@ describe('startUpdater', () => {
     expect(await pending()).toEqual({ version: '1.1.0-canary.1', by: 'updater' });
   });
 
+  it('starts no check once stopped, so that nothing writes after the stop', async () => {
+    publish('canary', manifest('canary', '1.1.0-canary.1'));
+    const run: Run = { logs: [], restarts: 0 };
+    const updater = startUpdater({
+      ...options(run),
+      firstCheckAfterMs: DAY_MS,
+      checkEveryMs: DAY_MS,
+    });
+
+    await updater.stop();
+
+    await expect(updater.check()).rejects.toThrow('The updater is stopped');
+    expect(requests).toEqual([]);
+    expect(run.restarts).toBe(0);
+  });
+
+  it('lets a check asked for while stopping join the one under way, and start none', async () => {
+    publish('canary', manifest('canary', '1.1.0-canary.1'));
+    const run: Run = { logs: [], restarts: 0 };
+    const updater = startUpdater({ ...options(run), firstCheckAfterMs: 0, checkEveryMs: DAY_MS });
+    while (requests.length === 0) await new Promise((resolve) => setTimeout(resolve, 1));
+
+    const stopping = updater.stop();
+    const joined = updater.check();
+    await stopping;
+
+    expect(await joined).toEqual({
+      outcome: 'staged',
+      version: '1.1.0-canary.1',
+      restarting: true,
+    });
+    expect(run.restarts).toBe(1);
+  });
+
   it('says when a check fails, and checks again later', async () => {
     await rm(path.join(dataDir, 'feed-token'));
     await mkdir(path.join(dataDir, 'feed-token'));

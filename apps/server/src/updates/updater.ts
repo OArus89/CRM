@@ -263,7 +263,7 @@ function refusal(
 }
 
 export type Updater = {
-  /** Checks now, or joins the check under way. */
+  /** Checks now, or joins the check under way. Refused once the updater is stopped. */
   check(): Promise<CheckResult>;
   /**
    * Checks no more. Settles once a check under way has ended, so that nothing writes to the data
@@ -281,6 +281,10 @@ export function startUpdater(
   let running: Promise<CheckResult> | undefined;
 
   const check = (): Promise<CheckResult> => {
+    // A stopped updater starts no check, so that once stop() settles nothing writes any more.
+    if (stopped && running === undefined) {
+      return Promise.reject(new Error('The updater is stopped'));
+    }
     running ??= checkForUpdate(options).finally(() => {
       running = undefined;
     });
