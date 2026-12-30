@@ -1,5 +1,8 @@
 import { randomBytes } from 'node:crypto';
 
+/** UUIDv7 holds its time in 48 bits. */
+const TIME_LIMIT = 2 ** 48;
+
 /** The time and counter of the last ID made, so that the next one sorts after it. */
 let lastMs = 0;
 let lastCounter = 0;
@@ -11,6 +14,10 @@ let lastCounter = 0;
  * that goes back doesn't take them back with it.
  */
 export function newId(now: number = Date.now()): string {
+  // Checked before it can become the last time: one bad time would otherwise spoil every later ID.
+  if (!Number.isSafeInteger(now) || now < 0 || now >= TIME_LIMIT) {
+    throw new RangeError(`An ID's time is in epoch milliseconds, which ${now} is not`);
+  }
   const bytes = randomBytes(16);
   let ms = Math.max(now, lastMs);
   let counter = lastCounter + 1;

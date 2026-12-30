@@ -68,6 +68,7 @@ jobs:
             migrations:
               - 'packages/db/**'
               - 'scripts/check-migrations.mjs'
+              - 'test-fixtures/db/**'
               - 'pnpm-lock.yaml'
               - '.github/workflows/ci.yml'
             android:

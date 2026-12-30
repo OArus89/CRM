@@ -21,8 +21,13 @@ function payment(db: Sqlite, workshopId: string, amount: number): { paymentId: s
 const postings = (db: Sqlite): number =>
   (db.prepare('SELECT count(*) AS count FROM audit_log').get() as { count: number }).count;
 
-function posting(workshopId: string, request: unknown, operation = 'register_payment'): Posting {
-  return { workshopId, key: 'key-1', operation, request, now: 1_798_632_000_000 };
+function posting(
+  workshopId: string,
+  request: unknown,
+  operation = 'register_payment',
+  deviceId: string | null = 'device-1',
+): Posting {
+  return { workshopId, key: 'key-1', deviceId, operation, request, now: 1_798_632_000_000 };
 }
 
 describe('postOnce', () => {
@@ -53,6 +58,21 @@ describe('postOnce', () => {
         payment(db, workshopId, 150_000),
       ),
     ).toThrow(IdempotencyKeyReusedError);
+    expect(postings(db)).toBe(1);
+  });
+
+  it("refuses another device's key, even with the same request", () => {
+    const { db, workshopId } = migratedDatabase();
+    const request = { amount: 150_000 };
+    postOnce(db, posting(workshopId, request), () => payment(db, workshopId, 150_000));
+
+    for (const deviceId of ['device-2', null]) {
+      expect(() =>
+        postOnce(db, posting(workshopId, request, 'register_payment', deviceId), () =>
+          payment(db, workshopId, 150_000),
+        ),
+      ).toThrow(IdempotencyKeyReusedError);
+    }
     expect(postings(db)).toBe(1);
   });
 

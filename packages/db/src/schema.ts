@@ -36,6 +36,11 @@ export const operations = sqliteTable(
       .references(() => workshops.id),
     /** The Idempotency-Key the client sent. */
     key: text('key').notNull(),
+    /**
+     * The paired device that sent the key, if one did: a key is that device's own, and another
+     * device sending it is refused. No foreign key, as in audit_log.
+     */
+    deviceId: text('device_id'),
     /** The use case, such as post_sale: a key is never used for another. */
     operation: text('operation').notNull(),
     /** The SHA-256 of the request: a key is never used for another request. */

@@ -6,8 +6,9 @@ import { operations } from './schema.ts';
 import { transaction, type NotAPromise } from './transaction.ts';
 
 /**
- * An Idempotency-Key sent again with another operation or another request. That is a bug in the
- * client, which gets this error, never the result of a posting it didn't ask for.
+ * An Idempotency-Key sent again with another operation or another request, or by another device.
+ * That is a bug in a client, which gets this error, never the result of a posting it didn't ask
+ * for.
  */
 export class IdempotencyKeyReusedError extends Error {
   override readonly name = 'IdempotencyKeyReusedError';
@@ -17,6 +18,8 @@ export interface Posting {
   readonly workshopId: string;
   /** The Idempotency-Key the client sent. */
   readonly key: string;
+  /** The paired device the request came from, or null if it didn't come from one. */
+  readonly deviceId: string | null;
   /** The use case, such as post_sale. */
   readonly operation: string;
   /** The request as the use case validated it: a retry must repeat it exactly. */
@@ -41,9 +44,13 @@ export function postOnce<T>(db: Sqlite, posting: Posting, post: () => NotAPromis
       .where(and(eq(operations.workshopId, posting.workshopId), eq(operations.key, posting.key)))
       .get();
     if (stored !== undefined) {
-      if (stored.operation !== posting.operation || stored.requestHash !== requestHash) {
+      if (
+        stored.operation !== posting.operation ||
+        stored.requestHash !== requestHash ||
+        stored.deviceId !== posting.deviceId
+      ) {
         throw new IdempotencyKeyReusedError(
-          `Idempotency-Key ${posting.key} was used for another request`,
+          `Idempotency-Key ${posting.key} was used for another request, or by another device`,
         );
       }
       return JSON.parse(stored.result) as NotAPromise<T>;
@@ -54,6 +61,7 @@ export function postOnce<T>(db: Sqlite, posting: Posting, post: () => NotAPromis
       .values({
         workshopId: posting.workshopId,
         key: posting.key,
+        deviceId: posting.deviceId,
         operation: posting.operation,
         requestHash,
         result: JSON.stringify(result) ?? 'null',

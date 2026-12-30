@@ -16,6 +16,7 @@ CREATE INDEX `audit_log_at` ON `audit_log` (`workshop_id`,`at`);--> statement-br
 CREATE TABLE `operations` (
 	`workshop_id` text NOT NULL,
 	`key` text NOT NULL,
+	`device_id` text,
 	`operation` text NOT NULL,
 	`request_hash` text NOT NULL,
 	`result` text NOT NULL,

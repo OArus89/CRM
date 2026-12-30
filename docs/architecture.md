@@ -506,6 +506,7 @@ Rules:
 - **Idempotent postings:**
   - Posting operations (sales, payments, stock receipts, returns, closing an order) take an `Idempotency-Key` header.
   - The key and the result are stored in `operations` inside the same transaction, and a repeated call returns the stored result. The app's upload queue retries safely.
+  - A key belongs to the device that sent it. The same key with another request, or from another device, is refused, and never answered with a result meant for someone else.
 - **Server-side totals:** `packages/domain` computes all totals on the server. Clients never send totals.
 - **Change events:**
   - `GET /api/v1/events` (SSE) publishes `{ entity, id }` after each commit, and clients invalidate their cached data.

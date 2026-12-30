@@ -32,4 +32,15 @@ describe('newId', () => {
     expect(after > before).toBe(true);
     expect(timeOf(after)).toBe(START + 2_000);
   });
+
+  it('refuses a time that is not epoch milliseconds, and the next ID is unaffected', () => {
+    const before = newId(START + 3_000);
+    for (const time of [(START + 4_000) * 1_000, Number.NaN, START + 4_000.5, -1]) {
+      expect(() => newId(time), String(time)).toThrow(RangeError);
+    }
+    const after = newId(START + 3_001);
+
+    expect(after > before).toBe(true);
+    expect(timeOf(after)).toBe(START + 3_001);
+  });
 });
