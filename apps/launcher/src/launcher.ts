@@ -86,24 +86,28 @@ export async function runLauncher(options: LauncherOptions): Promise<number> {
         // must be restored before this start (architecture §8, step 6): #20. That restore keeps
         // the comparison fair: a version that migrated the database would otherwise leave the
         // current version unable to start, and would never be blamed.
+        // The run counts as doubtful before the current version starts, so that a stop or a
+        // reboot during that start can't leave the pending version without a verdict.
+        const clock = options.now ?? Date.now;
+        const earlier = state.inconclusive?.version === candidate ? state.inconclusive : undefined;
+        const runs = (earlier?.runs ?? 0) + 1;
+        // A clock set back makes the window start again.
+        const startedAt = clock();
+        const since =
+          earlier !== undefined && earlier.since <= startedAt ? earlier.since : startedAt;
+        await updateState(dataDir, (fresh) => ({
+          ...fresh,
+          inconclusive: { version: candidate, runs, since },
+        }));
         log(
           `${candidate} never became ready (${started.reason}). Starting ${state.current} in its place`,
         );
         const fallback = await startWithAttempts(options, state.current);
         if (signal.aborted) return stopped(fallback);
         if (!fallback.ready) {
-          const now = (options.now ?? Date.now)();
-          const earlier =
-            state.inconclusive?.version === candidate ? state.inconclusive : undefined;
-          const runs = (earlier?.runs ?? 0) + 1;
-          // A clock set back makes the window start again.
-          const since = earlier !== undefined && earlier.since <= now ? earlier.since : now;
-          const minutes = Math.floor((now - since) / 60_000);
-          if (runs < INCONCLUSIVE_RUNS || now - since < INCONCLUSIVE_WINDOW_MS) {
-            await updateState(dataDir, (fresh) => ({
-              ...fresh,
-              inconclusive: { version: candidate, runs, since },
-            }));
+          const elapsed = clock() - since;
+          const minutes = Math.max(0, Math.floor(elapsed / 60_000));
+          if (runs < INCONCLUSIVE_RUNS || elapsed < INCONCLUSIVE_WINDOW_MS) {
             log(
               `${state.current} did not start either (${fallback.reason}), so the machine may be at fault: ${candidate} stays pending (doubtful run ${runs} in ${minutes} min)`,
             );

@@ -77,10 +77,10 @@ stop_holding() {
 # Files an install keeps only while it runs.
 leftovers() {
   {
-    find /opt/motoservice -maxdepth 1 \( -name '*.previous' -o -name '*.new' \
+    find /opt/motoservice -maxdepth 1 \( -name '.upgrade*' -o -name '*.new' \
       -o -name '.staging.*' -o -name '.retired.*' \)
     find /etc/systemd/system -maxdepth 1 -name 'motoservice.service.*'
-    find /etc/motoservice -maxdepth 1 -name '*.previous'
+    find /etc/motoservice -maxdepth 1 -name '*.new'
   } | wc -l
 }
 
@@ -181,16 +181,25 @@ expect "the API serves $v2" "$(served)" "$v2"
 expect "the request for 9.9.7 is withdrawn" "$(jq -r .version "$PENDING")" "$v2"
 expect "9.9.7 is not blamed" "$(jq -r '.failed | length' "$STATE")" 0
 
-echo "--- What an install that died between two renames left aside is put back"
+echo "--- What an install that died partway left is finished first"
+# As an upgrade to 9.9.7 leaves things when the power goes: its transaction begun, a new feed
+# token written, the launcher set aside before the new one is in, and the folder of $v2 moved
+# aside by a repair.
 systemctl stop motoservice
-mv -T /opt/motoservice/launcher /opt/motoservice/launcher.previous
-mkdir /opt/motoservice/.retired.ci
-mv -T "/opt/motoservice/versions/$v2" /opt/motoservice/.retired.ci/version
+mkdir -m 0700 /opt/motoservice/.upgrade
+printf '%s 9.9.7\n' "$v2" >/opt/motoservice/.upgrade/versions
+cp -p /etc/motoservice/config.json /opt/motoservice/.upgrade/config.json
+cp -p "$TOKEN" /opt/motoservice/.upgrade/feed-token
+cp "$work/token-2" "$TOKEN"
+mv -T /opt/motoservice/launcher /opt/motoservice/.upgrade/launcher
+mkdir "/opt/motoservice/.retired.$v2.ci"
+mv -T "/opt/motoservice/versions/$v2" "/opt/motoservice/.retired.$v2.ci/version"
 refused "a release whose launcher fails, after an install died" \
   "MotoService 9.9.7 did not start (crashed), so $v2 runs again" "$work/bad-launcher/install.sh"
-expect "the launcher left aside is back" "$(sha256sum </opt/motoservice/launcher/launcher.mjs)" \
+expect "the launcher set aside is back" "$(sha256sum </opt/motoservice/launcher/launcher.mjs)" \
   "$(sha256sum <"$work/second/launcher/launcher.mjs")"
-expect "the API serves $v2 from the folder left aside" "$(served)" "$v2"
+expect "the feed token from before is back" "$(cat "$TOKEN")" ci-token-1
+expect "the API serves $v2 from the folder moved aside" "$(served)" "$v2"
 expect "nothing is left over" "$(leftovers)" 0
 
 echo "--- An upgrade that stops partway is undone"

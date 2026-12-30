@@ -16,6 +16,7 @@ readonly DATA_DIR=/var/lib/motoservice
 readonly CONFIG_DIR=/etc/motoservice
 readonly CONFIG_FILE=$CONFIG_DIR/config.json
 readonly UNIT_FILE=/etc/systemd/system/motoservice.service
+readonly UPGRADE_DIR=$INSTALL_DIR/.upgrade
 readonly SERVICE=motoservice
 readonly VERSION_PATTERN='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
 # The addresses a workshop certificate can cover: PERMITTED_IP_RANGES in packages/api, which a
@@ -93,7 +94,8 @@ write_data_file() {
 
 # Puts a fresh copy of the version at versions/<version>, which the service owns so that the
 # updater can remove old versions. The copy is prepared in a root-owned folder and renamed in; one
-# already there, perhaps damaged, is first moved where the service can't reach, then deleted.
+# already there, perhaps damaged, is first moved where the service can't reach, then deleted. The
+# folder it is moved to is named after the version, for finish_died_install.
 place_version() {
   local target=$INSTALL_DIR/versions/$version
   staging=$(mktemp -d "$INSTALL_DIR/.staging.XXXXXX")
@@ -101,7 +103,7 @@ place_version() {
   chmod -R u=rwX,go=rX "$staging"
   chown -R motoservice:motoservice "$staging"
   if [ -e "$target" ] || [ -L "$target" ]; then
-    retired=$(mktemp -d "$INSTALL_DIR/.retired.XXXXXX")
+    retired=$(mktemp -d "$INSTALL_DIR/.retired.$version.XXXXXX")
     mv -T "$target" "$retired/version"
   fi
   mv -T "$staging" "$target"
@@ -127,7 +129,7 @@ cleanup() {
     set +e
     systemctl stop "$SERVICE"
     if promoted; then
-      keep_new_release
+      keep_upgrade
       systemctl start "$SERVICE"
       echo "install.sh: stopped partway, but $version had already become current, so it stays. Its log: journalctl -u motoservice" >&2
     else
@@ -139,51 +141,48 @@ cleanup() {
   fi
 }
 
-# Whether the launcher made the version being installed current: from then on it may have served
-# requests, so going back is the owner's call (architecture §8, step 7). Only the launcher writes
-# state.json, so ask with the service stopped, when the answer can't change any more.
-promoted() {
-  local state
-  state=$(read_state) || return 1
-  IFS=, read -r current failed <<<"$state"
-  [ "$version" != "$previous_version" ] && [ "$current" = "$version" ]
+# --- The upgrade, as one transaction ---
+#
+# Before an upgrade changes anything, .upgrade/ holds what it will replace: "PREVIOUS VERSION" in
+# versions, and a copy of the settings and of the feed token, or a note that there was none. The
+# launcher, its runtime and the unit are set aside there when the release's own replace them.
+# Keeping the upgrade removes the folder; putting it back restores what the folder holds. An
+# install that dies partway leaves the folder, and the next one finishes from it first.
+
+begin_upgrade() {
+  rm -rf "$UPGRADE_DIR.new"
+  mkdir -m 0700 "$UPGRADE_DIR.new"
+  printf '%s %s\n' "$previous_version" "$version" >"$UPGRADE_DIR.new/versions"
+  save_copy "$CONFIG_FILE" config.json
+  save_copy "$CONFIG_DIR/feed-token" feed-token
+  sync
+  mv -T "$UPGRADE_DIR.new" "$UPGRADE_DIR"
+  sync
 }
 
-# Puts back what an upgrade changed: the settings, the feed token, the launcher, its runtime and
-# the unit, and asks for the previous version again. Call it with the service stopped.
-put_back_upgrade() {
-  if [ -n "$previous_config" ]; then
-    printf '%s\n' "$previous_config" | write_file "$CONFIG_FILE" root:motoservice 0640
+# A copy of FILE as NAME in the folder begin_upgrade prepares, or NAME.absent if there is no FILE:
+# save_copy FILE NAME
+save_copy() {
+  if [ -e "$1" ]; then
+    cp -p -- "$1" "$UPGRADE_DIR.new/$2"
   else
-    rm -f "$CONFIG_FILE"
+    : >"$UPGRADE_DIR.new/$2.absent"
   fi
-  # Once only: a second call, after a stop partway through the first, must not remove the token
-  # the first one put back.
-  if $feed_token_changed; then
-    if [ -e "$CONFIG_DIR/feed-token.previous" ]; then
-      mv -f "$CONFIG_DIR/feed-token.previous" "$CONFIG_DIR/feed-token"
-    else
-      rm -f "$CONFIG_DIR/feed-token"
-    fi
-    feed_token_changed=false
-  fi
-  put_back_release
-  printf '{ "version": "%s" }\n' "$previous_version" | write_data_file pending.json
 }
 
-# Puts a root-owned copy of SOURCE at TARGET, in a folder only root can write, and keeps what was
-# there as TARGET.previous until keep_new_release or put_back_release: swap_in SOURCE TARGET
+# Puts a root-owned copy of SOURCE at TARGET, in a folder only root can write. During an upgrade,
+# what was there is set aside as .upgrade/NAME: swap_in SOURCE TARGET NAME
 swap_in() {
-  # An install that died between the two renames below left the only copy as TARGET.previous.
-  if [ ! -e "$2" ] && [ -e "$2.previous" ]; then
-    mv -T "$2.previous" "$2"
-  fi
-  rm -rf "$2.new" "$2.previous"
+  rm -rf "$2.new"
   cp -R "$1" "$2.new"
   chown -R root:root "$2.new"
   chmod -R u=rwX,go=rX "$2.new"
   if [ -e "$2" ]; then
-    mv -T "$2" "$2.previous"
+    if [ -d "$UPGRADE_DIR" ] && [ ! -e "$UPGRADE_DIR/$3" ]; then
+      mv -T "$2" "$UPGRADE_DIR/$3"
+    else
+      rm -rf "$2"
+    fi
   fi
   mv -T "$2.new" "$2"
 }
@@ -191,27 +190,96 @@ swap_in() {
 # What a release brings that root owns, so that the service can't change what supervises it: the
 # launcher, its runtime and the unit.
 swap_in_release() {
-  swap_in "$HERE/bundle/node" "$INSTALL_DIR/runtime"
-  swap_in "$HERE/launcher" "$INSTALL_DIR/launcher"
-  swap_in "$HERE/motoservice.service" "$UNIT_FILE"
+  swap_in "$HERE/bundle/node" "$INSTALL_DIR/runtime" runtime
+  swap_in "$HERE/launcher" "$INSTALL_DIR/launcher" launcher
+  swap_in "$HERE/motoservice.service" "$UNIT_FILE" motoservice.service
   systemctl daemon-reload
 }
 
-keep_new_release() {
-  rm -rf "$INSTALL_DIR/runtime.previous" "$INSTALL_DIR/launcher.previous" "$UNIT_FILE.previous"
-  rm -f "$CONFIG_DIR/feed-token.previous"
+# Ends the transaction; the rename makes that all or nothing.
+end_upgrade() {
+  if [ -d "$UPGRADE_DIR" ]; then
+    mv -T "$UPGRADE_DIR" "$UPGRADE_DIR.done"
+    rm -rf "$UPGRADE_DIR.done"
+  fi
 }
 
-put_back_release() {
-  local path
-  for path in "$INSTALL_DIR/runtime" "$INSTALL_DIR/launcher" "$UNIT_FILE"; do
-    rm -rf "$path.new"
-    if [ -e "$path.previous" ]; then
-      rm -rf "$path"
-      mv -T "$path.previous" "$path"
+keep_upgrade() {
+  end_upgrade
+}
+
+# Puts back what the upgrade changed: the settings, the feed token, the launcher, its runtime and
+# the unit, and asks for the previous version again. Call it with the service stopped. What it has
+# put back leaves .upgrade/, so that running it again after a stop partway changes nothing twice.
+put_back_upgrade() {
+  local from name target
+  if [ ! -d "$UPGRADE_DIR" ]; then
+    return 0
+  fi
+  read -r from _ <"$UPGRADE_DIR/versions"
+  put_back_file config.json "$CONFIG_FILE"
+  put_back_file feed-token "$CONFIG_DIR/feed-token"
+  for name in runtime launcher motoservice.service; do
+    case $name in
+      motoservice.service) target=$UNIT_FILE ;;
+      *) target=$INSTALL_DIR/$name ;;
+    esac
+    rm -rf "$target.new"
+    if [ -e "$UPGRADE_DIR/$name" ]; then
+      rm -rf "$target"
+      mv -T "$UPGRADE_DIR/$name" "$target"
     fi
   done
   systemctl daemon-reload
+  printf '{ "version": "%s" }\n' "$from" | write_data_file pending.json
+  end_upgrade
+}
+
+# put_back_file NAME TARGET
+put_back_file() {
+  if [ -e "$UPGRADE_DIR/$1" ]; then
+    write_file "$2" root:motoservice 0640 <"$UPGRADE_DIR/$1"
+  elif [ -e "$UPGRADE_DIR/$1.absent" ]; then
+    rm -f "$2"
+  fi
+}
+
+# Whether the launcher made the version being installed current: from then on it may have served
+# requests, so going back is the owner's call (architecture §8, step 7). Only the launcher writes
+# state.json, so ask with the service stopped, when the answer can't change any more:
+# promoted [FROM TO]
+promoted() {
+  local from=${1:-$previous_version} to=${2:-$version} state
+  state=$(read_state) || return 1
+  IFS=, read -r current failed <<<"$state"
+  [ "$to" != "$from" ] && [ "$current" = "$to" ]
+}
+
+# Finishes what an install that died (a power loss, a kill) left: a version folder moved aside,
+# and an upgrade in .upgrade/, which is kept if the launcher made its version current and put
+# back otherwise, as that install would have done.
+finish_died_install() {
+  local copy name from to
+  for copy in "$INSTALL_DIR"/.retired.*/version; do
+    name=${copy#"$INSTALL_DIR/.retired."}
+    name=${name%.*/version}
+    if [ -d "$copy" ] && [[ $name =~ $VERSION_PATTERN ]] && [ ! -e "$INSTALL_DIR/versions/$name" ]; then
+      mv -T "$copy" "$INSTALL_DIR/versions/$name"
+    fi
+  done
+  rm -rf "$INSTALL_DIR"/.retired.* "$INSTALL_DIR"/.staging.* "$UPGRADE_DIR.new" "$UPGRADE_DIR.done"
+  if [ ! -d "$UPGRADE_DIR" ]; then
+    return 0
+  fi
+  read -r from to <"$UPGRADE_DIR/versions"
+  step "Finishing the upgrade from $from to $to that an earlier install left"
+  systemctl stop "$SERVICE"
+  if promoted "$from" "$to"; then
+    keep_upgrade
+  else
+    put_back_upgrade
+  fi
+  systemctl start "$SERVICE"
 }
 
 # "current,failed versions separated by spaces", from state.json.
@@ -417,6 +485,8 @@ IFS=, read -r version platform <<<"$release"
 [[ $version =~ $VERSION_PATTERN ]] || fail "bundle.json names no valid version: $version"
 [ "$platform" = linux-x64 ] || fail "this release is for $platform, not linux-x64"
 
+finish_died_install
+
 installed=false
 order=0
 current=
@@ -533,23 +603,9 @@ install -d -m 0755 -o motoservice -g motoservice "$INSTALL_DIR/versions"
 install -d -m 0750 -o motoservice -g motoservice "$DATA_DIR"
 install -d -m 0750 -o root -g motoservice "$CONFIG_DIR"
 
-# An install that died between moving a version folder aside and renaming its new copy in left
-# the old one in .retired.*: it goes back where it was, unless a copy took its place.
-for copy in "$INSTALL_DIR"/.retired.*/version; do
-  if [ -d "$copy" ] && name=$(js '
-import fs from "node:fs";
-console.log(JSON.parse(fs.readFileSync(process.argv[1], "utf8")).version);
-' "$copy/bundle.json" 2>/dev/null) && [[ $name =~ $VERSION_PATTERN ]] &&
-    [ ! -e "$INSTALL_DIR/versions/$name" ]; then
-    mv -T "$copy" "$INSTALL_DIR/versions/$name"
-  fi
-done
-rm -rf "$INSTALL_DIR"/.retired.* "$INSTALL_DIR"/.staging.*
-
 staging=
 retired=
 in_flight=false
-feed_token_changed=false
 previous_version=$current
 trap cleanup EXIT
 trap 'exit 129' HUP
@@ -559,7 +615,10 @@ trap 'exit 141' PIPE
 place_version
 
 # From here on, a failed upgrade puts back what it changed.
-in_flight=$installed
+if $installed; then
+  in_flight=true
+  begin_upgrade
+fi
 
 config=$(printf '%s' "$previous_config" | js '
 import { text } from "node:stream/consumers";
@@ -571,12 +630,6 @@ console.log(JSON.stringify(next, null, 2));
 ' "$https_port" "$bootstrap_port" "$channel" "$listen")
 printf '%s\n' "$config" | write_file "$CONFIG_FILE" root:motoservice 0640
 if [ -n "$feed_token_file" ]; then
-  # Kept until the upgrade is through, in a folder only root can write.
-  rm -f "$CONFIG_DIR/feed-token.previous"
-  if [ -e "$CONFIG_DIR/feed-token" ]; then
-    cp -p "$CONFIG_DIR/feed-token" "$CONFIG_DIR/feed-token.previous"
-  fi
-  feed_token_changed=true
   write_file "$CONFIG_DIR/feed-token" root:motoservice 0640 <"$feed_token_file"
 fi
 
@@ -602,7 +655,6 @@ if ! $installed; then
   # (architecture §6, The launcher).
   printf '{\n  "current": "%s",\n  "failed": []\n}\n' "$version" | write_data_file state.json
   swap_in_release
-  keep_new_release
   systemctl enable --quiet "$SERVICE"
   sync
   if ! $start; then
@@ -646,13 +698,13 @@ else
   step "Starting MotoService $version"
   start_and_wait "$version" "$probe_host" "$https_port"
   if [ "$outcome" = ready ]; then
-    keep_new_release
+    keep_upgrade
     in_flight=false
   else
     tried=$outcome
     systemctl stop "$SERVICE"
     if promoted; then
-      keep_new_release
+      keep_upgrade
       in_flight=false
       systemctl start "$SERVICE"
       journalctl -u "$SERVICE" -n 30 --no-pager >&2 || true

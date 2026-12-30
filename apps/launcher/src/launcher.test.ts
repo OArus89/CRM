@@ -230,6 +230,25 @@ describe('runLauncher', () => {
     expect(await stateOf(dirs)).toEqual({ current: '1.0.0', failed: ['1.0.1'] });
   });
 
+  it('counts a stop during the start in its place as a doubtful run', async () => {
+    const dirs = await setup(
+      { '1.0.0': 'neverReady', '1.0.1': 'crashes' },
+      { current: '1.0.0' },
+      JSON.stringify({ version: '1.0.1' }),
+    );
+    const { controller, logs, result } = launch(dirs, { attempts: 1, now: () => T0 });
+
+    await until(logged(logs, 'Starting 1.0.0 in its place'), 'the start in its place');
+    controller.abort();
+
+    expect(await result).toBe(0);
+    expect(await stateOf(dirs)).toEqual({
+      current: '1.0.0',
+      failed: [],
+      inconclusive: { version: '1.0.1', runs: 1, since: T0 },
+    });
+  });
+
   it('starts the window again when the clock was set back', async () => {
     const dirs = await setup(
       { '1.0.0': 'crashes', '1.0.1': 'crashes' },
