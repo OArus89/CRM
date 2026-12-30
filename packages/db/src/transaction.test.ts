@@ -62,6 +62,7 @@ describe('transaction', () => {
       // @ts-expect-error The type refuses an async function too.
       transaction(db, async () => {
         db.prepare("INSERT INTO clients VALUES ('c1', 'Ivanov')").run();
+        await Promise.resolve();
         throw new Error('the posting failed');
       }),
     ).toThrow(/must not await/);
