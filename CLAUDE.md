@@ -238,6 +238,9 @@ Scanned workshop labels encode `MS1:<type>:<id>`, never a URL or an IP address. 
   - Never read the password any other way, and never write it to a file, print it or log it.
   - The command runs under `sh` after `exec </dev/null`, so it never sees the password and can't be interactive. Give scripts such as `install.sh` their answers as flags, and copy files over with `scp` first.
   - Use sudo only for MotoService's own unit, user and directories.
+- **Feed token:** the read-only token the server's updater uses (O3). The owner keeps it in Windows Credential Manager too: `cmdkey /generic:motoservice-feed-token /user:feed /pass`.
+  - `pwsh -NoProfile -File scripts/dev/test-server-secret.ps1 motoservice-feed-token .motoservice-feed-token` writes it into a 0600 file in the ssh user's home, for `install.sh --feed-token-file`. Remove that file once `install.sh` has run.
+  - The same rules as for the password: never read it any other way, and never print, log or commit it.
 - **Network:**
   - ufw is off on that host, so MotoService needs no firewall rules.
   - The host has a WireGuard interface to Ladoga's VPS. So MotoService must listen on its LAN address only: `install.sh --listen 192.168.1.236` (architecture §6).
