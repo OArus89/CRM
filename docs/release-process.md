@@ -27,7 +27,8 @@ Repository: <https://github.com/OArus89/CRM> (public, under AGPL-3.0-only). It h
 
 | Job | Runner | Checks |
 |---|---|---|
-| static | ubuntu-latest | lint, format, typecheck, the code-language check; `openapi.json` and the generated clients are up to date; oasdiff finds no breaking change to `/api/v1` against the latest stable release |
+| static | ubuntu-latest | lint, format, typecheck, the code-language check; `openapi.json` and the generated clients are up to date |
+| api-compat | ubuntu-latest | only when `openapi.json` changes: oasdiff, pinned and checksum-verified, finds no breaking change to `/api/v1` against the newest release, canary or stable, nor against the latest stable one |
 | secrets | ubuntu-latest | gitleaks, pinned and checksum-verified, over the whole history: every branch and tag |
 | test | ubuntu-latest **and** windows-latest | Vitest: domain, use cases against real SQLite files, permission matrix, route permission declarations, optimistic-concurrency conflicts, launcher and updater logic. Windows runs because development happens on Windows |
 | migrations | ubuntu-latest | only when the schema or its migrations change: drizzle-kit generates nothing new, so the migrations match `schema.ts`; the migrations each release tag shipped are unchanged; every released schema, and every database in `test-fixtures/db/`, upgrades to the latest one and passes its integrity checks (`pnpm check:migrations`). Later: a backup → restore round trip |
