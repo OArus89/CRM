@@ -1,10 +1,10 @@
 #!/bin/bash
 # CI only: installs two releases on this machine's systemd and checks the image install on a
-# machine without libatomic1, the first start, an upgrade, refusing an older release, a repair,
-# changed network settings, undoing a release whose launcher fails or whose unit systemd rejects,
-# recovering what an install that died left aside, the rollback of a release that never gets
-# ready, keeping a release that became current even when the install is stopped, going back by
-# hand, and a clean stop (architecture §6).
+# machine without libatomic1, the first start, an upgrade, refusing a feed token where unpublished
+# builds kept it, refusing an older release, a repair, changed network settings, undoing a release
+# whose launcher fails or whose unit systemd rejects, recovering what an install that died left
+# aside, the rollback of a release that never gets ready, keeping a release that became current
+# even when the install is stopped, going back by hand, and a clean stop (architecture §6).
 # It changes the machine, so run it as root on a disposable one:
 #   test-install.sh FIRST.tar.gz SECOND.tar.gz
 set -euo pipefail
@@ -17,7 +17,7 @@ readonly STATE=/var/lib/motoservice/state.json
 readonly CONFIG=/etc/motoservice/config.json
 readonly PENDING=/var/lib/motoservice/pending.json
 readonly UNIT=/etc/systemd/system/motoservice.service
-readonly TOKEN=/etc/motoservice/feed-token
+readonly TOKEN=/var/lib/motoservice/feed-token
 readonly CA=/var/lib/motoservice/tls/ca/ca.crt
 readonly DROP_IN=/etc/systemd/system/motoservice.service.d
 
@@ -146,9 +146,16 @@ printf 'ci-token-1\n' >"$work/token-1"
 printf 'ci-token-2\n' >"$work/token-2"
 "$work/second/install.sh" --feed-token-file "$work/token-1"
 expect "the API serves $v2" "$(served)" "$v2"
-expect "the feed token is root's, readable by the service" "$(stat -c '%U:%G %a' "$TOKEN")" \
-  "root:motoservice 640"
+expect "the feed token is the service's, readable by it alone" "$(stat -c '%U:%G %a' "$TOKEN")" \
+  "motoservice:motoservice 600"
 expect "$v2 is current, after $v1" "$(jq -c '[.current, .previous]' "$STATE")" "[\"$v2\",\"$v1\"]"
+
+echo "--- A feed token left in /etc/motoservice is refused"
+cp "$work/token-2" /etc/motoservice/feed-token
+refused "a token in /etc/motoservice" "/etc/motoservice/feed-token is from an unpublished build" \
+  "$work/second/install.sh"
+rm /etc/motoservice/feed-token
+expect "the token in use is unchanged" "$(cat "$TOKEN")" ci-token-1
 
 echo "--- An older release is refused"
 refused "$v1 over $v2" "this release, $v1, is older than the installed $v2" "$work/first/install.sh"
@@ -220,6 +227,7 @@ mkdir -m 0700 /opt/motoservice/.upgrade
 printf '%s 9.9.7\n' "$v2" >/opt/motoservice/.upgrade/versions
 cp -p /etc/motoservice/config.json /opt/motoservice/.upgrade/config.json
 cp -p "$TOKEN" /opt/motoservice/.upgrade/feed-token
+cp "$work/token-2" /opt/motoservice/.upgrade/feed-token.written
 cp "$work/token-2" "$TOKEN"
 mv -T /opt/motoservice/launcher /opt/motoservice/.upgrade/launcher
 mkdir "/opt/motoservice/.retired.$v2.ci"
@@ -229,8 +237,28 @@ refused "a release whose launcher fails, after an install died" \
 expect "the launcher set aside is back" "$(sha256sum </opt/motoservice/launcher/launcher.mjs)" \
   "$(sha256sum <"$work/second/launcher/launcher.mjs")"
 expect "the feed token from before is back" "$(cat "$TOKEN")" ci-token-1
+expect "it is still the service's alone" "$(stat -c '%U:%G %a' "$TOKEN")" \
+  "motoservice:motoservice 600"
 expect "the API serves $v2 from the folder moved aside" "$(served)" "$v2"
 expect "nothing is left over" "$(leftovers)" 0
+
+echo "--- A feed token the service replaced since stays when the upgrade is put back"
+# The same, except that the service, running again after the power came back, replaced the token
+# the install wrote, as a signed manifest can ask; finishing first then leaves the token alone.
+systemctl stop motoservice
+mkdir -m 0700 /opt/motoservice/.upgrade
+printf '%s 9.9.7\n' "$v2" >/opt/motoservice/.upgrade/versions
+cp -p /etc/motoservice/config.json /opt/motoservice/.upgrade/config.json
+cp -p "$TOKEN" /opt/motoservice/.upgrade/feed-token
+cp "$work/token-2" /opt/motoservice/.upgrade/feed-token.written
+printf 'ci-token-3\n' >"$TOKEN"
+refused "$v1 over $v2, after an install died" "this release, $v1, is older than the installed $v2" \
+  "$work/first/install.sh"
+expect "the token the service wrote stays" "$(cat "$TOKEN")" ci-token-3
+wait_served "$v2"
+expect "the API serves $v2" "$(served)" "$v2"
+expect "nothing is left over" "$(leftovers)" 0
+printf 'ci-token-1\n' >"$TOKEN"
 
 echo "--- An upgrade that stops partway is undone"
 cp -R "$work/second" "$work/bad-unit"

@@ -121,12 +121,19 @@ read_data_file() {
   runuser -u motoservice -- cat -- "$DATA_DIR/$1"
 }
 
-# Replaces a file of the data folder with standard input, written durably as the service user:
-# write_data_file NAME
+# Replaces a file of the data folder with standard input, written durably as the service user,
+# with the umask given or 027: write_data_file NAME [UMASK]
 write_data_file() {
-  runuser -u motoservice -- sh -c \
-    'umask 027 && cat >"$1.new" && sync -- "$1.new" && mv -f -- "$1.new" "$1" && sync -- "${1%/*}"' \
-    sh "$DATA_DIR/$1"
+  runuser -u motoservice -- sh -c '
+    umask "$2" && rm -f -- "$1.new" && cat >"$1.new" && sync -- "$1.new" &&
+      mv -f -- "$1.new" "$1" && sync -- "${1%/*}"
+  ' sh "$DATA_DIR/$1" "${2:-027}"
+}
+
+# The feed token lives in the data folder, readable by the service alone, which replaces it when a
+# signed channel manifest brings a new one (architecture §8, Feed token): write_token < TOKEN
+write_token() {
+  write_data_file feed-token 077
 }
 
 # Puts a fresh copy of the version at versions/<version>, which the service owns so that the
@@ -195,7 +202,17 @@ begin_upgrade() {
   mkdir -m 0700 "$UPGRADE_DIR.new"
   printf '%s %s\n' "$previous_version" "$version" >"$UPGRADE_DIR.new/versions"
   save_copy "$CONFIG_FILE" config.json
-  save_copy "$CONFIG_DIR/feed-token" feed-token
+  # The service may replace the feed token itself, from a signed manifest, so only an upgrade that
+  # writes one keeps the token it replaces, read as the service user like every file of the data
+  # folder, and the one it writes: putting back restores the token only while it is still that one.
+  if [ -n "$feed_token_file" ]; then
+    if runuser -u motoservice -- test -e "$DATA_DIR/feed-token"; then
+      (umask 077 && read_data_file feed-token >"$UPGRADE_DIR.new/feed-token")
+    else
+      : >"$UPGRADE_DIR.new/feed-token.absent"
+    fi
+    (umask 077 && cat -- "$feed_token_file" >"$UPGRADE_DIR.new/feed-token.written")
+  fi
   sync
   mv -T "$UPGRADE_DIR.new" "$UPGRADE_DIR"
   sync
@@ -259,7 +276,14 @@ put_back_upgrade() {
   fi
   read -r from _ <"$UPGRADE_DIR/versions"
   put_back_file config.json "$CONFIG_FILE"
-  put_back_file feed-token "$CONFIG_DIR/feed-token"
+  if [ -e "$UPGRADE_DIR/feed-token.written" ] &&
+    read_data_file feed-token 2>/dev/null | cmp -s - "$UPGRADE_DIR/feed-token.written"; then
+    if [ -e "$UPGRADE_DIR/feed-token" ]; then
+      write_token <"$UPGRADE_DIR/feed-token"
+    elif [ -e "$UPGRADE_DIR/feed-token.absent" ]; then
+      runuser -u motoservice -- rm -f -- "$DATA_DIR/feed-token"
+    fi
+  fi
   for name in runtime launcher motoservice.service; do
     case $name in
       motoservice.service) target=$UNIT_FILE ;;
@@ -639,6 +663,11 @@ fi
 if [ -n "$feed_token_file" ]; then
   [ -s "$feed_token_file" ] || fail "$feed_token_file is missing or empty"
 fi
+# Only unpublished builds wrote the token here. It lives in the data folder now, and a secret must
+# neither be lost nor stay behind, so the one who put it here moves it.
+if [ -e "$CONFIG_DIR/feed-token" ]; then
+  fail "$CONFIG_DIR/feed-token is from an unpublished build; copy it elsewhere, remove it, then give the copy with --feed-token-file"
+fi
 
 running=false
 if systemctl is-active --quiet "$SERVICE"; then
@@ -702,7 +731,7 @@ console.log(JSON.stringify(next, null, 2));
 ' "$https_port" "$bootstrap_port" "$channel" "$listen")
 printf '%s\n' "$config" | write_file "$CONFIG_FILE" root:motoservice 0640
 if [ -n "$feed_token_file" ]; then
-  write_file "$CONFIG_DIR/feed-token" root:motoservice 0640 <"$feed_token_file"
+  write_token <"$feed_token_file"
 fi
 
 probe_host=${listen:-127.0.0.1}
