@@ -24,7 +24,11 @@ export const session = z
           ),
       })
       // Named, since the setup request has a workshop object of its own.
-      .meta({ id: 'SessionWorkshop' }),
+      .meta({ id: 'SessionWorkshop' })
+      // Added after the first release, so optional: a newer app still reads an older server's
+      // answer, which has none.
+      .optional()
+      .describe('The workshop signed in to; older servers send none'),
     permissions: z
       .array(z.string())
       .describe(

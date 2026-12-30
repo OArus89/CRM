@@ -240,6 +240,26 @@ describe('pairing', () => {
     expect((await pair(pc.code)).statusCode).toBe(200);
   });
 
+  it('refuses a code whose user is deactivated, or may no longer pair devices', async () => {
+    const anna = await signedInAs(api, { login: 'anna', presets: ['owner'] });
+    const petr = await signedInAs(api, { login: 'petr', permissions: ['devices.manage'] });
+    const fromAnna = await pairingCode('pc', anna);
+    const fromPetr = await pairingCode('pc', petr);
+    const kept = await pairingCode('pc');
+
+    api.db.prepare("UPDATE users SET status = 'deactivated' WHERE login = 'anna'").run();
+    api.db
+      .prepare(
+        "DELETE FROM user_permission_sets WHERE user_id = (SELECT id FROM users WHERE login = 'petr')",
+      )
+      .run();
+
+    for (const code of [fromAnna.code, fromPetr.code]) {
+      expect((await pair(code)).json()).toMatchObject({ error: { code: 'INVALID_PAIRING_CODE' } });
+    }
+    expect((await pair(kept.code)).statusCode).toBe(200);
+  });
+
   it('refuses a code once ten minutes have passed', async () => {
     const { code } = await pairingCode('pc');
     api.clock.now += TEN_MINUTES_MS;
@@ -367,20 +387,25 @@ describe('revoking', () => {
     expect((await pair(fromOurs.code, { kind: 'phone' })).statusCode).toBe(200);
   });
 
-  it('changes nothing for a device revoked already, at its new version', async () => {
+  it('changes nothing for a device revoked already, whatever version a retry sends', async () => {
     const phone = addDevice(api.db, api.workshopId, { kind: 'phone' });
     await revoke(phone.id, 1);
+    api.clock.now += 1000;
 
-    const again = await revoke(phone.id, 2);
+    // As after a lost answer: the version read before revoking.
+    const again = [await revoke(phone.id, 1), await revoke(phone.id, 2)];
 
-    expect(again.statusCode).toBe(200);
-    expect(again.json<Device>()).toMatchObject({ revokedAt: TEST_NOW, version: 2 });
+    expect(again.map((response) => response.statusCode)).toEqual([200, 200]);
+    for (const response of again) {
+      expect(response.json<Device>()).toMatchObject({ revokedAt: TEST_NOW, version: 2 });
+    }
   });
 
   it("refuses the caller's own device, a version read before a change, and an unknown one", async () => {
     const own = (await devices()).find(({ current }) => current);
     const phone = addDevice(api.db, api.workshopId, { kind: 'phone' });
-    await revoke(phone.id, 1);
+    // Changed since it was read, as a rename will change it.
+    api.db.prepare('UPDATE devices SET version = 2 WHERE id = ?').run(phone.id);
 
     const responses = await Promise.all([
       revoke(own?.id ?? '', 1),

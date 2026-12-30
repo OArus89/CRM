@@ -286,7 +286,7 @@ systemd: motoservice.service
 
 **Pairing codes** (`packages/api/src/modules/devices/`):
 - `POST /api/v1/devices/pairing-codes` (`devices.manage`) gives a code for a PC or a phone, with the bootstrap address, the CA fingerprint and, for a phone, the pairing QR code's text.
-- A code is two groups of the setup code's alphabet, such as `7KQ4-M2XD`: 40 random bits, kept only as its SHA-256 in `pairing_codes`. It works once, for a device of its kind, for 10 minutes. A new code from the same user for the same kind ends the previous one, so that only the code on the screen works, and revoking the device a code was asked from ends its unused codes, as from a stolen phone.
+- A code is two groups of the setup code's alphabet, such as `7KQ4-M2XD`: 40 random bits, kept only as its SHA-256 in `pairing_codes`. It works once, for a device of its kind, for 10 minutes. A new code from the same user for the same kind ends the previous one, so that only the code on the screen works, and revoking the device a code was asked from ends its unused codes, as from a stolen phone. A code also works only while the user who asked for it is active and holds `devices.manage`.
 - `POST /api/v1/devices/pair` (public) takes the code, what the device is (`pc` from a browser, `phone` from the app) and a name for it. A PC gets its credential as a cookie, a phone in the answer; then its user signs in. A code for the other kind gets `WRONG_DEVICE_KIND` and still works on the right device. A wrong, used or expired code always gets `INVALID_PAIRING_CODE`, and ten refused codes in 15 minutes, those for the other kind included, stop an address, with `RATE_LIMITED` and `Retry-After`, as for the setup code.
 - The audit log records each code given (`device.pairing_code_issued`) and each device paired (`device.paired`, with the user who showed the code as its author), never the code itself.
 
@@ -319,7 +319,7 @@ systemd: motoservice.service
 
 - The owner can list and revoke devices and sessions. Because phones can get lost, AUTH-007 moves up from P2 to R1.
   - `GET /api/v1/devices` lists every device ever paired, revoked ones too, and marks the one that asks.
-  - `POST /api/v1/devices/{id}/revoke` takes the version the client read (CONFLICT otherwise) and ends the device's sessions at once; its next request gets `DEVICE_NOT_PAIRED`. A device is never deleted, and pairing it again makes a new one.
+  - `POST /api/v1/devices/{id}/revoke` takes the version the client read (CONFLICT otherwise) and ends the device's sessions at once; its next request gets `DEVICE_NOT_PAIRED`. Revoking a device revoked already is a success that changes nothing, whatever version is sent, so that a retry after a lost answer does no harm. A device is never deleted, and pairing it again makes a new one.
   - Nobody revokes the device they are using (`OWN_DEVICE`), so that no click locks its user out; another device, or another person, does it.
   - Ending a single session without revoking its device comes with the settings screen for sessions.
 - The server is reachable only on the workshop LAN. Access from outside (a VPN) is out of scope (O8).
@@ -481,7 +481,7 @@ Spec §2 and §12 assume a hosted backend with RLS. In this edition:
   - **Two credentials:** the device credential, from pairing (§7.3, §7.4), and the session token, from signing in. Both are 256 random bits; the server keeps only their SHA-256, in `devices` and `sessions`. A pairing code, which is short enough to type, is only good for 10 minutes and once (§7.3).
     - A browser keeps them in `httpOnly`, `Secure`, `SameSite=Strict` cookies (`motoservice_device`, `motoservice_session`), out of reach of the page's scripts.
     - The app, which has no cookie jar, sends them in the `X-Motoservice-Device` and `X-Motoservice-Session` headers, and gets its session token in the sign-in response.
-  - **Sessions** live on the server. One ends when the user signs out, after 12 hours unused, 30 days after it began, or when its device is revoked or its user deactivated, whichever comes first. Deactivating a user ends their sessions at once, not only new ones (AUTH-003), and their unused pairing codes (§7.3). A sign-in ends the session whose token the request carried, as when someone else signs in on a shared PC. The two limits are API options until the settings screen exposes them.
+  - **Sessions** live on the server. One ends when the user signs out, after 12 hours unused, 30 days after it began, or when its device is revoked or its user deactivated, whichever comes first. Deactivating a user ends their sessions at once, not only new ones (AUTH-003), and their unused pairing codes stop working, since a code works only while its user is active (§7.3). A sign-in ends the session whose token the request carried, as when someone else signs in on a shared PC. The two limits are API options until the settings screen exposes them.
   - **Signing in** (`POST /api/v1/auth/sign-in`) needs a paired device; the first owner is signed in by setting the server up (§6, First run). A wrong password, an unknown login and a deactivated user get the same `INVALID_CREDENTIALS`, after the same scrypt work. Five failures in 15 minutes stop the device, and twenty stop the address, with `RATE_LIMITED` and `Retry-After` until enough failures are 15 minutes old. An attempt counts as failed from its start until it succeeds, so that attempts sent all at once can't get past the limit while their passwords are checked. The counts live in memory. Each sign-in, refused or not, and each sign-out goes into the audit log, never with the password or a login that was tried.
   - A PIN or fingerprint on paired phones, and auto-lock after inactivity, come with the app shell.
   - There is no self-registration; the first owner is created with the setup code (§6, First run).
@@ -591,11 +591,11 @@ Rules:
   - **Signing out** shows the sign-in screen once the server confirms. A network error says so, and the user stays signed in.
   - Refusals (4xx) are never retried. A network error or a server error (5xx) is retried once, then shown, and the last answer stays on screen. Where the browser stands and whether the server waits for its setup are then asked again every few seconds, so a screen that says the connection is lost or the server failed clears by itself.
   - An answer the page learns another way (signing in or out, setting up, pairing) first cancels a request for where the browser stands that is still under way, so that its older answer never lands on top.
-  - The session carries the workshop's name and time zone, in which the client shows every time (the workshop's time zone, not the PC's).
+  - The session carries the workshop's name and time zone, in which the client shows every time (the workshop's time zone, not the PC's). The field is optional in the contract, since it came after the session's first release; for an answer without it, the browser's zone stands in.
 - **Devices** (Settings → «Устройства», `apps/web/src/devices/`), for users with `devices.manage` (§7.3–7.5):
   - The list of devices, the newest first: kind, name, when paired, when last used or revoked, and «Это устройство» on the PC itself, which has no «Отключить».
   - «Подключить компьютер» shows the code, the bootstrap address and the CA fingerprint; «Подключить телефон» shows the pairing QR code (`packages/ui` draws it with lean-qr) and the code. «Новый код» replaces the code on screen; closing the dialog reads the list again, since a device may have paired meanwhile.
-  - «Отключить» asks first. A `CONFLICT` closes the dialog, says that the device changed, and reads the list again; a network error keeps the dialog for another try.
+  - «Отключить» asks first, and the list shows the device as the server's answer has it. A `CONFLICT` closes the dialog, says that the device changed, and reads the list again; a network error says the page can't tell whether the device was revoked, and keeps the dialog for another try, which the server answers as a success if it was.
 
 ## 13. Android app
 

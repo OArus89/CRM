@@ -1,9 +1,9 @@
 import type { Device } from '@motoservice/contracts';
 import { fill, ru } from '@motoservice/i18n';
 import { Alert, Button, Dialog } from '@motoservice/ui';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { isRefusal, ServerUnreachableError } from '../api/client.ts';
-import { revokeDevice } from '../api/devices.ts';
+import { devicesQuery, revokeDevice } from '../api/devices.ts';
 
 /**
  * How the dialog ended: the device revoked, the user changed their mind, or the device changed
@@ -33,9 +33,16 @@ function Confirmation({
   readonly device: Device;
   readonly onClose: (outcome: RevokeOutcome) => void;
 }) {
+  const queryClient = useQueryClient();
   const revoking = useMutation({
     mutationFn: () => revokeDevice(device),
-    onSuccess: () => onClose('revoked'),
+    onSuccess: (revoked) => {
+      // As the server answered, until the list is read again: no revoke button meanwhile.
+      queryClient.setQueryData(devicesQuery.queryKey, (list) =>
+        list?.map((listed) => (listed.id === revoked.id ? revoked : listed)),
+      );
+      onClose('revoked');
+    },
     onError: (error) => {
       // Changed or gone since the list showed it: the list says what it is now.
       if (isRefusal(error, 'CONFLICT') || isRefusal(error, 'NOT_FOUND')) onClose('conflict');

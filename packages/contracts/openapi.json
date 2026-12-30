@@ -222,7 +222,12 @@
             ]
           },
           "workshop": {
-            "$ref": "#/components/schemas/SessionWorkshop"
+            "description": "The workshop signed in to; older servers send none",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SessionWorkshop"
+              }
+            ]
           },
           "permissions": {
             "type": "array",
@@ -240,7 +245,6 @@
         },
         "required": [
           "user",
-          "workshop",
           "permissions",
           "expiresAt"
         ]
@@ -269,7 +273,12 @@
             ]
           },
           "workshop": {
-            "$ref": "#/components/schemas/SessionWorkshop"
+            "description": "The workshop signed in to; older servers send none",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SessionWorkshop"
+              }
+            ]
           },
           "permissions": {
             "type": "array",
@@ -291,7 +300,6 @@
         },
         "required": [
           "user",
-          "workshop",
           "permissions",
           "expiresAt"
         ]
@@ -571,7 +579,12 @@
             ]
           },
           "workshop": {
-            "$ref": "#/components/schemas/SessionWorkshop"
+            "description": "The workshop signed in to; older servers send none",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SessionWorkshop"
+              }
+            ]
           },
           "permissions": {
             "type": "array",
@@ -593,7 +606,6 @@
         },
         "required": [
           "user",
-          "workshop",
           "permissions",
           "expiresAt",
           "recoveryCode"

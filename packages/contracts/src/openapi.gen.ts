@@ -264,7 +264,8 @@ export interface components {
                 login: string;
                 displayName: string;
             };
-            workshop: components["schemas"]["SessionWorkshop"];
+            /** @description The workshop signed in to; older servers send none */
+            workshop?: components["schemas"]["SessionWorkshop"];
             /** @description Every permission the user holds, such as scan.resolve. A client hides what the user may not do; the server checks it anyway. */
             permissions: string[];
             /** @description When the session ends at the latest, in epoch milliseconds. It also ends after a time unused. */
@@ -277,7 +278,8 @@ export interface components {
                 login: string;
                 displayName: string;
             };
-            workshop: components["schemas"]["SessionWorkshop"];
+            /** @description The workshop signed in to; older servers send none */
+            workshop?: components["schemas"]["SessionWorkshop"];
             /** @description Every permission the user holds, such as scan.resolve. A client hides what the user may not do; the server checks it anyway. */
             permissions: string[];
             /** @description When the session ends at the latest, in epoch milliseconds. It also ends after a time unused. */
@@ -374,7 +376,8 @@ export interface components {
                 login: string;
                 displayName: string;
             };
-            workshop: components["schemas"]["SessionWorkshop"];
+            /** @description The workshop signed in to; older servers send none */
+            workshop?: components["schemas"]["SessionWorkshop"];
             /** @description Every permission the user holds, such as scan.resolve. A client hides what the user may not do; the server checks it anyway. */
             permissions: string[];
             /** @description When the session ends at the latest, in epoch milliseconds. It also ends after a time unused. */

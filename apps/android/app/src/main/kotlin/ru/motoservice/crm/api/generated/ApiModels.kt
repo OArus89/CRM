@@ -204,7 +204,10 @@ data class ScanResolveRequestInput(
 @Serializable
 data class Session(
     val user: User,
-    val workshop: SessionWorkshop,
+    /**
+     * The workshop signed in to; older servers send none
+     */
+    val workshop: SessionWorkshop? = null,
     /**
      * Every permission the user holds, such as scan.resolve. A client hides what the user may not
      * do; the server checks it anyway.
@@ -280,7 +283,10 @@ data class SetupRequestInput(
 @Serializable
 data class SetupResult(
     val user: User,
-    val workshop: SessionWorkshop,
+    /**
+     * The workshop signed in to; older servers send none
+     */
+    val workshop: SessionWorkshop? = null,
     /**
      * Every permission the user holds, such as scan.resolve. A client hides what the user may not
      * do; the server checks it anyway.
@@ -328,7 +334,10 @@ data class SignInRequestInput(
 @Serializable
 data class SignInResult(
     val user: User,
-    val workshop: SessionWorkshop,
+    /**
+     * The workshop signed in to; older servers send none
+     */
+    val workshop: SessionWorkshop? = null,
     /**
      * Every permission the user holds, such as scan.resolve. A client hides what the user may not
      * do; the server checks it anyway.

@@ -44,10 +44,10 @@ function SettingsLink({
   readonly hint: string;
 }) {
   return (
-    <li>
+    <li className="first:rounded-t-lg last:rounded-b-lg">
       <Link
         to={to}
-        className="flex min-h-14 items-center gap-3 px-4 py-3 transition-colors first:rounded-t-lg last:rounded-b-lg hover:bg-accent"
+        className="flex min-h-14 items-center gap-3 rounded-[inherit] px-4 py-3 transition-colors hover:bg-accent"
       >
         <Icon aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1">

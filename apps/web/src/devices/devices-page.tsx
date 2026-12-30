@@ -6,6 +6,7 @@ import { Monitor, Smartphone } from 'lucide-react';
 import { useState } from 'react';
 import { createPairingCode, DEVICES_KEY, devicesQuery } from '../api/devices.ts';
 import { useSignedIn } from '../auth/signed-in.ts';
+import { workshopTimeZone } from '../setup/time-zones.ts';
 import { PairingCodeDialog, type DeviceKind } from './pairing-code-dialog.tsx';
 import { RevokeDialog, type RevokeOutcome } from './revoke-dialog.tsx';
 
@@ -22,7 +23,7 @@ export function DevicesPage() {
         <p className="text-sm text-muted-foreground">{ru.app.devices.intro}</p>
       </div>
       {session.permissions.includes('devices.manage') ? (
-        <Devices timeZone={session.workshop.timezone} />
+        <Devices timeZone={workshopTimeZone(session)} />
       ) : (
         <p className="text-sm text-muted-foreground">{ru.app.devices.noPermission}</p>
       )}

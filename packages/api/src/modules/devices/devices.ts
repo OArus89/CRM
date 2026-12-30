@@ -2,11 +2,11 @@ import type { Device } from '@motoservice/contracts';
 import { newId, ormOf, recordAudit, schema, transaction, type Sqlite } from '@motoservice/db';
 import { canonicalCode, PAIRING_CODE_GROUPS } from '@motoservice/domain';
 import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
-import type { Caller } from '../../platform/auth/caller.ts';
+import { permissionsOf, type Caller } from '../../platform/auth/caller.ts';
 import { newCode } from '../../platform/auth/codes.ts';
 import { hashToken, newToken } from '../../platform/auth/secrets.ts';
 
-const { devices, pairingCodes, sessions } = schema;
+const { devices, pairingCodes, sessions, users } = schema;
 
 /** How long a pairing code works (architecture §7.3). */
 export const PAIRING_CODE_LIFETIME_MS = 10 * 60 * 1000;
@@ -98,8 +98,9 @@ export type Pairing =
 
 /**
  * Pairs a new device of KIND named NAME with a code TYPED as its user typed it, or as its QR code
- * carried it. A code works once, until it expires: a wrong, used or expired one is refused alike.
- * A code for another kind of device is kept for the right one.
+ * carried it. A code works once, until it expires, and only while the user who asked for it is
+ * active and may still pair devices: any other code is refused alike. A code for another kind of
+ * device is kept for the right one.
  */
 export function pairDevice(
   db: Sqlite,
@@ -123,7 +124,9 @@ export function pairDevice(
         ),
       )
       .get();
-    if (code === undefined) return { kind: 'refused' };
+    if (code === undefined || !mayPair(db, code.workshopId, code.createdBy)) {
+      return { kind: 'refused' };
+    }
     if (code.kind !== device.kind) return { kind: 'wrong-kind', codeKind: code.kind };
     const row: DeviceRow = {
       id: newId(now),
@@ -157,6 +160,16 @@ export function pairDevice(
   });
 }
 
+/** Whether the user USER_ID is active and holds devices.manage, as a code's creator must be. */
+function mayPair(db: Sqlite, workshopId: string, userId: string): boolean {
+  const user = ormOf(db)
+    .select({ status: users.status })
+    .from(users)
+    .where(and(eq(users.workshopId, workshopId), eq(users.id, userId)))
+    .get();
+  return user?.status === 'active' && permissionsOf(db, workshopId, userId).has('devices.manage');
+}
+
 /** Every device of CALLER's workshop ever paired, the newest first. */
 export function listDevices(db: Sqlite, caller: Caller): Device[] {
   return ormOf(db)
@@ -178,7 +191,7 @@ export type Revocation =
  * Revokes a device of CALLER's workshop, as of VERSION, and ends its sessions at once, and the
  * unused pairing codes asked for from it, as from a stolen phone. CALLER's own device is refused,
  * so that nobody locks themselves out with a click. Revoking a device revoked already changes
- * nothing.
+ * nothing and succeeds, whatever version is sent, so that a retry after a lost answer does no harm.
  */
 export function revokeDevice(
   db: Sqlite,
@@ -193,8 +206,8 @@ export function revokeDevice(
     const ofWorkshop = and(eq(devices.workshopId, caller.workshopId), eq(devices.id, deviceId));
     const row = orm.select().from(devices).where(ofWorkshop).get();
     if (row === undefined) return { kind: 'not-found' };
-    if (row.version !== version) return { kind: 'conflict' };
     if (row.revokedAt !== null) return { kind: 'revoked', device: deviceOf(row, caller.device.id) };
+    if (row.version !== version) return { kind: 'conflict' };
     orm
       .update(devices)
       .set({ revokedAt: now, version: sql`${devices.version} + 1`, updatedAt: now })

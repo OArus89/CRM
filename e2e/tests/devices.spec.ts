@@ -29,6 +29,36 @@ async function newPc(browser: Browser, page: Page) {
   return { context, page: await context.newPage() };
 }
 
+/**
+ * What a device revoked about now shows: today's date in the workshop's time zone, or tomorrow's,
+ * should midnight pass while the test runs.
+ */
+function revokedNow(): RegExp {
+  const dates = new Set([Date.now(), Date.now() + 120_000].map((at) => formatDate(at, TIME_ZONE)));
+  const texts = [...dates].map((date) => fill(ru.app.devices.revokedAt, { date }));
+  return new RegExp(texts.map(escapeRegExp).join('|'));
+}
+
+/** TEXT as a regular expression that matches it literally. */
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, (character) => `\\${character}`);
+}
+
+/** Holds PAGE's requests to URL until release(), to see the page as it is before they're answered. */
+async function hold(page: Page, url: string) {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  // Left in place once released, when it lets every request through: unrouting would race the
+  // held ones, which Playwright then lets through itself.
+  await page.route(url, async (route) => {
+    await released;
+    await route.continue();
+  });
+  return { release };
+}
+
 /** Answers ROUTE with an error the server could have sent. */
 function refuse(route: Route, status: number, code: string, headers: Record<string, string> = {}) {
   return route.fulfill({
@@ -97,11 +127,13 @@ test.describe('on a server of its own', () => {
         .click();
       const confirm = page.getByRole('dialog', { name: ru.app.devices.revokeDialog.heading });
       await expect(confirm).toContainText('Office');
+      // The row shows the server's answer at once, before the list is read again.
+      const revoked = revokedNow();
+      const listRead = await hold(page, '**/api/v1/devices');
       await confirm.getByRole('button', { name: ru.app.devices.revokeDialog.confirm }).click();
-      await expect(office).toContainText(
-        fill(ru.app.devices.revokedAt, { date: formatDate(Date.now(), TIME_ZONE) }),
-      );
+      await expect(office).toContainText(revoked);
       await expect(office.getByRole('button')).toHaveCount(0);
+      listRead.release();
 
       // Revoked, the PC is back at pairing the next time its page asks the server.
       await pc.page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
@@ -142,18 +174,23 @@ test.describe('on a server of its own', () => {
     await expect(confirm).toBeHidden();
     await expect(row).toContainText(ru.app.devices.neverSeen);
 
-    // A lost answer says so, and the dialog stays for another try.
+    // The server revokes it, but its answer is lost: the page says it can't tell, and the dialog
+    // stays. A retry, with the version the list showed, is then a success that changes nothing.
     await page.unroute('**/api/v1/devices/*/revoke');
-    await page.route('**/api/v1/devices/*/revoke', (route) => route.abort());
+    await page.route('**/api/v1/devices/*/revoke', async (route) => {
+      await route.fetch();
+      await route.abort();
+    });
+    const revoked = revokedNow();
     await row.getByRole('button').click();
     await confirm.getByRole('button', { name: ru.app.devices.revokeDialog.confirm }).click();
     await expect(confirm.getByText(ru.app.devices.revokeDialog.unreachable)).toBeVisible();
     await page.unroute('**/api/v1/devices/*/revoke');
     await confirm.getByRole('button', { name: ru.app.devices.revokeDialog.confirm }).click();
     await expect(confirm).toBeHidden();
-    await expect(row).toContainText(
-      fill(ru.app.devices.revokedAt, { date: formatDate(Date.now(), TIME_ZONE) }),
-    );
+    await expect(page.getByText(ru.app.devices.conflict)).toBeHidden();
+    await expect(row).toContainText(revoked);
+    await expect(row.getByRole('button')).toHaveCount(0);
   });
 });
 
