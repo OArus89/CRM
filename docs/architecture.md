@@ -193,9 +193,10 @@ systemd: motoservice.service
   - `node/`: Node's official build, pinned and checked by SHA-256 in `packaging/node-runtime.json`;
   - `server/main.mjs`: the server and its dependencies in one file, built by esbuild with the version built in;
   - `web/`: the built web client;
+  - `app/`: the app of the same release, `motoservice.apk`, with `app.json` (its version name and code, SHA-256 and size). `pnpm bundle` adds it from the Android release build that `MOTOSERVICE_APK_DIR` names, refusing an APK of another version. The server serves it at `/app/motoservice.apk` and on the bootstrap page at `/motoservice.apk`, public as on GitHub Releases, and reports its code as `latestAppVersionCode`. A bundle without it serves no app, and a broken `app.json` stops the server from starting, so the launcher rolls the update back;
   - `bundle.json`: the version, platform, Node version and commit.
 
-  The native addon and the APK join it once they exist.
+  The native addon joins it once it exists.
 - **The launcher** (`apps/launcher`):
   - **State:** `state.json` names the `current` version, the `previous` one, and the versions that `failed`.
     - `install.sh` writes the first one. After that only the launcher writes it, so no write can undo another.
@@ -548,7 +549,7 @@ Everything else stays in the web UI on PCs.
 - **Strings:** Russian, in `res/values/strings.xml`, the only locale. Android Lint `HardcodedText` is an error.
 - **Theme:** dark graphite/black with red accents. Touch targets are sized for gloved hands.
 
-**Platform:** minimum Android 8.0, API 26 (O10). Phase 0 decides between one universal APK and per-ABI splits.
+**Platform:** minimum Android 8.0, API 26 (O10). The app ships as **one universal APK**, decided in Phase 0. Per-ABI splits would save a few megabytes, which matter little on the workshop LAN. But the server would have to pick an APK for each phone, and the compatibility test runs the stable APK on an x86_64 emulator.
 
 **Testing**
 - JVM unit tests for ViewModels and mappers.
@@ -636,7 +637,7 @@ docs/                 English documentation: spec, architecture, ADRs, module do
 | `pnpm test:e2e` | Playwright against a built server |
 | `pnpm db:generate` | generate a new migration from the Drizzle schema |
 | `pnpm api:generate` | export `openapi.json` from the routes and regenerate the TypeScript and Kotlin clients |
-| `pnpm bundle` | the Linux server bundle in `dist/bundle/` (Node runtime + server + web assets; later the addon and the APK) and the launcher in `dist/launcher/` |
+| `pnpm bundle` | the Linux server bundle in `dist/bundle/` (Node runtime + server + web assets, and the APK when `MOTOSERVICE_APK_DIR` names a release build; later the addon) and the launcher in `dist/launcher/` |
 | `pnpm package:linux` | the release tarball `dist/motoservice-<version>-linux-x64.tar.gz`: `install.sh`, the systemd unit, the launcher and the bundle |
 | `./gradlew test` (in `apps/android`; `gradlew.bat` on Windows) | Android unit tests |
 | `./gradlew connectedCheck` | instrumented tests on a running emulator or device |

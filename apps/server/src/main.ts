@@ -10,7 +10,6 @@ const profile = currentHostProfile();
 const server = await startServer({
   profile,
   serverVersion: SERVER_VERSION,
-  latestAppVersionCode: null,
   logger: true,
 });
 

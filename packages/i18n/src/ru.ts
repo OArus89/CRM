@@ -11,6 +11,11 @@ export const ru = {
     fingerprintHint: 'Он должен совпадать с отпечатком на экране владельца.',
     addressesHeading: 'Адреса MotoService',
     phoneHeading: 'Телефон',
+    appIntro:
+      'Установите приложение MotoService: откройте эту страницу на телефоне (камера телефона откроет её по коду ниже) и скачайте приложение. Android попросит разрешить установку из этого источника.',
+    downloadApp: 'Скачать приложение',
+    appVersionLabel: 'Версия приложения',
+    appChecksumLabel: 'Контрольная сумма файла (SHA-256)',
     phoneIntro: 'Откройте на телефоне приложение MotoService и отсканируйте этот код.',
   },
   app: {

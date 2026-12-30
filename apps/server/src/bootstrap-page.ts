@@ -6,6 +6,8 @@ export type BootstrapPageData = {
   readonly httpsUrls: readonly string[];
   /** The text of the pairing QR code for phones, or undefined when the server has no LAN address. */
   readonly pairingQr?: string | undefined;
+  /** The APK the page offers for a phone's first install, if the release carries one. */
+  readonly app?: { readonly versionName: string; readonly sha256: string } | undefined;
 };
 
 const HTML_ESCAPES: Record<string, string> = {
@@ -24,7 +26,12 @@ function escapeHtml(text: string): string {
  * The plain-HTTP page a new device opens first: for a PC, the CA, its fingerprint and the links
  * (architecture §7.3); for a phone, the pairing QR code (§7.4).
  */
-export function bootstrapPage({ caFingerprint, httpsUrls, pairingQr }: BootstrapPageData): string {
+export function bootstrapPage({
+  caFingerprint,
+  httpsUrls,
+  pairingQr,
+  app,
+}: BootstrapPageData): string {
   const text = ru.bootstrap;
   const links = httpsUrls
     .map((url) => `<li><a href="${escapeHtml(url)}">${escapeHtml(url)}</a></li>`)
@@ -56,17 +63,32 @@ code { font-size: 0.9rem; overflow-wrap: anywhere; }
 <p class="hint">${escapeHtml(text.fingerprintHint)}</p>
 <h2>${escapeHtml(text.addressesHeading)}</h2>
 <ul>${links}</ul>
-${pairingQr === undefined ? '' : phoneSection(pairingQr)}</main>
+${pairingQr === undefined && app === undefined ? '' : phoneSection(pairingQr, app)}</main>
 </body>
 </html>
 `;
 }
 
-/** The part of the page for a phone: the pairing QR code, which the app scans. */
-function phoneSection(pairingQr: string): string {
+/**
+ * The part of the page for a phone: the app to install (architecture §7.4, step 1), with its
+ * SHA-256 in groups of four, then the pairing QR code, which the app scans.
+ */
+function phoneSection(pairingQr: string | undefined, app: BootstrapPageData['app']): string {
   const text = ru.bootstrap;
-  return `<h2>${escapeHtml(text.phoneHeading)}</h2>
-<p>${escapeHtml(text.phoneIntro)}</p>
+  const install =
+    app === undefined
+      ? ''
+      : `<p>${escapeHtml(text.appIntro)}</p>
+<p><a class="button" href="/motoservice.apk" download>${escapeHtml(text.downloadApp)}</a></p>
+<p>${escapeHtml(text.appVersionLabel)}: <code>${escapeHtml(app.versionName)}</code><br>
+${escapeHtml(text.appChecksumLabel)}:<br><code>${escapeHtml(app.sha256.replace(/(.{4})(?!$)/g, '$1 '))}</code></p>
+`;
+  const pairing =
+    pairingQr === undefined
+      ? ''
+      : `<p>${escapeHtml(text.phoneIntro)}</p>
 <div class="qr">${qrSvg(pairingQr)}</div>
 `;
+  return `<h2>${escapeHtml(text.phoneHeading)}</h2>
+${install}${pairing}`;
 }

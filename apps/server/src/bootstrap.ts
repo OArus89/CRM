@@ -1,13 +1,20 @@
 import { certificateDer, enforceRouteAccess } from '@motoservice/api';
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
+import { registerAppDownload } from './app-download.ts';
+import type { AppRelease } from './app-release.ts';
 import { bootstrapPage, type BootstrapPageData } from './bootstrap-page.ts';
 import { pairingQrText } from './pairing-qr.ts';
 
-export type BootstrapData = Omit<BootstrapPageData, 'pairingQr'> & {
+export type BootstrapData = Omit<BootstrapPageData, 'pairingQr' | 'app'> & {
   readonly caCertificatePem: string;
   /** Where a phone reaches the HTTPS server (pairingHosts), for the pairing QR code. */
   readonly pairing: { readonly hosts: readonly string[]; readonly httpsPort: number };
+  /** The APK for a phone's first install, if the release carries one. */
+  readonly appRelease: AppRelease | null;
 };
+
+/** Where the bootstrap page offers the APK. */
+export const BOOTSTRAP_APP_PATH = '/motoservice.apk';
 
 /**
  * The plain-HTTP bootstrap server (architecture §6): what a device can open before it trusts the
@@ -24,7 +31,12 @@ export async function createBootstrapApp(
   let page: string | undefined;
 
   app.get('/', { config: { access: { public: true } } }, (_request, reply) => {
-    page ??= bootstrapPage({ ...data, pairingQr: pairingQr(data, listeningPort(app)) });
+    page ??= bootstrapPage({
+      caFingerprint: data.caFingerprint,
+      httpsUrls: data.httpsUrls,
+      pairingQr: pairingQr(data, listeningPort(app)),
+      app: data.appRelease ?? undefined,
+    });
     return reply.type('text/html; charset=utf-8').send(page);
   });
   app.get('/ca.crt', { config: { access: { public: true } } }, (_request, reply) =>
@@ -33,6 +45,7 @@ export async function createBootstrapApp(
       .header('content-disposition', 'attachment; filename="motoservice-ca.crt"')
       .send(caDer),
   );
+  registerAppDownload(app, BOOTSTRAP_APP_PATH, data.appRelease);
   await app.ready();
   return app;
 }
