@@ -210,7 +210,7 @@ Scanned workshop labels encode `MS1:<type>:<id>`, never a URL or an IP address. 
 - **Branches and PRs:**
   - Trunk-based on `main`. **Never push to `main` directly**; every change goes through a PR.
   - A ruleset on `main` enforces it: a PR, a green `ci-ok`, squash merges only, no force-push. The local pre-push hook in `.githooks/` refuses such a push before it leaves; enable it with `git config core.hooksPath .githooks`.
-  - **Commit email:** commits and merges carry the noreply address `261634427+OArus89@users.noreply.github.com`, never a personal one. Set it as `user.email`, and merge with `gh pr merge --squash --author-email <address>`.
+  - **Commit email:** commits carry the noreply address `261634427+OArus89@users.noreply.github.com`, never a personal one; set it as `user.email`. GitHub writes each squash merge with the account's commit email, which is that address only while the account keeps its email private (GitHub → Settings → Emails). `gh pr merge --author-email` can't override it.
   - Branch names: `<type>/<issue>-<slug>`.
   - PR titles are Conventional Commits, merged with squash. The PR body lists requirement IDs and closes the issue.
   - Merging needs green CI and a reviewer-agent pass with its findings fixed. Then the lead agent squash-merges; the owner may review any PR.

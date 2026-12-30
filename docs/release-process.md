@@ -19,7 +19,7 @@ Repository: <https://github.com/OArus89/CRM> (public, under AGPL-3.0-only). It h
 - **The repository is public** (owner decision, 2026-12-30), and so is its history:
   - Never commit secrets, signing keys, tokens, real customer data or real workshop data. A pushed commit can't be taken back: treat a secret that reached GitHub as leaked, and replace it.
   - Test data and fixtures are synthetic.
-  - Commits carry the account's noreply address, never a personal one: `user.email` is `261634427+OArus89@users.noreply.github.com`, and merges pass it too (`gh pr merge --squash --author-email <address>`).
+  - Commits carry the account's noreply address, never a personal one: `user.email` is `261634427+OArus89@users.noreply.github.com`. GitHub writes each squash merge with the account's commit email, which is that address only while the account keeps its email private (Settings → Emails → Keep my email addresses private).
   - **Guards:** the `secrets` CI job scans the whole history with gitleaks; GitHub secret scanning with push protection refuses a push that holds a known kind of token; vulnerabilities are reported privately (`SECURITY.md`).
   - **Pull requests from forks:** their CI runs with a read-only `GITHUB_TOKEN` and no secrets, and only once the owner approves the run. `canary.yml` acts only on CI runs of pushes to this repository.
 
