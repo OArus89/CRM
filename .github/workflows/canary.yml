@@ -10,9 +10,8 @@ on:
     branches: [main]
 
 # The release workflows replace the channel manifests, so they run one at a time. A newer merge
-# waits for the run in progress. Of those waiting only the newest runs, and it carries the changes
-# of the ones it replaced. Should an older merge's CI finish last, its run replaces the newer one,
-# which then waits for the next merge or a re-run.
+# waits for the run in progress, and GitHub keeps only the newest run waiting: the one it replaced
+# is released with it, since each run releases the newest commit on main whose CI passed.
 concurrency:
   group: release
   cancel-in-progress: false
@@ -26,7 +25,8 @@ defaults:
     shell: bash
 
 jobs:
-  # What this commit needs (release-process §5, step 0):
+  # Which commit to release (release-process §5, step 0): the newest on main whose CI passed,
+  # usually the one this run is for. Then what it needs:
   # - new: no release contains it yet;
   # - resume: its own canary is the newest, but canary.json doesn't name it, because the run that
   #   made it stopped partway: this run finishes it;
@@ -37,9 +37,13 @@ jobs:
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
       mode: ${{ steps.check.outputs.mode }}
       version: ${{ steps.check.outputs.version }}
+      sha: ${{ steps.check.outputs.sha }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -49,8 +53,21 @@ jobs:
       - id: check
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
+          # Walking main back from its tip, the first commit whose CI passed: this run's commit at
+          # the latest.
+          green=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main \
+            --event push --status success --limit 100 --json headSha --jq '.[].headSha')
+          SHA=$HEAD_SHA
+          for commit in $(git rev-list --first-parent --max-count=500 origin/main); do
+            if [ "$commit" = "$HEAD_SHA" ] || grep -qxF "$commit" <<<"$green"; then
+              SHA=$commit
+              break
+            fi
+          done
+          [ "$SHA" = "$HEAD_SHA" ] || echo "Releasing $SHA, the newest commit whose CI passed"
+          echo "sha=$SHA" >>"$GITHUB_OUTPUT"
           containing=$(git tag --list 'v*' --contains "$SHA")
           if [ -z "$containing" ]; then
             echo "mode=new" >>"$GITHUB_OUTPUT"
@@ -93,11 +110,11 @@ jobs:
     permissions:
       contents: write
     env:
-      SHA: ${{ github.event.workflow_run.head_sha }}
+      SHA: ${{ needs.check.outputs.sha }}
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ needs.check.outputs.sha }}
           # Every commit and tag, for the version.
           fetch-depth: 0
           # The publishing steps use gh with their own token; pnpm install gets none.
@@ -130,25 +147,25 @@ jobs:
         # The newest stable release, or before the first one the newest canary: of those that hold
         # a linux-x64 tarball, other than the one being made. Before any, this commit as 0.0.0-dev.
         run: |
-          # pick: of the tags on stdin, newest first, the first whose release qualifies.
-          pick() {
-            local tag
-            while read -r tag; do
-              [ "$tag" != "v$VERSION" ] || continue
-              if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets \
-                --jq 'select(.isDraft | not) | .assets[].name' </dev/null 2>/dev/null |
-                grep -E -- '-linux-x64\.tar\.gz$' >/dev/null; then
-                echo "$tag"
-                return 0
+          mapfile -t stable < <(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$')
+          mapfile -t canaries < <(git tag --list 'v*-canary.*' --sort=-v:refname |
+            grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-canary\.[0-9]+$')
+          old=
+          for tag in "${stable[@]}" "${canaries[@]}"; do
+            [ "$tag" != "v$VERSION" ] || continue
+            # A tag without a release is passed over; any other error stops the step, so that the
+            # test never quietly starts from an older release.
+            if names=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets \
+              --jq 'select(.isDraft | not) | .assets[].name' 2>"$RUNNER_TEMP/error"); then
+              if grep -qE -- '-linux-x64\.tar\.gz$' <<<"$names"; then
+                old=$tag
+                break
               fi
-            done
-            return 1
-          }
-          old=$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | pick || true)
-          if [ -z "$old" ]; then
-            old=$(git tag --list 'v*-canary.*' --sort=-v:refname |
-              grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-canary\.[0-9]+$' | pick || true)
-          fi
+            elif ! grep -qF 'release not found' "$RUNNER_TEMP/error"; then
+              cat "$RUNNER_TEMP/error" >&2
+              exit 1
+            fi
+          done
           if [ -n "$old" ]; then
             gh release download "$old" --repo "$GITHUB_REPOSITORY" --pattern '*-linux-x64.tar.gz' \
               --dir dist/old
