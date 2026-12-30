@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-Phase 0, the walking skeleton, is in progress: the R0 milestone in GitHub Issues tracks it (build order in `docs/agent-workflow.md` §7). So far the repository holds the TypeScript tooling, `packages/domain`, the Android skeleton, the server skeleton (HTTPS with the workshop CA, the bootstrap page, `GET /api/v1/meta`, the OpenAPI export) and the web client skeleton (`apps/web`, `packages/ui`, Playwright in `e2e/`). Documents:
+Phase 0, the walking skeleton, is in progress: the R0 milestone in GitHub Issues tracks it (build order in `docs/agent-workflow.md` §7). So far the repository holds the TypeScript tooling, `packages/domain`, the Android skeleton, the server skeleton (HTTPS with the workshop CA, the bootstrap page, `GET /api/v1/meta`, the OpenAPI export), the web client skeleton (`apps/web`, `packages/ui`, Playwright in `e2e/`), and the Linux release: bundle, launcher (`apps/launcher`), `install.sh` and the systemd unit (`packaging/`). Documents:
 - `motoservice-prd-technical-spec-v1.md`: the product and technical spec, in Russian. It is the source of truth for business rules. Cite its section and requirement IDs when implementing (e.g. §9.4, `WO-003`).
 - `docs/architecture.md`: the platform decisions (§2), stack, decisions D1–D9, process model, TLS and pairing, the update mechanism, data and security model, the Android app, scanning, the spec deviations (§17) and the open decisions (§19).
 - `docs/release-process.md`: the Git workflow, CI jobs, canary and stable channels, signed update feed, keys, manual checklist, migrations.
@@ -50,7 +50,10 @@ Key points:
 - `pnpm bundle`: builds the web client, then the linux-x64 server bundle in `dist/bundle/` and the launcher in `dist/launcher/` (architecture §6).
   - `MOTOSERVICE_VERSION` sets the version; the default is `0.0.0-dev`.
   - The Node runtime is downloaded once and checked against the SHA-256 in `packaging/node-runtime.json`.
-- **Coming in Phase 0 steps 3–5:** the other commands in `docs/architecture.md` §16 (`package:linux`, and the Kotlin client in `api:generate`).
+- `pnpm package:linux`: `pnpm bundle`, then the release tarball `dist/motoservice-<version>-linux-x64.tar.gz` (and its `.sha256`), with `install.sh` and the systemd unit.
+  - The tarball sets its own modes and owners, so it can be built on Windows too.
+  - `install.sh` and the systemd unit are checked only in CI (the package job), on a real systemd.
+- **Coming in Phase 0 steps 4–5:** the Kotlin client in `api:generate` (`docs/architecture.md` §16).
 
 **TypeScript conventions** (`tsconfig.base.json`):
 - Packages export their TypeScript source (`"exports": "./src/index.ts"`). Nothing is compiled per package: Vitest, Vite and the server bundler read the source directly.

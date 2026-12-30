@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -49,6 +49,13 @@ const SERVERS = {
 } as const;
 
 type Setup = { installDir: string; dataDir: string };
+
+/** A boot clock for the tests that count doubtful runs: MINUTES after U0 in BOOT. */
+const U0 = 3_600_000;
+const at =
+  (minutes: number, boot = 'b1') =>
+  () =>
+    Promise.resolve({ boot, uptimeMs: U0 + minutes * 60_000 });
 
 let root: string | undefined;
 
@@ -103,6 +110,15 @@ async function until(condition: () => boolean, what: string): Promise<void> {
 }
 
 const logged = (logs: string[], text: string) => () => logs.some((line) => line.includes(text));
+
+/** When pending.json was written: what tells one request from the next. */
+async function requestOf(dirs: Setup): Promise<number> {
+  return (await stat(path.join(dirs.dataDir, 'pending.json'))).mtimeMs;
+}
+
+async function writeState(dirs: Setup, state: Record<string, unknown>): Promise<void> {
+  await writeFile(path.join(dirs.dataDir, 'state.json'), JSON.stringify(state));
+}
 
 async function stateOf(dirs: Setup): Promise<Record<string, unknown>> {
   return JSON.parse(await readFile(path.join(dirs.dataDir, 'state.json'), 'utf8')) as Record<
@@ -171,17 +187,196 @@ describe('runLauncher', () => {
     );
     const { controller, logs, result } = launch(dirs, { readyTimeoutMs: 300, attempts: 2 });
 
-    await until(logged(logs, '1.0.0 is ready'), 'the previous version');
+    await until(logged(logs, 'Rolled back to 1.0.0; 1.0.1 is marked failed'), 'the rollback');
     controller.abort();
     await result;
 
     expect(logs).toEqual([
       `Attempt 1 of 2: 1.0.1 ${reason}`,
       `Attempt 2 of 2: 1.0.1 ${reason}`,
-      `Rolled back: 1.0.1 never became ready (${reason}). Starting 1.0.0`,
-      '1.0.0 is ready',
+      `1.0.1 never became ready (${reason}). Starting 1.0.0 in its place`,
+      'Rolled back to 1.0.0; 1.0.1 is marked failed',
     ]);
     expect(await stateOf(dirs)).toEqual({ current: '1.0.0', failed: ['1.0.1'] });
+  });
+
+  it('blames no version when the current one does not start either', async () => {
+    const dirs = await setup(
+      { '1.0.0': 'crashes', '1.0.1': 'crashes' },
+      { current: '1.0.0' },
+      JSON.stringify({ version: '1.0.1' }),
+    );
+    const { logs, result } = launch(dirs, { attempts: 1, bootClock: at(0) });
+
+    expect(await result).toBe(1);
+    expect(logs).toEqual([
+      'Attempt 1 of 1: 1.0.1 exited (code 3) before it was ready',
+      '1.0.1 never became ready (exited (code 3) before it was ready). Starting 1.0.0 in its place',
+      'Attempt 1 of 1: 1.0.0 exited (code 3) before it was ready',
+      '1.0.0 did not start either (exited (code 3) before it was ready), so the machine may be at fault: 1.0.1 stays pending (doubtful run 1 in 0 min)',
+    ]);
+    expect(await stateOf(dirs)).toEqual({
+      current: '1.0.0',
+      failed: [],
+      inconclusive: {
+        version: '1.0.1',
+        request: await requestOf(dirs),
+        runs: 1,
+        elapsedMs: 0,
+        boot: 'b1',
+        uptimeMs: U0,
+      },
+    });
+  });
+
+  it('blames the pending version only after three doubtful runs over half an hour', async () => {
+    const dirs = await setup(
+      { '1.0.0': 'crashes', '1.0.1': 'crashes' },
+      { current: '1.0.0' },
+      JSON.stringify({ version: '1.0.1' }),
+    );
+    // Runs seconds apart, as systemd restarts the launcher: a slow network at boot.
+    for (const minute of [0, 0, 0, 1, 2]) {
+      expect(await launch(dirs, { attempts: 1, bootClock: at(minute) }).result).toBe(1);
+    }
+    expect(await stateOf(dirs)).toMatchObject({
+      failed: [],
+      inconclusive: { runs: 5, elapsedMs: 2 * 60_000 },
+    });
+
+    const { logs, result } = launch(dirs, { attempts: 1, bootClock: at(30) });
+
+    expect(await result).toBe(1);
+    expect(logs.at(-1)).toBe(
+      '1.0.0 did not start either (exited (code 3) before it was ready); after 6 such runs in 30 min, 1.0.1 is marked failed',
+    );
+    expect(await stateOf(dirs)).toEqual({ current: '1.0.0', failed: ['1.0.1'] });
+  });
+
+  it('counts a stop during the start in its place as a doubtful run', async () => {
+    const dirs = await setup(
+      { '1.0.0': 'neverReady', '1.0.1': 'crashes' },
+      { current: '1.0.0' },
+      JSON.stringify({ version: '1.0.1' }),
+    );
+    const { controller, logs, result } = launch(dirs, { attempts: 1, bootClock: at(0) });
+
+    await until(logged(logs, 'Starting 1.0.0 in its place'), 'the start in its place');
+    controller.abort();
+
+    expect(await result).toBe(0);
+    expect(await stateOf(dirs)).toEqual({
+      current: '1.0.0',
+      failed: [],
+      inconclusive: {
+        version: '1.0.1',
+        request: await requestOf(dirs),
+        runs: 1,
+        elapsedMs: 0,
+        boot: 'b1',
+        uptimeMs: U0,
+      },
+    });
+  });
+
+  it('counts none of the time the machine was off', async () => {
+    const dirs = await setup(
+      { '1.0.0': 'crashes', '1.0.1': 'crashes' },
+      { current: '1.0.0' },
+      JSON.stringify({ version: '1.0.1' }),
+    );
+    const request = await requestOf(dirs);
+    const twenty = 20 * 60_000;
+    await writeState(dirs, {
+      current: '1.0.0',
+      failed: [],
+      inconclusive: {
+        version: '1.0.1',
+        request,
+        runs: 5,
+        elapsedMs: twenty,
+        boot: 'b1',
+        uptimeMs: U0,
+      },
+    });
+
+    // The next boot, a minute after it began: the twenty minutes so far, and nothing for the gap.
+    const next = () => Promise.resolve({ boot: 'b2', uptimeMs: 60_000 });
+    expect(await launch(dirs, { attempts: 1, bootClock: next }).result).toBe(1);
+    expect(await stateOf(dirs)).toEqual({
+      current: '1.0.0',
+      failed: [],
+      inconclusive: {
+        version: '1.0.1',
+        request,
+        runs: 6,
+        elapsedMs: twenty,
+        boot: 'b2',
+        uptimeMs: 60_000,
+      },
+    });
+  });
+
+  it('counts again from one for a new request of the same version', async () => {
+    const dirs = await setup(
+      { '1.0.0': 'crashes', '1.0.1': 'crashes' },
+      { current: '1.0.0' },
+      JSON.stringify({ version: '1.0.1' }),
+    );
+    const request = await requestOf(dirs);
+    // Five doubtful runs over an hour, but for an earlier request: an earlier install.sh try.
+    await writeState(dirs, {
+      current: '1.0.0',
+      failed: [],
+      inconclusive: {
+        version: '1.0.1',
+        request: request - 1000,
+        runs: 5,
+        elapsedMs: 60 * 60_000,
+        boot: 'b1',
+        uptimeMs: U0,
+      },
+    });
+
+    expect(await launch(dirs, { attempts: 1, bootClock: at(1) }).result).toBe(1);
+    expect(await stateOf(dirs)).toEqual({
+      current: '1.0.0',
+      failed: [],
+      inconclusive: {
+        version: '1.0.1',
+        request,
+        runs: 1,
+        elapsedMs: 0,
+        boot: 'b1',
+        uptimeMs: U0 + 60_000,
+      },
+    });
+  });
+
+  it('forgets a doubtful run once the request is withdrawn and the current version starts', async () => {
+    const dirs = await setup(
+      { '1.0.0': 'ready', '1.0.1': 'crashes' },
+      {
+        current: '1.0.0',
+        failed: [],
+        inconclusive: {
+          version: '1.0.1',
+          request: 1,
+          runs: 2,
+          elapsedMs: 0,
+          boot: 'b1',
+          uptimeMs: 0,
+        },
+      },
+      JSON.stringify({ version: '1.0.0' }),
+    );
+    const { controller, logs, result } = launch(dirs);
+
+    await until(logged(logs, '1.0.0 is ready'), 'ready');
+    controller.abort();
+
+    expect(await result).toBe(0);
+    expect(await stateOf(dirs)).toEqual({ current: '1.0.0', failed: [] });
   });
 
   it('rolls back a pending version that is not installed', async () => {
@@ -192,7 +387,7 @@ describe('runLauncher', () => {
     );
     const { controller, logs, result } = launch(dirs, { attempts: 1 });
 
-    await until(logged(logs, '1.0.0 is ready'), 'the previous version');
+    await until(logged(logs, 'Rolled back to 1.0.0; 1.0.1 is marked failed'), 'the rollback');
     controller.abort();
     await result;
 

@@ -1,0 +1,309 @@
+#!/bin/bash
+# CI only: installs two releases on this machine's systemd and checks the image install, the first
+# start, an upgrade, refusing an older release, a repair, changed network settings, undoing a
+# release whose launcher fails or whose unit systemd rejects, recovering what an install that died
+# left aside, the rollback of a release that never gets ready, keeping a release that became
+# current even when the install is stopped, going back by hand, and a clean stop (architecture §6).
+# It changes the machine, so run it as root on a disposable one:
+#   test-install.sh FIRST.tar.gz SECOND.tar.gz
+set -euo pipefail
+
+if [ $# -ne 2 ]; then
+  echo "usage: $0 FIRST.tar.gz SECOND.tar.gz" >&2
+  exit 2
+fi
+readonly STATE=/var/lib/motoservice/state.json
+readonly CONFIG=/etc/motoservice/config.json
+readonly PENDING=/var/lib/motoservice/pending.json
+readonly UNIT=/etc/systemd/system/motoservice.service
+readonly TOKEN=/etc/motoservice/feed-token
+readonly CA=/var/lib/motoservice/tls/ca/ca.crt
+readonly DROP_IN=/etc/systemd/system/motoservice.service.d
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+fail() {
+  echo "FAILED: $*" >&2
+  exit 1
+}
+
+# expect DESCRIPTION ACTUAL EXPECTED
+expect() {
+  [ "$2" = "$3" ] || fail "$1: expected '$3', got '$2'"
+  echo "ok: $1"
+}
+
+# The version the API serves, checked against the workshop CA and the name localhost.
+served() {
+  curl -fsS --max-time 5 --cacert "$CA" https://localhost:8443/api/v1/meta | jq -r .serverVersion
+}
+
+wait_served() {
+  for _ in $(seq 60); do
+    if [ "$(served 2>/dev/null || true)" = "$1" ]; then
+      return
+    fi
+    sleep 1
+  done
+}
+
+unpack() {
+  mkdir "$work/$2"
+  tar -xzf "$1" -C "$work/$2" --strip-components=1
+}
+
+# Holds TCP port 9443 until stop_holding: hold_port listen, or hold_port bind (bound without
+# listening, which install.sh can't see but the server can't bind either).
+hold_port() {
+  python3 -c '
+import socket, sys, time
+held = socket.socket()
+held.bind(("0.0.0.0", 9443))
+if sys.argv[1] == "listen":
+    held.listen()
+time.sleep(600)
+' "$1" &
+  holder=$!
+  sleep 1
+}
+
+stop_holding() {
+  kill "$holder"
+  wait "$holder" 2>/dev/null || true
+}
+
+# refused DESCRIPTION MESSAGE COMMAND...: the command fails, saying MESSAGE.
+# Files an install keeps only while it runs.
+leftovers() {
+  {
+    find /opt/motoservice -maxdepth 1 \( -name '.upgrade*' -o -name '*.new' \
+      -o -name '.staging.*' -o -name '.retired.*' \)
+    find /etc/systemd/system -maxdepth 1 -name 'motoservice.service.*'
+    find /etc/motoservice -maxdepth 1 -name '*.new'
+  } | wc -l
+}
+
+refused() {
+  local description=$1 message=$2
+  shift 2
+  if "$@" 2>"$work/error"; then
+    fail "$description: it succeeded"
+  fi
+  grep -qF -- "$message" "$work/error" || fail "$description: $(cat "$work/error")"
+  echo "ok: $description"
+}
+
+unpack "$1" first
+unpack "$2" second
+v1=$(jq -r .version "$work/first/bundle/bundle.json")
+v2=$(jq -r .version "$work/second/bundle/bundle.json")
+
+echo "--- The production image: installed and enabled, not started"
+"$work/first/install.sh" --no-start --channel canary
+expect "the service is enabled" "$(systemctl is-enabled motoservice)" enabled
+expect "the service is not running" "$(systemctl is-active motoservice || true)" inactive
+expect "nothing unique to a server exists yet" "$(ls -A /var/lib/motoservice)" state.json
+expect "state.json names $v1" "$(jq -r .current "$STATE")" "$v1"
+
+echo "--- Listen addresses the server can't use are refused"
+refused "a public address" "203.0.113.7 is not a private address" \
+  "$work/first/install.sh" --listen 203.0.113.7
+refused "an address of another machine" "192.168.255.254 is not an address of this machine" \
+  "$work/first/install.sh" --listen 192.168.255.254
+
+echo "--- First start"
+"$work/first/install.sh"
+expect "the API serves $v1 under the workshop CA" "$(served)" "$v1"
+expect "the bootstrap page answers" \
+  "$(curl -fsS -o /dev/null -w '%{http_code}' http://localhost:8088/)" 200
+expect "the channel given before is kept" "$(jq -r .channel "$CONFIG")" canary
+expect "the service runs as motoservice" \
+  "$(ps -o user:32= -p "$(systemctl show --property MainPID --value motoservice)")" motoservice
+systemd-analyze security motoservice --no-pager | tail -n 1
+
+refused "--no-start on an installed server" "MotoService is already installed here" \
+  "$work/second/install.sh" --no-start
+
+echo "--- Upgrade"
+printf 'ci-token-1\n' >"$work/token-1"
+printf 'ci-token-2\n' >"$work/token-2"
+"$work/second/install.sh" --feed-token-file "$work/token-1"
+expect "the API serves $v2" "$(served)" "$v2"
+expect "the feed token is root's, readable by the service" "$(stat -c '%U:%G %a' "$TOKEN")" \
+  "root:motoservice 640"
+expect "$v2 is current, after $v1" "$(jq -c '[.current, .previous]' "$STATE")" "[\"$v2\",\"$v1\"]"
+
+echo "--- An older release is refused"
+refused "$v1 over $v2" "this release, $v1, is older than the installed $v2" "$work/first/install.sh"
+
+echo "--- Installing a release again repairs its version folder"
+echo 'this is not JavaScript' >"/opt/motoservice/versions/$v2/server/main.mjs"
+"$work/second/install.sh"
+expect "the repaired $v2 serves" "$(served)" "$v2"
+
+echo "--- New network settings are tried with the current version first"
+"$work/second/install.sh" --bootstrap-port 8089
+expect "the bootstrap page moved to 8089" \
+  "$(curl -fsS -o /dev/null -w '%{http_code}' http://localhost:8089/)" 200
+expect "the API still serves $v2" "$(served)" "$v2"
+"$work/second/install.sh" --bootstrap-port 8088
+expect "the bootstrap page is back on 8088" \
+  "$(curl -fsS -o /dev/null -w '%{http_code}' http://localhost:8088/)" 200
+
+echo "--- A listen address kept from before that is gone, and going back to every interface"
+jq '.listen = "192.168.255.254"' "$CONFIG" >"$work/config.json"
+cp "$CONFIG" "$work/config.saved"
+cat "$work/config.json" >"$CONFIG"
+refused "a kept address that is gone" \
+  "192.168.255.254, kept from the earlier install, is not an address of this machine now" \
+  "$work/second/install.sh"
+"$work/second/install.sh" --listen all
+expect "no listen address is kept" "$(jq -r '.listen // "every interface"' "$CONFIG")" \
+  "every interface"
+expect "the API still serves $v2" "$(served)" "$v2"
+expect "the rest of the settings are kept" "$(jq -S 'del(.listen)' "$CONFIG")" \
+  "$(jq -S 'del(.listen)' "$work/config.saved")"
+
+echo "--- A port another program listens on is refused"
+hold_port listen
+refused "port 9443 while another program listens on it" "port 9443 is in use" \
+  "$work/second/install.sh" --https-port 9443
+stop_holding
+
+echo "--- Network settings the server can't use are taken back"
+hold_port bind
+refused "port 9443 while another program holds it" \
+  "did not start with the new network settings (crashed), so the previous ones are back" \
+  "$work/second/install.sh" --https-port 9443
+stop_holding
+expect "the HTTPS port is 8443 again" "$(jq -r .httpsPort "$CONFIG")" 8443
+expect "the API serves $v2 on 8443" "$(served)" "$v2"
+expect "no version is blamed" "$(jq -r '.failed | length' "$STATE")" 0
+
+echo "--- A release whose launcher fails is undone"
+cp -R "$work/second" "$work/bad-launcher"
+jq '.version = "9.9.7"' "$work/second/bundle/bundle.json" >"$work/bad-launcher/bundle/bundle.json"
+echo 'process.exit(1);' >"$work/bad-launcher/launcher/launcher.mjs"
+refused "a release whose launcher fails" \
+  "MotoService 9.9.7 did not start (crashed), so $v2 runs again, with its launcher and settings" \
+  "$work/bad-launcher/install.sh" --feed-token-file "$work/token-2"
+expect "the previous feed token is back" "$(cat "$TOKEN")" ci-token-1
+expect "the previous launcher is back" "$(sha256sum </opt/motoservice/launcher/launcher.mjs)" \
+  "$(sha256sum <"$work/second/launcher/launcher.mjs")"
+expect "the API serves $v2" "$(served)" "$v2"
+expect "the request for 9.9.7 is withdrawn" "$(jq -r .version "$PENDING")" "$v2"
+expect "9.9.7 is not blamed" "$(jq -r '.failed | length' "$STATE")" 0
+
+echo "--- What an install that died partway left is finished first"
+# As an upgrade to 9.9.7 leaves things when the power goes: its transaction begun, a new feed
+# token written, the launcher set aside before the new one is in, and the folder of $v2 moved
+# aside by a repair.
+systemctl stop motoservice
+mkdir -m 0700 /opt/motoservice/.upgrade
+printf '%s 9.9.7\n' "$v2" >/opt/motoservice/.upgrade/versions
+cp -p /etc/motoservice/config.json /opt/motoservice/.upgrade/config.json
+cp -p "$TOKEN" /opt/motoservice/.upgrade/feed-token
+cp "$work/token-2" "$TOKEN"
+mv -T /opt/motoservice/launcher /opt/motoservice/.upgrade/launcher
+mkdir "/opt/motoservice/.retired.$v2.ci"
+mv -T "/opt/motoservice/versions/$v2" "/opt/motoservice/.retired.$v2.ci/version"
+refused "a release whose launcher fails, after an install died" \
+  "MotoService 9.9.7 did not start (crashed), so $v2 runs again" "$work/bad-launcher/install.sh"
+expect "the launcher set aside is back" "$(sha256sum </opt/motoservice/launcher/launcher.mjs)" \
+  "$(sha256sum <"$work/second/launcher/launcher.mjs")"
+expect "the feed token from before is back" "$(cat "$TOKEN")" ci-token-1
+expect "the API serves $v2 from the folder moved aside" "$(served)" "$v2"
+expect "nothing is left over" "$(leftovers)" 0
+
+echo "--- An upgrade that stops partway is undone"
+cp -R "$work/second" "$work/bad-unit"
+jq '.version = "9.9.6"' "$work/second/bundle/bundle.json" >"$work/bad-unit/bundle/bundle.json"
+sed -i '/^ExecStart=/d' "$work/bad-unit/motoservice.service"
+refused "a release whose unit systemd rejects" \
+  "stopped partway; putting back what the upgrade to 9.9.6 changed" \
+  "$work/bad-unit/install.sh" --feed-token-file "$work/token-2"
+expect "the feed token is back too" "$(cat "$TOKEN")" ci-token-1
+wait_served "$v2"
+expect "the API serves $v2" "$(served)" "$v2"
+expect "the previous unit is back" "$(grep -c '^ExecStart=' "$UNIT")" 1
+expect "the request for 9.9.6 is withdrawn" "$(jq -r .version "$PENDING")" "$v2"
+expect "nothing is left over" "$(leftovers)" 0
+
+echo "--- A release that never gets ready is rolled back"
+cp -R "$work/second" "$work/broken"
+v3=9.9.9
+jq --arg version "$v3" '.version = $version' "$work/second/bundle/bundle.json" \
+  >"$work/broken/bundle/bundle.json"
+echo 'setInterval(() => {}, 1000);' >"$work/broken/bundle/server/main.mjs"
+mkdir -p "$DROP_IN"
+printf '[Service]\nEnvironment=MOTOSERVICE_READY_TIMEOUT_MS=3000\n' >"$DROP_IN/ci.conf"
+refused "a release that never gets ready" "$v3 never got ready, so the server went back to $v2" \
+  "$work/broken/install.sh"
+expect "$v3 is marked failed" "$(jq -r '.failed | join(" ")' "$STATE")" "$v3"
+expect "$v2 is still current" "$(jq -r .current "$STATE")" "$v2"
+wait_served "$v2"
+expect "the API serves $v2 again" "$(served)" "$v2"
+expect "the request for $v3 is withdrawn" "$(jq -r .version "$PENDING")" "$v2"
+refused "a release that failed before" "was installed before and never got ready" \
+  "$work/broken/install.sh"
+rm -rf "$DROP_IN"
+systemctl daemon-reload
+
+echo "--- A release that became current and then stops stays current"
+cp -R "$work/second" "$work/short-lived"
+jq '.version = "9.9.5"' "$work/second/bundle/bundle.json" >"$work/short-lived/bundle/bundle.json"
+cat >"$work/short-lived/bundle/server/main.mjs" <<'SCRIPT'
+process.send({ type: 'motoservice:ready', version: '9.9.5' });
+setTimeout(() => process.exit(1), 1000);
+SCRIPT
+refused "a release that stops after it became current" \
+  "MotoService 9.9.5 became current and then stopped" "$work/short-lived/install.sh"
+expect "9.9.5 is current" "$(jq -r .current "$STATE")" 9.9.5
+expect "9.9.5 is not blamed" "$(jq -r '.failed | join(" ")' "$STATE")" "$v3"
+
+echo "--- Going back by hand"
+refused "going back without --downgrade" "run install.sh with --downgrade to go back anyway" \
+  "$work/second/install.sh"
+"$work/second/install.sh" --downgrade
+expect "the API serves $v2" "$(served)" "$v2"
+expect "$v2 is current, after 9.9.5" "$(jq -c '[.current, .previous]' "$STATE")" "[\"$v2\",\"9.9.5\"]"
+
+echo "--- An upgrade stopped after its version became current keeps it"
+cp -R "$work/second" "$work/silent"
+jq '.version = "9.9.4"' "$work/second/bundle/bundle.json" >"$work/silent/bundle/bundle.json"
+cat >"$work/silent/bundle/server/main.mjs" <<'SCRIPT'
+process.send({ type: 'motoservice:ready', version: '9.9.4' });
+process.on('disconnect', () => process.exit(0));
+setInterval(() => {}, 1000);
+SCRIPT
+"$work/silent/install.sh" 2>"$work/error" &
+installer=$!
+for _ in $(seq 60); do
+  if [ "$(jq -r .current "$STATE")" = 9.9.4 ]; then
+    break
+  fi
+  sleep 1
+done
+expect "the launcher made 9.9.4 current" "$(jq -r .current "$STATE")" 9.9.4
+kill -TERM "$installer"
+if wait "$installer"; then
+  fail "the stopped install succeeded"
+fi
+grep -qF "stopped partway, but 9.9.4 had already become current, so it stays" "$work/error" ||
+  fail "the stopped install: $(cat "$work/error")"
+echo "ok: a stopped upgrade keeps a version that became current"
+expect "9.9.4 is still current" "$(jq -r .current "$STATE")" 9.9.4
+expect "the service runs" "$(systemctl is-active motoservice)" active
+expect "nothing is left over" "$(leftovers)" 0
+"$work/second/install.sh" --downgrade
+expect "the API serves $v2" "$(served)" "$v2"
+
+echo "--- Stop and start"
+systemctl stop motoservice
+expect "the launcher stopped the server before systemd had to kill anything" \
+  "$(systemctl show --property Result --value motoservice)" success
+expect "no process of the service is left" "$(pgrep -c -u motoservice || true)" 0
+systemctl start motoservice
+wait_served "$v2"
+expect "after a start, $v2 serves" "$(served)" "$v2"

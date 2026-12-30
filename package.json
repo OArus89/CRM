@@ -17,6 +17,7 @@
     "dev": "pnpm --parallel --filter @motoservice/server --filter @motoservice/web run dev",
     "build": "pnpm -r --if-present run build",
     "bundle": "pnpm build && node packaging/build-bundle.ts",
+    "package:linux": "pnpm bundle && node packaging/package-linux.ts",
     "api:generate": "node packages/api/src/export-openapi.ts && openapi-typescript packages/contracts/openapi.json --output packages/contracts/src/openapi.gen.ts",
     "lint": "eslint . && node scripts/check-cyrillic.mjs",
     "typecheck": "tsc -b",

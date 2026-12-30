@@ -112,6 +112,35 @@ jobs:
             e2e/test-results/
           retention-days: 7
 
+  # The release tarball on the runner's real systemd (architecture §6): the image install, the
+  # first start, an upgrade, the rollback of a release that never gets ready, and a clean stop.
+  package:
+    needs: changes
+    if: needs.changes.outputs.typescript == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: shellcheck packaging/linux/install.sh packaging/linux/test-install.sh
+      - name: Build two releases
+        run: |
+          MOTOSERVICE_VERSION=0.1.0-canary.1 pnpm package:linux
+          MOTOSERVICE_VERSION=0.1.0-canary.2 node packaging/build-bundle.ts
+          node packaging/package-linux.ts
+      - name: Install, upgrade, roll back and stop on systemd
+        run: >-
+          sudo packaging/linux/test-install.sh
+          dist/motoservice-0.1.0-canary.1-linux-x64.tar.gz
+          dist/motoservice-0.1.0-canary.2-linux-x64.tar.gz
+      - if: failure()
+        run: sudo journalctl -u motoservice --no-pager -n 300
+
   android:
     needs: changes
     if: needs.changes.outputs.android == 'true'
@@ -139,7 +168,7 @@ jobs:
   # as passed; failed or cancelled ones fail it.
   ci-ok:
     if: always()
-    needs: [changes, static, test, e2e, android]
+    needs: [changes, static, test, e2e, package, android]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed or was skipped

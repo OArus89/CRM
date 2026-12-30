@@ -12,6 +12,22 @@ export type LauncherState = {
   readonly previous?: string | undefined;
   /** Versions that never became ready, which are never tried again automatically. */
   readonly failed: readonly string[];
+  /**
+   * A pending request (its version, and when pending.json was written, which tells one request
+   * from the next), how many launcher runs in a row ended with neither it nor the current version
+   * ready, and how long they have spanned on the boot clock (see runLauncher).
+   */
+  readonly inconclusive?:
+    | {
+        readonly version: string;
+        readonly request: number;
+        readonly runs: number;
+        readonly elapsedMs: number;
+        /** The boot of the last of the runs, and how long the machine had been up then. */
+        readonly boot: string;
+        readonly uptimeMs: number;
+      }
+    | undefined;
 };
 
 export const STATE_FILE = 'state.json';
@@ -42,18 +58,32 @@ export async function updateState(
   const next = change(parseState(document, dataDir));
   const written: Record<string, unknown> = { ...document, ...next, failed: [...next.failed] };
   if (next.previous === undefined) delete written.previous;
+  if (next.inconclusive === undefined) delete written.inconclusive;
   await writeDurably(path.join(dataDir, STATE_FILE), `${JSON.stringify(written, null, 2)}\n`);
   return next;
 }
 
 /** The version pending.json asks for, if any. A broken request is reported, never fatal. */
-export async function readPending(
-  dataDir: string,
-): Promise<{ readonly version?: string; readonly problem?: string }> {
+/**
+ * The pending request: its version, and when it was written (the file's modification time, read
+ * from the same open file as its content), which tells one request from the next.
+ */
+export async function readPending(dataDir: string): Promise<{
+  readonly version?: string;
+  readonly requestedAt?: number;
+  readonly problem?: string;
+}> {
   const file = path.join(dataDir, PENDING_FILE);
   let text: string;
+  let requestedAt: number;
   try {
-    text = await readFile(file, 'utf8');
+    const handle = await open(file, 'r');
+    try {
+      requestedAt = (await handle.stat()).mtimeMs;
+      text = await handle.readFile('utf8');
+    } finally {
+      await handle.close();
+    }
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return {};
     throw error;
@@ -62,7 +92,7 @@ export async function readPending(
     const parsed: unknown = JSON.parse(text);
     if (typeof parsed === 'object' && parsed !== null && 'version' in parsed) {
       const { version } = parsed;
-      if (typeof version === 'string' && VERSION.test(version)) return { version };
+      if (typeof version === 'string' && VERSION.test(version)) return { version, requestedAt };
     }
   } catch {
     // Reported below.
@@ -100,7 +130,32 @@ function parseState(document: Record<string, unknown>, dataDir: string): Launche
         ? undefined
         : version('previous', document.previous),
     failed: failed.map((value) => version('failed', value)),
+    inconclusive: parseInconclusive(document.inconclusive),
   };
+}
+
+/** Only a count, so a malformed value is dropped rather than refused. */
+function parseInconclusive(value: unknown): LauncherState['inconclusive'] {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { version, request, runs, elapsedMs, boot, uptimeMs } = value as Record<string, unknown>;
+  const count = (number: unknown) => Number.isSafeInteger(number) && Number(number) >= 0;
+  return typeof version === 'string' &&
+    VERSION.test(version) &&
+    typeof request === 'number' &&
+    Number.isFinite(request) &&
+    count(runs) &&
+    count(elapsedMs) &&
+    typeof boot === 'string' &&
+    count(uptimeMs)
+    ? {
+        version,
+        request,
+        runs: Number(runs),
+        elapsedMs: Number(elapsedMs),
+        boot,
+        uptimeMs: Number(uptimeMs),
+      }
+    : undefined;
 }
 
 /** Old or new content after a crash or power loss, never a torn file. */

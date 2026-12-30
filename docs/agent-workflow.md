@@ -79,7 +79,7 @@ An implementer starts by reading CLAUDE.md, its issue, the module doc, and the s
 - [ ] UI strings:
   - web strings are in `packages/i18n`, and screens work at 360 px;
   - Android strings are in `res/values/strings.xml`, with large touch targets.
-- [ ] No OS-specific server code outside `apps/server/src/host/` and `packaging/`.
+- [ ] No OS-specific server code outside `apps/server/src/host/`, `apps/launcher/` and `packaging/`.
 - [ ] Any migration is new (shipped migrations are never edited), and the upgrade test passes.
 - [ ] Docs are updated: the module doc, plus an ADR if a decision changed.
 - [ ] The PR title is a Conventional Commit, and the body lists the requirement IDs.
@@ -113,7 +113,7 @@ An implementer starts by reading CLAUDE.md, its issue, the module doc, and the s
 | Concurrent edits never overwrite each other | a `version` check in the update helper + a test |
 | Only paired devices reach the API | an integration test calls every route without a device credential and expects a rejection |
 | The app trusts only the workshop CA | network security config without cleartext; an instrumented test against a server with a different CA |
-| OS-specific code stays in the host layer | lint bans `process.platform` and `node:child_process` outside `apps/server/src/host/` and `packaging/`; the test suite also runs on Windows |
+| OS-specific code stays in the host layer | lint bans `process.platform` and `node:child_process` outside `apps/server/src/host/`, `apps/launcher/` and `packaging/`; the test suite also runs on Windows |
 | Updates can't brick a server | the launcher rollback test with a broken bundle (canary pipeline) |
 
 ## 7. Build order
