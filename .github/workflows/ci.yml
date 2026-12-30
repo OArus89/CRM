@@ -132,6 +132,8 @@ jobs:
   # with a newer server. openapi.json is compared with the one each earlier release shipped, canary
   # or stable, and with the one in the commit it follows: a PR's base, or main before a push, which
   # may not be a canary yet. So a breaking change fails before it merges, let alone ships.
+  # Retiring /api/v1 once v2 has shipped in a stable release will need an exception here: removing
+  # it breaks every release before.
   api-compat:
     needs: changes
     if: needs.changes.outputs.api == 'true'
@@ -158,7 +160,7 @@ jobs:
           # branch behind main, isn't held to a later one.
           releases=$(git tag --list 'v*' --merged HEAD)
           if [ -z "$releases" ]; then
-            echo "::error::No release tag in the history: the job needs fetch-depth: 0"
+            echo "::error::No release tag in this commit's history: is the checkout shallow, or the base older than the first release?"
             exit 1
           fi
           # HEAD^1 is the commit this one follows. Each openapi.json once, since most releases
