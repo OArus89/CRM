@@ -348,6 +348,54 @@ describe('checkForUpdate', () => {
     expect(await pending()).toEqual({ version: '1.0.9' });
   });
 
+  it('keeps a staged request until the newer release that replaces it is staged', async () => {
+    publish('stable', manifest('stable', '1.1.0'));
+    expect((await check({ channel: 'stable' })).result.outcome).toBe('staged');
+
+    const newer = manifest('stable', '1.2.0-canary.1');
+    const tampered = Buffer.from(tarballs.get('1.2.0-canary.1') ?? []);
+    tampered[100] = (tampered[100] ?? 0) ^ 0xff;
+    offer('1.2.0-canary.1', tampered);
+    publish('stable', newer);
+    const { result } = await check({ channel: 'stable' });
+
+    expect(result).toEqual({ outcome: 'failed', version: '1.2.0-canary.1' });
+    expect(await pending()).toEqual({ version: '1.1.0', by: 'updater' });
+  });
+
+  it('keeps a staged request while the channel has no release for a moment', async () => {
+    publish('stable', manifest('stable', '1.1.0'));
+    expect((await check({ channel: 'stable' })).result.outcome).toBe('staged');
+
+    routes.delete('/repos/test/releases/tags/channel-stable');
+    expect((await check({ channel: 'stable' })).result).toEqual({ outcome: 'up-to-date' });
+
+    expect(await pending()).toEqual({ version: '1.1.0', by: 'updater' });
+  });
+
+  it('waits while install.sh puts a version in place', async () => {
+    await mkdir(path.join(root, '.staging.Xk3j9a'));
+    publish('canary', manifest('canary', '1.1.0-canary.1'));
+
+    expect((await check()).result).toEqual({ outcome: 'installing' });
+    expect(requests).toEqual([]);
+  });
+
+  it('refuses a download redirected to plain HTTP on another machine', async () => {
+    publish('canary', manifest('canary', '1.1.0-canary.1'));
+    routes.set('/files/1.1.0-canary.1.tar.gz', () => ({
+      status: 302,
+      headers: { location: 'http://example.invalid/release.tar.gz' },
+    }));
+
+    const { result, logs } = await check();
+
+    expect(result).toEqual({ outcome: 'failed', version: '1.1.0-canary.1' });
+    expect(logs).toContain(
+      'warning: Could not stage 1.1.0-canary.1: http://example.invalid is neither HTTPS nor this machine',
+    );
+  });
+
   it('takes the newest of the canary and stable releases on the canary channel', async () => {
     publish('canary', manifest('canary', '1.1.0-canary.1'));
     publish('stable', manifest('stable', '1.1.0'));

@@ -10,6 +10,7 @@ const MANIFEST_LIMIT_BYTES = 1 << 20;
 const MANIFEST_TIMEOUT_MS = 60_000;
 const DOWNLOAD_TIMEOUT_MS = 60 * 60_000;
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
+const MAX_REDIRECTS = 5;
 
 /** Why the feed could not serve what was asked. */
 export class FeedError extends Error {}
@@ -164,11 +165,23 @@ export class GithubFeed {
     });
   }
 
-  #withoutToken(url: URL, signal: AbortSignal): Promise<Response> {
-    return fetch(url, {
-      headers: { accept: 'application/octet-stream', 'user-agent': this.#userAgent },
-      signal,
-    });
+  /** Follows redirects itself, so that each address must be HTTPS or this machine too. */
+  async #withoutToken(url: URL, signal: AbortSignal): Promise<Response> {
+    let next = url;
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+      checkFeedUrl(next);
+      const response = await fetch(next, {
+        headers: { accept: 'application/octet-stream', 'user-agent': this.#userAgent },
+        redirect: 'manual',
+        signal,
+      });
+      if (response.status < 300 || response.status > 399) return response;
+      await response.body?.cancel();
+      const location = response.headers.get('location');
+      if (location === null) throw new FeedError(`a redirect from ${next.origin} names no address`);
+      next = new URL(location, next);
+    }
+    throw new FeedError(`more than ${MAX_REDIRECTS} redirects`);
   }
 }
 

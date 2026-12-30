@@ -59,12 +59,21 @@ export async function stageRelease(
 
     const target = path.join(versionsDir, version);
     const retired = await mkdtemp(path.join(versionsDir, `.retired-${version}-`));
+    let moved = false;
     try {
       await rename(target, path.join(retired, version));
+      moved = true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
-    await rename(staging, target);
+    try {
+      await rename(staging, target);
+    } catch (error) {
+      // The folder that was there goes back, which pending.json may still name.
+      if (moved) await rename(path.join(retired, version), target).catch(() => undefined);
+      await rm(retired, { recursive: true, force: true });
+      throw error;
+    }
     await syncToDisk(versionsDir);
     await rm(retired, { recursive: true, force: true });
   } catch (error) {

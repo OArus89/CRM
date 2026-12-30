@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { lstat, open, readFile, rename, rm } from 'node:fs/promises';
+import { lstat, open, readdir, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { syncToDisk } from '../host/index.ts';
@@ -113,7 +113,7 @@ export async function checkForUpdate(options: UpdaterOptions): Promise<CheckResu
   const id = await installId(dataDir);
   const feed = new GithubFeed({ url: options.feedUrl, token, userAgent: `MotoService/${version}` });
   let best: Manifest | undefined;
-  // Whether every channel with a key was read, and what it serves verified.
+  // Whether every channel with a key served a manifest, and it was verified.
   let complete = true;
   for (const channel of options.channel === 'canary'
     ? (['canary', 'stable'] as const)
@@ -128,7 +128,11 @@ export async function checkForUpdate(options: UpdaterOptions): Promise<CheckResu
       complete = false;
       continue;
     }
-    if (text === undefined) continue;
+    if (text === undefined) {
+      // Perhaps for a moment only, while a workflow makes the channel's release again.
+      complete = false;
+      continue;
+    }
     let manifest: Manifest;
     try {
       manifest = verifyManifest(text, channel, options.keys);
@@ -163,14 +167,15 @@ export async function checkForUpdate(options: UpdaterOptions): Promise<CheckResu
     if (best === undefined || compareVersions(manifest.version, best.version) > 0) best = manifest;
   }
 
-  // A request this updater left for the next restart is withdrawn once the channels no longer
-  // offer its version to this server, say because its rollout was paused. Never after a check that
-  // could not read every channel, and never a request install.sh made.
+  // A request this updater left for the next restart is withdrawn once no channel offers this
+  // server a newer version, say because the rollout was paused. Never after a check that couldn't
+  // read every channel, and never a request install.sh made. When a newer version is offered, the
+  // request stays until that version is staged and replaces it.
   if (
+    best === undefined &&
     pending?.byUpdater === true &&
     complete &&
     pending.version !== version &&
-    pending.version !== best?.version &&
     (await undisturbed())
   ) {
     await rm(path.join(dataDir, PENDING_FILE), { force: true });
@@ -198,6 +203,11 @@ export async function checkForUpdate(options: UpdaterOptions): Promise<CheckResu
   try {
     log.info(`Downloading ${best.version}`);
     await feed.download(target.url, download, target);
+    // install.sh may have started meanwhile, and may be placing this very version.
+    if (await installing(versionsDir)) {
+      log.info(`Not staging ${best.version}: install.sh has started meanwhile`);
+      return { outcome: 'installing' };
+    }
     await stageRelease(versionsDir, download, best.version, platform);
   } catch (error) {
     log.warn(`Could not stage ${best.version}: ${describe(error)}`);
@@ -328,19 +338,23 @@ async function readHeld(dataDir: string): Promise<string | undefined> {
 }
 
 /**
- * Whether install.sh is upgrading this server, or left an upgrade unfinished, which the next
- * install.sh finishes first (architecture §6): its .upgrade folder next to versions/.
+ * Whether install.sh is installing, or left an upgrade unfinished, which the next install.sh
+ * finishes first (architecture §6). Its work folders sit next to versions/: .staging.* while it
+ * puts a version in place, .retired.* while it moves one aside, and .upgrade from then until the
+ * upgrade is kept or put back.
  */
 async function installing(versionsDir: string): Promise<boolean> {
+  const installDir = path.dirname(versionsDir);
   for (const name of ['.upgrade', '.upgrade.new']) {
     try {
-      await lstat(path.join(path.dirname(versionsDir), name));
+      await lstat(path.join(installDir, name));
       return true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
   }
-  return false;
+  const names = await readdir(installDir);
+  return names.some((name) => name.startsWith('.staging.') || name.startsWith('.retired.'));
 }
 
 /** pending.json, which the launcher reads at its next start (architecture §6). */

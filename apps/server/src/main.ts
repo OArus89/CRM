@@ -27,11 +27,12 @@ const shutDown = (code: number): void => {
   updater?.stop();
   // A request that never ends must not keep the server from exiting, nor a restart from happening.
   setTimeout(() => process.exit(code), CLOSE_GRACE_MS).unref();
+  // The exit code is the request to the launcher, so it stands even when closing fails.
   server.close().then(
     () => process.exit(code),
     (error: unknown) => {
       console.error(error);
-      process.exit(1);
+      process.exit(code);
     },
   );
 };
