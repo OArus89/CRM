@@ -708,6 +708,8 @@ Everything else stays in the web UI on PCs.
   - Backups run one at a time. At start-up the server first removes what an interrupted one left in `backups/` (`.staging-*`, `.unpack-*`).
   - Each new backup is checked before it gets its name. One that fails its check leaves nothing, the reason is logged, and the old backups stay.
   - A backup starts only with room on the disk for twice the data (the database, `tls/` and `attachments/`) and 512 MiB more: the archive and its check's unpacked copy at most, with room left for the database to grow and for an update to download.
+  - When that room falls short, the backups the pruning would delete once the new one is made go first, the oldest first, as far as the room needs, but never the newest backup, which stays should the new one fail. When even all of them would not make the room, none goes. So a disk that holds the data and its retention keeps its backups coming, with fewer old ones where room is tight.
+  - An old backup that can't be deleted stays, and is logged; the backup just made counts either way.
   - After a scheduled backup fails, the next try waits an hour, then twice as long each time, up to a day. Any backup that succeeds ends the wait, so a full disk or a damaged database is never retried every ten minutes.
   - A backup dated more than a minute ahead of the clock, as one made before the clock was set back is, stays, but counts toward neither the schedule nor the pruning; it is logged once.
   - A server told to stop lets a backup under way finish, within its grace of 8 s.

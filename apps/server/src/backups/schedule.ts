@@ -177,16 +177,66 @@ export function startBackups(options: BackupsOptions): Backups {
     return backups;
   };
 
+  /** Deletes the backup NAME and says so, or says why it can't: whether it did. */
+  const deleteBackup = async (name: string, why = ''): Promise<boolean> => {
+    try {
+      await rm(path.join(backupsDir, name), { force: true });
+    } catch (error) {
+      warn(`The old backup ${name} can't be deleted`)(error);
+      return false;
+    }
+    options.log.info(`Deleted the old backup ${name}${why}`);
+    return true;
+  };
+
+  /**
+   * Makes SHORT more bytes free, for a backup made at NOW, by deleting first what the pruning
+   * would delete once it is made: the oldest first, and never the newest backup, which stays
+   * should the new one fail. Deletes none when all of them would not free as much. Whether it
+   * made the room.
+   */
+  const makeRoom = async (now: number, short: number): Promise<boolean> => {
+    const backups = await backupsUpTo(now);
+    const newest = Math.max(...backups.values());
+    const deleting = new Set(
+      backupsToDelete([...backups.values(), now], workshopTimeZone(options.db), options.keep),
+    );
+    const oldestFirst = [...backups]
+      .filter(([, time]) => deleting.has(time) && time !== newest)
+      .sort(([, a], [, b]) => a - b);
+    const sizes = await Promise.all(
+      oldestFirst.map(([name]) => sizeOf(path.join(backupsDir, name))),
+    );
+    if (sizes.reduce((total, size) => total + size, 0) < short) return false;
+    let freed = 0;
+    for (const [index, [name]] of oldestFirst.entries()) {
+      if (freed >= short) break;
+      if (await deleteBackup(name, ' to make room for a new one')) freed += sizes[index] ?? 0;
+    }
+    return freed >= short;
+  };
+
+  /** Deletes what the retention keeps no longer, once a backup made at NOW is there. */
+  const prune = async (now: number): Promise<void> => {
+    const backups = await backupsUpTo(now);
+    const deleting = new Set(
+      backupsToDelete([...backups.values()], workshopTimeZone(options.db), options.keep),
+    );
+    for (const [name, time] of backups) {
+      if (deleting.has(time)) await deleteBackup(name);
+    }
+  };
+
   const make = async (): Promise<string> => {
     await mkdir(backupsDir, { recursive: true });
+    const now = clock();
     const needed = 2 * (await dataSize(options.dataDir)) + FREE_SPACE_MARGIN;
     const free = await freeBytes(backupsDir);
-    if (free < needed) {
+    if (free < needed && !(await makeRoom(now, needed - free))) {
       throw new BackupError(
         `There is too little free disk space for a backup: ${mebibytes(free)} free, ${mebibytes(needed)} needed`,
       );
     }
-    const now = clock();
     const { file } = await createBackup({
       db: options.db,
       dataDir: options.dataDir,
@@ -204,22 +254,17 @@ export function startBackups(options: BackupsOptions): Backups {
     });
     retry = undefined;
     options.log.info(`Made the backup ${path.basename(file)}`);
-    // Only after a sound one, so that a failing disk never costs the backups that are good.
-    const backups = await backupsUpTo(now);
-    const deleting = new Set(
-      backupsToDelete([...backups.values()], workshopTimeZone(options.db), options.keep),
-    );
-    for (const [name, time] of backups) {
-      if (!deleting.has(time)) continue;
-      await rm(path.join(backupsDir, name), { force: true });
-      options.log.info(`Deleted the old backup ${name}`);
-    }
+    // Only after a sound one, so that a failing disk never costs the backups that are good. The
+    // backup is made either way, so what goes wrong here is only logged.
+    await prune(now).catch(warn("The old backups can't be pruned"));
     return file;
   };
 
   const checkSchedule = async (): Promise<void> => {
     if (stopped) return;
     const now = clock();
+    // A wait that ends further off than it was set for: the clock has been set back since.
+    if (retry !== undefined && retry.at - now > retry.waitMs) retry = undefined;
     if (retry !== undefined && now < retry.at) return;
     const newest = Math.max(...(await backupsUpTo(now)).values());
     const timeZone = workshopTimeZone(options.db);
@@ -291,6 +336,15 @@ async function dataSize(dataDir: string): Promise<number> {
   }
   for (const folder of BACKED_UP_FOLDERS) total += await folderSize(path.join(dataDir, folder));
   return total;
+}
+
+/** The size of FILE: none once it is gone. */
+async function sizeOf(file: string): Promise<number> {
+  try {
+    return (await stat(file)).size;
+  } catch {
+    return 0;
+  }
 }
 
 async function freeBytesOnDisk(dir: string): Promise<number> {

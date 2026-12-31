@@ -6,7 +6,7 @@ import {
   planMigrations,
   type Sqlite,
 } from '@motoservice/db';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, truncate, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -215,8 +215,11 @@ describe('backupsToDelete', () => {
   });
 });
 
-describe('startBackups', () => {
+// Each test waits for real backups, which take a while on a busy machine.
+describe('startBackups', { timeout: 30_000 }, () => {
   const MIGRATIONS = loadMigrations(MIGRATIONS_DIR);
+  const MiB = 1024 * 1024;
+  const eventually = (check: () => void) => vi.waitFor(check, { timeout: 10_000 });
   const NOW = moscow('2026-12-31', 9);
   let dataDir: string;
   let backupsDir: string;
@@ -287,7 +290,7 @@ describe('startBackups', () => {
     start({ firstCheckAfterMs: 0 });
 
     // Logged once it passed its check.
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(logged).toContainEqual(expect.stringMatching(/^Made the backup motoservice-/));
     });
     expect(
@@ -301,7 +304,7 @@ describe('startBackups', () => {
     await writeFile(path.join(backupsDir, today), 'today’s backup');
     start({ firstCheckAfterMs: 0 });
     // The check reads the clock first; stopping then waits for the check to end.
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(clockReadings).toBeGreaterThan(0);
     });
 
@@ -350,14 +353,22 @@ describe('startBackups', () => {
     expect(await namesInBackups()).toEqual(older.map(backupFileName).sort());
   });
 
-  it('makes none without room on the disk for it and its check', async () => {
-    const creating = start({ freeBytes: () => Promise.resolve(500 * 1024 * 1024) }).create();
+  it('makes none without room on the disk for it and its check, and deletes nothing for too little', async () => {
+    // The pruning would delete some of these after a backup, but they would free too little.
+    await mkdir(backupsDir);
+    const older = Array.from(
+      { length: 20 },
+      (_, index) => moscow('2026-12-11', 3) + index * 86_400_000,
+    );
+    for (const time of older) await writeFile(path.join(backupsDir, backupFileName(time)), 'old');
+
+    const creating = start({ freeBytes: () => Promise.resolve(500 * MiB) }).create();
 
     await expect(creating).rejects.toThrow(BackupError);
     await expect(creating).rejects.toThrow(
       /^There is too little free disk space for a backup: 500 MiB free, 51\d MiB needed$/,
     );
-    expect(await namesInBackups()).toEqual([]);
+    expect(await namesInBackups()).toEqual(older.map(backupFileName).sort());
   });
 
   it('waits longer after each failed day’s backup, and goes back to the schedule once one is made', async () => {
@@ -375,27 +386,27 @@ describe('startBackups', () => {
       logged.filter((line) => line.startsWith("warn: The day's backup failed"));
 
     // Many checks, one try: the next waits an hour.
-    await vi.waitFor(() => expect(clockReadings).toBeGreaterThan(20));
+    await eventually(() => expect(clockReadings).toBeGreaterThan(20));
     expect(attempts).toBe(1);
     expect(failures()).toEqual([
       expect.stringMatching(/too little free disk space.*; it is tried again in 1 h$/),
     ]);
     // An hour on, it tries again, then waits two.
     now += 3_600_000;
-    await vi.waitFor(() => expect(attempts).toBe(2));
-    await vi.waitFor(() => expect(failures()).toHaveLength(2));
+    await eventually(() => expect(attempts).toBe(2));
+    await eventually(() => expect(failures()).toHaveLength(2));
     expect(failures()[1]).toMatch(/; it is tried again in 2 h$/);
     // Two hours on, with room again, the backup is made.
     roomy = true;
     now += 2 * 3_600_000;
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(logged).toContainEqual(expect.stringMatching(/^Made the backup /));
     });
     expect(attempts).toBe(3);
     // The next failure, a day on, waits an hour again.
     roomy = false;
     now += 86_400_000;
-    await vi.waitFor(() => expect(failures()).toHaveLength(3));
+    await eventually(() => expect(failures()).toHaveLength(3));
     expect(failures()[2]).toMatch(/; it is tried again in 1 h$/);
   });
 
@@ -405,7 +416,7 @@ describe('startBackups', () => {
     await writeFile(path.join(backupsDir, ahead), 'made while the clock was a day ahead');
     start({ firstCheckAfterMs: 0 });
 
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(logged).toContainEqual(expect.stringMatching(/^Made the backup /));
     });
 
@@ -416,6 +427,104 @@ describe('startBackups', () => {
     expect(
       logged.filter((line) => line.includes(`The backup ${ahead} is dated ahead of the clock`)),
     ).toHaveLength(1);
+  });
+
+  it('drops a wait set while the clock was ahead, once the clock is set back', async () => {
+    let roomy = false;
+    let attempts = 0;
+    now += 86_400_000;
+    start({
+      firstCheckAfterMs: 0,
+      checkEveryMs: 5,
+      freeBytes: () => {
+        attempts += 1;
+        return Promise.resolve(roomy ? Number.POSITIVE_INFINITY : 0);
+      },
+    });
+    await eventually(() => {
+      expect(logged).toContainEqual(
+        expect.stringMatching(/^warn: The day's backup failed: .*; it is tried again in 1 h$/),
+      );
+    });
+
+    // The clock is put right, a day back, and there is room again: the wait no longer holds.
+    roomy = true;
+    now -= 86_400_000;
+
+    await eventually(() => {
+      expect(logged).toContainEqual(expect.stringMatching(/^Made the backup /));
+    });
+    expect(attempts).toBe(2);
+  });
+
+  it('keeps a good backup when an old one can’t be deleted, and says so', async () => {
+    await mkdir(backupsDir);
+    const older = Array.from(
+      { length: 20 },
+      (_, index) => moscow('2026-12-11', 3) + index * 86_400_000,
+    );
+    for (const time of older) await writeFile(path.join(backupsDir, backupFileName(time)), 'old');
+    // The oldest, which the pruning deletes, is a folder: rm refuses it.
+    const stuck = backupFileName(moscow('2026-12-11', 3));
+    await rm(path.join(backupsDir, stuck));
+    await mkdir(path.join(backupsDir, stuck));
+
+    const file = await start().create();
+
+    expect(await namesInBackups()).toEqual(expect.arrayContaining([path.basename(file), stuck]));
+    expect(logged).toContainEqual(
+      expect.stringMatching(
+        new RegExp(`^warn: The old backup ${stuck.replaceAll('.', '\\.')} can't be deleted: `),
+      ),
+    );
+    expect(logged).toContainEqual(
+      `Deleted the old backup ${backupFileName(moscow('2026-12-12', 3))}`,
+    );
+  });
+
+  it('makes room for a backup by deleting first what the pruning would delete after it', async () => {
+    await mkdir(backupsDir);
+    const older = Array.from(
+      { length: 20 },
+      (_, index) => moscow('2026-12-11', 3) + index * 86_400_000,
+    );
+    for (const time of older) {
+      const name = path.join(backupsDir, backupFileName(time));
+      await writeFile(name, 'old');
+      // As large as it counts, though it takes no room on a disk that leaves holes.
+      await truncate(name, 16 * MiB);
+    }
+    // Short by twice the data, which one old backup makes up for.
+    const file = await start({ freeBytes: () => Promise.resolve(512 * MiB) }).create();
+
+    const all = [...older, backupTimeOf(path.basename(file)) ?? 0];
+    const deleted = backupsToDelete(all, 'Europe/Moscow');
+    expect(await namesInBackups()).toEqual(
+      all
+        .filter((time) => !deleted.includes(time))
+        .map(backupFileName)
+        .sort(),
+    );
+    // The oldest went first, before the backup was made; the pruning deleted the rest after it.
+    const forRoom = logged.filter((line) => line.endsWith(' to make room for a new one'));
+    expect(forRoom).toEqual([
+      `Deleted the old backup ${backupFileName(moscow('2026-12-11', 3))} to make room for a new one`,
+    ]);
+    expect(logged.indexOf(forRoom[0] ?? '')).toBeLessThan(
+      logged.findIndex((line) => line.startsWith('Made the backup ')),
+    );
+  });
+
+  it('never deletes the newest backup to make room, which stays should the new one fail', async () => {
+    await mkdir(backupsDir);
+    const today = path.join(backupsDir, backupFileName(moscow('2026-12-31', 3, 5)));
+    await writeFile(today, 'today’s backup');
+    await truncate(today, 16 * MiB);
+
+    const creating = start({ freeBytes: () => Promise.resolve(512 * MiB) }).create();
+
+    await expect(creating).rejects.toThrow(/^There is too little free disk space for a backup: /);
+    expect(await namesInBackups()).toEqual([path.basename(today)]);
   });
 
   it('lets a backup under way finish when it stops, and starts none after', async () => {
