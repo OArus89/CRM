@@ -203,9 +203,10 @@ Run against the canary test server and phones. CI can't cover real phones, real 
 1. **Fresh install:** `install.sh` on a clean Ubuntu LTS virtual machine (for example a KVM guest on the test host, never the shared host itself), and the production image. `install.sh` prints the setup code (the production image keeps it in `/var/lib/motoservice/setup-code` and the journal, architecture §19, O14). The code sets the server up from the browser's setup wizard: the owner is created and signed in, and the recovery code is shown once, with a sheet to print. Once the PC has used its credentials, the code is spent; sign out and in again. CI's `package` job checks the same through the API.
 2. **PC** (Chrome and Edge on Windows): bootstrap page, CA import, pairing a second PC with the code from Settings → Устройства (the fingerprint on both screens matches), revoking it there (it drops to the pairing page), installing the PWA, printing a work order and labels, a USB barcode scanner.
 3. **Phone:**
-   - Install the APK and pair by QR.
-   - Sign in with a PIN and with a fingerprint.
-   - Revoking the device locks it out.
+   - Install the APK, and pair it with the QR code from Settings → Устройства → «Подключить телефон», under the name it suggests.
+   - Sign in and out, and sign in with a wrong password.
+   - Sign in with a PIN and with a fingerprint, once they exist.
+   - Revoking the phone in Settings → Устройства locks it out: back in the app, it says that it was disconnected, and holds no server.
 4. **Scanning on at least two real phones, one of them a budget model:**
    - product barcodes on real packaging, printed workshop QR labels, VIN stickers;
    - low light with the torch;

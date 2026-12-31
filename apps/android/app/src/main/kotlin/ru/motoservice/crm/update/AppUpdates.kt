@@ -217,13 +217,16 @@ class AppUpdates(
         }
     }
 
-    private companion object {
-        /** In the cache directory: a download lives only until it is staged. */
+    companion object {
+        /**
+         * In the cache directory: a download lives only until it is staged. Wiping the cache when a
+         * session ends leaves it.
+         */
         const val DOWNLOAD_DIRECTORY = "update"
-        const val HTTP_TOO_MANY_REQUESTS = 429
+        private const val HTTP_TOO_MANY_REQUESTS = 429
 
         @StringRes
-        fun downloadFailure(error: AppDownloadException): Int =
+        private fun downloadFailure(error: AppDownloadException): Int =
             when {
                 error !is AppUnavailableException -> R.string.update_failed_changed
                 error.status == HTTP_TOO_MANY_REQUESTS -> R.string.update_failed_busy

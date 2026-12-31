@@ -1,19 +1,25 @@
 package ru.motoservice.crm.ui
 
 import android.app.Application
-import androidx.annotation.StringRes
+import android.content.Context
+import android.os.Build
+import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import ru.motoservice.crm.BuildConfig
 import ru.motoservice.crm.R
+import ru.motoservice.crm.account.Account
+import ru.motoservice.crm.account.AccountOutcome
+import ru.motoservice.crm.account.AccountState
+import ru.motoservice.crm.account.DeviceSecrets
+import ru.motoservice.crm.account.KeystoreCipher
+import ru.motoservice.crm.account.PreferenceSlots
 import ru.motoservice.crm.api.ApiException
 import ru.motoservice.crm.api.generated.Meta
 import ru.motoservice.crm.api.generated.ScanResolution
@@ -29,6 +35,7 @@ import ru.motoservice.crm.server.pair
 import ru.motoservice.crm.update.AppUpdates
 import ru.motoservice.crm.update.UpdateCheck
 import ru.motoservice.crm.update.updateCheck
+import java.io.File
 import java.io.IOException
 
 sealed interface Screen {
@@ -36,7 +43,16 @@ sealed interface Screen {
 
     data object PairingScanner : Screen
 
+    /** The phone is talking to the server a pairing QR code names: first contact, then pairing. */
     data object Pairing : Screen
+
+    /** The phone reached [server] and trusts it; its person names the phone before it pairs with [code]. */
+    data class DeviceName(
+        val server: PairedServer,
+        val meta: Meta,
+        val code: String,
+        val suggested: String,
+    ) : Screen
 
     data object CodeScanner : Screen
 
@@ -65,14 +81,8 @@ sealed interface ScanOutcome {
         val resolution: ScanResolution,
     ) : ScanOutcome
 
-    /**
-     * The server doesn't know this phone: pinning the CA is not pairing it, which needs a pairing
-     * code from the owner (#32).
-     */
-    data object PairingRequired : ScanOutcome
-
-    /** The server needs a signed-in user, which comes with the app's sign-in screen. */
-    data object SignInRequired : ScanOutcome
+    /** The user signed in may not look codes up (scan.resolve). */
+    data object Forbidden : ScanOutcome
 
     data object Unreachable : ScanOutcome
 
@@ -85,10 +95,11 @@ data class UiState(
     /** Whether the stored pairing has been read: until then Home can't tell a paired phone from a new one. */
     val loaded: Boolean = false,
     val screen: Screen = Screen.Home,
+    val account: AccountState = AccountState.Unpaired(),
     val server: PairedServer? = null,
     val status: ServerStatus = ServerStatus.Checking,
     /** A message for the home screen, such as why pairing failed. */
-    @StringRes val notice: Int? = null,
+    val notice: Notice? = null,
 ) {
     /** What the server says about this app: a newer one, or one it requires. */
     val updateCheck: UpdateCheck
@@ -96,13 +107,33 @@ data class UiState(
 }
 
 /**
- * The app's one screen state (architecture §13: MVVM). Pairing and scanning results show only once
- * the server has answered; a network error never looks like a success.
+ * The state once the phone's account is [account]. When the owner revoked the phone or the server
+ * ended the session, Home shows and says so, whatever was open; an unpaired phone shows no server,
+ * and a signed-in one no longer needs what Home said before.
+ */
+fun UiState.withAccount(account: AccountState): UiState {
+    val next =
+        when (account) {
+            is AccountState.Unpaired -> copy(account = account, server = null, status = ServerStatus.Checking)
+            is AccountState.SignedIn -> copy(account = account, notice = null)
+            is AccountState.SignedOut -> copy(account = account)
+        }
+    return accountNotice(account)?.let { next.copy(screen = Screen.Home, notice = it) } ?: next
+}
+
+/**
+ * The app's one screen state (architecture §13: MVVM). Pairing, signing in and scanning results show
+ * only once the server has answered; a network error never looks like a success.
  */
 class AppViewModel(
     application: Application,
 ) : AndroidViewModel(application) {
-    private val store = PairedServerStore(application)
+    private val account =
+        Account(
+            servers = PairedServerStore(application),
+            secrets = DeviceSecrets(PreferenceSlots(application), KeystoreCipher()),
+            wipeCache = { wipeCache(application.cacheDir, keep = setOf(AppUpdates.DOWNLOAD_DIRECTORY)) },
+        )
     private var connection: ServerConnection? = null
     private var pairing: Job? = null
     private val mutableState = MutableStateFlow(UiState())
@@ -118,10 +149,23 @@ class AppViewModel(
             onServerChanged = { refreshStatus(quietly = true) },
         )
 
+    /** Signing in and out. */
+    val session = SessionControls(viewModelScope, account, connection = { connection })
+
     init {
         viewModelScope.launch {
-            val server = withContext(Dispatchers.IO) { store.load() }
-            if (server != null) connect(server, status = ServerStatus.Checking)
+            account.state.collect { account ->
+                if (account is AccountState.Unpaired) {
+                    connection = null
+                    updates.cancel()
+                    session.reset()
+                }
+                mutableState.update { it.withAccount(account) }
+            }
+        }
+        viewModelScope.launch {
+            val server = account.load()
+            if (server != null) connect(server, ServerStatus.Checking)
             mutableState.update { it.copy(loaded = true) }
         }
     }
@@ -130,49 +174,59 @@ class AppViewModel(
 
     fun scanCode() = mutableState.update { it.copy(screen = Screen.CodeScanner, notice = null) }
 
-    /** Back to Home. Leaving the pairing screen gives the pairing up: the person never saw it succeed. */
+    /**
+     * Back to Home. Leaving while the phone talks to the server gives pairing up, unless the server
+     * has paired it already: the phone then keeps the pairing.
+     */
     fun goHome() {
         pairing?.cancel()
         mutableState.update { it.copy(screen = Screen.Home) }
     }
 
+    /** A QR code read on the pairing scanner: the phone checks the server it names, then asks for a name. */
     fun onPairingCode(code: ScannedCode) {
-        when (val parsed = PairingCode.parse(code.text)) {
-            PairingCode.NotPairing -> showHome(R.string.pairing_not_a_code)
-            is PairingCode.NewerFormat -> showHome(R.string.pairing_newer_format)
-            is PairingCode.Valid -> {
-                mutableState.update { it.copy(screen = Screen.Pairing) }
-                pairing?.cancel()
-                pairing =
-                    viewModelScope.launch {
-                        val result = pair(parsed.link)
-                        // Unless the person left the pairing screen meanwhile.
-                        if (mutableState.value.screen == Screen.Pairing) finishPairing(result)
-                    }
-            }
+        val parsed = PairingCode.parse(code.text)
+        val link = (parsed as? PairingCode.Valid)?.link
+        val pairingCode = link?.code
+        if (link == null || pairingCode == null) {
+            val notice =
+                when {
+                    parsed is PairingCode.NewerFormat -> R.string.pairing_newer_format
+                    // The bootstrap page's QR code names the server but holds no code: only the owner gives one.
+                    link != null -> R.string.pairing_needs_code
+                    else -> R.string.pairing_not_a_code
+                }
+            show(Notice.Text(notice))
+            return
         }
+        mutableState.update { it.copy(screen = Screen.Pairing) }
+        pairing?.cancel()
+        pairing =
+            viewModelScope.launch {
+                val result = pair(link)
+                // Unless the person left the pairing screen meanwhile.
+                if (mutableState.value.screen != Screen.Pairing) return@launch
+                if (result is PairingResult.Paired) {
+                    val name = suggestedDeviceName(getApplication())
+                    mutableState.update { it.copy(screen = Screen.DeviceName(result.server, result.meta, pairingCode, name)) }
+                } else {
+                    show(contactNotice(result))
+                }
+            }
     }
 
-    private suspend fun finishPairing(result: PairingResult) {
-        when (result) {
-            is PairingResult.Paired -> {
-                withContext(Dispatchers.IO) { store.save(result.server) }
-                connect(result.server, ServerStatus.Online(result.meta))
-                showHome(R.string.pairing_done)
+    /** The name the person gave the phone on [Screen.DeviceName]: the phone pairs with the owner's code. */
+    fun onDeviceName(name: String) {
+        val naming = mutableState.value.screen as? Screen.DeviceName ?: return
+        if (name.isBlank()) return
+        mutableState.update { it.copy(screen = Screen.Pairing) }
+        pairing?.cancel()
+        pairing =
+            viewModelScope.launch {
+                val outcome = account.pair(ServerConnection(naming.server), naming.server, naming.code, name.trim())
+                if (outcome == AccountOutcome.Done) connect(naming.server, ServerStatus.Online(naming.meta))
+                show(pairingNotice(outcome))
             }
-
-            PairingResult.WrongCertificate -> {
-                showHome(R.string.pairing_wrong_certificate)
-            }
-
-            PairingResult.Unreachable -> {
-                showHome(R.string.pairing_unreachable)
-            }
-
-            is PairingResult.ServerError -> {
-                showHome(R.string.pairing_server_error)
-            }
-        }
     }
 
     fun onCode(code: ScannedCode) {
@@ -181,13 +235,10 @@ class AppViewModel(
         viewModelScope.launch {
             val outcome =
                 try {
-                    ScanOutcome.Resolved(connection.call { it.resolveScan(ScanResolveRequestInput(code.text)) })
+                    ScanOutcome.Resolved(account.call(connection) { it.resolveScan(ScanResolveRequestInput(code.text)) })
                 } catch (error: ApiException) {
-                    when (error.code) {
-                        ApiException.DEVICE_NOT_PAIRED -> ScanOutcome.PairingRequired
-                        ApiException.UNAUTHENTICATED -> ScanOutcome.SignInRequired
-                        else -> ScanOutcome.Failed(error.code)
-                    }
+                    // A revoked phone or an ended session takes the person Home, which says why.
+                    if (error.code == ApiException.FORBIDDEN) ScanOutcome.Forbidden else ScanOutcome.Failed(error.code)
                 } catch (ignored: IOException) {
                     ScanOutcome.Unreachable
                 }
@@ -200,8 +251,9 @@ class AppViewModel(
     }
 
     /**
-     * Asks the server for its meta again. Done [quietly], when the app comes back to the front, the
-     * last status shows until the answer comes, and a check already under way is left to finish.
+     * Asks the server for its meta again, then who this phone and its user are, so that a revoked
+     * phone or an ended session shows at once. Done [quietly], when the app comes back to the front,
+     * the last status shows until the answer comes, and a check already under way is left to finish.
      */
     fun refreshStatus(quietly: Boolean = false) {
         val connection = connection ?: return
@@ -217,17 +269,17 @@ class AppViewModel(
                     ServerStatus.Offline
                 }
             // Unless the phone was unpaired meanwhile.
-            if (this@AppViewModel.connection === connection) {
-                mutableState.update { it.copy(status = status, server = connection.server) }
-            }
+            if (this@AppViewModel.connection !== connection) return@launch
+            mutableState.update { it.copy(status = status, server = connection.server) }
+            if (status is ServerStatus.Online) account.checkSession(connection)
         }
     }
 
+    /** Disconnects the phone from its server, as its person asked: it forgets the server and all it had from it. */
     fun forgetServer() {
-        connection = null
-        updates.cancel()
-        mutableState.update { it.copy(server = null, status = ServerStatus.Checking, notice = null) }
-        viewModelScope.launch(Dispatchers.IO) { store.clear() }
+        val connection = connection
+        mutableState.update { it.copy(notice = null) }
+        viewModelScope.launch { account.forget(connection) }
     }
 
     private fun connect(
@@ -239,7 +291,25 @@ class AppViewModel(
         if (status == ServerStatus.Checking) refreshStatus()
     }
 
-    private fun showHome(
-        @StringRes notice: Int,
-    ) = mutableState.update { it.copy(screen = Screen.Home, notice = notice) }
+    private fun show(notice: Notice?) = mutableState.update { it.copy(screen = Screen.Home, notice = notice) }
 }
+
+/** The phone's name as its settings give it, such as «Galaxy A52», or else its model; at most what the server takes. */
+private fun suggestedDeviceName(context: Context): String {
+    val name = Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)?.trim()
+    return (if (name.isNullOrEmpty()) Build.MODEL.trim() else name).take(DEVICE_NAME_MAX_LENGTH)
+}
+
+/**
+ * Deletes what [cacheDir] holds, but for the entries named in [keep], such as an update being
+ * downloaded: nothing cached there outlasts a session or a pairing (CLAUDE.md, Android app).
+ */
+internal fun wipeCache(
+    cacheDir: File,
+    keep: Set<String>,
+) {
+    cacheDir.listFiles()?.filter { it.name !in keep }?.forEach { it.deleteRecursively() }
+}
+
+/** The longest device name the server takes: DEVICE_NAME_MAX_LENGTH in packages/domain. */
+const val DEVICE_NAME_MAX_LENGTH = 64

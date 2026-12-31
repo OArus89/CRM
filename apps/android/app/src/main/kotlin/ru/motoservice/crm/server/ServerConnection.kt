@@ -27,6 +27,18 @@ fun baseUrl(
         .port(port)
         .build()
 
+/** A server's API as the app's repositories use it: a [ServerConnection], or a fake in tests. */
+interface ServerApi {
+    /**
+     * Runs [request] on the server's API, each request carrying [headers]. An [IOException] means
+     * no host answered; an [ApiException], that the server refused.
+     */
+    suspend fun <T> call(
+        headers: Map<String, String> = emptyMap(),
+        request: suspend (MotoServiceApi) -> T,
+    ): T
+}
+
 /**
  * The API of the paired server, over TLS that trusts only its pinned CA. A request goes to the
  * server's hosts in turn until one answers, and the one that did is tried first next time.
@@ -35,7 +47,7 @@ fun baseUrl(
 class ServerConnection(
     server: PairedServer,
     clientFor: (X509TrustManager) -> OkHttpClient = WorkshopTls::client,
-) {
+) : ServerApi {
     @Volatile
     var server: PairedServer = server
         private set
@@ -43,8 +55,10 @@ class ServerConnection(
     private val client = clientFor(WorkshopTls.trusting(server.caCertificate))
 
     /** Runs [request] on the API of the first host that answers, as [withHost] does. */
-    suspend fun <T> call(request: suspend (MotoServiceApi) -> T): T =
-        withHost { client, baseUrl -> request(MotoServiceApi(ApiTransport(client, baseUrl))) }
+    override suspend fun <T> call(
+        headers: Map<String, String>,
+        request: suspend (MotoServiceApi) -> T,
+    ): T = withHost { client, baseUrl -> request(MotoServiceApi(ApiTransport(client, baseUrl, headers))) }
 
     /**
      * Runs [request] with the pinned client and the base URL of each host in turn, until one

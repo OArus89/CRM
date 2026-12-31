@@ -1,0 +1,89 @@
+package ru.motoservice.crm.ui
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Test
+import ru.motoservice.crm.R
+import ru.motoservice.crm.account.AccountOutcome
+import ru.motoservice.crm.account.AccountState
+import ru.motoservice.crm.account.SignedInUser
+import ru.motoservice.crm.pairing.PairedServer
+
+class NoticeTest {
+    private val server = PairedServer(byteArrayOf(1, 2, 3), 8443, listOf("192.168.1.10"))
+
+    @Test
+    fun `says why pairing failed, and how long to wait after too many attempts`() {
+        assertEquals(Notice.Text(R.string.pairing_done), pairingNotice(AccountOutcome.Done))
+        assertEquals(Notice.Text(R.string.pairing_invalid_code), pairingNotice(AccountOutcome.Refused("INVALID_PAIRING_CODE")))
+        assertEquals(Notice.Text(R.string.pairing_wrong_kind), pairingNotice(AccountOutcome.Refused("WRONG_DEVICE_KIND")))
+        assertEquals(
+            Notice.Wait(R.plurals.pairing_rate_limited, 10),
+            pairingNotice(AccountOutcome.Refused("RATE_LIMITED", retryAfterSeconds = 600)),
+        )
+        assertEquals(Notice.Text(R.string.pairing_server_error), pairingNotice(AccountOutcome.Refused("INTERNAL")))
+        assertEquals(Notice.Text(R.string.pairing_unreachable), pairingNotice(AccountOutcome.Unreachable))
+        assertEquals(Notice.Text(R.string.pairing_not_kept), pairingNotice(AccountOutcome.NotKept))
+    }
+
+    @Test
+    fun `says why signing in failed, but nothing once the phone turns out revoked, which Home says`() {
+        assertNull(signInNotice(AccountOutcome.Done))
+        assertEquals(Notice.Text(R.string.sign_in_wrong), signInNotice(AccountOutcome.Refused("INVALID_CREDENTIALS")))
+        assertEquals(
+            Notice.Wait(R.plurals.sign_in_rate_limited, 2),
+            signInNotice(AccountOutcome.Refused("RATE_LIMITED", retryAfterSeconds = 61)),
+        )
+        assertNull(signInNotice(AccountOutcome.Refused("DEVICE_NOT_PAIRED")))
+        assertEquals(Notice.Text(R.string.sign_in_failed, "INTERNAL"), signInNotice(AccountOutcome.Refused("INTERNAL")))
+        assertEquals(Notice.Text(R.string.sign_in_unreachable), signInNotice(AccountOutcome.Unreachable))
+        assertEquals(Notice.Text(R.string.sign_in_not_kept), signInNotice(AccountOutcome.NotKept))
+    }
+
+    @Test
+    fun `waits whole minutes, rounded up, and a minute when the server didn't say`() {
+        assertEquals(listOf(1L, 1L, 1L, 2L, 15L), listOf(null, 0L, 60L, 61L, 900L).map(::minutesToWait))
+    }
+
+    @Test
+    fun `a revoked phone shows Home, which says so, and no server`() {
+        val scanning = UiState(loaded = true, screen = Screen.CodeScanner, account = signedIn, server = server)
+
+        val revoked = scanning.withAccount(AccountState.Unpaired(revoked = true))
+
+        assertEquals(Screen.Home, revoked.screen)
+        assertEquals(Notice.Text(R.string.account_revoked), revoked.notice)
+        assertNull(revoked.server)
+        assertEquals(AccountState.Unpaired(revoked = true), revoked.account)
+    }
+
+    @Test
+    fun `an ended session shows Home, which says so, and keeps the server`() {
+        val scanning = UiState(loaded = true, screen = Screen.CodeScanner, account = signedIn, server = server)
+
+        val ended = scanning.withAccount(AccountState.SignedOut(sessionEnded = true))
+
+        assertEquals(Screen.Home, ended.screen)
+        assertEquals(Notice.Text(R.string.account_session_ended), ended.notice)
+        assertSame(server, ended.server)
+    }
+
+    @Test
+    fun `signing in clears what Home said, and signing out or forgetting the server stays where it is`() {
+        val paired =
+            UiState(loaded = true, account = AccountState.SignedOut(), server = server, notice = Notice.Text(R.string.pairing_done))
+
+        assertNull(paired.withAccount(signedIn).notice)
+        val signedOut = paired.copy(notice = null, account = signedIn).withAccount(AccountState.SignedOut())
+        assertEquals(paired.copy(notice = null), signedOut)
+        val forgotten = paired.copy(notice = null).withAccount(AccountState.Unpaired())
+        assertEquals(Screen.Home, forgotten.screen)
+        assertNull(forgotten.notice)
+        assertNull(forgotten.server)
+    }
+
+    private companion object {
+        val signedIn = AccountState.SignedIn(SignedInUser("Anna Petrova", setOf("scan.resolve")))
+    }
+}

@@ -37,6 +37,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.mlkit.vision.barcode.common.Barcode
 import ru.motoservice.crm.BuildConfig
 import ru.motoservice.crm.R
+import ru.motoservice.crm.account.AccountState
 import ru.motoservice.crm.pairing.PairedServer
 import ru.motoservice.crm.scan.BarcodeScanner
 import ru.motoservice.crm.scan.ScannedCode
@@ -48,6 +49,7 @@ import ru.motoservice.crm.update.UpdateState
 fun MotoServiceApp(viewModel: AppViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val update by viewModel.updates.state.collectAsStateWithLifecycle()
+    val session by viewModel.session.state.collectAsStateWithLifecycle()
     if (state.screen != Screen.Home) BackHandler(onBack = viewModel::goHome)
     // Back in front: the server may have updated, or the person may have let the app install apps.
     LifecycleResumeEffect(viewModel) {
@@ -74,12 +76,13 @@ fun MotoServiceApp(viewModel: AppViewModel) {
         val modifier = Modifier.fillMaxSize().padding(innerPadding)
         when (val screen = state.screen) {
             // Nothing for the moment the stored pairing takes to read, rather than "not paired".
-            Screen.Home -> if (state.loaded) HomeScreen(state, update, viewModel, modifier) else Box(modifier.fillMaxSize())
+            Screen.Home -> if (state.loaded) HomeScreen(state, update, session, viewModel, modifier) else Box(modifier.fillMaxSize())
             Screen.PairingScanner ->
                 ScannerScreen(R.string.scan_title_pairing, Barcode.FORMAT_QR_CODE, viewModel::onPairingCode, viewModel::goHome, modifier)
             Screen.CodeScanner ->
                 ScannerScreen(R.string.scan_title_code, Barcode.FORMAT_ALL_FORMATS, viewModel::onCode, viewModel::goHome, modifier)
             Screen.Pairing -> Busy(R.string.pairing_progress, modifier)
+            is Screen.DeviceName -> DeviceNameScreen(screen, viewModel::onDeviceName, viewModel::goHome, modifier)
             is Screen.ScanResult -> ScanResultScreen(screen, viewModel, modifier)
         }
     }
@@ -89,18 +92,19 @@ fun MotoServiceApp(viewModel: AppViewModel) {
 private fun HomeScreen(
     state: UiState,
     update: UpdateState,
+    session: SessionState,
     viewModel: AppViewModel,
     modifier: Modifier,
 ) {
     Page(modifier) {
-        state.notice?.let { Text(stringResource(it), style = MaterialTheme.typography.titleMedium) }
+        state.notice?.let { Text(noticeText(it), style = MaterialTheme.typography.titleMedium) }
         val server = state.server
         if (server == null) {
             Text(stringResource(R.string.home_not_paired), style = MaterialTheme.typography.headlineSmall)
             Text(stringResource(R.string.home_pair_hint), style = MaterialTheme.typography.bodyLarge)
             WideButton(R.string.home_pair_button, viewModel::startPairing)
         } else {
-            PairedServerPanel(server, state, update, viewModel)
+            PairedServerPanel(server, state, update, session, viewModel)
         }
         Spacer(Modifier.weight(1f))
         Text(stringResource(R.string.home_version, BuildConfig.VERSION_NAME), style = MaterialTheme.typography.bodyMedium)
@@ -112,6 +116,7 @@ private fun PairedServerPanel(
     server: PairedServer,
     state: UiState,
     update: UpdateState,
+    session: SessionState,
     viewModel: AppViewModel,
 ) {
     var confirmForget by rememberSaveable { mutableStateOf(false) }
@@ -127,9 +132,21 @@ private fun PairedServerPanel(
         }
     Text(statusText, style = MaterialTheme.typography.bodyLarge)
     UpdatePanel(check, update, viewModel.updates)
-    // Below the server's minimum version the app blocks work until it is updated.
-    if (!check.required) WideButton(R.string.home_scan_button, viewModel::scanCode)
     if (status !is ServerStatus.Online) WideButton(R.string.home_retry, viewModel::refreshStatus, primary = false)
+    // Below the server's minimum version the app blocks work until it is updated; signing out stays.
+    when (val account = state.account) {
+        is AccountState.SignedOut -> if (!check.required) SignInForm(session, viewModel.session::signIn)
+        is AccountState.SignedIn ->
+            SignedInPanel(
+                account,
+                session,
+                !check.required && account.mayScan,
+                viewModel::scanCode,
+                viewModel.session::signOut,
+            )
+        // Only until the account's state catches up with the server just read or paired.
+        is AccountState.Unpaired -> Unit
+    }
     WideButton(R.string.home_forget, { confirmForget = true }, primary = false)
     if (confirmForget) {
         AlertDialog(
@@ -191,8 +208,7 @@ private fun ScanResultScreen(
                 } else {
                     outcome.resolution.matches.forEach { Text(it.title, style = MaterialTheme.typography.bodyLarge) }
                 }
-            ScanOutcome.PairingRequired -> Text(stringResource(R.string.result_pairing), style = MaterialTheme.typography.bodyLarge)
-            ScanOutcome.SignInRequired -> Text(stringResource(R.string.result_sign_in), style = MaterialTheme.typography.bodyLarge)
+            ScanOutcome.Forbidden -> Text(stringResource(R.string.result_forbidden), style = MaterialTheme.typography.bodyLarge)
             ScanOutcome.Unreachable ->
                 Text(
                     stringResource(R.string.result_unreachable),
@@ -228,7 +244,7 @@ private fun Busy(
 }
 
 @Composable
-private fun Page(
+internal fun Page(
     modifier: Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -245,11 +261,12 @@ internal fun WideButton(
     text: Int,
     onClick: () -> Unit,
     primary: Boolean = true,
+    enabled: Boolean = true,
 ) {
     val modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
     if (primary) {
-        Button(onClick = onClick, modifier = modifier) { Text(stringResource(text)) }
+        Button(onClick = onClick, modifier = modifier, enabled = enabled) { Text(stringResource(text)) }
     } else {
-        OutlinedButton(onClick = onClick, modifier = modifier) { Text(stringResource(text)) }
+        OutlinedButton(onClick = onClick, modifier = modifier, enabled = enabled) { Text(stringResource(text)) }
     }
 }

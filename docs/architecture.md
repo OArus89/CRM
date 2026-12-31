@@ -296,10 +296,10 @@ systemd: motoservice.service
 2. **The owner:** «Подключить телефон». The screen shows a QR code containing the server addresses, the port, the CA fingerprint and a one-time pairing code.
 3. **The app scans the QR and connects over TLS.**
    - It accepts the server only if the certificate chain ends at a CA with that fingerprint, and it stores the CA (pinning).
-   - It exchanges the pairing code for a device credential, stored encrypted with an Android Keystore key.
-4. **Staff sign in:**
-   - On the phone, a PIN or a fingerprint (BiometricPrompt) gives fast unlock.
-   - Shared phones support fast user switching.
+   - It asks for the phone's name, which the owner sees in the list of devices. It suggests the name from the phone's settings, or else its model.
+   - It exchanges the pairing code for a device credential, stored encrypted with an Android Keystore key (§13).
+   - A QR code without a pairing code, such as the bootstrap page's, pairs nothing: the app asks for the owner's.
+4. **Staff sign in** with their login and password (AUTH-001). Later, a PIN or a fingerprint (BiometricPrompt) gives fast unlock, and shared phones get fast user switching.
 
 **The pairing QR code** (format 1) is a link to the bootstrap page, with the pairing data in its fragment:
 `http://<address>:<bootstrap port>/#v=1&ca=<fingerprint>&p=<HTTPS port>&h=<address>&h=<address>&c=<code>`
@@ -313,7 +313,7 @@ systemd: motoservice.service
 - The app ignores parameters it doesn't know, so version 1 can still gain some.
 - A phone's camera app opens the link, which leads to the bootstrap page and its APK download. A browser never sends the fragment, so the code never crosses the network in plain text.
 
-**Until devices arrive** (R0, with sign-in): the bootstrap page shows the QR code, with no code in it, and pairing only pins the CA, after which the app reads `GET /api/v1/meta`. The owner's screen, with a one-time code, replaces it. Since the bootstrap page is plain HTTP, whoever controls the LAN at that moment could swap in their own CA. That is acceptable only while no server holds data, so the QR code leaves the bootstrap page when devices arrive (#32).
+**Before devices arrived** (R0, with sign-in), the bootstrap page showed the QR code with no code in it, and pairing only pinned the CA. The owner's screen, with a one-time code, has replaced it: the app no longer pairs without a code, and a phone paired the old way holds no credential, so it shows as unpaired and pairs again. Since the bootstrap page is plain HTTP, whoever controls the LAN at that moment could swap in their own CA, so its QR code leaves the page too (#32).
 
 ### 7.5 Device control and scope
 
@@ -617,6 +617,20 @@ Everything else stays in the web UI on PCs.
   - for an older app to keep working with a newer server, enums are plain strings, integers are all `Long`, and unknown properties are ignored;
   - request and response bodies are named object schemas (`.meta({ id })`), which can gain properties later, where a bare list or value couldn't;
   - the generator (`packages/api/src/kotlin-client.ts`) covers what the routes' zod schemas produce, and fails on anything else rather than guess: unsupported types, bodies that aren't named objects, class names that would collide. It needs no JVM, so every TypeScript developer can run it.
+- **The account** (`ru.motoservice.crm.account`): the phone's pairing and the user signed in on it.
+  - **Secrets:**
+    - The device credential and the session token are sealed with an AES-256-GCM key in the Android Keystore, with the slot's name as the associated data, so one can't stand in for the other.
+    - They are kept in the app's private preferences, which backups leave out (`allowBackup="false"` and the data extraction rules).
+    - A secret that no longer opens, such as after the key was lost, is forgotten, and the phone pairs or signs in again.
+  - **Requests:** every request carries both, in `X-Motoservice-Device` and `X-Motoservice-Session`.
+  - **What the server's answer ends:**
+    - `DEVICE_NOT_PAIRED`: the phone forgets the credential, the session token, the pinned server and the local cache, and says that the owner disconnected it.
+    - `UNAUTHENTICATED`: the phone forgets the token and the cache, and asks to sign in again.
+    - An answer to a request sent before the phone paired or signed in anew changes nothing.
+  - **Checks:** the app asks `GET /api/v1/auth/session` at start and whenever it comes back to the front, so a revocation or an ended session shows at once.
+  - **The local cache:** the app's cache directory, wiped whenever the session ends. An update being downloaded stays. Room joins it when it arrives.
+  - **Signing out** ends the session on the server, and forgets it on the phone even when no server answers. The session then expires on the server.
+  - **«Отключить от сервера»** forgets the server and all the phone had from it, and ends the session if the server answers. The phone stays in the owner's list until the owner revokes it.
 - A Room cache for lists.
 - **Upload queue:**
   - A WorkManager queue for photo uploads and postings, each carrying an idempotency key, so retries never double-post.
