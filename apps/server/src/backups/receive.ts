@@ -86,14 +86,11 @@ export async function receive(
     const file = await open(archive, 'wx', 0o600);
     try {
       const chunks = source.iterator({ destroyOnReturn: false }) as AsyncIterator<Buffer>;
-      const idle = setTimeout(() => {
-        source.destroy(new Error(`nothing of it arrived for ${options.idleMs / 1000} s`));
-      }, options.idleMs);
       try {
         for (;;) {
           let next: IteratorResult<Buffer>;
           // Counts the wait for the next bytes alone, not the time it takes to write them.
-          idle.refresh();
+          const idle = whenIdle(source, options.idleMs);
           try {
             next = await chunks.next();
           } catch (error) {
@@ -102,6 +99,8 @@ export async function receive(
               `it broke off after ${size} of its ${options.size} bytes: ${messageOf(error)}`,
               { cause: error },
             );
+          } finally {
+            idle.cancel();
           }
           if (next.done === true) break;
           size += next.value.length;
@@ -109,7 +108,6 @@ export async function receive(
           await writeAll(file, next.value);
         }
       } finally {
-        clearTimeout(idle);
         await chunks.return?.();
       }
       await file.sync();
@@ -127,6 +125,27 @@ export async function receive(
     await rm(folder, { recursive: true, force: true });
     throw refusalOf(error);
   }
+}
+
+/**
+ * Destroys SOURCE once IDLE_MS pass without cancel. A server busy for that long fires the timer
+ * before it reads what arrived meanwhile: what is waiting gets its turn first, which cancels it.
+ */
+export function whenIdle(source: Readable, idleMs: number): { readonly cancel: () => void } {
+  let waiting = true;
+  let check: NodeJS.Immediate | undefined;
+  const timer = setTimeout(() => {
+    check = setImmediate(() => {
+      if (waiting) source.destroy(new Error(`nothing of it arrived for ${idleMs / 1000} s`));
+    });
+  }, idleMs);
+  return {
+    cancel: () => {
+      waiting = false;
+      clearTimeout(timer);
+      if (check !== undefined) clearImmediate(check);
+    },
+  };
 }
 
 async function writeAll(file: FileHandle, chunk: Buffer): Promise<void> {
@@ -160,8 +179,7 @@ export async function adopt(
       );
     }
     const name = nameOf(manifest);
-    const listedBytes = manifest.files.reduce((sum, file) => sum + file.size, 0);
-    const needed = listedBytes + options.margin;
+    const needed = manifest.files.reduce((sum, file) => sum + file.size, 0) + options.margin;
     const free = await options.freeBytes(options.backupsDir);
     if (free < needed) {
       throw new ReceiveRefusal(
@@ -169,7 +187,7 @@ export async function adopt(
         `there is too little free disk space to check it: ${mebibytes(free)} free, ${mebibytes(needed)} needed`,
       );
     }
-    const unpacked = await unpackBackup(arrived.archive, arrived.folder, { listedBytes });
+    const unpacked = await unpackBackup(arrived.archive, arrived.folder, { manifest });
     try {
       const check = await checkUnpacked(unpacked, options.migrations);
       if (check.problems.length > 0) throw new ReceiveRefusal('damaged', check.problems.join('; '));

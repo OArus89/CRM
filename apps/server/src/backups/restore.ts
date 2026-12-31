@@ -185,8 +185,7 @@ export async function requestRestore(
         `it was made by MotoService ${manifest.appVersion}, whose database is newer than this server's: update the server first`,
       );
     }
-    const listedBytes = manifest.files.reduce((sum, file) => sum + file.size, 0);
-    const needed = listedBytes + options.margin;
+    const needed = manifest.files.reduce((sum, file) => sum + file.size, 0) + options.margin;
     const free = await options.freeBytes(backupsDir);
     if (free < needed) {
       throw new RestoreRefusal(
@@ -194,7 +193,7 @@ export async function requestRestore(
         `there is too little free disk space to unpack it: ${mebibytes(free)} free, ${mebibytes(needed)} needed`,
       );
     }
-    unpacked = await unpackBackup(archive, backupsDir, { listedBytes });
+    unpacked = await unpackBackup(archive, backupsDir, { manifest });
   } catch (error) {
     throw refusalOf(error);
   }

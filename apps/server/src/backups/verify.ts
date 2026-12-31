@@ -57,10 +57,11 @@ export const MAX_MANIFEST_BYTES = 64 * 1024 * 1024;
 /** How unpackBackup and readManifest bound what they read. */
 export interface UnpackLimits {
   /**
-   * The bytes the backup's manifest lists: unpacking writes no more, so that a backup that holds
-   * more, as one made to fill the disk does, can't take more room than the server made for it.
+   * The backup's manifest, read before: only the files it lists come out, each once and at its
+   * size, and the folders that hold them. So a backup made to fill the disk, with bytes or with
+   * files, can't take more room than the server made for it.
    */
-  readonly listedBytes?: number;
+  readonly manifest?: BackupManifest;
   readonly maxManifestBytes?: number;
 }
 
@@ -76,21 +77,26 @@ export async function unpackBackup(
   limits: UnpackLimits = {},
 ): Promise<string> {
   const maxManifestBytes = limits.maxManifestBytes ?? MAX_MANIFEST_BYTES;
+  const listed =
+    limits.manifest === undefined
+      ? undefined
+      : new Map(limits.manifest.files.map((listedFile) => [listedFile.path, listedFile.size]));
+  const folders = listed === undefined ? undefined : foldersOf(listed.keys());
   const unpacked = await mkdtemp(path.join(intoDir, '.unpack-'));
   try {
     const refused: string[] = [];
-    let written = 0;
+    const seen = new Set<string>();
     // Once set, nothing more comes out.
-    let tooLarge: string | undefined;
+    let unlisted: string | undefined;
     await tar.x({
       file,
       cwd: unpacked,
       strict: true,
       filter: (entry, { type, size }) => {
-        if (tooLarge !== undefined) return false;
+        if (unlisted !== undefined) return false;
         if (type === 'File' && entry === MANIFEST_ENTRY) {
           if (size <= maxManifestBytes) return true;
-          tooLarge = `its manifest takes ${size} bytes, more than a manifest may (${maxManifestBytes})`;
+          unlisted = `its manifest takes ${size} bytes, more than a manifest may (${maxManifestBytes})`;
           return false;
         }
         const allowed =
@@ -99,15 +105,30 @@ export async function unpackBackup(
           refused.push(entry);
           return false;
         }
-        written += size;
-        if (limits.listedBytes !== undefined && written > limits.listedBytes) {
-          tooLarge = `it holds more than the ${limits.listedBytes} bytes its manifest lists`;
+        if (listed === undefined || folders === undefined) return true;
+        if (type === 'Directory') {
+          if (folders.has(entry.replace(/\/$/, ''))) return true;
+          unlisted = `it holds the folder ${entry}, which holds nothing its manifest lists`;
+          return false;
+        }
+        const listedSize = listed.get(entry);
+        if (listedSize === undefined) {
+          unlisted = `it holds ${entry}, which its manifest doesn't list`;
+          return false;
+        }
+        if (seen.has(entry)) {
+          unlisted = `it holds ${entry} more than once`;
+          return false;
+        }
+        seen.add(entry);
+        if (listedSize !== size) {
+          unlisted = `it holds ${entry} at ${size} bytes, where its manifest lists ${listedSize}`;
           return false;
         }
         return true;
       },
     });
-    if (tooLarge !== undefined) throw new BackupError(tooLarge);
+    if (unlisted !== undefined) throw new BackupError(unlisted);
     if (refused.length > 0) {
       throw new BackupError(`it holds what no backup holds: ${refused.join(', ')}`);
     }
@@ -116,6 +137,18 @@ export async function unpackBackup(
     await rm(unpacked, { recursive: true, force: true });
     throw isUnreadable(error) ? new BackupError(`it can't be read: ${String(error)}`) : error;
   }
+}
+
+/** Every folder that holds one of PATHS, at any depth, as a tar entry names it, without a slash. */
+function foldersOf(paths: Iterable<string>): Set<string> {
+  const folders = new Set<string>();
+  for (const file of paths) {
+    const parts = file.split('/');
+    for (let depth = 1; depth < parts.length; depth += 1) {
+      folders.add(parts.slice(0, depth).join('/'));
+    }
+  }
+  return folders;
 }
 
 /**

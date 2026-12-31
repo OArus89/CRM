@@ -233,6 +233,50 @@ test('the restore page offers a file from the PC when the server keeps no backup
   await expect(page.getByText(text.copyInstead)).toBeVisible();
   await expect(page.getByRole('button', { name: text.refresh })).toBeVisible();
   expect(await scrollsSideways(page)).toBe(false);
+
+  // Copied there, the backup is what the page then offers.
+  const copied = 'motoservice-2026-12-30T03-00-00.000Z.tar.gz';
+  await mkdir(path.join(freshServer.dataDir, 'backups'), { recursive: true });
+  await writeFile(path.join(freshServer.dataDir, 'backups', copied), 'a copy');
+  await page.getByRole('button', { name: text.refresh }).click();
+  await expect(page.getByLabel(text.fromServer)).toBeChecked();
+  await expect(page.getByLabel(text.backup)).toBeVisible();
+  await expect(page.getByLabel(text.file)).toHaveCount(0);
+});
+
+test('a file chosen while the server keeps no backup stays chosen once one turns up there', async ({
+  page,
+  freshServer,
+}) => {
+  const file = path.join(
+    await mkdtemp(path.join(os.tmpdir(), 'motoservice-e2e-pc-')),
+    'motoservice-2026-12-29T03-00-00.000Z.tar.gz',
+  );
+  await writeFile(file, 'a download');
+  await page.goto(freshServer.baseURL);
+  await page.getByRole('button', { name: text.start }).click();
+  await page.getByLabel(text.file).setInputFiles(file);
+
+  // Another PC sends one meanwhile.
+  await mkdir(path.join(freshServer.dataDir, 'backups'), { recursive: true });
+  await writeFile(
+    path.join(freshServer.dataDir, 'backups', 'motoservice-2026-12-30T03-00-00.000Z.tar.gz'),
+    'a copy',
+  );
+  await page.getByRole('button', { name: text.refresh }).click();
+
+  await expect(page.getByLabel(text.fromFile)).toBeChecked();
+  expect(
+    await page.getByLabel(text.file).evaluate((input: HTMLInputElement) => input.files?.length),
+  ).toBe(1);
+  // Chosen again, the file field starts empty, and so does what the page would send.
+  await page.getByLabel(text.fromServer).check();
+  await page.getByLabel(text.fromFile).check();
+  await page.getByLabel(ru.app.setup.code.label).fill(freshServer.code);
+  await page.getByLabel(ru.app.setup.workshop.device).fill('Office PC');
+  await page.getByRole('button', { name: text.submit }).click();
+  await expect(page.getByText(text.fileRequired)).toBeVisible();
+  await rm(path.dirname(file), { recursive: true, force: true, maxRetries: 5 });
 });
 
 test('the page keeps the way back to the setup closed while it sends a file', async ({

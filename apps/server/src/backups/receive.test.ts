@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DATABASE_FILE } from '../database/open.ts';
 import { createBackup } from './create.ts';
 import { BACKUPS_DIR } from './manifest.ts';
-import { adopt, receive, ReceiveRefusal } from './receive.ts';
+import { adopt, receive, ReceiveRefusal, whenIdle } from './receive.ts';
 
 /** Whether each write to a file fails, as on a disk that fills meanwhile. */
 const failing = vi.hoisted(() => ({ writes: false }));
@@ -178,7 +178,8 @@ function keepsPermissionBits(dir: string): boolean {
   return kept;
 }
 
-describe('taking in a backup sent to the server', () => {
+// Each test makes backups, unpacks them and checks their databases, as the server does.
+describe('taking in a backup sent to the server', { timeout: 30_000 }, () => {
   it('names a backup another server made as that server did, and leaves nothing else', async () => {
     const file = await made();
     const name = path.basename(file);
@@ -232,7 +233,7 @@ describe('taking in a backup sent to the server', () => {
     expect(await names()).toEqual([]);
   });
 
-  it('unpacks no more than its manifest lists, so that a backup made to fill the disk cannot', async () => {
+  it('unpacks only what its manifest lists, so that a backup made to fill the disk cannot', async () => {
     const stuffed = await tamper(await made(), (dir) =>
       writeFile(path.join(dir, 'tls', 'stuffing.bin'), Buffer.alloc(2 * MIB, 1)),
     );
@@ -240,7 +241,7 @@ describe('taking in a backup sent to the server', () => {
     const refusal = await refusalOf(upload(stuffed));
 
     expect(refusal.reason).toBe('damaged');
-    expect(refusal.message).toMatch(/^it holds more than the \d+ bytes its manifest lists$/);
+    expect(refusal.message).toBe("it holds tls/stuffing.bin, which its manifest doesn't list");
     expect(await names()).toEqual([]);
   });
 
@@ -372,6 +373,28 @@ describe('taking in a backup sent to the server', () => {
     expect(refusal.message).toMatch(/nothing of it arrived for 0\.05 s$/);
     expect(silent.destroyed).toBe(true);
     expect(await names()).toEqual([]);
+  });
+
+  it('lets what is waiting when the idle timer fires in first, as after the server was busy', () => {
+    vi.useFakeTimers();
+    try {
+      const waited = new PassThrough();
+      const gone = new PassThrough();
+      gone.on('error', () => undefined);
+      const arriving = whenIdle(waited, 1000);
+      const silent = whenIdle(gone, 1000);
+
+      vi.advanceTimersByTime(1000);
+      // Bytes read in the same turn: the wait for them is over.
+      arriving.cancel();
+      vi.runAllTimers();
+
+      expect(waited.destroyed).toBe(false);
+      expect(gone.destroyed).toBe(true);
+      silent.cancel();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('stops at a connection that breaks off, or a file that ends short of its size, and leaves nothing', async () => {

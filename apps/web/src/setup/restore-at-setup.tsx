@@ -179,8 +179,7 @@ function RestoreForm({
     uploaded === null || backups.some(({ name }) => name === uploaded.name)
       ? backups
       : [uploaded, ...backups];
-  // A file chosen while the server had none stays chosen once a backup turns up on the server.
-  const [source, setSource] = useState<Source>(kept.length === 0 ? 'file' : 'server');
+  const [source, setSource] = useState<Source>('server');
   // A server with no backup has only the file to offer.
   const from: Source = kept.length === 0 ? 'file' : source;
   const [backupName, setBackupName] = useState(kept[0]?.name ?? '');
@@ -340,6 +339,8 @@ function RestoreForm({
                 accept=".gz,application/gzip"
                 onChange={(event) => {
                   setFile(event.target.files?.[0] ?? null);
+                  // Chosen while the server had none, it stays chosen once one turns up there.
+                  setSource('file');
                   setMistakes((before) => ({ ...before, file: undefined }));
                 }}
                 className="pl-0 file:mr-3 file:h-full file:border-0 file:border-r file:border-input file:bg-muted file:px-3 file:text-sm file:font-medium file:text-foreground"

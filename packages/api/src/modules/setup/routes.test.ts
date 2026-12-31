@@ -533,29 +533,33 @@ describe('restoring a backup in place of a setup', () => {
 
   /**
    * Uploads SIZE bytes to the server on PORT as a browser does, which sends the whole file before
-   * it reads the answer, and gives the answer's first line: undefined when none comes in 10 s.
+   * it reads the answer, and gives the answer's first line: undefined when that takes over 10 s.
    */
   function sentWhole(port: number, size: number): Promise<string | undefined> {
     return new Promise((resolve) => {
       const socket = connect(port, '127.0.0.1');
       const chunk = Buffer.alloc(256 * 1024, 7);
-      let answer = '';
+      let timer: NodeJS.Timeout | undefined = undefined;
       const done = (line: string | undefined) => {
         clearTimeout(timer);
         socket.destroy();
         resolve(line);
       };
-      const timer = setTimeout(() => {
+      timer = setTimeout(() => {
         done(undefined);
       }, 10_000);
       socket.on('error', () => {
         done(undefined);
       });
-      socket.on('data', (data: Buffer) => {
-        answer += data.toString('latin1');
-        const end = answer.indexOf('\r\n');
-        if (end >= 0) done(answer.slice(0, end));
-      });
+      // Only once the last of the file is out of the PC's hands.
+      const readAnswer = () => {
+        let answer = '';
+        socket.on('data', (data: Buffer) => {
+          answer += data.toString('latin1');
+          const end = answer.indexOf('\r\n');
+          if (end >= 0) done(answer.slice(0, end));
+        });
+      };
       socket.on('connect', () => {
         socket.write(
           [
@@ -572,7 +576,9 @@ describe('restoring a backup in place of a setup', () => {
         const send = () => {
           while (sent < size) {
             sent += chunk.length;
-            if (!socket.write(chunk)) {
+            const last = sent >= size;
+            const flowing = socket.write(chunk, last ? readAnswer : undefined);
+            if (!flowing && !last) {
               socket.once('drain', send);
               return;
             }
@@ -826,23 +832,28 @@ describe('restoring a backup in place of a setup', () => {
     },
   );
 
-  it('reads the rest of a file it turns away part way, so that a browser, which sends all of it before it reads the answer, gets the answer', async () => {
-    const backups = stubBackups();
-    // Reads a little, then turns it away, as when the disk fills.
-    backups.service.receive = async (source) => {
-      const chunks = source.iterator({ destroyOnReturn: false });
-      await chunks.next();
-      await chunks.return?.();
-      return { kind: 'no-space' };
-    };
-    const api = await freshApi({ backups: () => backups.service });
-    await api.app.listen({ port: 0, host: '127.0.0.1' });
-    const { port } = api.app.server.address() as AddressInfo;
+  // Longer than the 10 s the client waits for an answer, so that a missing one fails as such.
+  it(
+    'reads the rest of a file it turns away part way, so that a browser, which sends all of it before it reads the answer, gets the answer',
+    { timeout: 20_000 },
+    async () => {
+      const backups = stubBackups();
+      // Reads a little, then turns it away, as when the disk fills.
+      backups.service.receive = async (source) => {
+        const chunks = source.iterator({ destroyOnReturn: false });
+        await chunks.next();
+        await chunks.return?.();
+        return { kind: 'no-space' };
+      };
+      const api = await freshApi({ backups: () => backups.service });
+      await api.app.listen({ port: 0, host: '127.0.0.1' });
+      const { port } = api.app.server.address() as AddressInfo;
 
-    const answer = await sentWhole(port, 16 * 1024 * 1024);
+      const answer = await sentWhole(port, 16 * 1024 * 1024);
 
-    expect(answer).toMatch(/^HTTP\/1\.1 507 /);
-  });
+      expect(answer).toMatch(/^HTTP\/1\.1 507 /);
+    },
+  );
 
   it('takes a gzip file with its size, and the code in its header alone', async () => {
     const backups = stubBackups();

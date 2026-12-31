@@ -195,6 +195,29 @@ function keepsPermissionBits(dir: string): boolean {
   return kept;
 }
 
+/**
+ * The backup FILE, unpacked, changed by CHANGE, and packed again with the entries it then has, and
+ * the EXTRA ones that CHANGE gives: a file a second time, or a folder with what it holds.
+ */
+async function repacked(
+  file: string,
+  change: (dir: string) => Promise<readonly string[]>,
+): Promise<string> {
+  const dir = await mkdtemp(path.join(dataDir, 'tamper-'));
+  await tar.x({ file, cwd: dir });
+  const extra = await change(dir);
+  const entries = (await readdir(dir, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile())
+    .map((entry) =>
+      path.relative(dir, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'),
+    )
+    .filter((entry) => !extra.some((folder) => entry.startsWith(`${folder}/`)))
+    .sort((a, b) => (a === 'manifest.json' ? -1 : b === 'manifest.json' ? 1 : a.localeCompare(b)));
+  const out = path.join(dataDir, 'repacked.tar.gz');
+  await tar.c({ file: out, cwd: dir, gzip: true, portable: true }, [...entries, ...extra]);
+  return out;
+}
+
 /** The backup FILE, unpacked, changed by CHANGE, and packed again with the entries it then has. */
 async function tamper(file: string, change: (dir: string) => Promise<void>): Promise<string> {
   const dir = await mkdtemp(path.join(dataDir, 'tamper-'));
@@ -357,6 +380,55 @@ describe('readManifest', () => {
   it('throws what goes wrong on the server, such as a missing file, as it is', async () => {
     await expect(readManifest(path.join(dataDir, 'missing.tar.gz'))).rejects.toThrow(/ENOENT/);
   });
+
+  it(
+    'unpacks, given the manifest, only the files it lists, each once and at its size, and the folders that hold them',
+    { timeout: 30_000 },
+    async () => {
+      const { file, manifest } = await backup();
+      const unlisted = await repacked(file, async (dir) => {
+        await writeFile(path.join(dir, 'tls', 'stuffing.bin'), 'not listed');
+        return [];
+      });
+      const unlistedFile = await readFile(unlisted);
+      const twice = await repacked(file, () => Promise.resolve(['database.db']));
+      const twiceFile = await readFile(twice);
+      const resized = await repacked(file, (dir) =>
+        writeFile(path.join(dir, 'tls', 'server.crt'), 'another certificate\n').then(() => []),
+      );
+      const resizedFile = await readFile(resized);
+      const folders = await repacked(file, async (dir) => {
+        for (let n = 0; n < 50; n += 1) {
+          await mkdir(path.join(dir, 'attachments', 'flood', String(n)), { recursive: true });
+        }
+        return ['attachments/flood'];
+      });
+      const foldersFile = await readFile(folders);
+      const into = await mkdtemp(path.join(dataDir, 'into-'));
+      const unpack = async (bytes: Buffer) => {
+        const archive = path.join(dataDir, 'archive.tar.gz');
+        await writeFile(archive, bytes);
+        return unpackBackup(archive, into, { manifest });
+      };
+
+      await expect(unpack(unlistedFile)).rejects.toThrow(
+        "it holds tls/stuffing.bin, which its manifest doesn't list",
+      );
+      await expect(unpack(twiceFile)).rejects.toThrow('it holds database.db more than once');
+      await expect(unpack(resizedFile)).rejects.toThrow(
+        /^it holds tls\/server\.crt at \d+ bytes, where its manifest lists \d+$/,
+      );
+      await expect(unpack(foldersFile)).rejects.toThrow(
+        /^it holds the folder attachments\/flood\/?, which holds nothing its manifest lists$/,
+      );
+      expect(await readdir(into)).toEqual([]);
+      // Without the manifest, the check after unpacking finds what is wrong.
+      const kept = path.join(dataDir, 'unlisted.tar.gz');
+      await writeFile(kept, unlistedFile);
+      const { problems } = await check(kept);
+      expect(problems).toEqual(['tls/stuffing.bin is not in its manifest']);
+    },
+  );
 
   it('refuses a manifest larger than a manifest may be, before it reads it, and so does unpacking', async () => {
     const { file } = await backup();
@@ -574,7 +646,9 @@ describe('restoring a backup', () => {
     expect(refusal).toBeInstanceOf(RestoreRefusal);
     expect(refusal).toMatchObject({
       reason: 'damaged',
-      message: expect.stringMatching(/tls\/server\.crt is not as it was saved/) as unknown,
+      message: expect.stringMatching(
+        /^it holds tls\/server\.crt at \d+ bytes, where its manifest lists \d+$/,
+      ) as unknown,
     });
     expect((await readdir(dataDir)).sort()).toEqual(before.sort());
     expect(await besideBackups()).toEqual([]);
