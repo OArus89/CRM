@@ -31,14 +31,57 @@ export type BackupOutcome =
   /** The server is stopping, and starts no backup. */
   | { readonly kind: 'stopped' };
 
+/**
+ * What has been taken away in the database a restore replaces, which the restored one takes away
+ * again: devices revoked and users deactivated since the backup was made would otherwise get their
+ * access back.
+ */
+export interface CarryOver {
+  readonly revokedDevices: readonly { readonly id: string; readonly revokedAt: number }[];
+  readonly deactivatedUsers: readonly string[];
+}
+
+/** Who asks for a restore, and what it carries over (CarryOver), read once the backup checks out. */
+export interface RestoreRequest {
+  readonly requestedBy: { readonly userId: string; readonly deviceId: string };
+  readonly carryOver: () => CarryOver;
+}
+
+/** What came of asking for a restore. */
+export type RestoreRequestOutcome =
+  /** Asked for: the server restores the backup as it starts again (restart). */
+  | { readonly kind: 'requested' }
+  | { readonly kind: 'not-found' }
+  /** The backup failed its check, and can't be restored. */
+  | { readonly kind: 'damaged' }
+  /** A restore is already asked for. */
+  | { readonly kind: 'pending' }
+  /** The server is stopping, and asks for nothing more. */
+  | { readonly kind: 'stopped' }
+  /** ERROR says why, for the server's log. */
+  | { readonly kind: 'failed'; readonly error: unknown };
+
+/** The latest restore, which the server carried out as it started. */
+export interface RestoreResult {
+  readonly at: number;
+  readonly backup: string;
+  readonly outcome: 'restored' | 'failed';
+  /** Why it failed: the backup failed its check, or anything else. Null once restored. */
+  readonly reason: 'check-failed' | 'failed' | null;
+}
+
 /** The backups of the workshop's data, which the server makes (architecture §15). */
 export interface BackupService {
   /** The backups the server keeps, the newest first. */
   list(): Promise<readonly Backup[]>;
-  /** The latest failure, while no backup has succeeded since, and when the schedule tries again. */
+  /**
+   * The latest failure, while no backup has succeeded since, when the schedule tries again, and
+   * the latest restore.
+   */
   status(): {
     readonly lastFailure: { readonly at: number; readonly reason: BackupFailureReason } | null;
     readonly retryAt: number | null;
+    readonly lastRestore: RestoreResult | null;
   };
   /** The hour each day's backup is due from, and how many days and weeks keep their newest. */
   readonly schedule: {
@@ -50,6 +93,13 @@ export interface BackupService {
   create(): Promise<BackupOutcome>;
   /** The file of the backup NAME, for a download; undefined when the server keeps none so named. */
   fileOf(name: string): Promise<string | undefined>;
+  /**
+   * Asks for the backup NAME to be restored as the server starts again, once whatever runs is
+   * done and the backup has passed its check. From then on, no backup starts.
+   */
+  requestRestore(name: string, request: RestoreRequest): Promise<RestoreRequestOutcome>;
+  /** Stops the server and starts it again, as a requested restore needs. */
+  restart(): void;
 }
 
 /** What the composition root tells the API about the running release. */

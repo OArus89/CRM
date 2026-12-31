@@ -1,6 +1,7 @@
 // The composition root: `pnpm dev` runs this file directly, and the server bundle is built from it.
-import { setupStage } from '@motoservice/api';
+import { finishRestore, setupStage } from '@motoservice/api';
 import { closeDatabase, loadMigrations, MIGRATIONS_DIR } from '@motoservice/db';
+import { completeRestore, readRestoreResult, resumeRestore } from './backups/restore.ts';
 import { startBackups, type Backups } from './backups/schedule.ts';
 import { keepChangesOnceCurrent, openServiceDatabase } from './database/open.ts';
 import { currentHostProfile } from './host/index.ts';
@@ -14,6 +15,12 @@ import { SERVER_VERSION } from './version.ts';
 
 const profile = currentHostProfile();
 const migrations = loadMigrations(MIGRATIONS_DIR);
+const startLog = {
+  info: (message: string) => console.log(message),
+  warn: (message: string) => console.warn(message),
+};
+// A restore asked for, or one a power loss cut short, before the database opens (architecture §15).
+const restore = await resumeRestore({ dataDir: profile.dataDir, migrations, log: startLog });
 // Before the server listens and reports ready (architecture §8, step 5). An installed server runs
 // under the launcher, whose files say which changes to the database to keep; a development one
 // doesn't.
@@ -30,6 +37,11 @@ const database = await openServiceDatabase({
         },
   log: (message) => console.log(message),
 });
+// Before anything is served: the backup's sessions end, and what was revoked since stays revoked.
+if (restore.kind === 'restored') {
+  finishRestore(database, restore.state);
+  await completeRestore(profile.dataDir, restore.state, startLog);
+}
 // Before the server listens, so that install.sh finds it once the server is ready.
 const setupCode = await prepareSetupCode(profile.dataDir, setupStage(database) !== 'done');
 // The backups, once they run: the API answers 503 until then.
@@ -54,6 +66,11 @@ const backups = startBackups({
   },
   firstCheckAfterMs: 60_000,
   checkEveryMs: 10 * 60_000,
+  lastRestore: await readRestoreResult(profile.dataDir),
+  // The launcher starts it again; `pnpm dev` waits for a change or a start by hand.
+  restart: () => {
+    shutDown(RESTART_EXIT_CODE);
+  },
 });
 running.backups = backups;
 

@@ -12,6 +12,11 @@ export const PERMISSIONS = [
   'devices.manage',
   /** See the backups, make one on demand and download one (architecture §15). */
   'backups.manage',
+  /**
+   * Restore a backup, which replaces all of the workshop's data with it (architecture §15): what
+   * the person responsible for restores holds (spec §14). With backups.manage, to see them.
+   */
+  'backups.restore',
 ] as const;
 
 export type PermissionCode = (typeof PERMISSIONS)[number];

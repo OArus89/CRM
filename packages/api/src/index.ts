@@ -1,10 +1,15 @@
 export { registerApi, SERVER_VERSION_HEADER } from './app.ts';
+export { finishRestore, type RestoredData } from './modules/backups/restore.ts';
 export { setupStage } from './modules/setup/set-up.ts';
 export type {
   ApiOptions,
   BackupOutcome,
   BackupService,
+  CarryOver,
   PairingInfo,
+  RestoreRequest,
+  RestoreRequestOutcome,
+  RestoreResult,
   SetupCode,
 } from './options.ts';
 export { isSetupCode, newSetupCode } from './platform/auth/codes.ts';

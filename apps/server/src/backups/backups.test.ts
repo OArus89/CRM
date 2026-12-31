@@ -11,7 +11,7 @@ import {
 import { createHash } from 'node:crypto';
 import { rmSync, statSync, writeFileSync, type PathLike } from 'node:fs';
 import type * as FsPromises from 'node:fs/promises';
-import { link, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, link, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import * as tar from 'tar';
@@ -19,8 +19,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CHANGES_FILE, COPIES_DIR } from '../database/changes.ts';
 import { DATABASE_FILE } from '../database/open.ts';
 import { createBackup } from './create.ts';
-import { BACKUPS_DIR, BackupError, manifestSchema } from './manifest.ts';
-import { restoreBackup } from './restore.ts';
+import { BACKUPS_DIR, manifestSchema } from './manifest.ts';
+import {
+  completeRestore,
+  readRestoreResult,
+  requestRestore,
+  RESTORE_FILE,
+  RESTORE_RESULT_FILE,
+  resumeRestore,
+  type ResumedRestore,
+} from './restore.ts';
 import { verifyBackup } from './verify.ts';
 
 /**
@@ -30,6 +38,8 @@ import { verifyBackup } from './verify.ts';
 const failing = vi.hoisted(() => ({
   renames: new Map<string, number>(),
   removedBeforeLink: new Set<string>(),
+  /** How many renames succeed before every one fails, as once the power goes; all, if undefined. */
+  renamesLeft: undefined as number | undefined,
 }));
 
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -39,6 +49,10 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return {
     ...actual,
     rename: (from: PathLike, to: PathLike) => {
+      if (failing.renamesLeft !== undefined) {
+        if (failing.renamesLeft === 0) return failure(`i/o error, rename to ${String(to)}`, 'EIO');
+        failing.renamesLeft -= 1;
+      }
       const left = failing.renames.get(String(to)) ?? 0;
       if (left === 0) return actual.rename(from, to);
       failing.renames.set(String(to), left - 1);
@@ -77,6 +91,7 @@ beforeEach(async () => {
 afterEach(async () => {
   failing.renames.clear();
   failing.removedBeforeLink.clear();
+  failing.renamesLeft = undefined;
   if (db.open) db.close();
   await rm(dataDir, { recursive: true, force: true });
 });
@@ -85,8 +100,39 @@ function backup(now = NOW) {
   return createBackup({ db, dataDir, appVersion: '0.1.0-test', now });
 }
 
-function restore(file: string, into = dataDir) {
-  return restoreBackup(file, { dataDir: into, migrations: MIGRATIONS, now: NOW + 1 });
+/** A request for the backup NAME in backups/, from a user who has revoked a device since. */
+function request(name: string) {
+  return {
+    backup: name,
+    requestedAt: NOW + 1,
+    requestedBy: { userId: 'u1', deviceId: 'd1' },
+    carryOver: { revokedDevices: [{ id: 'd9', revokedAt: NOW }], deactivatedUsers: ['u9'] },
+  };
+}
+
+function quietLog() {
+  return { info: vi.fn<(message: string) => void>(), warn: vi.fn<(message: string) => void>() };
+}
+
+/** A start of the server in the data folder INTO: it carries through what restore is asked for. */
+function resume(into = dataDir, log = quietLog()) {
+  return resumeRestore({ dataDir: into, migrations: MIGRATIONS, clock: () => NOW + 2, log });
+}
+
+/** Restores the backup FILE into the data folder INTO: asks for it, then starts the server. */
+async function restore(file: string, into = dataDir, log = quietLog()): Promise<ResumedRestore> {
+  const backupsDir = path.join(into, BACKUPS_DIR);
+  await mkdir(backupsDir, { recursive: true });
+  if (path.dirname(file) !== backupsDir)
+    await copyFile(file, path.join(backupsDir, path.basename(file)));
+  await requestRestore(into, request(path.basename(file)));
+  return resume(into, log);
+}
+
+/** The folder that holds what the restore RESUMED replaced. */
+function replacedIn(resumed: ResumedRestore): string {
+  if (resumed.kind !== 'restored') throw new Error(`Not restored: ${resumed.kind}`);
+  return path.join(dataDir, BACKUPS_DIR, resumed.state.replaced);
 }
 
 /** Each entry of the archive FILE, as `<path> <type>`. */
@@ -342,7 +388,7 @@ describe('verifyBackup', () => {
   });
 });
 
-describe('restoreBackup', () => {
+describe('restoring a backup', () => {
   it('restores the database and the files, and the database passes the integrity check (spec §15, case 12)', async () => {
     const { file } = await backup();
     db.prepare('UPDATE workshops SET name = ?').run('Changed After The Backup');
@@ -352,7 +398,7 @@ describe('restoreBackup', () => {
     await writeFile(path.join(dataDir, COPIES_DIR, 'copy.db'), 'a copy before a change\n');
     closeDatabase(db);
 
-    const { replaced } = await restore(file);
+    const replaced = replacedIn(await restore(file));
 
     expect(workshopName(path.join(dataDir, DATABASE_FILE))).toBe('Synthetic Workshop');
     expect(await readFile(path.join(dataDir, 'tls', 'server.crt'), 'utf8')).toBe(
@@ -371,7 +417,7 @@ describe('restoreBackup', () => {
     );
     await expect(readFile(path.join(dataDir, CHANGES_FILE))).rejects.toThrow(/ENOENT/);
     await expect(readdir(path.join(dataDir, COPIES_DIR))).rejects.toThrow(/ENOENT/);
-    // The server's own files stay, and so do the backups.
+    // The server's own files stay, and so do the backups. Nothing unpacked is left.
     expect(await readFile(path.join(dataDir, 'install-id'), 'utf8')).toBe(
       'not a real install ID\n',
     );
@@ -390,7 +436,7 @@ describe('restoreBackup', () => {
     // As a crash leaves it: the WAL beside the database.
     await writeFile(wal, oldWal);
 
-    const { replaced } = await restore(file);
+    const replaced = replacedIn(await restore(file));
 
     expect(workshopName(path.join(dataDir, DATABASE_FILE))).toBe('Synthetic Workshop');
     expect(await readFile(path.join(replaced, `${DATABASE_FILE}-wal`))).toEqual(oldWal);
@@ -400,7 +446,7 @@ describe('restoreBackup', () => {
     const { file } = await backup();
     const otherMachine = await mkdtemp(path.join(os.tmpdir(), 'motoservice-restore-'));
     try {
-      await restore(file, otherMachine);
+      expect((await restore(file, otherMachine)).kind).toBe('restored');
 
       expect(workshopName(path.join(otherMachine, DATABASE_FILE))).toBe('Synthetic Workshop');
       expect(await readFile(path.join(otherMachine, 'tls', 'ca', 'ca.key'), 'utf8')).toBe(
@@ -411,21 +457,33 @@ describe('restoreBackup', () => {
     }
   });
 
-  it('refuses a backup that fails its check, and changes nothing', async () => {
+  it('refuses a backup that fails its check, changes nothing, and says so', async () => {
     const { file } = await backup();
     const tampered = await tamper(file, (dir) =>
       writeFile(path.join(dir, 'tls', 'server.crt'), 'another certificate\n'),
     );
     closeDatabase(db);
     const before = await readdir(dataDir);
+    const log = quietLog();
 
-    const restoring = restore(tampered);
+    expect(await restore(tampered, dataDir, log)).toEqual({ kind: 'failed' });
 
-    await expect(restoring).rejects.toThrow(BackupError);
-    await expect(restoring).rejects.toThrow(/tls\/server\.crt is not as it was saved/);
-    expect(await readdir(dataDir)).toEqual(before);
-    expect(await readdir(path.join(dataDir, BACKUPS_DIR))).toEqual([path.basename(file)]);
+    expect((await readdir(dataDir)).sort()).toEqual([...before, RESTORE_RESULT_FILE].sort());
+    expect((await readdir(path.join(dataDir, BACKUPS_DIR))).sort()).toEqual(
+      [path.basename(file), 'tampered.tar.gz'].sort(),
+    );
     expect(workshopName(path.join(dataDir, DATABASE_FILE))).toBe('Synthetic Workshop');
+    expect(await readRestoreResult(dataDir)).toEqual({
+      at: NOW + 2,
+      backup: 'tampered.tar.gz',
+      outcome: 'failed',
+      reason: 'check-failed',
+    });
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /tampered\.tar\.gz can't be restored, and nothing changed: .*tls\/server\.crt is not as it was saved/,
+      ),
+    );
   });
 
   it("refuses an archive that can't be read, and changes nothing", async () => {
@@ -435,17 +493,27 @@ describe('restoreBackup', () => {
     await writeFile(notAnArchive, 'plain text');
     const before = await readdir(dataDir);
 
-    const restoring = restore(notAnArchive);
+    expect(await restore(notAnArchive)).toEqual({ kind: 'failed' });
 
-    await expect(restoring).rejects.toThrow(BackupError);
-    await expect(restoring).rejects.toThrow(
-      /^not-an-archive\.tar\.gz can't be restored: it can't be read: /,
+    expect((await readdir(dataDir)).sort()).toEqual([...before, RESTORE_RESULT_FILE].sort());
+    expect((await readdir(path.join(dataDir, BACKUPS_DIR))).sort()).toEqual(
+      [path.basename(file), 'not-an-archive.tar.gz'].sort(),
     );
-    expect(await readdir(dataDir)).toEqual(before);
-    expect(await readdir(path.join(dataDir, BACKUPS_DIR))).toEqual([path.basename(file)]);
+    expect((await readRestoreResult(dataDir))?.reason).toBe('check-failed');
   });
 
-  it('puts back what it set aside when a step fails part way', async () => {
+  it('fails, changing nothing, when the backup is gone by the time the server starts', async () => {
+    closeDatabase(db);
+    await requestRestore(dataDir, request('motoservice-2026-12-01T00-00-00.000Z.tar.gz'));
+
+    expect(await resume()).toEqual({ kind: 'failed' });
+
+    expect(workshopName(path.join(dataDir, DATABASE_FILE))).toBe('Synthetic Workshop');
+    expect((await readRestoreResult(dataDir))?.reason).toBe('failed');
+    await expect(readFile(path.join(dataDir, RESTORE_FILE))).rejects.toThrow(/ENOENT/);
+  });
+
+  it('puts back what it set aside when a step fails part way, and says it failed', async () => {
     const { file } = await backup();
     db.prepare('UPDATE workshops SET name = ?').run('Changed After The Backup');
     await writeFile(path.join(dataDir, 'tls', 'server.crt'), 'a certificate issued since\n');
@@ -455,40 +523,244 @@ describe('restoreBackup', () => {
     // The backup's attachments/ coming in, once its database and tls/ are in place.
     failing.renames.set(path.join(dataDir, 'attachments'), 1);
 
-    await expect(restore(file)).rejects.toThrow(/EIO/);
+    expect(await restore(file)).toEqual({ kind: 'failed' });
 
-    expect(await readdir(dataDir)).toEqual(before);
+    expect((await readdir(dataDir)).sort()).toEqual([...before, RESTORE_RESULT_FILE].sort());
     expect(workshopName(path.join(dataDir, DATABASE_FILE))).toBe('Changed After The Backup');
     expect(await readFile(path.join(dataDir, 'tls', 'server.crt'), 'utf8')).toBe(
       'a certificate issued since\n',
     );
     expect(await readFile(path.join(dataDir, CHANGES_FILE), 'utf8')).toBe('{"changes": []}\n');
     expect(await readdir(path.join(dataDir, BACKUPS_DIR))).toEqual([path.basename(file)]);
+    expect((await readRestoreResult(dataDir))?.reason).toBe('failed');
   });
 
-  it("names what it couldn't put back, which stays set aside", async () => {
+  it("names what it couldn't put back, keeps the record, and the next start finishes the restore", async () => {
     const { file } = await backup();
+    db.prepare('UPDATE workshops SET name = ?').run('Changed After The Backup');
     closeDatabase(db);
     // The attachments coming in, then the old ones going back.
     failing.renames.set(path.join(dataDir, 'attachments'), 2);
 
-    const restoring = restore(file);
-
-    await expect(restoring).rejects.toThrow(
-      /failed part way, and attachments couldn't be put right/,
+    await expect(restore(file)).rejects.toThrow(
+      /failed part way, and attachments couldn't be put right: backups\/replaced-[^ ]+ holds what it set aside/,
     );
-    const [replaced] = (await readdir(path.join(dataDir, BACKUPS_DIR))).filter((name) =>
+    // The server doesn't start on half a restore.
+    expect(JSON.parse(await readFile(path.join(dataDir, RESTORE_FILE), 'utf8'))).toMatchObject({
+      phase: 'moving',
+    });
+
+    const replaced = replacedIn(await resume());
+
+    expect(workshopName(path.join(dataDir, DATABASE_FILE))).toBe('Synthetic Workshop');
+    expect(await readFile(path.join(dataDir, 'attachments', 'ab', 'photo.jpg'))).toEqual(PHOTO);
+    expect(workshopName(path.join(replaced, DATABASE_FILE))).toBe('Changed After The Backup');
+  });
+
+  // Each rename that a power loss could stop: the state's own, and each move of a file.
+  it.each(Array.from({ length: 10 }, (_, renames) => renames))(
+    'finishes a restore that a power loss stopped after %i renames, as the server starts again',
+    async (renames) => {
+      const { file } = await backup();
+      db.prepare('UPDATE workshops SET name = ?').run('Changed After The Backup');
+      await writeFile(path.join(dataDir, CHANGES_FILE), '{"changes": []}\n');
+      await mkdir(path.join(dataDir, COPIES_DIR));
+      await writeFile(path.join(dataDir, COPIES_DIR, 'copy.db'), 'a copy before a change\n');
+      closeDatabase(db);
+      await requestRestore(dataDir, request(path.basename(file)));
+      // From then on, nothing gets to the disk.
+      failing.renamesLeft = renames;
+
+      // Whatever it tried next failed too: to go on, or to put things back.
+      await expect(resume()).rejects.toThrow(/EIO|couldn't be put right/);
+      failing.renamesLeft = undefined;
+      const resumed = await resume();
+
+      const replaced = replacedIn(resumed);
+      expect(workshopName(path.join(dataDir, DATABASE_FILE))).toBe('Synthetic Workshop');
+      expect(await readFile(path.join(dataDir, 'attachments', 'ab', 'photo.jpg'))).toEqual(PHOTO);
+      expect(await readFile(path.join(dataDir, 'tls', 'ca', 'ca.key'), 'utf8')).toBe(
+        'not a real key\n',
+      );
+      expect(workshopName(path.join(replaced, DATABASE_FILE))).toBe('Changed After The Backup');
+      expect(await readFile(path.join(replaced, COPIES_DIR, 'copy.db'), 'utf8')).toBe(
+        'a copy before a change\n',
+      );
+      await expect(readFile(path.join(dataDir, CHANGES_FILE))).rejects.toThrow(/ENOENT/);
+    },
+  );
+
+  it('hands on the restored state until the restore is completed, then forgets it', async () => {
+    const { file } = await backup();
+    closeDatabase(db);
+    await requestRestore(dataDir, request(path.basename(file)));
+    const first = await resume();
+    const log = quietLog();
+
+    // A start that stopped before the restored database finished it.
+    expect(await resume()).toEqual(first);
+    if (first.kind !== 'restored') throw new Error('Not restored');
+    await completeRestore(dataDir, first.state, log);
+
+    expect(await resume()).toEqual({ kind: 'none' });
+    expect(await readRestoreResult(dataDir)).toEqual({
+      at: NOW + 2,
+      backup: path.basename(file),
+      outcome: 'restored',
+      reason: null,
+    });
+    expect(first.state).toMatchObject({
+      backup: path.basename(file),
+      requestedAt: NOW + 1,
+      requestedBy: { userId: 'u1', deviceId: 'd1' },
+      carryOver: { revokedDevices: [{ id: 'd9', revokedAt: NOW }], deactivatedUsers: ['u9'] },
+      restoredAt: NOW + 2,
+    });
+  });
+
+  it('keeps what the newest restores replaced, and deletes the older', async () => {
+    const { file } = await backup();
+    closeDatabase(db);
+    const older = ['2026-12-01', '2026-12-02', '2026-12-03'].map(
+      (day) => `replaced-${day}T10-00-00.000Z`,
+    );
+    for (const name of older) {
+      await mkdir(path.join(dataDir, BACKUPS_DIR, name, 'tls'), { recursive: true });
+    }
+    const log = quietLog();
+
+    const restored = await restore(file);
+    if (restored.kind !== 'restored') throw new Error('Not restored');
+    await completeRestore(dataDir, restored.state, log);
+
+    const left = (await readdir(path.join(dataDir, BACKUPS_DIR))).filter((name) =>
       name.startsWith('replaced-'),
     );
-    expect(replaced).toBeDefined();
-    expect(
-      await readFile(
-        path.join(dataDir, BACKUPS_DIR, replaced ?? '', 'attachments', 'ab', 'photo.jpg'),
-      ),
-    ).toEqual(PHOTO);
+    expect(left.sort()).toEqual([older[1], older[2], restored.state.replaced].sort());
+    expect(log.info).toHaveBeenCalledWith(
+      `Deleted backups/${older[0]}, what an older restore replaced`,
+    );
+  });
+
+  it('asks for one restore at a time', async () => {
+    const { file } = await backup();
+    await requestRestore(dataDir, request(path.basename(file)));
+
+    await expect(requestRestore(dataDir, request(path.basename(file)))).rejects.toThrow(
+      /already asked for/,
+    );
+  });
+
+  it('puts all back when what it unpacked is gone, rather than read the moves as done', async () => {
+    const { file } = await backup();
+    db.prepare('UPDATE workshops SET name = ?').run('Changed After The Backup');
+    closeDatabase(db);
+    await requestRestore(dataDir, request(path.basename(file)));
+    // Stopped once all is set aside, before the backup's database comes in.
+    failing.renamesLeft = 4;
+    await expect(resume()).rejects.toThrow(/couldn't be put right/);
+    failing.renamesLeft = undefined;
+    const { unpacked } = JSON.parse(await readFile(path.join(dataDir, RESTORE_FILE), 'utf8')) as {
+      unpacked: string;
+    };
+    await rm(path.join(dataDir, BACKUPS_DIR, unpacked), { recursive: true });
+
+    expect(await resume()).toEqual({ kind: 'failed' });
+
+    expect(workshopName(path.join(dataDir, DATABASE_FILE))).toBe('Changed After The Backup');
+    expect(await readFile(path.join(dataDir, 'attachments', 'ab', 'photo.jpg'))).toEqual(PHOTO);
+  });
+
+  it('keeps what it unpacked until the failure is recorded, so that a start cut short can go on', async () => {
+    const { file } = await backup();
+    db.prepare('UPDATE workshops SET name = ?').run('Changed After The Backup');
+    closeDatabase(db);
+    await requestRestore(dataDir, request(path.basename(file)));
+    // The attachments coming in, then the record that the restore failed.
+    failing.renames.set(path.join(dataDir, 'attachments'), 1);
+    failing.renames.set(path.join(dataDir, RESTORE_RESULT_FILE), 1);
+    await expect(resume()).rejects.toThrow(/EIO/);
+    const { unpacked } = JSON.parse(await readFile(path.join(dataDir, RESTORE_FILE), 'utf8')) as {
+      unpacked: string;
+    };
+
+    expect(await readdir(path.join(dataDir, BACKUPS_DIR, unpacked))).toContain('database.db');
+    replacedIn(await resume());
     expect(workshopName(path.join(dataDir, DATABASE_FILE))).toBe('Synthetic Workshop');
   });
 
+  it('never takes a file the backup lacks for one it brought in, before all is set aside', async () => {
+    const { file } = await backup();
+    db.prepare('UPDATE workshops SET name = ?').run('Changed After The Backup');
+    closeDatabase(db);
+    await requestRestore(dataDir, request(path.basename(file)));
+    // Cut short with all planned and nothing moved, its database then gone from what it unpacked.
+    failing.renamesLeft = 1;
+    await expect(resume()).rejects.toThrow(/EIO/);
+    failing.renamesLeft = undefined;
+    const { unpacked, replaced } = JSON.parse(
+      await readFile(path.join(dataDir, RESTORE_FILE), 'utf8'),
+    ) as { unpacked: string; replaced: string };
+    await rm(path.join(dataDir, BACKUPS_DIR, unpacked, 'database.db'));
+    failing.renames.set(path.join(dataDir, BACKUPS_DIR, replaced, DATABASE_FILE), 1);
+
+    expect(await resume()).toEqual({ kind: 'failed' });
+
+    expect(workshopName(path.join(dataDir, DATABASE_FILE))).toBe('Changed After The Backup');
+  });
+
+  it('refuses to start on a record of a restore it cannot read', async () => {
+    closeDatabase(db);
+    await writeFile(path.join(dataDir, RESTORE_FILE), '{"phase": "moving"');
+
+    await expect(resume()).rejects.toThrow(/restore\.json in the data folder can't be read/);
+  });
+
+  it('never takes a replaced folder that holds files already, and changes nothing', async () => {
+    const { file } = await backup();
+    closeDatabase(db);
+    const taken = path.join(
+      dataDir,
+      BACKUPS_DIR,
+      `replaced-${new Date(NOW + 1).toISOString().replaceAll(':', '-')}`,
+    );
+    await mkdir(path.join(taken, 'tls'), { recursive: true });
+
+    expect(await restore(file)).toEqual({ kind: 'failed' });
+
+    expect(workshopName(path.join(dataDir, DATABASE_FILE))).toBe('Synthetic Workshop');
+    expect(await readFile(path.join(dataDir, 'tls', 'server.crt'), 'utf8')).toBe(
+      'not a real certificate\n',
+    );
+    expect(await readdir(taken)).toEqual(['tls']);
+  });
+
+  it('never moves a file of the backup over one still in its way, whatever its record says', async () => {
+    const { file } = await backup();
+    db.prepare('UPDATE workshops SET name = ?').run('Changed After The Backup');
+    closeDatabase(db);
+    await requestRestore(dataDir, request(path.basename(file)));
+    // Stopped once the record of the moves is written, before the first move.
+    failing.renamesLeft = 1;
+    await expect(resume()).rejects.toThrow(/EIO/);
+    failing.renamesLeft = undefined;
+    // A record damaged so that it leaves the database where it is.
+    const record = JSON.parse(await readFile(path.join(dataDir, RESTORE_FILE), 'utf8')) as {
+      setAside: string[];
+    };
+    record.setAside = record.setAside.filter((name) => name !== DATABASE_FILE);
+    await writeFile(path.join(dataDir, RESTORE_FILE), JSON.stringify(record));
+
+    expect(await resume()).toEqual({ kind: 'failed' });
+
+    expect(workshopName(path.join(dataDir, DATABASE_FILE))).toBe('Changed After The Backup');
+    expect(await readFile(path.join(dataDir, 'tls', 'server.crt'), 'utf8')).toBe(
+      'not a real certificate\n',
+    );
+  });
+});
+
+describe('the manifest', () => {
   it('keeps a manifest that reads back as it was written', async () => {
     const { file, manifest } = await backup();
     const dir = await mkdtemp(path.join(dataDir, 'read-'));

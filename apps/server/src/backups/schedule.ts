@@ -1,4 +1,9 @@
-import type { BackupOutcome, BackupService } from '@motoservice/api';
+import type {
+  BackupOutcome,
+  BackupService,
+  CarryOver,
+  RestoreRequestOutcome,
+} from '@motoservice/api';
 import type { Backup, BackupFailureReason } from '@motoservice/contracts';
 import type { Migration, Sqlite } from '@motoservice/db';
 import { wallClock } from '@motoservice/domain';
@@ -7,6 +12,7 @@ import path from 'node:path';
 import { DATABASE_FILE } from '../database/open.ts';
 import { createBackup } from './create.ts';
 import { BACKED_UP_FOLDERS, BACKUPS_DIR, BackupError, backupTimeOf } from './manifest.ts';
+import { requestRestore, type RestoreResult } from './restore.ts';
 import { folderSize } from './tree.ts';
 import { verifyBackup } from './verify.ts';
 
@@ -124,6 +130,10 @@ export type BackupsOptions = {
   readonly freeBytes?: (dir: string) => Promise<number>;
   readonly firstCheckAfterMs: number;
   readonly checkEveryMs: number;
+  /** Stops the server and starts it again, so that it restores a backup asked for as it starts. */
+  readonly restart?: () => void;
+  /** What came of the latest restore, as the server found it when it started. */
+  readonly lastRestore?: RestoreResult | null;
 };
 
 /**
@@ -153,6 +163,8 @@ export function startBackups(options: BackupsOptions): Backups {
   let stopped = false;
   let retry: { readonly at: number; readonly waitMs: number } | undefined;
   let lastFailure: { readonly at: number; readonly reason: BackupFailureReason } | null = null;
+  // Once a restore is asked for, until the server restarts to carry it out: no backup starts.
+  let restoring = false;
   const warnedAhead = new Set<string>();
 
   const exclusively = <T>(job: () => Promise<T>): Promise<T> => {
@@ -275,7 +287,7 @@ export function startBackups(options: BackupsOptions): Backups {
     });
 
   const checkSchedule = async (): Promise<void> => {
-    if (stopped) return;
+    if (stopped || restoring) return;
     const now = clock();
     // A wait that ends further off than it was set for: the clock has been set back since. It
     // ends now, and the next one still doubles.
@@ -308,6 +320,14 @@ export function startBackups(options: BackupsOptions): Backups {
     timer.unref();
   };
 
+  /** The file of the backup NAME; undefined when the server keeps none so named. */
+  const fileOf = async (name: string): Promise<string | undefined> => {
+    // Strict, so that no name reaches past the folder.
+    if (backupTimeOf(name) === undefined) return undefined;
+    const file = path.join(backupsDir, name);
+    return (await fileSize(file)) === undefined ? undefined : file;
+  };
+
   exclusively(() => removeLeftovers(backupsDir)).catch(
     warn("What an interrupted backup left can't be removed"),
   );
@@ -323,10 +343,14 @@ export function startBackups(options: BackupsOptions): Backups {
       }
       return backups.sort((a, b) => b.createdAt - a.createdAt);
     },
-    status: () => ({ lastFailure, retryAt: retry?.at ?? null }),
+    status: () => ({
+      lastFailure,
+      retryAt: retry?.at ?? null,
+      lastRestore: options.lastRestore ?? null,
+    }),
     schedule: { dailyHour: hour, keptDaily: keep.daily, keptWeekly: keep.weekly },
     create: async (): Promise<BackupOutcome> => {
-      if (stopped) return { kind: 'stopped' };
+      if (stopped || restoring) return { kind: 'stopped' };
       try {
         const file = await exclusively(makeOrRecord);
         const name = path.basename(file);
@@ -336,17 +360,62 @@ export function startBackups(options: BackupsOptions): Backups {
         return { kind: 'failed', reason: reasonOf(error), error };
       }
     },
-    fileOf: async (name) => {
-      // Strict, so that no name reaches past the folder.
-      if (backupTimeOf(name) === undefined) return undefined;
-      const file = path.join(backupsDir, name);
-      return (await fileSize(file)) === undefined ? undefined : file;
+    fileOf,
+    requestRestore: async (name, request): Promise<RestoreRequestOutcome> => {
+      if (stopped) return { kind: 'stopped' };
+      if (restoring) return { kind: 'pending' };
+      try {
+        return await exclusively(async (): Promise<RestoreRequestOutcome> => {
+          if (stopped) return { kind: 'stopped' };
+          if (restoring) return { kind: 'pending' };
+          const file = await fileOf(name);
+          if (file === undefined) return { kind: 'not-found' };
+          const check = await verifyBackup(file, {
+            scratchDir: backupsDir,
+            migrations: options.migrations,
+          });
+          if (check.problems.length > 0) {
+            options.log.warn(`The backup ${name} can't be restored: ${check.problems.join('; ')}`);
+            return { kind: 'damaged' };
+          }
+          await requestRestore(options.dataDir, {
+            backup: name,
+            requestedAt: clock(),
+            requestedBy: request.requestedBy,
+            carryOver: copyOf(request.carryOver()),
+          });
+          restoring = true;
+          options.log.info(
+            `The backup ${name} is to be restored: the server restarts to restore it`,
+          );
+          return { kind: 'requested' };
+        });
+      } catch (error) {
+        return { kind: 'failed', error };
+      }
+    },
+    restart: () => {
+      if (options.restart === undefined) {
+        options.log.warn(
+          'Nothing restarts this server: start it again, and it restores the backup',
+        );
+        return;
+      }
+      options.restart();
     },
     stop: async () => {
       stopped = true;
       clearTimeout(timer);
       await queue;
     },
+  };
+}
+
+/** CARRY_OVER, as the record of a restore keeps it. */
+function copyOf(carryOver: CarryOver) {
+  return {
+    revokedDevices: carryOver.revokedDevices.map(({ id, revokedAt }) => ({ id, revokedAt })),
+    deactivatedUsers: [...carryOver.deactivatedUsers],
   };
 }
 

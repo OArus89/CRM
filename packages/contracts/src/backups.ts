@@ -33,6 +33,30 @@ export const backupFailure = z
   })
   .meta({ id: 'BackupFailure' });
 
+/**
+ * What came of a restore, as the server says today: the backup restored, or the restore failed
+ * and nothing changed. A client treats an outcome it doesn't know like `failed`.
+ */
+export const RESTORE_OUTCOMES = ['restored', 'failed'] as const;
+
+export const backupRestore = z
+  .object({
+    at: z.number().int().describe('When the restore finished or failed, in epoch milliseconds'),
+    backupName: z.string().describe("The backup's name, as the list gave it"),
+    outcome: z
+      .string()
+      .describe(
+        `${RESTORE_OUTCOMES.join(' or ')}. A client treats an outcome it doesn't know like failed`,
+      ),
+    reason: z
+      .string()
+      .nullable()
+      .describe(
+        "Why it failed: check-failed when the backup failed its check, failed otherwise; null once restored. A client treats a reason it doesn't know like failed",
+      ),
+  })
+  .meta({ id: 'BackupRestore' });
+
 export const backupList = z
   .object({
     backups: z.array(backup).describe('The backups the server keeps, the newest first'),
@@ -58,6 +82,9 @@ export const backupList = z
       .number()
       .int()
       .describe('How many of the last weeks that have a backup keep their newest one'),
+    lastRestore: backupRestore
+      .nullable()
+      .describe('The latest restore, which the server carried out as it started; null if none'),
   })
   .meta({ id: 'BackupList' });
 
@@ -71,6 +98,26 @@ export const backupParams = z.object({
     .regex(/^[\w.-]+$/)
     .describe("The backup's name, as the list gives it"),
 });
+
+export const restoreBackupRequest = z
+  .object({
+    password: z
+      .string()
+      .min(1)
+      .max(256)
+      .describe("The caller's own password, which confirms that all data since the backup goes"),
+  })
+  .meta({ id: 'RestoreBackupRequest' });
+
+export const restoreStarted = z
+  .object({
+    restarting: z
+      .literal(true)
+      .describe(
+        'The server restarts now, and restores the backup before it serves again. Everyone then signs in again',
+      ),
+  })
+  .meta({ id: 'RestoreStarted' });
 
 /** What a download sends: the archive itself. */
 export const backupArchive = z.string().meta({

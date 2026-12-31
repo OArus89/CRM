@@ -3,7 +3,13 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { BackupOutcome, BackupService } from '../../options.ts';
+import type {
+  BackupOutcome,
+  BackupService,
+  CarryOver,
+  RestoreRequestOutcome,
+  RestoreResult,
+} from '../../options.ts';
 import {
   addDevice,
   addUser,
@@ -12,6 +18,7 @@ import {
   openSession,
   signedInAs,
   TEST_NOW,
+  TEST_PASSWORD,
   type TestApi,
 } from '../../testing.ts';
 
@@ -26,6 +33,12 @@ const OLDER: Backup = {
   size: 34,
 };
 const ARCHIVE = 'archive data';
+const LAST_RESTORE: RestoreResult = {
+  at: TEST_NOW - 120_000,
+  backup: OLDER.name,
+  outcome: 'failed',
+  reason: 'check-failed',
+};
 
 let api: TestApi;
 let folder: string;
@@ -33,6 +46,15 @@ let owner: { headers: Record<string, string>; userId: string; deviceId: string }
 /** What the next backup made on demand comes to. */
 let outcome: BackupOutcome;
 let running: boolean;
+/** What the next request for a restore comes to. */
+let restoreOutcome: RestoreRequestOutcome;
+/** The restores asked for, as the service got them, and how often it was told to restart. */
+let restoreRequests: {
+  name: string;
+  requestedBy: { userId: string; deviceId: string };
+  carryOver: CarryOver;
+}[];
+let restarts: number;
 
 /** A stand-in for the server's backups: NEWEST is in FOLDER, OLDER is listed but gone. */
 const backups: BackupService = {
@@ -40,6 +62,7 @@ const backups: BackupService = {
   status: () => ({
     lastFailure: { at: TEST_NOW - 60_000, reason: 'no-space' },
     retryAt: TEST_NOW + 3_600_000,
+    lastRestore: LAST_RESTORE,
   }),
   schedule: { dailyHour: 3, keptDaily: 14, keptWeekly: 8 },
   create: () => Promise.resolve(outcome),
@@ -47,6 +70,17 @@ const backups: BackupService = {
     Promise.resolve(
       name === NEWEST.name || name === OLDER.name ? path.join(folder, name) : undefined,
     ),
+  requestRestore: (name, request) => {
+    restoreRequests.push({
+      name,
+      requestedBy: request.requestedBy,
+      carryOver: request.carryOver(),
+    });
+    return Promise.resolve(restoreOutcome);
+  },
+  restart: () => {
+    restarts += 1;
+  },
 };
 
 beforeEach(async () => {
@@ -54,6 +88,9 @@ beforeEach(async () => {
   await writeFile(path.join(folder, NEWEST.name), ARCHIVE);
   outcome = { kind: 'made', backup: NEWEST };
   running = true;
+  restoreOutcome = { kind: 'requested' };
+  restoreRequests = [];
+  restarts = 0;
   api = await buildTestApi({ backups: () => (running ? backups : undefined) });
   const userId = await addUser(api.db, api.workshopId, { login: 'owner', presets: ['owner'] });
   const device = addDevice(api.db, api.workshopId);
@@ -99,6 +136,12 @@ describe('GET /api/v1/backups', () => {
       dailyHour: 3,
       keptDaily: 14,
       keptWeekly: 8,
+      lastRestore: {
+        at: TEST_NOW - 120_000,
+        backupName: OLDER.name,
+        outcome: 'failed',
+        reason: 'check-failed',
+      },
     });
   });
 
@@ -233,6 +276,126 @@ describe('GET /api/v1/backups/{name}/download', () => {
 
     expect(response.statusCode).toBe(400);
     expect(errorCode(response)).toBe('VALIDATION_FAILED');
+  });
+});
+
+describe('POST /api/v1/backups/{name}/restore', () => {
+  function restore(password = TEST_PASSWORD, headers = owner.headers) {
+    return api.app.inject({
+      method: 'POST',
+      url: `/api/v1/backups/${NEWEST.name}/restore`,
+      headers,
+      payload: { password },
+    });
+  }
+
+  it('asks for the restore once the password checks out, records it, and restarts once the answer is out', async () => {
+    // What the restored database is to take away again.
+    const revoked = addDevice(api.db, api.workshopId);
+    api.db
+      .prepare('UPDATE devices SET revoked_at = ? WHERE id = ?')
+      .run(TEST_NOW - 5_000, revoked.id);
+    const gone = await addUser(api.db, api.workshopId, { login: 'gone', status: 'deactivated' });
+
+    const response = await restore();
+
+    expect(response.statusCode).toBe(202);
+    expect(response.json()).toEqual({ restarting: true });
+    expect(restoreRequests).toEqual([
+      {
+        name: NEWEST.name,
+        requestedBy: { userId: owner.userId, deviceId: owner.deviceId },
+        carryOver: {
+          revokedDevices: [{ id: revoked.id, revokedAt: TEST_NOW - 5_000 }],
+          deactivatedUsers: [gone],
+        },
+      },
+    ]);
+    expect(auditRows()).toEqual([
+      {
+        action: 'backup.restore_requested',
+        actor_id: owner.userId,
+        device_id: owner.deviceId,
+        entity_type: 'backup',
+        entity_id: NEWEST.name,
+        changes: null,
+      },
+    ]);
+    expect(restarts).toBe(1);
+  });
+
+  it('still says the server restarts when the audit log cannot record the request', async () => {
+    api.db.exec('DROP TABLE audit_log');
+
+    const response = await restore();
+
+    expect(response.statusCode).toBe(202);
+    expect(restoreRequests).toHaveLength(1);
+    expect(restarts).toBe(1);
+  });
+
+  it('refuses a wrong password, asks for nothing, and keeps the session', async () => {
+    const response = await restore('not the password');
+
+    expect(response.statusCode).toBe(403);
+    expect(errorCode(response)).toBe('WRONG_PASSWORD');
+    expect(restoreRequests).toEqual([]);
+    expect(restarts).toBe(0);
+    const session = await api.app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/session',
+      headers: owner.headers,
+    });
+    expect(session.statusCode).toBe(200);
+  });
+
+  it('takes no password after five wrong ones, until a quarter of an hour has passed', async () => {
+    for (let i = 0; i < 5; i += 1) {
+      expect((await restore('not the password')).statusCode).toBe(403);
+    }
+
+    const refused = await restore();
+
+    expect(refused.statusCode).toBe(429);
+    expect(errorCode(refused)).toBe('RATE_LIMITED');
+    expect(refused.headers['retry-after']).toBe('900');
+    expect(restoreRequests).toEqual([]);
+
+    api.clock.now += 15 * 60_000;
+    expect((await restore()).statusCode).toBe(202);
+  });
+
+  it.each([
+    [{ kind: 'not-found' }, 404, 'NOT_FOUND'],
+    [{ kind: 'damaged' }, 422, 'BACKUP_DAMAGED'],
+    [{ kind: 'pending' }, 409, 'CONFLICT'],
+    [{ kind: 'stopped' }, 503, 'INTERNAL'],
+    [{ kind: 'failed', error: new Error('The disk is full') }, 500, 'INTERNAL'],
+  ] as const)('says why no restore was asked for: %o', async (refusal, status, code) => {
+    restoreOutcome = refusal;
+
+    const response = await restore();
+
+    expect(response.statusCode).toBe(status);
+    expect(errorCode(response)).toBe(code);
+    expect(response.body).not.toContain('The disk is full');
+    expect(auditRows()).toEqual([]);
+    expect(restarts).toBe(0);
+  });
+
+  it('needs backups.restore besides backups.manage', async () => {
+    for (const [login, permissions] of [
+      ['manager', ['backups.manage']],
+      ['restorer', ['backups.restore']],
+    ] as const) {
+      const headers = await signedInAs(api, { login, permissions });
+
+      const response = await restore(TEST_PASSWORD, headers);
+
+      expect(response.statusCode, login).toBe(403);
+      expect(errorCode(response)).toBe('FORBIDDEN');
+    }
+    expect(restoreRequests).toEqual([]);
   });
 });
 

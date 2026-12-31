@@ -724,14 +724,17 @@ Everything else stays in the web UI on PCs.
   - `POST /api/v1/backups` makes one now, after any backup under way, and answers once it has passed its check. A failure says why: `BACKUP_NO_SPACE`, `BACKUP_CHECK_FAILED` or `BACKUP_FAILED`. The details go to the server's log.
   - `GET /api/v1/backups/{name}/download` sends the archive to save. The name must be one the server made, so no path can reach out of `backups/`.
   - Making a backup on demand and downloading one are written to the audit log, with the user and the device.
-- **Restore:**
-  - An owner-only screen.
-  - At start-up, a safe mode offers a restore if `PRAGMA integrity_check` or `foreign_key_check` fails.
-  - A backup restores onto a replacement server machine.
-  - Restoring runs with the server stopped and no backup running. It checks the backup first, and changes nothing if the check fails; then it writes the unpacked files through to the disk before any of them takes a name the server opens.
-  - What it replaces moves to `backups/replaced-<time>/`: the database with its WAL, `tls/`, `attachments/`, and the record of database changes with their copies (§8). The record and the copies belong to the replaced database; left in place, they could make the next start put an old copy back over the restored one. Should a move fail, what moved goes back.
-  - The next start migrates the restored database if it is older.
-- **Testing:** CI runs a backup → restore → integrity-check round trip on every PR (`apps/server/src/backups/backups.test.ts`, on Linux and Windows).
+- **Restore** (`apps/server/src/backups/restore.ts`, `POST /api/v1/backups/{name}/restore`):
+  - `backups.restore` lets a user restore a backup, along with `backups.manage`. Only the owner holds it by default: the spec gives restores to an appointed person (§14). The user confirms with their own password: `WRONG_PASSWORD` otherwise, and `RATE_LIMITED` after 5 wrong ones in 15 minutes, per user and per device.
+  - The server checks the backup first, and answers `BACKUP_DAMAGED` when it fails its check. Otherwise it records the request in `restore.json` in the data folder, makes no more backups, answers 202, and restarts through the launcher (exit code 75). The request goes to the audit log of the database it replaces.
+  - The restore runs at the next start, before the database opens, so nothing has it open and no backup runs. It checks the backup again, and changes nothing if the check fails; then it writes the unpacked files through to the disk before any of them takes a name the server opens.
+  - What it replaces moves to `backups/replaced-<time>/`: the database with its WAL, `tls/`, `attachments/`, and the record of database changes with their copies (§8). The record and the copies belong to the replaced database; left in place, they could make the next start put an old copy back over the restored one. The newest 3 such folders stay; older ones go once a restore is done.
+  - `restore.json` is the restore's journal. Before any file moves, it lists what is to be set aside and what is to come in, and each move is a rename made durable, so a start cut short, by a crash or a power loss, goes on from where it stopped. Should a move fail, what moved goes back. What can't go back is named in the log, and the record stays, so each start tries again rather than run on half the backup.
+  - The restored database then learns what its backup can't know, in one transaction that a start cut short runs again without doing anything twice. Everyone is signed out and the unused pairing codes expire, so everyone signs in again. Devices revoked and users deactivated since the backup was made, as the replaced database had them, lose their access again: a restore never gives a lost phone back its access. A device paired since is unknown to the restored data, and pairs again. `backup.restored` goes to its audit log, with the user and the device who asked.
+  - `GET /api/v1/backups` says what came of the latest restore (`lastRestore`): restored, or failed, as `check-failed` or `failed`. The details go to the server's log.
+  - The server then migrates the restored database if it is older, as at any start (§8).
+  - Still to come (#75): the screen in Settings → Резервные копии; a safe mode at start-up that offers a restore when `PRAGMA integrity_check` or `foreign_key_check` fails; and restoring onto a replacement server machine.
+- **Testing:** CI runs a backup → restore → integrity-check round trip on every PR (`apps/server/src/backups/backups.test.ts`, on Linux and Windows), with a power loss after each move of a restore. An end-to-end test restores a backup through the API on a server that restarts (`e2e/tests/restore.spec.ts`).
 
 ## 16. Repository layout and commands
 

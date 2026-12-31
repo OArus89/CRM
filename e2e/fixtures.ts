@@ -1,10 +1,13 @@
 // What the tests share: the workshop's owner, signing in, and servers of their own.
 import { request, test as base, type Page } from '@playwright/test';
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+
+/** The exit code that asks to be started again, as for a restore (apps/server/src/launcher-link.ts). */
+const RESTART_EXIT_CODE = 75;
 
 /** The owner the setup project creates on the shared server (tests/global.setup.ts). */
 export const OWNER = {
@@ -49,26 +52,37 @@ export const test = base.extend<{ signedIn: boolean; freshServer: FreshServer }>
     // Ports apart from the shared server's, one pair for each worker running at once.
     const httpsPort = 19_443 + testInfo.parallelIndex * 2;
     const dataDir = await mkdtemp(path.join(os.tmpdir(), 'motoservice-e2e-'));
-    const server = spawn(process.execPath, ['start-server.ts'], {
-      cwd: import.meta.dirname,
-      env: {
-        ...process.env,
-        MOTOSERVICE_HTTPS_PORT: String(httpsPort),
-        MOTOSERVICE_BOOTSTRAP_PORT: String(httpsPort + 1),
-        MOTOSERVICE_LISTEN: '127.0.0.1',
-        E2E_DATA_DIR: dataDir,
-      },
-      stdio: 'ignore',
-    });
-    const exited = once(server, 'exit');
+    // As the launcher does, a server that asks to be started again starts again, on its data.
+    let stopping = false;
+    let server: ChildProcess | undefined;
+    let exited: Promise<unknown> = Promise.resolve();
+    const launch = (): void => {
+      const child = spawn(process.execPath, ['start-server.ts'], {
+        cwd: import.meta.dirname,
+        env: {
+          ...process.env,
+          MOTOSERVICE_HTTPS_PORT: String(httpsPort),
+          MOTOSERVICE_BOOTSTRAP_PORT: String(httpsPort + 1),
+          MOTOSERVICE_LISTEN: '127.0.0.1',
+          E2E_DATA_DIR: dataDir,
+        },
+        stdio: 'ignore',
+      });
+      server = child;
+      exited = once(child, 'exit').then(([code]) => {
+        if (!stopping && code === RESTART_EXIT_CODE) launch();
+      });
+    };
+    launch();
     try {
       const baseURL = `https://127.0.0.1:${httpsPort}`;
-      await serving(baseURL, () => server.exitCode !== null);
+      await serving(baseURL, () => server?.exitCode !== null);
       // Written before the server listens (architecture §6, First run).
       const code = (await readFile(path.join(dataDir, 'setup-code'), 'utf8')).trim();
       await use({ baseURL, code });
     } finally {
-      server.kill();
+      stopping = true;
+      server?.kill();
       await exited;
       await rm(dataDir, { recursive: true, force: true, maxRetries: 5 });
     }

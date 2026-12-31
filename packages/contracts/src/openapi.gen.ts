@@ -205,7 +205,7 @@ export interface paths {
         };
         /**
          * The backups the server keeps, and how the latest one fared
-         * @description The server makes a backup every day from dailyHour on the workshop's clock, and keeps the newest of each of the last keptDaily days and keptWeekly weeks that have one. After a failure, lastFailure says why until a backup succeeds, and retryAt when the schedule tries again.
+         * @description The server makes a backup every day from dailyHour on the workshop's clock, and keeps the newest of each of the last keptDaily days and keptWeekly weeks that have one. After a failure, lastFailure says why until a backup succeeds, and retryAt when the schedule tries again. lastRestore says what came of the latest restore.
          */
         get: operations["listBackups"];
         put?: never;
@@ -240,6 +240,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/backups/{name}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restores a backup
+         * @description Replaces all of the workshop's data with the backup's. The caller confirms with their own password: WRONG_PASSWORD otherwise, and RATE_LIMITED after too many. The server checks the backup first, and answers BACKUP_DAMAGED when it fails its check. Then it restarts, and restores the backup before it serves again: whatever changed since the backup was made is lost, everyone signs in again, and devices revoked and users deactivated since lose their access again. GET /backups then says what came of it.
+         */
+        post: operations["restoreBackup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -247,6 +267,10 @@ export interface components {
         SignInRequestInput: {
             /** @description The login, in any case */
             login: string;
+            password: string;
+        };
+        RestoreBackupRequestInput: {
+            /** @description The caller's own password, which confirms that all data since the backup goes */
             password: string;
         };
         PairingCodeRequestInput: {
@@ -345,6 +369,16 @@ export interface components {
             /** @description Why: no-space, check-failed, failed. A client treats a reason it doesn't know like failed */
             reason: string;
         };
+        BackupRestore: {
+            /** @description When the restore finished or failed, in epoch milliseconds */
+            at: number;
+            /** @description The backup's name, as the list gave it */
+            backupName: string;
+            /** @description restored or failed. A client treats an outcome it doesn't know like failed */
+            outcome: string;
+            /** @description Why it failed: check-failed when the backup failed its check, failed otherwise; null once restored. A client treats a reason it doesn't know like failed */
+            reason: string | null;
+        };
         BackupList: {
             /** @description The backups the server keeps, the newest first */
             backups: components["schemas"]["Backup"][];
@@ -358,6 +392,15 @@ export interface components {
             keptDaily: number;
             /** @description How many of the last weeks that have a backup keep their newest one */
             keptWeekly: number;
+            /** @description The latest restore, which the server carried out as it started; null if none */
+            lastRestore: components["schemas"]["BackupRestore"] | null;
+        };
+        RestoreStarted: {
+            /**
+             * @description The server restarts now, and restores the backup before it serves again. Everyone then signs in again
+             * @enum {boolean}
+             */
+            restarting: true;
         };
         PairingCode: {
             /** @description The one-time code, such as 7KQ4-M2XD. It pairs one device of its kind, until expiresAt. */
@@ -400,7 +443,7 @@ export interface components {
         };
         Error: {
             error: {
-                /** @description A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, INTERNAL */
+                /** @description A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, BACKUP_DAMAGED, WRONG_PASSWORD, INTERNAL */
                 code: string;
                 /** @description An English description for developers. Clients never show it as UI text. */
                 message: string;
@@ -886,6 +929,42 @@ export interface operations {
                 };
                 content: {
                     "application/gzip": string;
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    restoreBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The backup's name, as the list gives it */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoreBackupRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestoreStarted"];
                 };
             };
             /** @description Default Response */

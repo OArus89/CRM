@@ -4,15 +4,25 @@ import {
   backupList,
   backupParams,
   errorResponse,
+  restoreBackupRequest,
+  restoreStarted,
   type BackupFailureReason,
 } from '@motoservice/contracts';
-import { recordAudit, transaction, type Sqlite } from '@motoservice/db';
+import { ormOf, recordAudit, schema, transaction, type Sqlite } from '@motoservice/db';
+import { eq } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { open, type FileHandle } from 'node:fs/promises';
-import type { ApiContext, BackupService } from '../../options.ts';
+import type { ApiContext, BackupService, RestoreResult } from '../../options.ts';
 import { callerOf } from '../../platform/access.ts';
 import type { Caller } from '../../platform/auth/caller.ts';
+import { verifyPassword } from '../../platform/auth/secrets.ts';
+import { GuessThrottle } from '../../platform/auth/throttle.ts';
 import { ApiError } from '../../platform/errors.ts';
+import { carryOverOf } from './restore.ts';
+
+/** Wrong passwords a user, or a device, may give to confirm a restore before it must wait. */
+const CONFIRMATION_LIMIT = 5;
+const CONFIRMATION_WINDOW_MS = 15 * 60_000;
 
 /**
  * Backups (architecture §15): the ones the server keeps, how the latest fared, one made on
@@ -20,6 +30,7 @@ import { ApiError } from '../../platform/errors.ts';
  * the workshop's data and its CA key.
  */
 export const backupsRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clock, backups }) => {
+  const confirmations = new GuessThrottle(CONFIRMATION_LIMIT, CONFIRMATION_WINDOW_MS);
   const running = (): BackupService => {
     const service = backups();
     if (service === undefined) throw new ApiError('INTERNAL', 503, 'The server is still starting');
@@ -34,14 +45,20 @@ export const backupsRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, cloc
       operationId: 'listBackups',
       summary: 'The backups the server keeps, and how the latest one fared',
       description:
-        "The server makes a backup every day from dailyHour on the workshop's clock, and keeps the newest of each of the last keptDaily days and keptWeekly weeks that have one. After a failure, lastFailure says why until a backup succeeds, and retryAt when the schedule tries again.",
+        "The server makes a backup every day from dailyHour on the workshop's clock, and keeps the newest of each of the last keptDaily days and keptWeekly weeks that have one. After a failure, lastFailure says why until a backup succeeds, and retryAt when the schedule tries again. lastRestore says what came of the latest restore.",
       tags: ['backups'],
       response: { 200: backupList, default: errorResponse },
     },
     handler: async () => {
       const service = running();
-      const { lastFailure, retryAt } = service.status();
-      return { backups: [...(await service.list())], lastFailure, retryAt, ...service.schedule };
+      const { lastFailure, retryAt, lastRestore } = service.status();
+      return {
+        backups: [...(await service.list())],
+        lastFailure,
+        retryAt,
+        ...service.schedule,
+        lastRestore: lastRestore === null ? null : restoreOf(lastRestore),
+      };
     },
   });
 
@@ -123,10 +140,96 @@ export const backupsRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, cloc
     },
   });
 
+  app.route({
+    method: 'POST',
+    url: '/backups/:name/restore',
+    config: { access: { requires: ['backups.manage', 'backups.restore'] } },
+    schema: {
+      operationId: 'restoreBackup',
+      summary: 'Restores a backup',
+      description:
+        "Replaces all of the workshop's data with the backup's. The caller confirms with their own password: WRONG_PASSWORD otherwise, and RATE_LIMITED after too many. The server checks the backup first, and answers BACKUP_DAMAGED when it fails its check. Then it restarts, and restores the backup before it serves again: whatever changed since the backup was made is lost, everyone signs in again, and devices revoked and users deactivated since lose their access again. GET /backups then says what came of it.",
+      tags: ['backups'],
+      params: backupParams,
+      body: restoreBackupRequest,
+      response: { 202: restoreStarted, default: errorResponse },
+    },
+    handler: async (request, reply) => {
+      const service = running();
+      const caller = callerOf(request);
+      const { name } = request.params;
+      const now = clock();
+      const keys = [`user:${caller.user.id}`, `device:${caller.device.id}`];
+      const wait = confirmations.blockedFor(keys, now);
+      if (wait > 0) {
+        void reply.header('retry-after', String(Math.ceil(wait / 1000)));
+        throw new ApiError('RATE_LIMITED', 429, 'Too many wrong passwords; try again later');
+      }
+      // Counted as failed until it succeeds, so that attempts made at once count too.
+      const attempt = confirmations.begin(keys, now);
+      if (!(await passwordMatches(db, caller.user.id, request.body.password))) {
+        throw new ApiError('WRONG_PASSWORD', 403, 'The password is wrong');
+      }
+      attempt.succeeded();
+
+      const outcome = await service.requestRestore(name, {
+        requestedBy: { userId: caller.user.id, deviceId: caller.device.id },
+        carryOver: () => carryOverOf(db),
+      });
+      switch (outcome.kind) {
+        case 'requested':
+          // Asked for, the restore happens at the next start, whatever fails now: the server
+          // restarts once the answer is out, or the client has gone, and the answer says so.
+          reply.raw.once('close', () => service.restart());
+          try {
+            audit(db, caller, clock(), 'backup.restore_requested', name);
+          } catch (error) {
+            request.log.error({ err: error }, 'The audit log could not record a restore request');
+          }
+          return reply.code(202).send({ restarting: true });
+        case 'not-found':
+          throw new ApiError('NOT_FOUND', 404, 'No such backup');
+        case 'damaged':
+          throw new ApiError(
+            'BACKUP_DAMAGED',
+            422,
+            "The backup failed its check, so it can't be restored",
+          );
+        case 'pending':
+          throw new ApiError('CONFLICT', 409, 'A restore is already under way');
+        case 'stopped':
+          throw new ApiError('INTERNAL', 503, 'The server is stopping');
+        case 'failed':
+          request.log.error({ err: outcome.error }, 'A restore could not be asked for');
+          throw new ApiError('INTERNAL', 500, 'The restore could not be asked for');
+      }
+    },
+  });
+
   return Promise.resolve();
 };
 
-/** Records in the audit log that CALLER made or downloaded the backup NAME. */
+/** The latest restore, as a client sees it. */
+function restoreOf(result: RestoreResult) {
+  return {
+    at: result.at,
+    backupName: result.backup,
+    outcome: result.outcome,
+    reason: result.reason,
+  };
+}
+
+/** Whether PASSWORD is the user's own. */
+async function passwordMatches(db: Sqlite, userId: string, password: string): Promise<boolean> {
+  const user = ormOf(db)
+    .select({ passwordHash: schema.users.passwordHash })
+    .from(schema.users)
+    .where(eq(schema.users.id, userId))
+    .get();
+  return user !== undefined && (await verifyPassword(password, user.passwordHash));
+}
+
+/** Records in the audit log that CALLER made, downloaded or asked to restore the backup NAME. */
 function audit(db: Sqlite, caller: Caller, now: number, action: string, name: string): void {
   transaction(db, () => {
     recordAudit(db, {

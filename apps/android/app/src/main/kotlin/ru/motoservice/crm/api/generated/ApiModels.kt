@@ -59,6 +59,31 @@ data class BackupList(
      * How many of the last weeks that have a backup keep their newest one
      */
     val keptWeekly: Long,
+    /**
+     * The latest restore, which the server carried out as it started; null if none
+     */
+    val lastRestore: BackupRestore?,
+)
+
+@Serializable
+data class BackupRestore(
+    /**
+     * When the restore finished or failed, in epoch milliseconds
+     */
+    val at: Long,
+    /**
+     * The backup's name, as the list gave it
+     */
+    val backupName: String,
+    /**
+     * restored or failed. A client treats an outcome it doesn't know like failed
+     */
+    val outcome: String,
+    /**
+     * Why it failed: check-failed when the backup failed its check, failed otherwise; null once
+     * restored. A client treats a reason it doesn't know like failed
+     */
+    val reason: String?,
 )
 
 @Serializable
@@ -109,7 +134,8 @@ data class ApiError(
          * A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED,
          * DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, INVALID_PAIRING_CODE,
          * WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, NOT_FOUND, CONFLICT,
-         * OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, INTERNAL
+         * OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED,
+         * BACKUP_DAMAGED, WRONG_PASSWORD, INTERNAL
          */
         val code: String,
         /**
@@ -212,6 +238,23 @@ data class PairingCodeRequestInput(
      * What the code is to pair: a PC or a phone
      */
     val kind: String,
+)
+
+@Serializable
+data class RestoreBackupRequestInput(
+    /**
+     * The caller's own password, which confirms that all data since the backup goes
+     */
+    val password: String,
+)
+
+@Serializable
+data class RestoreStarted(
+    /**
+     * The server restarts now, and restores the backup before it serves again. Everyone then signs
+     * in again
+     */
+    val restarting: Boolean,
 )
 
 @Serializable
