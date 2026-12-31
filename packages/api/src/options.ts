@@ -67,6 +67,8 @@ export type RestoreRequestOutcome =
   | { readonly kind: 'damaged' }
   /** The backup was made before the setup: it holds no workshop, and restoring it would wipe all. */
   | { readonly kind: 'before-setup' }
+  /** The disk has too little room to unpack the backup. */
+  | { readonly kind: 'no-space' }
   /** A restore is already asked for. */
   | { readonly kind: 'pending' }
   /** The server is stopping, and asks for nothing more. */

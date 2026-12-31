@@ -147,7 +147,7 @@ export const backupsRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, cloc
       operationId: 'restoreBackup',
       summary: 'Restores a backup',
       description:
-        "Replaces all of the workshop's data with the backup's. The caller confirms with their own password: WRONG_PASSWORD otherwise, and RATE_LIMITED after too many. The server unpacks and checks the backup first, which can take minutes for a large one: BACKUP_DAMAGED when it fails its check, and BACKUP_BEFORE_SETUP for one made before the setup, which holds no workshop. Then it answers, restarts, and restores the backup before it serves again: whatever changed since the backup was made is lost, everyone signs in again, devices revoked and users deactivated since lose their access again, and the device that asked stays paired. GET /backups then says what came of it.",
+        "Replaces all of the workshop's data with the backup's. The caller confirms with their own password: WRONG_PASSWORD otherwise, and RATE_LIMITED after too many. The server unpacks and checks the backup first, which can take minutes for a large one: BACKUP_DAMAGED when it fails its check, BACKUP_BEFORE_SETUP for one made before the setup, which holds no workshop, and BACKUP_NO_SPACE when the disk has too little room to unpack it. Then it answers, restarts, and restores the backup before it serves again: whatever changed since the backup was made is lost, everyone signs in again, devices revoked and users deactivated since lose their access again, and the device that asked stays paired. GET /backups then says what came of it.",
       tags: ['backups'],
       params: backupParams,
       body: restoreBackupRequest,
@@ -200,6 +200,12 @@ export const backupsRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, cloc
             'BACKUP_BEFORE_SETUP',
             422,
             'The backup was made before the setup and holds no workshop, so it is not restored',
+          );
+        case 'no-space':
+          throw new ApiError(
+            'BACKUP_NO_SPACE',
+            507,
+            'There is too little free disk space to unpack the backup',
           );
         case 'pending':
           throw new ApiError('CONFLICT', 409, 'A restore is already under way');

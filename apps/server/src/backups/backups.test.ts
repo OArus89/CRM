@@ -19,7 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CHANGES_FILE, COPIES_DIR } from '../database/changes.ts';
 import { DATABASE_FILE, openServiceDatabase } from '../database/open.ts';
 import { createBackup } from './create.ts';
-import { BACKUPS_DIR, manifestSchema } from './manifest.ts';
+import { BackupError, BACKUPS_DIR, manifestSchema } from './manifest.ts';
 import {
   finishRestoreAtStart,
   forgetRestore,
@@ -34,7 +34,7 @@ import {
   resumeRestore,
   type ResumedRestore,
 } from './restore.ts';
-import { verifyBackup } from './verify.ts';
+import { readManifest, verifyBackup } from './verify.ts';
 
 /**
  * Failures to inject: how many renames onto a path fail, as a removed drive would make them fail,
@@ -45,6 +45,8 @@ const failing = vi.hoisted(() => ({
   removedBeforeLink: new Set<string>(),
   /** How many renames succeed before every one fails, as once the power goes; all, if undefined. */
   renamesLeft: undefined as number | undefined,
+  /** The error of a rename RENAMES fails: an I/O error, unless a test says otherwise. */
+  renameCode: 'EIO',
 }));
 
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -61,7 +63,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       const left = failing.renames.get(String(to)) ?? 0;
       if (left === 0) return actual.rename(from, to);
       failing.renames.set(String(to), left - 1);
-      return failure(`i/o error, rename to ${String(to)}`, 'EIO');
+      return failure(`rename to ${String(to)}`, failing.renameCode);
     },
     link: (from: PathLike, to: PathLike) =>
       failing.removedBeforeLink.has(String(from))
@@ -73,6 +75,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 const MIGRATIONS = loadMigrations(MIGRATIONS_DIR);
 const NOW = Date.UTC(2026, 11, 31, 8, 15, 0);
 const PHOTO = Buffer.alloc(70_000, 7);
+const MIB = 1024 * 1024;
 
 let dataDir: string;
 let db: Sqlite;
@@ -97,6 +100,7 @@ afterEach(async () => {
   failing.renames.clear();
   failing.removedBeforeLink.clear();
   failing.renamesLeft = undefined;
+  failing.renameCode = 'EIO';
   if (db.open) db.close();
   await rm(dataDir, { recursive: true, force: true });
 });
@@ -105,12 +109,15 @@ function backup(now = NOW) {
   return createBackup({ db, dataDir, appVersion: '0.1.0-test', now });
 }
 
-/** Asks, in the data folder INTO, for the backup NAME in its backups/ to be restored. */
-function ask(name: string, into = dataDir) {
+/**
+ * Asks, in the data folder INTO, for the backup NAME in its backups/ to be restored, on a disk with
+ * FREE bytes free, which must leave a MiB once it is unpacked.
+ */
+function ask(name: string, into = dataDir, free = Number.POSITIVE_INFINITY) {
   return requestRestore(
     into,
     { backup: name, requestedAt: NOW + 1, requestedBy: { userId: 'u1', deviceId: 'd1' } },
-    { migrations: MIGRATIONS },
+    { migrations: MIGRATIONS, freeBytes: () => Promise.resolve(free), margin: MIB },
   );
 }
 
@@ -316,6 +323,36 @@ describe('createBackup', () => {
   });
 });
 
+describe('readManifest', () => {
+  it('reads the manifest from the first entry, as the backup was made', async () => {
+    const { file, manifest } = await backup();
+
+    expect(await readManifest(file)).toEqual(manifest);
+  });
+
+  it("refuses an archive that doesn't start with its manifest, or is no archive at all", async () => {
+    await writeFile(path.join(dataDir, 'readme.txt'), 'not a manifest');
+    const noManifest = path.join(dataDir, 'no-manifest.tar.gz');
+    await tar.c({ file: noManifest, cwd: dataDir, gzip: true }, ['readme.txt']);
+    const notAnArchive = path.join(dataDir, 'not-an-archive.tar.gz');
+    await writeFile(notAnArchive, 'plain text');
+
+    await expect(readManifest(noManifest)).rejects.toThrow(/^it doesn't start with its manifest$/);
+    await expect(readManifest(notAnArchive)).rejects.toBeInstanceOf(BackupError);
+  });
+
+  it('refuses a manifest it cannot read', async () => {
+    const { file } = await backup();
+    const tampered = await tamper(file, (dir) => writeFile(path.join(dir, 'manifest.json'), '{'));
+
+    await expect(readManifest(tampered)).rejects.toThrow(/^its manifest can't be read/);
+  });
+
+  it('throws what goes wrong on the server, such as a missing file, as it is', async () => {
+    await expect(readManifest(path.join(dataDir, 'missing.tar.gz'))).rejects.toThrow(/ENOENT/);
+  });
+});
+
 describe('verifyBackup', () => {
   it('passes a sound backup', async () => {
     const { file, manifest } = await backup();
@@ -517,6 +554,34 @@ describe('restoring a backup', () => {
     await expect(ask(path.basename(file))).rejects.toMatchObject({
       reason: 'before-setup',
       message: expect.stringMatching(/made before the setup/) as unknown,
+    });
+
+    expect(await besideBackups()).toEqual([]);
+  });
+
+  it('unpacks a backup only with room for it and the margin, and refuses it otherwise', async () => {
+    const { file, manifest } = await backup();
+    const size = manifest.files.reduce((sum, entry) => sum + entry.size, 0);
+
+    await expect(ask(path.basename(file), dataDir, size + MIB - 1)).rejects.toMatchObject({
+      reason: 'no-space',
+      message: expect.stringMatching(/too little free disk space to unpack it/) as unknown,
+    });
+
+    expect(await besideBackups()).toEqual([]);
+    await expect(readFile(path.join(dataDir, RESTORE_FILE))).rejects.toThrow(/ENOENT/);
+    await ask(path.basename(file), dataDir, size + MIB);
+    expect(await besideBackups()).toEqual([(await record()).unpacked]);
+  });
+
+  it('says the disk is full when it fills as the request is written, and leaves nothing', async () => {
+    const { file } = await backup();
+    failing.renameCode = 'ENOSPC';
+    failing.renames.set(path.join(dataDir, RESTORE_FILE), 1);
+
+    await expect(ask(path.basename(file))).rejects.toMatchObject({
+      reason: 'no-space',
+      message: expect.stringMatching(/^the disk is full: ENOSPC/) as unknown,
     });
 
     expect(await besideBackups()).toEqual([]);

@@ -398,6 +398,7 @@ describe('POST /api/v1/backups/{name}/restore', () => {
     [{ kind: 'not-found' }, 404, 'NOT_FOUND'],
     [{ kind: 'damaged' }, 422, 'BACKUP_DAMAGED'],
     [{ kind: 'before-setup' }, 422, 'BACKUP_BEFORE_SETUP'],
+    [{ kind: 'no-space' }, 507, 'BACKUP_NO_SPACE'],
     [{ kind: 'pending' }, 409, 'CONFLICT'],
     [{ kind: 'stopped' }, 503, 'INTERNAL'],
     [{ kind: 'failed', error: new Error('The disk is full') }, 500, 'INTERNAL'],

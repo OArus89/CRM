@@ -719,6 +719,20 @@ describe('startBackups', { timeout: 30_000 }, () => {
       expect((await running.create()).kind).toBe('made');
     });
 
+    it('refuses a backup the disk has no room to unpack', async () => {
+      let free = Number.POSITIVE_INFINITY;
+      const running = start({ freeBytes: () => Promise.resolve(free) });
+      const name = await madeName(running.create());
+      free = 1024;
+
+      expect(await running.requestRestore(name, REQUEST)).toEqual({ kind: 'no-space' });
+
+      expect(logged).toContainEqual(
+        expect.stringMatching(/^warn: The backup .* too little free disk space to unpack it/),
+      );
+      expect(await namesInBackups()).toEqual([name]);
+    });
+
     it('refuses a backup made before the setup', async () => {
       db.prepare('DELETE FROM workshops').run();
       const running = start();

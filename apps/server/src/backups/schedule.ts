@@ -8,7 +8,7 @@ import { DATABASE_FILE } from '../database/open.ts';
 import { createBackup } from './create.ts';
 import { BACKED_UP_FOLDERS, BACKUPS_DIR, BackupError, backupTimeOf } from './manifest.ts';
 import { requestRestore, RestoreRefusal, RestoreUnderWay, type RestoreResult } from './restore.ts';
-import { folderSize } from './tree.ts';
+import { folderSize, mebibytes } from './tree.ts';
 import { verifyBackup } from './verify.ts';
 
 /**
@@ -401,7 +401,7 @@ export function startBackups(options: BackupsOptions): Backups {
             await requestRestore(
               options.dataDir,
               { backup: name, requestedAt: clock(), requestedBy: request.requestedBy },
-              { migrations: options.migrations },
+              { migrations: options.migrations, freeBytes, margin: FREE_SPACE_MARGIN },
             );
           } catch (error) {
             // The last restore stays until the version that carried it out is current.
@@ -431,7 +431,7 @@ export function startBackups(options: BackupsOptions): Backups {
   };
 }
 
-/** CARRY_OVER, as the record of a restore keeps it. */
+/** Why ERROR stopped a backup, as the API says it. */
 function reasonOf(error: unknown): BackupFailureReason {
   return error instanceof BackupError ? error.reason : 'failed';
 }
@@ -449,10 +449,6 @@ async function fileSize(file: string): Promise<number | undefined> {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function mebibytes(bytes: number): string {
-  return `${Math.round(bytes / (1024 * 1024))} MiB`;
 }
 
 /** The workshop's time zone, which counts its days; UTC until the setup names it. */

@@ -7,8 +7,8 @@ import { replaceFileDurably, syncToDisk } from '../host/index.ts';
 import { CHANGES_FILE, COPIES_DIR } from '../database/changes.ts';
 import { DATABASE_FILE, keptAtStart, type DatabaseOptions } from '../database/open.ts';
 import { BACKED_UP_FOLDERS, BACKUPS_DIR, BackupError, DATABASE_ENTRY } from './manifest.ts';
-import { syncTree } from './tree.ts';
-import { checkUnpacked, unpackBackup } from './verify.ts';
+import { mebibytes, syncTree } from './tree.ts';
+import { checkUnpacked, readManifest, unpackBackup } from './verify.ts';
 
 /**
  * The record of a restore in the data folder, from its request until the server that finished it
@@ -108,11 +108,14 @@ export type RestoreLog = {
   readonly warn: (message: string) => void;
 };
 
-/** Why a backup can't be restored: it fails its check, or it was made before the setup. */
+/**
+ * Why a backup can't be restored: it fails its check, it was made before the setup, or the disk
+ * has too little room to unpack it.
+ */
 export class RestoreRefusal extends Error {
-  readonly reason: 'damaged' | 'before-setup';
+  readonly reason: RefusalReason;
 
-  constructor(reason: 'damaged' | 'before-setup', message: string, options?: ErrorOptions) {
+  constructor(reason: RefusalReason, message: string, options?: ErrorOptions) {
     super(message, options);
     this.name = 'RestoreRefusal';
     this.reason = reason;
@@ -130,25 +133,41 @@ export class RestoreUnderWay extends Error {
 /**
  * Asks for REQUEST's backup to be restored as the server starts next (resumeRestore). The slow
  * part happens here, while the server still serves, so that the start only renames: the launcher
- * gives a start 120 s, whatever the size of the backup. The backup is unpacked into backups/ and
+ * gives a start 120 s, whatever the size of the backup. The backup is unpacked into backups/, once
+ * its manifest shows the disk has room for it and MARGIN more, as the server goes on writing. It is
  * checked, and so that a restore never wipes the setup, one made before it is refused; then it is
  * written through to the disk before the request names it. A backup that can't be restored
- * throws a RestoreRefusal; what goes wrong on the server throws as it is. Either way nothing stays.
- * Throws a RestoreUnderWay when a restore is already asked for, or not yet settled.
+ * throws a RestoreRefusal, and so does a disk that fills; what else goes wrong on the server throws
+ * as it is. Either way nothing stays. Throws a RestoreUnderWay when a restore is already asked
+ * for, or not yet settled.
  */
 export async function requestRestore(
   dataDir: string,
   request: RestoreRequest,
-  options: { readonly migrations: readonly Migration[] },
+  options: {
+    readonly migrations: readonly Migration[];
+    /** The bytes free on the disk that holds DIR. */
+    readonly freeBytes: (dir: string) => Promise<number>;
+    readonly margin: number;
+  },
 ): Promise<void> {
   if ((await readState(dataDir)) !== undefined) throw new RestoreUnderWay();
   const backupsDir = path.join(dataDir, BACKUPS_DIR);
+  const archive = path.join(backupsDir, request.backup);
   let unpacked: string;
   try {
-    unpacked = await unpackBackup(path.join(backupsDir, request.backup), backupsDir);
+    const manifest = await readManifest(archive);
+    const needed = manifest.files.reduce((sum, file) => sum + file.size, 0) + options.margin;
+    const free = await options.freeBytes(backupsDir);
+    if (free < needed) {
+      throw new RestoreRefusal(
+        'no-space',
+        `there is too little free disk space to unpack it: ${mebibytes(free)} free, ${mebibytes(needed)} needed`,
+      );
+    }
+    unpacked = await unpackBackup(archive, backupsDir);
   } catch (error) {
-    if (!(error instanceof BackupError)) throw error;
-    throw new RestoreRefusal('damaged', error.message, { cause: error });
+    throw refusalOf(error);
   }
   try {
     const check = await checkUnpacked(unpacked, options.migrations);
@@ -171,8 +190,24 @@ export async function requestRestore(
     // A record that reached the disk though writing it failed would ask for a restore all the same.
     await rm(path.join(dataDir, RESTORE_FILE), { force: true });
     await rm(unpacked, { recursive: true, force: true });
-    throw error;
+    throw refusalOf(error);
   }
+}
+
+type RefusalReason = 'damaged' | 'before-setup' | 'no-space';
+
+/** ERROR, as the refusal it makes: a damaged backup, or a full disk; anything else as it is. */
+function refusalOf(error: unknown): unknown {
+  if (error instanceof RestoreRefusal) return error;
+  if (error instanceof BackupError) {
+    return new RestoreRefusal('damaged', error.message, { cause: error });
+  }
+  if ((error as NodeJS.ErrnoException | null)?.code === 'ENOSPC') {
+    return new RestoreRefusal('no-space', `the disk is full: ${messageOf(error)}`, {
+      cause: error,
+    });
+  }
+  return error;
 }
 
 /** What resumeRestore found to do, and what came of it. */

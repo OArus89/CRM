@@ -1318,7 +1318,7 @@
         "tags": [
           "backups"
         ],
-        "description": "Replaces all of the workshop's data with the backup's. The caller confirms with their own password: WRONG_PASSWORD otherwise, and RATE_LIMITED after too many. The server unpacks and checks the backup first, which can take minutes for a large one: BACKUP_DAMAGED when it fails its check, and BACKUP_BEFORE_SETUP for one made before the setup, which holds no workshop. Then it answers, restarts, and restores the backup before it serves again: whatever changed since the backup was made is lost, everyone signs in again, devices revoked and users deactivated since lose their access again, and the device that asked stays paired. GET /backups then says what came of it.",
+        "description": "Replaces all of the workshop's data with the backup's. The caller confirms with their own password: WRONG_PASSWORD otherwise, and RATE_LIMITED after too many. The server unpacks and checks the backup first, which can take minutes for a large one: BACKUP_DAMAGED when it fails its check, BACKUP_BEFORE_SETUP for one made before the setup, which holds no workshop, and BACKUP_NO_SPACE when the disk has too little room to unpack it. Then it answers, restarts, and restores the backup before it serves again: whatever changed since the backup was made is lost, everyone signs in again, devices revoked and users deactivated since lose their access again, and the device that asked stays paired. GET /backups then says what came of it.",
         "requestBody": {
           "required": true,
           "content": {

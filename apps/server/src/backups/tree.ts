@@ -138,3 +138,8 @@ export async function syncTree(root: string): Promise<void> {
   }
   await syncToDisk(root);
 }
+
+/** BYTES in MiB, for a message. */
+export function mebibytes(bytes: number): string {
+  return `${Math.round(bytes / (1024 * 1024))} MiB`;
+}
