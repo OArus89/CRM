@@ -38,7 +38,17 @@ function restored(carryOver: RestoredData['carryOver']): RestoredData {
   };
 }
 
-const NOTHING = { revokedDevices: [], deactivatedUsers: [] };
+const NOTHING = { revokedDevices: [], deactivatedUsers: [], requestingDevice: null };
+
+/** A PC paired after the backup was made, as the database the restore replaces knows it. */
+const OFFICE = {
+  id: 'office-pc',
+  kind: 'pc',
+  name: 'Office',
+  credentialHash: 'hash-office',
+  lastSeenAt: TEST_NOW + 30_000,
+  createdAt: TEST_NOW + 10_000,
+} as const;
 
 function auditRows() {
   return db
@@ -65,15 +75,28 @@ function addPairingCode(issuingDeviceId: string, expiresAt: number, usedAt: numb
 }
 
 describe('carryOverOf', () => {
-  it('lists the devices revoked and the users deactivated', async () => {
+  it('lists the devices revoked and the users deactivated, and names the device that asks', async () => {
     const revoked = addDevice(db, workshopId).id;
     db.prepare('UPDATE devices SET revoked_at = ? WHERE id = ?').run(TEST_NOW - 1, revoked);
+    db.prepare('UPDATE devices SET last_seen_at = ? WHERE id = ?').run(TEST_NOW + 5, frontDesk);
     const gone = await addUser(db, workshopId, { login: 'gone', status: 'deactivated' });
+    const { credential_hash: credentialHash, name } = db
+      .prepare('SELECT credential_hash, name FROM devices WHERE id = ?')
+      .get(frontDesk) as { credential_hash: string; name: string };
 
-    expect(carryOverOf(db)).toEqual({
+    expect(carryOverOf(db, frontDesk)).toEqual({
       revokedDevices: [{ id: revoked, revokedAt: TEST_NOW - 1 }],
       deactivatedUsers: [gone],
+      requestingDevice: {
+        id: frontDesk,
+        kind: 'pc',
+        name,
+        credentialHash,
+        lastSeenAt: TEST_NOW + 5,
+        createdAt: TEST_NOW,
+      },
     });
+    expect(carryOverOf(db, revoked).requestingDevice).toBeNull();
   });
 });
 
@@ -119,6 +142,7 @@ describe('finishRestore', () => {
           { id: 'unknown-device', revokedAt: TEST_NOW },
         ],
         deactivatedUsers: [mechanic, 'unknown-user'],
+        requestingDevice: null,
       }),
     );
 
@@ -153,6 +177,7 @@ describe('finishRestore', () => {
       restored({
         revokedDevices: [{ id: phone, revokedAt: TEST_NOW }],
         deactivatedUsers: [gone],
+        requestingDevice: null,
       }),
     );
 
@@ -165,6 +190,76 @@ describe('finishRestore', () => {
       version: 1,
     });
     expect(auditRows()).toEqual([expect.objectContaining({ action: 'backup.restored' })]);
+  });
+
+  it('keeps the device that asked paired when the backup does not know it, and records that', () => {
+    finishRestore(db, {
+      ...restored({ ...NOTHING, requestingDevice: OFFICE }),
+      requestedBy: { userId: owner, deviceId: OFFICE.id },
+    });
+
+    expect(
+      db
+        .prepare(
+          'SELECT workshop_id, kind, name, credential_hash, last_seen_at, revoked_at, version, created_at, updated_at FROM devices WHERE id = ?',
+        )
+        .get(OFFICE.id),
+    ).toEqual({
+      workshop_id: workshopId,
+      kind: 'pc',
+      name: 'Office',
+      credential_hash: 'hash-office',
+      last_seen_at: TEST_NOW + 30_000,
+      revoked_at: null,
+      version: 1,
+      created_at: TEST_NOW + 10_000,
+      updated_at: RESTORED_AT,
+    });
+    expect(auditRows()).toEqual([
+      expect.objectContaining({
+        action: 'device.carried_over',
+        actor_id: owner,
+        device_id: OFFICE.id,
+        entity_type: 'device',
+        entity_id: OFFICE.id,
+      }),
+      expect.objectContaining({ action: 'backup.restored', device_id: OFFICE.id }),
+    ]);
+  });
+
+  it('leaves the device that asked as the backup has it, should it know it', () => {
+    const name = (
+      db.prepare('SELECT name FROM devices WHERE id = ?').get(frontDesk) as { name: string }
+    ).name;
+
+    finishRestore(
+      db,
+      restored({ ...NOTHING, requestingDevice: { ...OFFICE, id: frontDesk, name: 'Renamed' } }),
+    );
+    // A credential the backup gives another device: one device, which the backup knows.
+    finishRestore(db, {
+      ...restored({ ...NOTHING, requestingDevice: OFFICE }),
+      restoredAt: RESTORED_AT + 1,
+    });
+    const { credential_hash: hash } = db
+      .prepare('SELECT credential_hash FROM devices WHERE id = ?')
+      .get(frontDesk) as { credential_hash: string };
+    finishRestore(db, {
+      ...restored({
+        ...NOTHING,
+        requestingDevice: { ...OFFICE, id: 'other-id', credentialHash: hash },
+      }),
+      restoredAt: RESTORED_AT + 2,
+    });
+
+    expect(db.prepare('SELECT id, name FROM devices ORDER BY created_at, id').all()).toEqual(
+      expect.arrayContaining([{ id: frontDesk, name }]),
+    );
+    expect(
+      db.prepare('SELECT COUNT(*) AS count FROM devices WHERE id = ?').get('other-id'),
+    ).toEqual({
+      count: 0,
+    });
   });
 
   it('changes nothing more when a start that stopped short runs it again', () => {

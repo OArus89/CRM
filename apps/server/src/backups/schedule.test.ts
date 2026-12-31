@@ -651,6 +651,14 @@ describe('startBackups', { timeout: 30_000 }, () => {
       carryOver: () => ({
         revokedDevices: [{ id: 'd9', revokedAt: NOW - 5 }],
         deactivatedUsers: ['u9'],
+        requestingDevice: {
+          id: 'd1',
+          kind: 'pc' as const,
+          name: 'Front desk',
+          credentialHash: 'hash-d1',
+          lastSeenAt: NOW - 1,
+          createdAt: NOW - 2,
+        },
       }),
     };
 
@@ -669,7 +677,18 @@ describe('startBackups', { timeout: 30_000 }, () => {
         backup: name,
         requestedAt: record.requestedAt,
         requestedBy: { userId: 'u1', deviceId: 'd1' },
-        carryOver: { revokedDevices: [{ id: 'd9', revokedAt: NOW - 5 }], deactivatedUsers: ['u9'] },
+        carryOver: {
+          revokedDevices: [{ id: 'd9', revokedAt: NOW - 5 }],
+          deactivatedUsers: ['u9'],
+          requestingDevice: {
+            id: 'd1',
+            kind: 'pc',
+            name: 'Front desk',
+            credentialHash: 'hash-d1',
+            lastSeenAt: NOW - 1,
+            createdAt: NOW - 2,
+          },
+        },
       });
       expect(record.requestedAt).toBeGreaterThan(NOW);
       expect(await running.create()).toEqual({ kind: 'stopped' });

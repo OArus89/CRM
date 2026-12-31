@@ -106,7 +106,18 @@ function request(name: string) {
     backup: name,
     requestedAt: NOW + 1,
     requestedBy: { userId: 'u1', deviceId: 'd1' },
-    carryOver: { revokedDevices: [{ id: 'd9', revokedAt: NOW }], deactivatedUsers: ['u9'] },
+    carryOver: {
+      revokedDevices: [{ id: 'd9', revokedAt: NOW }],
+      deactivatedUsers: ['u9'],
+      requestingDevice: {
+        id: 'd1',
+        kind: 'pc' as const,
+        name: 'Front desk',
+        credentialHash: 'hash-d1',
+        lastSeenAt: NOW - 1,
+        createdAt: NOW - 2,
+      },
+    },
   };
 }
 
@@ -613,7 +624,11 @@ describe('restoring a backup', () => {
       backup: path.basename(file),
       requestedAt: NOW + 1,
       requestedBy: { userId: 'u1', deviceId: 'd1' },
-      carryOver: { revokedDevices: [{ id: 'd9', revokedAt: NOW }], deactivatedUsers: ['u9'] },
+      carryOver: {
+        revokedDevices: [{ id: 'd9', revokedAt: NOW }],
+        deactivatedUsers: ['u9'],
+        requestingDevice: expect.objectContaining({ id: 'd1', credentialHash: 'hash-d1' }),
+      },
       restoredAt: NOW + 2,
     });
   });

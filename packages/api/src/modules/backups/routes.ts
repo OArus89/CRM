@@ -174,7 +174,7 @@ export const backupsRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, cloc
 
       const outcome = await service.requestRestore(name, {
         requestedBy: { userId: caller.user.id, deviceId: caller.device.id },
-        carryOver: () => carryOverOf(db),
+        carryOver: () => carryOverOf(db, caller.device.id),
       });
       switch (outcome.kind) {
         case 'requested':

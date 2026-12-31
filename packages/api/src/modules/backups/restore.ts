@@ -1,16 +1,32 @@
 import { ormOf, recordAudit, schema, transaction, type Sqlite } from '@motoservice/db';
-import { and, asc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import type { CarryOver } from '../../options.ts';
 
 const { auditLog, devices, pairingCodes, sessions, users, workshops } = schema;
 
 /**
- * What this database has taken away: the devices revoked in it and the users deactivated. A
- * restore takes them away again in the restored database (finishRestore).
+ * What this database knows that a restore asked for from the device REQUESTING_DEVICE_ID must keep
+ * (CarryOver): the devices revoked in it, the users deactivated, and that device.
  */
-export function carryOverOf(db: Sqlite): CarryOver {
+export function carryOverOf(db: Sqlite, requestingDeviceId: string): CarryOver {
   const orm = ormOf(db);
+  const requesting = orm
+    .select({
+      id: devices.id,
+      kind: devices.kind,
+      name: devices.name,
+      credentialHash: devices.credentialHash,
+      lastSeenAt: devices.lastSeenAt,
+      createdAt: devices.createdAt,
+    })
+    .from(devices)
+    .where(and(eq(devices.id, requestingDeviceId), isNull(devices.revokedAt)))
+    .get();
   return {
+    requestingDevice:
+      requesting === undefined
+        ? null
+        : { ...requesting, kind: requesting.kind === 'phone' ? 'phone' : 'pc' },
     revokedDevices: orm
       .select({ id: devices.id, revokedAt: devices.revokedAt })
       .from(devices)
@@ -41,8 +57,8 @@ export interface RestoredData {
  * serves anything (architecture §15). Every session ends and every pairing code expires, so that
  * everyone signs in again: the backup's sessions and codes belong to a time since gone. The
  * devices revoked and users deactivated in the database the restore replaced lose their access
- * again (CarryOver). The restore goes into the audit log, which also tells a second run that it
- * is done: running it again changes nothing.
+ * again, and the device that asked stays paired (CarryOver). The restore goes into the audit log,
+ * which also tells a second run that it is done: running it again changes nothing.
  */
 export function finishRestore(db: Sqlite, restore: RestoredData): void {
   const orm = ormOf(db);
@@ -131,6 +147,41 @@ export function finishRestore(db: Sqlite, restore: RestoredData): void {
         entityType: 'user',
         entityId: user.id,
         changes: { status: ['active', 'deactivated'] },
+      });
+    }
+
+    // Unknown to the backup, as one paired since it was made: paired again, as it was.
+    const requesting = restore.carryOver.requestingDevice;
+    const known =
+      requesting !== null &&
+      orm
+        .select({ id: devices.id })
+        .from(devices)
+        .where(
+          or(eq(devices.id, requesting.id), eq(devices.credentialHash, requesting.credentialHash)),
+        )
+        .get() !== undefined;
+    if (requesting !== null && !known) {
+      orm
+        .insert(devices)
+        .values({
+          id: requesting.id,
+          workshopId: workshop.id,
+          kind: requesting.kind,
+          name: requesting.name,
+          credentialHash: requesting.credentialHash,
+          lastSeenAt: requesting.lastSeenAt,
+          createdAt: requesting.createdAt,
+          updatedAt: now,
+        })
+        .run();
+      recordAudit(db, {
+        workshopId: workshop.id,
+        at: now,
+        ...actor,
+        action: 'device.carried_over',
+        entityType: 'device',
+        entityId: requesting.id,
       });
     }
 

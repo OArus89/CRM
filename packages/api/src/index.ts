@@ -10,6 +10,7 @@ export type {
   RestoreRequest,
   RestoreRequestOutcome,
   RestoreResult,
+  RequestingDevice,
   SetupCode,
 } from './options.ts';
 export { isSetupCode, newSetupCode } from './platform/auth/codes.ts';

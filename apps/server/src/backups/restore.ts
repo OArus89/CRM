@@ -51,6 +51,16 @@ function placeOf(entry: (typeof BRING_IN)[number]): string {
 const carryOverSchema = z.object({
   revokedDevices: z.array(z.object({ id: z.string().min(1), revokedAt: z.number().int() })),
   deactivatedUsers: z.array(z.string().min(1)),
+  requestingDevice: z
+    .object({
+      id: z.string().min(1),
+      kind: z.enum(['pc', 'phone']),
+      name: z.string(),
+      credentialHash: z.string().min(1),
+      lastSeenAt: z.number().int().nullable(),
+      createdAt: z.number().int(),
+    })
+    .nullable(),
 });
 
 /** A file in backups/, by its name: never a path, nor a hidden file. */

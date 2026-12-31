@@ -416,6 +416,8 @@ function copyOf(carryOver: CarryOver) {
   return {
     revokedDevices: carryOver.revokedDevices.map(({ id, revokedAt }) => ({ id, revokedAt })),
     deactivatedUsers: [...carryOver.deactivatedUsers],
+    requestingDevice:
+      carryOver.requestingDevice === null ? null : { ...carryOver.requestingDevice },
   };
 }
 

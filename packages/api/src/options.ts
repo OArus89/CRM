@@ -32,13 +32,25 @@ export type BackupOutcome =
   | { readonly kind: 'stopped' };
 
 /**
- * What has been taken away in the database a restore replaces, which the restored one takes away
- * again: devices revoked and users deactivated since the backup was made would otherwise get their
- * access back.
+ * What the database a restore replaces knows and the restored one may not. Devices revoked and
+ * users deactivated since the backup was made would otherwise get their access back, so the
+ * restored database takes it away again. The device that asks for the restore stays paired, should
+ * the backup not know it: its user would otherwise have no device left to sign in on.
  */
 export interface CarryOver {
   readonly revokedDevices: readonly { readonly id: string; readonly revokedAt: number }[];
   readonly deactivatedUsers: readonly string[];
+  readonly requestingDevice: RequestingDevice | null;
+}
+
+/** The device that asks for a restore, as the restored database needs it to keep it paired. */
+export interface RequestingDevice {
+  readonly id: string;
+  readonly kind: 'pc' | 'phone';
+  readonly name: string;
+  readonly credentialHash: string;
+  readonly lastSeenAt: number | null;
+  readonly createdAt: number;
 }
 
 /** Who asks for a restore, and what it carries over (CarryOver), read once the backup checks out. */
