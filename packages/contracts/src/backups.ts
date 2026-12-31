@@ -1,0 +1,80 @@
+import { z } from 'zod';
+
+/**
+ * Why a backup failed, as the server says today: too little disk space, a failed check, or
+ * anything else. A client treats a reason it doesn't know like `failed`.
+ */
+export const BACKUP_FAILURE_REASONS = ['no-space', 'check-failed', 'failed'] as const;
+
+export type BackupFailureReason = (typeof BACKUP_FAILURE_REASONS)[number];
+
+export const backup = z
+  .object({
+    name: z
+      .string()
+      .describe(
+        'Its file name, which names it in a download, such as motoservice-2026-12-31T00-00-00.000Z.tar.gz',
+      ),
+    createdAt: z.number().int().describe('When it was made, in epoch milliseconds'),
+    size: z.number().int().describe('Its size in bytes'),
+  })
+  .meta({ id: 'Backup' });
+
+export type Backup = z.infer<typeof backup>;
+
+export const backupFailure = z
+  .object({
+    at: z.number().int().describe('When it failed, in epoch milliseconds'),
+    reason: z
+      .string()
+      .describe(
+        `Why: ${BACKUP_FAILURE_REASONS.join(', ')}. A client treats a reason it doesn't know like failed`,
+      ),
+  })
+  .meta({ id: 'BackupFailure' });
+
+export const backupList = z
+  .object({
+    backups: z.array(backup).describe('The backups the server keeps, the newest first'),
+    lastFailure: backupFailure
+      .nullable()
+      .describe('The latest backup that failed, while none has succeeded since; null otherwise'),
+    retryAt: z
+      .number()
+      .int()
+      .nullable()
+      .describe(
+        'When the schedule tries again after its backup failed, in epoch milliseconds; null while no failure holds it back',
+      ),
+    dailyHour: z
+      .number()
+      .int()
+      .describe("The hour, on the workshop's clock, from which each day's backup is due"),
+    keptDaily: z
+      .number()
+      .int()
+      .describe('How many of the last days that have a backup keep their newest one'),
+    keptWeekly: z
+      .number()
+      .int()
+      .describe('How many of the last weeks that have a backup keep their newest one'),
+  })
+  .meta({ id: 'BackupList' });
+
+export type BackupList = z.infer<typeof backupList>;
+
+export const backupParams = z.object({
+  name: z
+    .string()
+    .min(1)
+    .max(64)
+    .regex(/^[\w.-]+$/)
+    .describe("The backup's name, as the list gives it"),
+});
+
+/** What a download sends: the archive itself. */
+export const backupArchive = z.string().meta({
+  format: 'binary',
+  description:
+    "The backup archive, a gzipped tar file. It holds all of the workshop's data and its CA key.",
+});

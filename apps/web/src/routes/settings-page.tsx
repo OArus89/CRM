@@ -1,6 +1,12 @@
 import { ru } from '@motoservice/i18n';
 import { Link } from '@tanstack/react-router';
-import { ChevronRight, Info, MonitorSmartphone, type LucideIcon } from 'lucide-react';
+import {
+  ChevronRight,
+  DatabaseBackup,
+  Info,
+  MonitorSmartphone,
+  type LucideIcon,
+} from 'lucide-react';
 import { useSignedIn } from '../auth/signed-in.ts';
 
 /**
@@ -21,6 +27,14 @@ export function SettingsPage() {
             hint={ru.app.settings.devicesHint}
           />
         )}
+        {session.permissions.includes('backups.manage') && (
+          <SettingsLink
+            to="/settings/backups"
+            icon={DatabaseBackup}
+            title={ru.app.settings.backups}
+            hint={ru.app.settings.backupsHint}
+          />
+        )}
         <SettingsLink
           to="/settings/about"
           icon={Info}
@@ -38,7 +52,7 @@ function SettingsLink({
   title,
   hint,
 }: {
-  readonly to: '/settings/devices' | '/settings/about';
+  readonly to: '/settings/devices' | '/settings/backups' | '/settings/about';
   readonly icon: LucideIcon;
   readonly title: string;
   readonly hint: string;

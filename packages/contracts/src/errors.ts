@@ -21,6 +21,9 @@ export const ERROR_CODES = [
   'CONFLICT',
   'OWN_DEVICE',
   'RATE_LIMITED',
+  'BACKUP_NO_SPACE',
+  'BACKUP_CHECK_FAILED',
+  'BACKUP_FAILED',
   'INTERNAL',
 ] as const;
 

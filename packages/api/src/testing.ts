@@ -14,7 +14,7 @@ import {
 } from '@motoservice/db';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { registerApi } from './app.ts';
-import type { SetupCode, PairingInfo } from './options.ts';
+import type { BackupService, PairingInfo, SetupCode } from './options.ts';
 import type { RouteRecord } from './platform/access.ts';
 import { DEFAULT_AUTH_SETTINGS, type AuthSettings } from './platform/auth/caller.ts';
 import { DEVICE_HEADER, SESSION_HEADER } from './platform/auth/credentials.ts';
@@ -234,6 +234,8 @@ export async function buildTestApi(
     readonly auth?: Partial<AuthSettings>;
     /** How new devices find the server; TEST_PAIRING unless given. */
     readonly pairing?: () => PairingInfo | undefined;
+    /** The backups; none unless given. */
+    readonly backups?: () => BackupService | undefined;
   } = {},
 ): Promise<TestApi> {
   const db = migratedDatabase();
@@ -247,6 +249,7 @@ export async function buildTestApi(
     auth: options.auth,
     clock: () => clock.now,
     pairing: options.pairing ?? (() => TEST_PAIRING),
+    backups: options.backups,
   });
   app.addHook('onClose', () => db.close());
   await app.ready();

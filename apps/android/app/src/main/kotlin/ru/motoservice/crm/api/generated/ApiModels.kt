@@ -4,6 +4,64 @@ package ru.motoservice.crm.api.generated
 import kotlinx.serialization.Serializable
 
 @Serializable
+data class Backup(
+    /**
+     * Its file name, which names it in a download, such as
+     * motoservice-2026-12-31T00-00-00.000Z.tar.gz
+     */
+    val name: String,
+    /**
+     * When it was made, in epoch milliseconds
+     */
+    val createdAt: Long,
+    /**
+     * Its size in bytes
+     */
+    val size: Long,
+)
+
+@Serializable
+data class BackupFailure(
+    /**
+     * When it failed, in epoch milliseconds
+     */
+    val at: Long,
+    /**
+     * Why: no-space, check-failed, failed. A client treats a reason it doesn't know like failed
+     */
+    val reason: String,
+)
+
+@Serializable
+data class BackupList(
+    /**
+     * The backups the server keeps, the newest first
+     */
+    val backups: List<Backup>,
+    /**
+     * The latest backup that failed, while none has succeeded since; null otherwise
+     */
+    val lastFailure: BackupFailure?,
+    /**
+     * When the schedule tries again after its backup failed, in epoch milliseconds; null while no
+     * failure holds it back
+     */
+    val retryAt: Long?,
+    /**
+     * The hour, on the workshop's clock, from which each day's backup is due
+     */
+    val dailyHour: Long,
+    /**
+     * How many of the last days that have a backup keep their newest one
+     */
+    val keptDaily: Long,
+    /**
+     * How many of the last weeks that have a backup keep their newest one
+     */
+    val keptWeekly: Long,
+)
+
+@Serializable
 data class Device(
     val id: String,
     /**
@@ -51,7 +109,7 @@ data class ApiError(
          * A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED,
          * DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, INVALID_PAIRING_CODE,
          * WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, NOT_FOUND, CONFLICT,
-         * OWN_DEVICE, RATE_LIMITED, INTERNAL
+         * OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, INTERNAL
          */
         val code: String,
         /**

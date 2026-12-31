@@ -1,3 +1,4 @@
+import type { BackupFailureReason } from '@motoservice/contracts';
 import { z } from 'zod';
 
 /** The backups, in the data folder (architecture §15). */
@@ -12,9 +13,16 @@ export const DATABASE_ENTRY = 'database.db';
 /** The folders of the data folder a backup holds besides the database, as they are named there. */
 export const BACKED_UP_FOLDERS = ['tls', 'attachments'] as const;
 
-/** A backup that can't be read, or that holds what no backup holds. */
+/** A backup that can't be made or read, or that holds what no backup holds. */
 export class BackupError extends Error {
   override readonly name = 'BackupError';
+  /** Why, as a client is told: too little disk space, a failed check, or anything else. */
+  readonly reason: BackupFailureReason;
+
+  constructor(message: string, options?: ErrorOptions & { readonly reason?: BackupFailureReason }) {
+    super(message, options);
+    this.reason = options?.reason ?? 'failed';
+  }
 }
 
 /**

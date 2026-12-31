@@ -41,7 +41,9 @@ const cookieHeader = (device: TestDevice) => ({
 const sessionCookie = (response: { headers: Record<string, unknown> }) =>
   /^motoservice_session=([\w-]+)/.exec(String(response.headers['set-cookie']))?.[1] ?? '';
 
-describe('POST /api/v1/auth/sign-in', () => {
+// Each sign-in hashes a password, slow on purpose, and the tests of the attempt limits sign in over
+// twenty times: alongside the rest of the workspace's tests, the default 5 s is too little.
+describe('POST /api/v1/auth/sign-in', { timeout: 30_000 }, () => {
   it('gives the app its session token in the body', async () => {
     const device = addDevice(db, workshopId, { kind: 'phone' });
 
@@ -341,7 +343,7 @@ describe('GET /api/v1/auth/session', () => {
 
     expect(session.parse(response.json())).toMatchObject({
       user: { login: 'anna', displayName: 'Anna' },
-      permissions: ['devices.manage', 'scan.resolve', 'users.manage'],
+      permissions: ['backups.manage', 'devices.manage', 'scan.resolve', 'users.manage'],
     });
   });
 });

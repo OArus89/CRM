@@ -1,15 +1,16 @@
 import { money } from '@motoservice/domain';
 import { describe, expect, it } from 'vitest';
 import {
+  fill,
   formatCalendarDate,
   formatDate,
   formatDateTime,
+  formatFileSize,
   formatMoney,
   formatPercent,
   formatQuantity,
   formatTime,
   formatUtcOffset,
-  fill,
   plural,
 } from './format.ts';
 
@@ -138,5 +139,17 @@ describe('fill', () => {
   it('puts values in as they are, without reading them as patterns or placeholders', () => {
     expect(fill('{a}', { a: '$& $1' })).toBe('$& $1');
     expect(fill('{a} {b}', { a: '{b}', b: 'x' })).toBe('{b} x');
+  });
+});
+
+describe('formatFileSize', () => {
+  it('takes the largest unit the size fills, with a decimal under ten', () => {
+    expect(formatFileSize(0)).toBe(`0${NBSP}Б`);
+    expect(formatFileSize(1023)).toBe(`1${NBSP}023${NBSP}Б`);
+    expect(formatFileSize(1024)).toBe(`1${NBSP}кБ`);
+    expect(formatFileSize(8485)).toBe(`8,3${NBSP}кБ`);
+    expect(formatFileSize(12.3 * 1024 * 1024)).toBe(`12${NBSP}МБ`);
+    expect(formatFileSize(1.25 * 1024 ** 3)).toBe(`1,3${NBSP}ГБ`);
+    expect(formatFileSize(5 * 1024 ** 5)).toBe(`5${NBSP}120${NBSP}ТБ`);
   });
 });

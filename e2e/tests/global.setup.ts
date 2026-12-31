@@ -3,7 +3,7 @@
 import { expect, test as setup } from '@playwright/test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { OWNER, PAIRED_PC } from '../fixtures.ts';
+import { OWNER, PAIRED_PC, TIME_ZONE } from '../fixtures.ts';
 
 setup('set up the shared server', async ({ request }) => {
   const code = await readFile(path.join(import.meta.dirname, '../.data/setup-code'), 'utf8');
@@ -11,7 +11,7 @@ setup('set up the shared server', async ({ request }) => {
   const response = await request.post('/api/v1/setup', {
     data: {
       code: code.trim(),
-      workshop: { name: 'E2E workshop', timezone: 'Europe/Moscow' },
+      workshop: { name: 'E2E workshop', timezone: TIME_ZONE },
       owner: OWNER,
       device: { name: 'E2E PC' },
     },

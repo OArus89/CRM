@@ -1,3 +1,5 @@
+import type { BackupOutcome, BackupService } from '@motoservice/api';
+import type { Backup, BackupFailureReason } from '@motoservice/contracts';
 import type { Migration, Sqlite } from '@motoservice/db';
 import { wallClock } from '@motoservice/domain';
 import { mkdir, readdir, rm, stat, statfs } from 'node:fs/promises';
@@ -124,13 +126,11 @@ export type BackupsOptions = {
   readonly checkEveryMs: number;
 };
 
-export interface Backups {
-  /**
-   * Makes a backup now, once whatever runs is done, and returns its file. It gets its name only
-   * once it passes its check; one that fails leaves nothing, and the error says why. Then the old
-   * backups are pruned.
-   */
-  create(): Promise<string>;
+/**
+ * The backups, as the API serves them: a backup made on demand gets its name only once it passes
+ * its check, one that fails leaves nothing, and the old backups are pruned after one succeeds.
+ */
+export interface Backups extends BackupService {
   /** Stops the schedule: settles once a backup under way is done. Nothing starts after. */
   stop(): Promise<void>;
 }
@@ -146,11 +146,13 @@ export function startBackups(options: BackupsOptions): Backups {
   const clock = options.clock ?? Date.now;
   const backupsDir = path.join(options.dataDir, BACKUPS_DIR);
   const hour = options.dailyHour ?? DAILY_BACKUP_HOUR;
+  const keep = options.keep ?? KEPT_BACKUPS;
   const freeBytes = options.freeBytes ?? freeBytesOnDisk;
   let queue: Promise<unknown> = Promise.resolve();
   let timer: NodeJS.Timeout | undefined;
   let stopped = false;
   let retry: { readonly at: number; readonly waitMs: number } | undefined;
+  let lastFailure: { readonly at: number; readonly reason: BackupFailureReason } | null = null;
   const warnedAhead = new Set<string>();
 
   const exclusively = <T>(job: () => Promise<T>): Promise<T> => {
@@ -199,7 +201,7 @@ export function startBackups(options: BackupsOptions): Backups {
     const backups = await backupsUpTo(now);
     const newest = Math.max(...backups.values());
     const deleting = new Set(
-      backupsToDelete([...backups.values(), now], workshopTimeZone(options.db), options.keep),
+      backupsToDelete([...backups.values(), now], workshopTimeZone(options.db), keep),
     );
     const oldestFirst = [...backups]
       .filter(([, time]) => deleting.has(time) && time !== newest)
@@ -220,7 +222,7 @@ export function startBackups(options: BackupsOptions): Backups {
   const prune = async (now: number): Promise<void> => {
     const backups = await backupsUpTo(now);
     const deleting = new Set(
-      backupsToDelete([...backups.values()], workshopTimeZone(options.db), options.keep),
+      backupsToDelete([...backups.values()], workshopTimeZone(options.db), keep),
     );
     for (const [name, time] of backups) {
       if (deleting.has(time)) await deleteBackup(name);
@@ -236,6 +238,7 @@ export function startBackups(options: BackupsOptions): Backups {
     if (free < needed) {
       throw new BackupError(
         `There is too little free disk space for a backup: ${mebibytes(free)} free, ${mebibytes(needed)} needed`,
+        { reason: 'no-space' },
       );
     }
     const { file } = await createBackup({
@@ -249,17 +252,27 @@ export function startBackups(options: BackupsOptions): Backups {
           migrations: options.migrations,
         });
         if (check.problems.length > 0) {
-          throw new BackupError(`The backup failed its check: ${check.problems.join('; ')}`);
+          throw new BackupError(`The backup failed its check: ${check.problems.join('; ')}`, {
+            reason: 'check-failed',
+          });
         }
       },
     });
     retry = undefined;
+    lastFailure = null;
     options.log.info(`Made the backup ${path.basename(file)}`);
     // Only after a sound one, so that a failing disk never costs the backups that are good. The
     // backup is made either way, so what goes wrong here is only logged.
     await prune(now).catch(warn("The old backups can't be pruned"));
     return file;
   };
+
+  /** As MAKE, and remembers a failure until a backup succeeds. */
+  const makeOrRecord = (): Promise<string> =>
+    make().catch((error: unknown) => {
+      lastFailure = { at: clock(), reason: reasonOf(error) };
+      throw error;
+    });
 
   const checkSchedule = async (): Promise<void> => {
     if (stopped) return;
@@ -274,7 +287,7 @@ export function startBackups(options: BackupsOptions): Backups {
     const timeZone = workshopTimeZone(options.db);
     if (!dailyBackupDue(now, Number.isFinite(newest) ? newest : undefined, timeZone, hour)) return;
     try {
-      await make();
+      await makeOrRecord();
     } catch (error) {
       const waitMs =
         retry === undefined ? FIRST_RETRY_MS : Math.min(2 * retry.waitMs, LAST_RETRY_MS);
@@ -301,14 +314,55 @@ export function startBackups(options: BackupsOptions): Backups {
   schedule(options.firstCheckAfterMs);
 
   return {
-    create: () =>
-      stopped ? Promise.reject(new Error('The backups are stopped')) : exclusively(make),
+    list: async () => {
+      const backups: Backup[] = [];
+      for (const [name, createdAt] of await listBackups(backupsDir)) {
+        // One deleted since, or a folder of that name, is none.
+        const size = await fileSize(path.join(backupsDir, name));
+        if (size !== undefined) backups.push({ name, createdAt, size });
+      }
+      return backups.sort((a, b) => b.createdAt - a.createdAt);
+    },
+    status: () => ({ lastFailure, retryAt: retry?.at ?? null }),
+    schedule: { dailyHour: hour, keptDaily: keep.daily, keptWeekly: keep.weekly },
+    create: async (): Promise<BackupOutcome> => {
+      if (stopped) return { kind: 'stopped' };
+      try {
+        const file = await exclusively(makeOrRecord);
+        const name = path.basename(file);
+        const size = (await fileSize(file)) ?? 0;
+        return { kind: 'made', backup: { name, createdAt: backupTimeOf(name) ?? clock(), size } };
+      } catch (error) {
+        return { kind: 'failed', reason: reasonOf(error), error };
+      }
+    },
+    fileOf: async (name) => {
+      // Strict, so that no name reaches past the folder.
+      if (backupTimeOf(name) === undefined) return undefined;
+      const file = path.join(backupsDir, name);
+      return (await fileSize(file)) === undefined ? undefined : file;
+    },
     stop: async () => {
       stopped = true;
       clearTimeout(timer);
       await queue;
     },
   };
+}
+
+function reasonOf(error: unknown): BackupFailureReason {
+  return error instanceof BackupError ? error.reason : 'failed';
+}
+
+/** The size of FILE, a regular file; undefined when there is none. */
+async function fileSize(file: string): Promise<number | undefined> {
+  try {
+    const stats = await stat(file);
+    return stats.isFile() ? stats.size : undefined;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
 }
 
 function messageOf(error: unknown): string {

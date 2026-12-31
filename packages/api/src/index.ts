@@ -1,6 +1,12 @@
 export { registerApi, SERVER_VERSION_HEADER } from './app.ts';
 export { setupStage } from './modules/setup/set-up.ts';
-export type { ApiOptions, PairingInfo, SetupCode } from './options.ts';
+export type {
+  ApiOptions,
+  BackupOutcome,
+  BackupService,
+  PairingInfo,
+  SetupCode,
+} from './options.ts';
 export { isSetupCode, newSetupCode } from './platform/auth/codes.ts';
 export { enforceRouteAccess, isRouteAccess } from './platform/access.ts';
 export type { PermissionCode, RouteAccess, RouteRecord } from './platform/access.ts';

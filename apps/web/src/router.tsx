@@ -2,6 +2,7 @@ import { ru } from '@motoservice/i18n';
 import type { QueryClient } from '@tanstack/react-query';
 import { createRootRouteWithContext, createRoute, createRouter } from '@tanstack/react-router';
 import { AuthGate } from './auth/auth-gate.tsx';
+import { BackupsPage } from './backups/backups-page.tsx';
 import { DevicesPage } from './devices/devices-page.tsx';
 import { AboutPage } from './routes/about-page.tsx';
 import { NotFoundPage } from './routes/not-found-page.tsx';
@@ -47,6 +48,11 @@ const routeTree = rootRoute.addChildren([
     getParentRoute: () => rootRoute,
     path: '/settings/devices',
     component: DevicesPage,
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/settings/backups',
+    component: BackupsPage,
   }),
 ]);
 

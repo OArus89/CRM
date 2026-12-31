@@ -1,7 +1,7 @@
 // The composition root: `pnpm dev` runs this file directly, and the server bundle is built from it.
 import { setupStage } from '@motoservice/api';
 import { closeDatabase, loadMigrations, MIGRATIONS_DIR } from '@motoservice/db';
-import { startBackups } from './backups/schedule.ts';
+import { startBackups, type Backups } from './backups/schedule.ts';
 import { keepChangesOnceCurrent, openServiceDatabase } from './database/open.ts';
 import { currentHostProfile } from './host/index.ts';
 import { readLauncherState, readPending } from './launcher-files.ts';
@@ -32,12 +32,15 @@ const database = await openServiceDatabase({
 });
 // Before the server listens, so that install.sh finds it once the server is ready.
 const setupCode = await prepareSetupCode(profile.dataDir, setupStage(database) !== 'done');
+// The backups, once they run: the API answers 503 until then.
+const running: { backups?: Backups } = {};
 const server = await startServer({
   profile,
   database,
   setupCode,
   serverVersion: SERVER_VERSION,
   logger: true,
+  backups: () => running.backups,
 });
 // The day's backup (architecture §15), looked for a minute after the start, then every ten.
 const backups = startBackups({
@@ -52,6 +55,7 @@ const backups = startBackups({
   firstCheckAfterMs: 60_000,
   checkEveryMs: 10 * 60_000,
 });
+running.backups = backups;
 
 let updater: Updater | undefined;
 let stopping = false;

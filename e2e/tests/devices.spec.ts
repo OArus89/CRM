@@ -1,24 +1,9 @@
 import { fill, formatDate, ru } from '@motoservice/i18n';
 import type { Browser, Page, Route } from '@playwright/test';
-import { expect, type FreshServer, NEW_PC, OWNER, test } from '../fixtures.ts';
+import { expect, NEW_PC, OWNER, setUp, test, TIME_ZONE } from '../fixtures.ts';
 import { heading, scrollsSideways } from '../helpers.ts';
 
 const CODE = /^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/;
-const TIME_ZONE = 'Europe/Moscow';
-
-/** Sets FRESH_SERVER up through the API, as its first PC: PAGE is then signed in as the owner. */
-async function setUp(page: Page, server: FreshServer) {
-  const response = await page.request.post(`${server.baseURL}/api/v1/setup`, {
-    data: {
-      code: server.code,
-      workshop: { name: 'E2E workshop', timezone: TIME_ZONE },
-      owner: OWNER,
-      device: { name: 'Front desk' },
-    },
-  });
-  expect(response.status()).toBe(200);
-}
-
 /** A new PC: a browser of its own that has never reached the server, as wide as PAGE. */
 async function newPc(browser: Browser, page: Page) {
   const context = await browser.newContext({

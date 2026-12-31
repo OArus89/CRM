@@ -2,6 +2,7 @@ export {
   formatCalendarDate,
   formatDate,
   formatDateTime,
+  formatFileSize,
   formatMoney,
   formatPercent,
   formatQuantity,
