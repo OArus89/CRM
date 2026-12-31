@@ -127,11 +127,10 @@ stop_holding() {
 server_capabilities() {
   local server
   server=$(pgrep -P "$(systemctl show --property MainPID --value motoservice)" | head -n 1)
-  awk '/^Cap(Eff|Bnd):/ { sets = sets (sets == "" ? "" : " ") $2 } END { print sets }' \
+  awk '/^CapEff:/ { effective = $2 } /^CapBnd:/ { bounding = $2 } END { print effective, bounding }' \
     "/proc/$server/status"
 }
 
-# refused DESCRIPTION MESSAGE COMMAND...: the command fails, saying MESSAGE.
 # Files an install keeps only while it runs.
 leftovers() {
   {
@@ -142,6 +141,7 @@ leftovers() {
   } | wc -l
 }
 
+# refused DESCRIPTION MESSAGE COMMAND...: the command fails, saying MESSAGE.
 refused() {
   local description=$1 message=$2
   shift 2
