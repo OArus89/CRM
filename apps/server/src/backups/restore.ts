@@ -36,9 +36,9 @@ const SET_ASIDE = [
  * machine's, with the server stopped: its database must not be open, and no backup runs. The
  * backup is unpacked, checked and written through to the disk first; one that can't be read or
  * fails its check throws a BackupError, and nothing changes. What it replaces moves to
- * backups/replaced-<time>/, which is returned. Should a move fail, what moved goes back. At the
- * next start the server migrates the restored database, if it is older, as it does after an
- * update.
+ * backups/replaced-<time>/, which is returned. Should a move fail, what moved goes back, and the
+ * error is thrown; what can't go back stays there, and the error names it. At the next start the
+ * server migrates the restored database, if it is older, as it does after an update.
  */
 export async function restoreBackup(
   file: string,
@@ -86,13 +86,24 @@ export async function restoreBackup(
       }
     } catch (error) {
       // The backup's files go, which the archive still holds, and what they replaced comes back.
+      const stuck: string[] = [];
       for (const name of broughtIn) {
-        await rm(path.join(dataDir, name), { recursive: true, force: true }).catch(() => undefined);
+        await rm(path.join(dataDir, name), { recursive: true, force: true }).catch(() => {
+          stuck.push(name);
+        });
       }
       for (const name of setAside.reverse()) {
-        await rename(path.join(replaced, name), path.join(dataDir, name)).catch(() => undefined);
+        await rename(path.join(replaced, name), path.join(dataDir, name)).catch(() => {
+          stuck.push(name);
+        });
       }
-      // Empty once all is back; what couldn't go back stays there.
+      if (stuck.length > 0) {
+        throw new Error(
+          `The restore failed part way, and ${stuck.join(', ')} couldn't be put right: ${replaced} holds what it set aside`,
+          { cause: error },
+        );
+      }
+      // Empty once all is back.
       await rmdir(path.join(replaced, path.dirname(COPIES_DIR))).catch(() => undefined);
       await rmdir(replaced).catch(() => undefined);
       throw error;

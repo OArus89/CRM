@@ -30,7 +30,7 @@ export type BackupOptions = {
  * online copy of the database, `tls/` and `attachments/`, with the manifest as its first entry.
  * The database stays in use meanwhile. The folders are taken file by file, as hard links: what the
  * server replaces meanwhile stays as it was (`snapshotFolder`). The archive gets its name only
- * once it is complete and on the disk, and never replaces another. Backups run one at a time.
+ * once it is complete and on the disk, and never replaces another.
  */
 export async function createBackup(
   options: BackupOptions,

@@ -698,7 +698,7 @@ Everything else stays in the web UI on PCs.
   - Then `database.db`, an online copy through SQLite's backup API, made while the database stays in use.
   - Then `tls/` and `attachments/`, taken file by file as hard links, so that nothing is copied twice. A file the server replaces meanwhile stays in the backup as it was, since files there are only ever replaced by renaming (§9). A `*.tmp` file, still being written, stays out. A file with two names becomes two files, since a backup holds no links.
   - Tar rather than zip: no 4 GB limits, and the `tar` package the updater already uses reads it safely. Windows 11 opens it too.
-  - The archive is readable by the service user alone (mode 0600), since it holds the CA's private key. It gets its name only once it is complete and on the disk, and it never replaces another. Backups run one at a time.
+  - The archive is readable by the service user alone (mode 0600), since it holds the CA's private key. It gets its name only once it is complete and on the disk, and it never replaces another.
   - The server's own files (the install ID, the feed token, the launcher's state, the setup code) stay out.
 - **Checking a backup:** it is unpacked into a scratch folder; only the manifest, the database and files under its folders may come out, never a link or a path outside. Each file must match the manifest, with nothing extra. The database must suit the server's migrations (none newer, none changed since it shipped) and pass `PRAGMA integrity_check` and `foreign_key_check`. What is wrong with a backup is reported; what goes wrong on the server, such as a full disk, is an error.
 - **When backups run:**

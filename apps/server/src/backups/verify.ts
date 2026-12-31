@@ -112,7 +112,10 @@ export async function checkUnpacked(
   try {
     described = await describeFolder(unpacked, [MANIFEST_ENTRY]);
   } catch (error) {
-    // Its own modes can make a file unreadable, such as one of mode 000.
+    // Its own modes can make a file unreadable, such as one of mode 000; anything else is the
+    // server's.
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== 'EACCES' && code !== 'EPERM') throw error;
     return { manifest, problems: [`its files can't be read: ${String(error)}`] };
   }
   const { files, others } = described;

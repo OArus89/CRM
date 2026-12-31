@@ -23,20 +23,31 @@ import { BACKUPS_DIR, BackupError, manifestSchema } from './manifest.ts';
 import { restoreBackup } from './restore.ts';
 import { verifyBackup } from './verify.ts';
 
-/** A rename to fail once, as a removed drive would make it fail. */
-const failing = vi.hoisted(() => ({ renameTo: undefined as string | undefined }));
+/**
+ * Failures to inject: how many renames onto a path fail, as a removed drive would make them fail,
+ * and the files removed just before a link to them is made.
+ */
+const failing = vi.hoisted(() => ({
+  renames: new Map<string, number>(),
+  removedBeforeLink: new Set<string>(),
+}));
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof FsPromises>();
+  const failure = (message: string, code: string) =>
+    Promise.reject(Object.assign(new Error(`${code}: ${message}`), { code }));
   return {
     ...actual,
     rename: (from: PathLike, to: PathLike) => {
-      if (String(to) !== failing.renameTo) return actual.rename(from, to);
-      failing.renameTo = undefined;
-      return Promise.reject(
-        Object.assign(new Error(`EIO: i/o error, rename to ${String(to)}`), { code: 'EIO' }),
-      );
+      const left = failing.renames.get(String(to)) ?? 0;
+      if (left === 0) return actual.rename(from, to);
+      failing.renames.set(String(to), left - 1);
+      return failure(`i/o error, rename to ${String(to)}`, 'EIO');
     },
+    link: (from: PathLike, to: PathLike) =>
+      failing.removedBeforeLink.has(String(from))
+        ? failure(`no such file or directory, link ${String(from)}`, 'ENOENT')
+        : actual.link(from, to),
   };
 });
 
@@ -64,7 +75,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  failing.renameTo = undefined;
+  failing.renames.clear();
+  failing.removedBeforeLink.clear();
   if (db.open) db.close();
   await rm(dataDir, { recursive: true, force: true });
 });
@@ -185,6 +197,15 @@ describe('createBackup', () => {
     expect((await check(file)).problems).toEqual([]);
   });
 
+  it('leaves out a file removed while the backup is made', async () => {
+    failing.removedBeforeLink.add(path.join(dataDir, 'attachments', 'ab', 'photo.jpg'));
+
+    const { manifest } = await backup();
+
+    expect(manifest.files.map((entry) => entry.path)).not.toContain('attachments/ab/photo.jpg');
+    expect(manifest.files.map((entry) => entry.path)).toContain('tls/server.crt');
+  });
+
   it('leaves out a file still being written', async () => {
     await writeFile(path.join(dataDir, 'tls', 'server.key.tmp'), 'half a key');
 
@@ -239,7 +260,8 @@ describe('verifyBackup', () => {
 
   it('refuses links and paths outside, and extracts none of them', async () => {
     const evil = path.join(dataDir, 'evil.tar.gz');
-    await tar.c({ file: evil, gzip: true }, [
+    // preservePaths, so that /rooted stays rooted in the archive.
+    await tar.c({ file: evil, gzip: true, preservePaths: true }, [
       new tar.WriteEntry({ path: 'manifest.json', mode: 0o644 }, '{}'),
       new tar.WriteEntry({ path: 'tls/ca', type: 'SymbolicLink', linkpath: '/etc' }),
       new tar.WriteEntry({ path: 'attachments/hard', type: 'Link', linkpath: 'manifest.json' }),
@@ -411,8 +433,8 @@ describe('restoreBackup', () => {
     await writeFile(path.join(dataDir, CHANGES_FILE), '{"changes": []}\n');
     closeDatabase(db);
     const before = await readdir(dataDir);
-    // The backup's tls/ coming in, once its database is in place.
-    failing.renameTo = path.join(dataDir, 'tls');
+    // The backup's attachments/ coming in, once its database and tls/ are in place.
+    failing.renames.set(path.join(dataDir, 'attachments'), 1);
 
     await expect(restore(file)).rejects.toThrow(/EIO/);
 
@@ -423,6 +445,29 @@ describe('restoreBackup', () => {
     );
     expect(await readFile(path.join(dataDir, CHANGES_FILE), 'utf8')).toBe('{"changes": []}\n');
     expect(await readdir(path.join(dataDir, BACKUPS_DIR))).toEqual([path.basename(file)]);
+  });
+
+  it("names what it couldn't put back, which stays set aside", async () => {
+    const { file } = await backup();
+    closeDatabase(db);
+    // The attachments coming in, then the old ones going back.
+    failing.renames.set(path.join(dataDir, 'attachments'), 2);
+
+    const restoring = restore(file);
+
+    await expect(restoring).rejects.toThrow(
+      /failed part way, and attachments couldn't be put right/,
+    );
+    const [replaced] = (await readdir(path.join(dataDir, BACKUPS_DIR))).filter((name) =>
+      name.startsWith('replaced-'),
+    );
+    expect(replaced).toBeDefined();
+    expect(
+      await readFile(
+        path.join(dataDir, BACKUPS_DIR, replaced ?? '', 'attachments', 'ab', 'photo.jpg'),
+      ),
+    ).toEqual(PHOTO);
+    expect(workshopName(path.join(dataDir, DATABASE_FILE))).toBe('Synthetic Workshop');
   });
 
   it('keeps a manifest that reads back as it was written', async () => {

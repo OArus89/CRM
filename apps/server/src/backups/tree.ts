@@ -38,7 +38,13 @@ export async function snapshotFolder(
     if (entry.isDirectory()) {
       await snapshotFolder(from, to, seen);
     } else if (entry.isFile() && !entry.name.endsWith(WRITING_SUFFIX)) {
-      await linkOrCopy(from, to);
+      try {
+        await linkOrCopy(from, to);
+      } catch (error) {
+        // Removed since the folder was read: the backup is as if it had gone before.
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+        throw error;
+      }
       // The file as the snapshot holds it, which SOURCE may have replaced since.
       const { dev, ino } = await lstat(to, { bigint: true });
       const id = `${dev}:${ino}`;
