@@ -1,5 +1,3 @@
-import { type Bitmap2D, correction, generate } from 'lean-qr';
-import { toSvgSource } from 'lean-qr/extras/svg';
 import { urlHost } from './server-names.ts';
 
 /** The version of the pairing QR code's format (architecture §7.4). */
@@ -14,8 +12,8 @@ export type PairingQr = {
   /** The SHA-256 fingerprint of the workshop CA certificate, as hex pairs joined by colons. */
   readonly caFingerprint: string;
   /**
-   * The one-time pairing code, in the owner's QR code (architecture §7.4). The bootstrap page's QR
-   * code has none: with it, pairing only pins the CA, until it leaves the page (#32).
+   * The one-time pairing code (architecture §7.4). The owner's QR code always has one; one without
+   * pairs nothing, as the app says.
    */
   readonly code?: string | undefined;
 };
@@ -35,19 +33,4 @@ export function pairingQrText(qr: PairingQr): string {
   for (const host of qr.hosts) fragment.append('h', host);
   if (qr.code !== undefined) fragment.set('c', qr.code);
   return `http://${urlHost(qr.hosts[0])}:${qr.bootstrapPort}/#${fragment.toString()}`;
-}
-
-/** TEXT as a QR code, with the error correction a phone camera on a screen needs. */
-export function qrCode(text: string): Bitmap2D {
-  return generate(text, { minCorrectionLevel: correction.M });
-}
-
-/** TEXT as an SVG QR code to put in a page: black on white, with the quiet zone it needs. */
-export function qrSvg(text: string): string {
-  return toSvgSource(qrCode(text), {
-    on: '#000',
-    off: '#fff',
-    pad: 4,
-    xmlDeclaration: false,
-  });
 }

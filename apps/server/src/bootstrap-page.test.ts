@@ -9,17 +9,10 @@ const DATA = {
 const APP = { versionName: '1.4.0-canary.7', sha256: 'abcd'.repeat(16) };
 
 describe('bootstrapPage', () => {
-  it('shows a phone the pairing QR code', () => {
-    const html = bootstrapPage({ ...DATA, pairingQr: 'http://192.168.1.5:8088/#v=1' });
+  it('offers the app, with its version and SHA-256, and says where its camera opens this page', () => {
+    const html = bootstrapPage({ ...DATA, app: APP });
 
     expect(html).toContain(ru.bootstrap.phoneHeading);
-    expect(html).toContain(ru.bootstrap.phoneIntro);
-    expect(html).toContain('<div class="qr"><svg ');
-  });
-
-  it('offers the app, with its version and SHA-256, and says the QR code opens this page', () => {
-    const html = bootstrapPage({ ...DATA, pairingQr: 'http://192.168.1.5:8088/#v=1', app: APP });
-
     expect(html).toContain(ru.bootstrap.appIntro);
     expect(html).toContain(ru.bootstrap.appQrHint);
     expect(html).toContain('<a class="button" href="/motoservice.apk" download>');
@@ -28,18 +21,20 @@ describe('bootstrapPage', () => {
     expect(html).toContain(ru.bootstrap.appChecksumHint);
   });
 
-  it('offers the app without naming a QR code when the server has no LAN address', () => {
+  // Over plain HTTP, whoever controls the LAN could swap in their own CA (#32).
+  it('shows no pairing QR code, and sends a phone to the owner for one', () => {
     const html = bootstrapPage({ ...DATA, app: APP });
 
-    expect(html).toContain(ru.bootstrap.appIntro);
-    expect(html).not.toContain(ru.bootstrap.appQrHint);
+    expect(html).toContain(ru.bootstrap.phoneIntro);
     expect(html).not.toContain('<svg');
+    expect(html).not.toContain('#v=');
   });
 
-  it('leaves out the phone part without a LAN address or an app', () => {
+  it('says where to pair a phone even when the release carries no app', () => {
     const html = bootstrapPage(DATA);
 
-    expect(html).not.toContain(ru.bootstrap.phoneHeading);
-    expect(html).not.toContain('<svg');
+    expect(html).toContain(ru.bootstrap.phoneIntro);
+    expect(html).not.toContain(ru.bootstrap.appIntro);
+    expect(html).not.toContain('motoservice.apk');
   });
 });

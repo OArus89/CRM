@@ -1,5 +1,6 @@
+import { correction, generate } from 'lean-qr';
 import { describe, expect, it } from 'vitest';
-import { PAIRING_QR_VERSION, pairingQrText, qrSvg } from './pairing-qr.ts';
+import { PAIRING_QR_VERSION, pairingQrText } from './pairing-qr.ts';
 
 const FINGERPRINT =
   '08:FE:E1:18:C1:39:AD:DA:66:A4:79:39:B2:61:29:71:CB:9B:8E:BE:E7:18:27:7B:BD:BF:1E:FB:CC:E7:1B:F1';
@@ -52,7 +53,8 @@ describe('pairingQrText', () => {
   });
 
   // pairingHosts names at most three addresses and the mDNS name. Version 15 is 77 modules a
-  // side: about 1 mm each on a PC screen, which any phone camera reads.
+  // side: about 1 mm each on a PC screen, which any phone camera reads. The owner's screen draws
+  // the code with this error correction (packages/ui/src/qr.ts).
   it('stays easy to scan with the most a server puts in it', () => {
     const ipv6 = (last: string) => `fd12:3456:789a:bcde:f012:3456:789a:${last}`;
     const text = pairingQrText({
@@ -63,18 +65,6 @@ describe('pairingQrText', () => {
       code: 'K7Q2-M9XD',
     });
 
-    const side = Number(/viewBox="-4 -4 (\d+)/.exec(qrSvg(text))?.[1]) - 8;
-    expect(side).toBeLessThanOrEqual(77);
-  });
-});
-
-describe('qrSvg', () => {
-  it('draws black modules on white, with a quiet zone', () => {
-    const svg = qrSvg('MS1:wo:1');
-
-    expect(svg.startsWith('<svg ')).toBe(true);
-    expect(svg).toContain('viewBox="-4 -4 ');
-    expect(svg).toContain('fill="#fff"');
-    expect(svg).toContain('<path');
+    expect(generate(text, { minCorrectionLevel: correction.M }).size).toBeLessThanOrEqual(77);
   });
 });
