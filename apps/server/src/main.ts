@@ -1,6 +1,7 @@
 // The composition root: `pnpm dev` runs this file directly, and the server bundle is built from it.
 import { setupStage } from '@motoservice/api';
 import { closeDatabase, loadMigrations, MIGRATIONS_DIR } from '@motoservice/db';
+import { startBackups } from './backups/schedule.ts';
 import { keepChangesOnceCurrent, openServiceDatabase } from './database/open.ts';
 import { currentHostProfile } from './host/index.ts';
 import { readLauncherState, readPending } from './launcher-files.ts';
@@ -12,13 +13,14 @@ import { startUpdater, type Updater } from './updates/updater.ts';
 import { SERVER_VERSION } from './version.ts';
 
 const profile = currentHostProfile();
+const migrations = loadMigrations(MIGRATIONS_DIR);
 // Before the server listens and reports ready (architecture §8, step 5). An installed server runs
 // under the launcher, whose files say which changes to the database to keep; a development one
 // doesn't.
 const database = await openServiceDatabase({
   dataDir: profile.dataDir,
   version: SERVER_VERSION,
-  migrations: loadMigrations(MIGRATIONS_DIR),
+  migrations,
   launcher:
     profile.updates === undefined
       ? undefined
@@ -37,6 +39,19 @@ const server = await startServer({
   serverVersion: SERVER_VERSION,
   logger: true,
 });
+// The day's backup (architecture §15), looked for a minute after the start, then every ten.
+const backups = startBackups({
+  db: database,
+  dataDir: profile.dataDir,
+  appVersion: SERVER_VERSION,
+  migrations,
+  log: {
+    info: (message) => server.log.info(message),
+    warn: (message) => server.log.warn(message),
+  },
+  firstCheckAfterMs: 60_000,
+  checkEveryMs: 10 * 60_000,
+});
 
 let updater: Updater | undefined;
 let stopping = false;
@@ -52,9 +67,9 @@ const shutDown = (code: number): void => {
   void updater?.stop();
   // A request that never ends must not keep the server from exiting, nor a restart from happening.
   setTimeout(() => process.exit(code), CLOSE_GRACE_MS).unref();
-  // The exit code is the request to the launcher, so it stands even when closing fails.
-  server
-    .close()
+  // The exit code is the request to the launcher, so it stands even when closing fails. A backup
+  // under way finishes first, unless it takes longer than the grace.
+  Promise.all([server.close(), backups.stop()])
     .then(() => closeDatabase(database))
     .then(
       () => process.exit(code),

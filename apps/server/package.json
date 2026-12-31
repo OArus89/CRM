@@ -14,6 +14,7 @@
     "@motoservice/api": "workspace:*",
     "@motoservice/contracts": "workspace:*",
     "@motoservice/db": "workspace:*",
+    "@motoservice/domain": "workspace:*",
     "@motoservice/i18n": "workspace:*",
     "fastify": "^5.12.10",
     "tar": "^8.2.3",

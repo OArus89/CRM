@@ -235,6 +235,9 @@ importers:
       '@motoservice/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@motoservice/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
       '@motoservice/i18n':
         specifier: workspace:*
         version: link:../../packages/i18n
