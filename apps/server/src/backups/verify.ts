@@ -1,0 +1,158 @@
+import {
+  closeDatabase,
+  integrityProblems,
+  openDatabase,
+  planMigrations,
+  type Migration,
+} from '@motoservice/db';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import path from 'node:path';
+import * as tar from 'tar';
+import {
+  BackupError,
+  DATABASE_ENTRY,
+  isBackedUpFolder,
+  isBackedUpPath,
+  MANIFEST_ENTRY,
+  manifestSchema,
+  type BackupManifest,
+} from './manifest.ts';
+import { describeFolder } from './tree.ts';
+
+/** What checking a backup found: its manifest, if it could be read, and what is wrong with it. */
+export type BackupCheck = {
+  readonly manifest?: BackupManifest | undefined;
+  /** None when the backup is sound. */
+  readonly problems: readonly string[];
+};
+
+/**
+ * Checks the backup FILE without restoring it (architecture §15): it is unpacked into a scratch
+ * folder in SCRATCH_DIR, then checked as `checkUnpacked` does, and the scratch folder goes. What
+ * is wrong with the backup is reported; what goes wrong on the server, such as a missing FILE or a
+ * full disk, is thrown.
+ */
+export async function verifyBackup(
+  file: string,
+  options: { readonly scratchDir: string; readonly migrations: readonly Migration[] },
+): Promise<BackupCheck> {
+  let unpacked: string;
+  try {
+    unpacked = await unpackBackup(file, options.scratchDir);
+  } catch (error) {
+    if (error instanceof BackupError) return { problems: [error.message] };
+    throw error;
+  }
+  try {
+    return await checkUnpacked(unpacked, options.migrations);
+  } finally {
+    await rm(unpacked, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Unpacks the backup FILE into a new folder in INTO_DIR, and returns that folder. Only the
+ * manifest, the database and the files and folders under a backup's folders come out: any other
+ * entry, such as a link or a path outside, makes it throw a BackupError, and nothing stays. So
+ * does an archive that can't be read, such as one cut short.
+ */
+export async function unpackBackup(file: string, intoDir: string): Promise<string> {
+  const unpacked = await mkdtemp(path.join(intoDir, '.unpack-'));
+  try {
+    const refused: string[] = [];
+    await tar.x({
+      file,
+      cwd: unpacked,
+      strict: true,
+      filter: (entry, { type }) => {
+        const allowed =
+          type === 'File'
+            ? entry === MANIFEST_ENTRY || isBackedUpPath(entry)
+            : type === 'Directory' && isBackedUpFolder(entry);
+        if (!allowed) refused.push(entry);
+        return allowed;
+      },
+    });
+    if (refused.length > 0) {
+      throw new BackupError(`it holds what no backup holds: ${refused.join(', ')}`);
+    }
+    return unpacked;
+  } catch (error) {
+    await rm(unpacked, { recursive: true, force: true });
+    throw isUnreadable(error) ? new BackupError(`it can't be read: ${String(error)}`) : error;
+  }
+}
+
+/** An error of tar or zlib about the archive's content, not of the file system. */
+function isUnreadable(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && (code.startsWith('TAR_') || code.startsWith('Z_'));
+}
+
+/**
+ * Checks an unpacked backup: its manifest; each file it lists, there with its size and SHA-256,
+ * and nothing else; then its database, which must suit MIGRATIONS (none newer, none changed) and
+ * pass `PRAGMA integrity_check` and `foreign_key_check`. Opening the database for the check turns
+ * on WAL in the copy, as the server does with its own.
+ */
+export async function checkUnpacked(
+  unpacked: string,
+  migrations: readonly Migration[],
+): Promise<BackupCheck> {
+  let manifest: BackupManifest;
+  try {
+    const text = await readFile(path.join(unpacked, MANIFEST_ENTRY), 'utf8');
+    manifest = manifestSchema.parse(JSON.parse(text));
+  } catch (error) {
+    return { problems: [`its manifest is missing or can't be read: ${String(error)}`] };
+  }
+
+  const problems: string[] = [];
+  let described: Awaited<ReturnType<typeof describeFolder>>;
+  try {
+    described = await describeFolder(unpacked, [MANIFEST_ENTRY]);
+  } catch (error) {
+    // Its own modes can make a file unreadable, such as one of mode 000; anything else is the
+    // server's.
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== 'EACCES' && code !== 'EPERM') throw error;
+    return { manifest, problems: [`its files can't be read: ${String(error)}`] };
+  }
+  const { files, others } = described;
+  const found = new Map(files.map((entry) => [entry.path, entry]));
+  for (const expected of manifest.files) {
+    const actual = found.get(expected.path);
+    if (actual === undefined) {
+      problems.push(`${expected.path} is missing`);
+    } else if (actual.size !== expected.size || actual.sha256 !== expected.sha256) {
+      problems.push(`${expected.path} is not as it was saved`);
+    }
+    found.delete(expected.path);
+  }
+  for (const extra of [...found.keys(), ...others])
+    problems.push(`${extra} is not in its manifest`);
+  if (!manifest.files.some((entry) => entry.path === DATABASE_ENTRY)) {
+    problems.push('it holds no database');
+  }
+  if (problems.length > 0) return { manifest, problems };
+
+  try {
+    const db = openDatabase(path.join(unpacked, DATABASE_ENTRY));
+    try {
+      const plan = planMigrations(db, migrations);
+      if (plan.schemaVersion !== manifest.schemaVersion) {
+        problems.push(
+          `its database has schema version ${plan.schemaVersion}, not ${manifest.schemaVersion} as its manifest says`,
+        );
+      }
+      problems.push(...integrityProblems(db));
+    } finally {
+      closeDatabase(db);
+    }
+  } catch (error) {
+    problems.push(
+      `its database can't be used: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  return { manifest, problems };
+}

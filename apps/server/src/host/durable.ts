@@ -23,7 +23,8 @@ export async function syncToDisk(target: string): Promise<void> {
  * gets MODE, less the umask; Windows, where only development runs, ignores it.
  */
 export async function replaceFileDurably(file: string, text: string, mode = 0o666): Promise<void> {
-  const temporary = `${file}.${randomBytes(6).toString('hex')}`;
+  // Named *.tmp, as every file is while it is written, so that a backup leaves it out (§9).
+  const temporary = `${file}.${randomBytes(6).toString('hex')}.tmp`;
   const handle = await open(temporary, 'wx', mode);
   try {
     await handle.writeFile(text);
