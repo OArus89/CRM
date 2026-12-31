@@ -1,8 +1,8 @@
-import { existsSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
-import { backupDatabase, integrityProblems } from './database.ts';
+import { backupDatabase, integrityProblems, openDatabaseToRead } from './database.ts';
 import { temporaryDatabase, temporaryDirectory } from './test-support.ts';
 
 describe('openDatabase', () => {
@@ -13,6 +13,28 @@ describe('openDatabase', () => {
     expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
     expect(db.pragma('synchronous', { simple: true })).toBe(1);
     expect(db.pragma('busy_timeout', { simple: true })).toBe(5000);
+  });
+});
+
+describe('openDatabaseToRead', () => {
+  it('reads a database, its WAL included, and leaves both as they were', () => {
+    const db = temporaryDatabase();
+    db.exec('CREATE TABLE clients (id TEXT PRIMARY KEY) STRICT');
+    db.prepare("INSERT INTO clients VALUES ('c1')").run();
+    // As a power loss leaves them: the row only in the WAL.
+    const file = path.join(temporaryDirectory(), 'kept.db');
+    copyFileSync(db.name, file);
+    copyFileSync(`${db.name}-wal`, `${file}-wal`);
+    const [before, walBefore] = [readFileSync(file), readFileSync(`${file}-wal`)];
+
+    const kept = openDatabaseToRead(file);
+    const rows = kept.prepare('SELECT id FROM clients').all();
+    expect(() => kept.exec("INSERT INTO clients VALUES ('c2')")).toThrow(/readonly/);
+    kept.close();
+
+    expect(rows).toEqual([{ id: 'c1' }]);
+    expect(readFileSync(file)).toEqual(before);
+    expect(readFileSync(`${file}-wal`)).toEqual(walBefore);
   });
 });
 

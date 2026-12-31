@@ -139,8 +139,8 @@ data class ApiError(
         /**
          * A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED,
          * DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, INVALID_PAIRING_CODE,
-         * WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, NOT_FOUND, CONFLICT,
-         * OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED,
+         * WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, SAFE_MODE, NOT_FOUND,
+         * CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED,
          * BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, WRONG_PASSWORD, INTERNAL
          */
         val code: String,
@@ -346,6 +346,18 @@ data class SessionWorkshop(
 )
 
 @Serializable
+data class SetupBackups(
+    /**
+     * The backups in the server's backups folder, the newest first
+     */
+    val backups: List<Backup>,
+    /**
+     * The latest restore, which the server carried out as it started; null if none
+     */
+    val lastRestore: BackupRestore?,
+)
+
+@Serializable
 data class SetupDeviceInput(
     /**
      * A name for the PC that sets the server up, which becomes its first device
@@ -388,6 +400,27 @@ data class SetupRequestInput(
 }
 
 @Serializable
+data class SetupRestoreDeviceInput(
+    /**
+     * A name for the PC that asks for the restore: the restored data pairs it as a new device
+     */
+    val name: String,
+)
+
+@Serializable
+data class SetupRestoreRequestInput(
+    /**
+     * The setup code, such as 7KQ4-M2XD-9H3B, in any case and with or without its hyphens
+     */
+    val code: String,
+    /**
+     * The backup's name, as the list gives it
+     */
+    val backup: String,
+    val device: SetupRestoreDeviceInput,
+)
+
+@Serializable
 data class SetupResult(
     val user: User,
     /**
@@ -427,6 +460,12 @@ data class SetupState(
      * PC sets it up with the setup code.
      */
     val needed: Boolean,
+    /**
+     * Whether the server runs in safe mode: it found its database damaged as it started, so it
+     * serves none of the workshop's data and offers only to restore a backup (POST /setup/restore).
+     * It then waits to be set up as well, but refuses a setup.
+     */
+    val safeMode: Boolean,
 )
 
 @Serializable

@@ -12,12 +12,13 @@ import { ormOf, recordAudit, schema, transaction, type Sqlite } from '@motoservi
 import { eq } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { open, type FileHandle } from 'node:fs/promises';
-import type { ApiContext, BackupService, RestoreResult } from '../../options.ts';
+import type { ApiContext, BackupService } from '../../options.ts';
 import { callerOf } from '../../platform/access.ts';
 import type { Caller } from '../../platform/auth/caller.ts';
 import { verifyPassword } from '../../platform/auth/secrets.ts';
 import { GuessThrottle } from '../../platform/auth/throttle.ts';
 import { ApiError } from '../../platform/errors.ts';
+import { restoreOf, restoreRefusal } from './answers.ts';
 
 /** Wrong passwords a user, or a device, may give to confirm a restore before it must wait. */
 const CONFIRMATION_LIMIT = 5;
@@ -173,64 +174,25 @@ export const backupsRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, cloc
 
       const outcome = await service.requestRestore(name, {
         requestedBy: { userId: caller.user.id, deviceId: caller.device.id },
+        newDevice: null,
       });
-      switch (outcome.kind) {
-        case 'requested':
-          // Asked for, the restore happens at the next start, whatever fails now: the server
-          // restarts once the answer is out, or at once should the client have gone meanwhile,
-          // and the answer says so.
-          if (reply.raw.destroyed) service.restart();
-          else reply.raw.once('close', () => service.restart());
-          try {
-            audit(db, caller, clock(), 'backup.restore_requested', name);
-          } catch (error) {
-            request.log.error({ err: error }, 'The audit log could not record a restore request');
-          }
-          return reply.code(202).send({ restarting: true });
-        case 'not-found':
-          throw new ApiError('NOT_FOUND', 404, 'No such backup');
-        case 'damaged':
-          throw new ApiError(
-            'BACKUP_DAMAGED',
-            422,
-            "The backup failed its check, so it can't be restored",
-          );
-        case 'before-setup':
-          throw new ApiError(
-            'BACKUP_BEFORE_SETUP',
-            422,
-            'The backup was made before the setup and holds no workshop, so it is not restored',
-          );
-        case 'no-space':
-          throw new ApiError(
-            'BACKUP_NO_SPACE',
-            507,
-            'There is too little free disk space to unpack the backup',
-          );
-        case 'pending':
-          throw new ApiError('CONFLICT', 409, 'A restore is already under way');
-        case 'stopped':
-          throw new ApiError('INTERNAL', 503, 'The server is stopping');
-        case 'failed':
-          request.log.error({ err: outcome.error }, 'A restore could not be asked for');
-          throw new ApiError('INTERNAL', 500, 'The restore could not be asked for');
+      if (outcome.kind !== 'requested') throw restoreRefusal(outcome, request.log);
+      // Asked for, the restore happens at the next start, whatever fails now: the server restarts
+      // once the answer is out, or at once should the client have gone meanwhile, and the answer
+      // says so.
+      if (reply.raw.destroyed) service.restart();
+      else reply.raw.once('close', () => service.restart());
+      try {
+        audit(db, caller, clock(), 'backup.restore_requested', name);
+      } catch (error) {
+        request.log.error({ err: error }, 'The audit log could not record a restore request');
       }
+      return reply.code(202).send({ restarting: true });
     },
   });
 
   return Promise.resolve();
 };
-
-/** The latest restore, as a client sees it. */
-function restoreOf(result: RestoreResult) {
-  return {
-    at: result.at,
-    backupName: result.backup,
-    backupCreatedAt: result.backupCreatedAt,
-    outcome: result.outcome,
-    reason: result.reason,
-  };
-}
 
 /** Whether PASSWORD is the user's own. */
 async function passwordMatches(db: Sqlite, userId: string, password: string): Promise<boolean> {

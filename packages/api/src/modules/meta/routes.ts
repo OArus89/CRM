@@ -11,7 +11,7 @@ export const metaRoutes: FastifyPluginAsyncZod<ApiOptions> = (app, options) => {
   app.route({
     method: 'GET',
     url: '/meta',
-    config: { access: { public: true } },
+    config: { access: { public: true }, servedInSafeMode: true },
     schema: {
       operationId: 'getMeta',
       summary: 'The server release and the Android app versions it supports',

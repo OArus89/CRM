@@ -7,7 +7,7 @@ import { metaRoutes } from './modules/meta/routes.ts';
 import { scanRoutes } from './modules/scan/routes.ts';
 import { setupRoutes } from './modules/setup/routes.ts';
 import type { ApiContext, ApiOptions } from './options.ts';
-import { enforceRouteAccess, type RouteRecord } from './platform/access.ts';
+import { enforceRouteAccess, safeModeGate, type RouteRecord } from './platform/access.ts';
 import { authenticate, DEFAULT_AUTH_SETTINGS } from './platform/auth/caller.ts';
 import { credentialsOf } from './platform/auth/credentials.ts';
 import { installErrorHandlers } from './platform/errors.ts';
@@ -54,8 +54,10 @@ export async function registerApi(
     setupCode: options.setupCode,
     pairing: options.pairing ?? (() => undefined),
     backups: options.backups ?? (() => undefined),
+    safeMode: options.safeMode ?? false,
   };
   let setupCode = options.setupCode;
+  if (context.safeMode) safeModeGate(app);
   const routes = enforceRouteAccess(app, (request) => {
     const authentication = authenticate(
       context.db,

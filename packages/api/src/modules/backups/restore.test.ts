@@ -228,6 +228,39 @@ describe('finishRestore', () => {
     ]);
   });
 
+  it('pairs a PC that asked with the setup code, which no user of the backup asked from', () => {
+    const officeNew = { ...OFFICE, lastSeenAt: null, createdAt: TEST_NOW + 50_000 };
+    finishRestore(db, {
+      ...restored({ ...NOTHING, requestingDevice: officeNew }),
+      requestedBy: null,
+    });
+
+    expect(
+      db
+        .prepare(
+          'SELECT workshop_id, kind, name, credential_hash, last_seen_at, revoked_at FROM devices WHERE id = ?',
+        )
+        .get(OFFICE.id),
+    ).toEqual({
+      workshop_id: workshopId,
+      kind: 'pc',
+      name: 'Office',
+      credential_hash: 'hash-office',
+      last_seen_at: null,
+      revoked_at: null,
+    });
+    expect(auditRows()).toEqual([
+      expect.objectContaining({
+        action: 'device.paired',
+        actor_id: null,
+        device_id: OFFICE.id,
+        entity_type: 'device',
+        entity_id: OFFICE.id,
+      }),
+      expect.objectContaining({ action: 'backup.restored', actor_id: null, device_id: OFFICE.id }),
+    ]);
+  });
+
   it('leaves the device that asked as the backup has it, should it know it by its ID or its credential', () => {
     const known = db
       .prepare('SELECT id, name, credential_hash FROM devices WHERE id = ?')

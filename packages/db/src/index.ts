@@ -10,6 +10,7 @@ export {
   backupDatabase,
   closeDatabase,
   integrityProblems,
+  openDatabaseToRead,
   openDatabase,
   type Sqlite,
 } from './database.ts';

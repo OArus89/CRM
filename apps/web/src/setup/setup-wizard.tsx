@@ -12,14 +12,15 @@ import {
 } from '@motoservice/domain';
 import { fill, plural, ru } from '@motoservice/i18n';
 import { Alert, Button, Field, Input, Select } from '@motoservice/ui';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ACCESS_KEY, currentSession, setAccess } from '../api/auth.ts';
 import { endsSession, isRefusal, ServerUnreachableError } from '../api/client.ts';
-import { setUp, setupQuery } from '../api/setup.ts';
+import { setUp, setupBackupsQuery, setupQuery } from '../api/setup.ts';
 import { AuthPage } from '../auth/auth-page.tsx';
 import { minutesToWait } from '../auth/sign-in-form.tsx';
 import type { SentSetup } from './recovery-code-screen.tsx';
+import { LastRestoreFailed } from './restore-at-setup.tsx';
 import { browserTimeZone, timeZoneOptions } from './time-zones.ts';
 import { typedCode } from './typed-code.ts';
 
@@ -62,13 +63,18 @@ class SupersededError extends Error {
  * SENT is the setup that went through, which the gate keeps (ON_SENT) until the PC's session
  * works: a retry then only asks for the session again, so that a lost answer to that request
  * never sends the setup again, and the fields stay as they were sent.
+ *
+ * Its first step offers, by ON_RESTORE, to restore a backup instead, as a server that replaces
+ * another does (architecture §15).
  */
 export function SetupWizard({
   sent,
   onSent,
+  onRestore,
 }: {
   readonly sent: SentSetup | null;
   readonly onSent: (setup: SentSetup | null) => void;
+  readonly onRestore: () => void;
 }) {
   const queryClient = useQueryClient();
   const [step, setStep] = useState(0);
@@ -339,8 +345,29 @@ export function SetupWizard({
           </div>
         </fieldset>
       </form>
+      {step === 0 && sent === null && (
+        <div className="space-y-3 border-t pt-4">
+          <FailedRestore />
+          <p className="text-sm text-muted-foreground">{ru.app.setup.restore.offer}</p>
+          <Button variant="outline" disabled={settingUp.isPending} onClick={onRestore}>
+            {ru.app.setup.restore.start}
+          </Button>
+        </div>
+      )}
     </AuthPage>
   );
+}
+
+/**
+ * The latest restore, should it have failed: one asked for in place of the setup brings the PC
+ * back here once the server is up again, and nothing else would say why.
+ */
+function FailedRestore() {
+  const backups = useQuery(setupBackupsQuery);
+  const [timeZone] = useState(browserTimeZone);
+  const lastRestore = backups.data?.lastRestore ?? null;
+  if (lastRestore === null || lastRestore.outcome !== 'failed') return null;
+  return <LastRestoreFailed restore={lastRestore} timeZone={timeZone} />;
 }
 
 function mistakesIn(draft: Draft, fields: readonly FieldName[]): Mistakes {

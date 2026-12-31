@@ -259,6 +259,7 @@ export async function buildTestApi(
 /** A test API for a server that is not set up yet, and how often its setup code was spent. */
 export interface FreshTestApi {
   readonly app: FastifyInstance;
+  readonly routes: readonly RouteRecord[];
   readonly db: Sqlite;
   readonly clock: TestClock;
   readonly spent: () => number;
@@ -266,12 +267,16 @@ export interface FreshTestApi {
 
 /**
  * A ready API instance for a server that is not set up yet: its database holds no workshop, and
- * SETUP_CODE sets it up, unless it is null. SPEND stands in for removing the code's file.
+ * SETUP_CODE sets it up, unless it is null. SPEND stands in for removing the code's file. In SAFE_MODE
+ * it is a server that found its database damaged, as its empty one stands in for it.
  */
 export async function buildFreshTestApi(
   options: {
     readonly setupCode?: string | null;
     readonly spend?: () => Promise<void>;
+    /** The backups; none unless given. */
+    readonly backups?: () => BackupService | undefined;
+    readonly safeMode?: boolean;
   } = {},
 ): Promise<FreshTestApi> {
   const db = migratedDatabase();
@@ -289,16 +294,18 @@ export async function buildFreshTestApi(
           },
         };
   const app = Fastify();
-  await registerApi(app, {
+  const routes = await registerApi(app, {
     serverVersion: TEST_SERVER_VERSION,
     latestApp: TEST_APP,
     database: db,
     setupCode,
     clock: () => clock.now,
+    backups: options.backups,
+    safeMode: options.safeMode,
   });
   app.addHook('onClose', () => db.close());
   await app.ready();
-  return { app, db, clock, spent: () => spent };
+  return { app, routes, db, clock, spent: () => spent };
 }
 
 /** A user who holds PRESETS, signed in on a new device: the headers their requests carry. */

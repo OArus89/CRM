@@ -31,6 +31,8 @@ export type StartOptions = {
   readonly logger: FastifyServerOptions['logger'];
   /** The backups, once they run (backups/schedule.ts); undefined before that. */
   readonly backups?: () => BackupService | undefined;
+  /** Whether the server runs in safe mode, on an empty DATABASE (architecture §15). */
+  readonly safeMode?: boolean;
 };
 
 /** Where the HTTPS origin serves the APK (architecture §6). */
@@ -73,6 +75,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     setupCode: options.setupCode,
     pairing: () => pairing,
     backups: options.backups,
+    safeMode: options.safeMode,
   });
   await registerAppDownload(api, APP_PATH, appRelease);
   await registerWebUi(api, webDir);
@@ -105,7 +108,11 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     );
     // Until the owner decides how a production image's owner gets the code (architecture §19,
     // O14), it is in the journal too, and in a file that install.sh prints.
-    if (options.setupCode !== undefined) {
+    if (options.setupCode !== undefined && options.safeMode === true) {
+      api.log.warn(
+        `Safe mode: the database is damaged. On a PC, open the CRM and restore a backup with the setup code ${options.setupCode.code}`,
+      );
+    } else if (options.setupCode !== undefined) {
       api.log.info(
         `The setup is not done. On the first PC, open the CRM and set up the workshop with the setup code ${options.setupCode.code}`,
       );

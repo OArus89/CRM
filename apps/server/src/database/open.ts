@@ -42,12 +42,46 @@ export type DatabaseOptions = {
 };
 
 /**
+ * A database that fails its integrity check, or that SQLite finds damaged, or no database at all,
+ * as the server opens it: the current version then starts in safe mode (architecture §15).
+ */
+export class DatabaseDamagedError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'DatabaseDamagedError';
+  }
+}
+
+/**
+ * ERROR as a DatabaseDamagedError when it is SQLite's own for a damaged file, WHAT being the file;
+ * as it is otherwise.
+ */
+function damageOf(error: unknown, what = 'the database'): unknown {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code !== 'string') return error;
+  if (code !== 'SQLITE_NOTADB' && !code.startsWith('SQLITE_CORRUPT')) return error;
+  const message = error instanceof Error ? error.message : String(error);
+  return new DatabaseDamagedError(`SQLite finds ${what} damaged: ${message}`, { cause: error });
+}
+
+/** Throws a DatabaseDamagedError when DB fails its integrity check. */
+function checkIntact(db: Sqlite): void {
+  const problems = integrityProblems(db);
+  if (problems.length > 0) {
+    throw new DatabaseDamagedError(
+      `The database fails its integrity check: ${problems.join('; ')}`,
+    );
+  }
+}
+
+/**
  * Opens the database for this server, migrated to its schema and checked. A change is tentative
  * until the launcher makes the version that made it current. Each start first keeps the changes of
  * the current version, then undoes the tentative changes of any other version: whatever version
  * starts next, the previous one in place of a failed update, or a newer one, sees the database as
  * that update found it (architecture §8, step 6). It throws when it can't, and for a database newer
- * than this server, unless install.sh --downgrade asked for this version (step 7).
+ * than this server, unless install.sh --downgrade asked for this version (step 7). A database that
+ * is damaged throws a DatabaseDamagedError.
  */
 export async function openServiceDatabase(options: DatabaseOptions): Promise<Sqlite> {
   const { dataDir, migrations, launcher } = options;
@@ -61,7 +95,12 @@ export async function openServiceDatabase(options: DatabaseOptions): Promise<Sql
     changes = await undoTentativeChanges(options, changes);
   }
 
-  let db = openDatabase(file);
+  let db: Sqlite;
+  try {
+    db = openDatabase(file);
+  } catch (error) {
+    throw damageOf(error);
+  }
   try {
     let plan: MigrationPlan;
     try {
@@ -72,18 +111,19 @@ export async function openServiceDatabase(options: DatabaseOptions): Promise<Sql
       db = openDatabase(file);
       plan = planMigrations(db, migrations);
     }
-    if (plan.pending.length > 0) changes = await migrate(options, db, plan, changes);
-    const problems = integrityProblems(db);
-    if (problems.length > 0) {
-      throw new Error(
-        `The database fails its integrity check, so the server doesn't start: ${problems.join('; ')}`,
-      );
+    // Checked before a migration too, so that a damaged database never gets a change: an update's
+    // trial that meets it fails with nothing to undo, and the current version, starting in its
+    // place, starts in safe mode (architecture §15).
+    checkIntact(db);
+    if (plan.pending.length > 0) {
+      changes = await migrate(options, db, plan, changes);
+      checkIntact(db);
     }
     await pruneCopies(dataDir, changes);
     return db;
   } catch (error) {
     if (db.open) db.close();
-    throw error;
+    throw damageOf(error);
   }
 }
 
@@ -180,6 +220,19 @@ function isDamaged(error: unknown): boolean {
  */
 export function keptAtStart(launcher: DatabaseOptions['launcher'], version: string): boolean {
   return launcher === undefined || launcher.state.current === version;
+}
+
+/**
+ * Whether ERROR, which openServiceDatabase threw, starts this VERSION, which LAUNCHER runs, in safe
+ * mode (architecture §15): a damaged database, as the current version finds it. A trial of an
+ * update fails instead, so that the launcher starts the current version in its place.
+ */
+export function startsInSafeMode(
+  error: unknown,
+  launcher: DatabaseOptions['launcher'],
+  version: string,
+): boolean {
+  return error instanceof DatabaseDamagedError && keptAtStart(launcher, version);
 }
 
 /** When to look whether the launcher has made this version current, after it reported ready. */
@@ -348,7 +401,9 @@ async function makeCopy(db: Sqlite, dataDir: string, name: string): Promise<void
 
 /**
  * Copies NAME into the scratch file beside the database, and checks it there: it must be sound, and
- * hold no migration this server doesn't know. Returns the scratch file, through to the disk.
+ * hold no migration this server doesn't know. Returns the scratch file, through to the disk. A
+ * damaged copy is a DatabaseDamagedError, as the database would be: the database it would replace
+ * stays as it is, and the current version starts in safe mode (ADR 0002).
  */
 async function checkedCopy(options: DatabaseOptions, name: string): Promise<string> {
   const scratch = path.join(options.dataDir, SCRATCH_FILE);
@@ -358,13 +413,15 @@ async function checkedCopy(options: DatabaseOptions, name: string): Promise<stri
   try {
     check = openDatabase(scratch);
     const problems = integrityProblems(check);
-    if (problems.length > 0) throw new Error(`${name} is damaged: ${problems.join('; ')}`);
+    if (problems.length > 0) {
+      throw new DatabaseDamagedError(`${name} fails its integrity check: ${problems.join('; ')}`);
+    }
     planMigrations(check, options.migrations);
     closeDatabase(check);
   } catch (error) {
     if (check?.open) check.close();
     await removeDatabaseFiles(scratch);
-    throw error;
+    throw damageOf(error, name);
   }
   await syncToDisk(scratch);
   return scratch;

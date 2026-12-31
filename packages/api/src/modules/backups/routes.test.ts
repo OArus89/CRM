@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   BackupOutcome,
   BackupService,
+  RestoreRequest,
   RestoreRequestOutcome,
   RestoreResult,
 } from '../../options.ts';
@@ -52,7 +53,7 @@ let running: boolean;
 let restoreOutcome: RestoreRequestOutcome;
 let restoreGate: (() => Promise<void>) | undefined;
 /** The restores asked for, as the service got them, and how often it was told to restart. */
-let restoreRequests: { name: string; requestedBy: { userId: string; deviceId: string } }[];
+let restoreRequests: ({ name: string } & RestoreRequest)[];
 let restarts: number;
 
 /** A stand-in for the server's backups: NEWEST is in FOLDER, OLDER is listed but gone. */
@@ -70,7 +71,7 @@ const backups: BackupService = {
       name === NEWEST.name || name === OLDER.name ? path.join(folder, name) : undefined,
     ),
   requestRestore: async (name, request) => {
-    restoreRequests.push({ name, requestedBy: request.requestedBy });
+    restoreRequests.push({ name, ...request });
     await restoreGate?.();
     return restoreOutcome;
   },
@@ -293,7 +294,11 @@ describe('POST /api/v1/backups/{name}/restore', () => {
     expect(response.statusCode).toBe(202);
     expect(response.json()).toEqual({ restarting: true });
     expect(restoreRequests).toEqual([
-      { name: NEWEST.name, requestedBy: { userId: owner.userId, deviceId: owner.deviceId } },
+      {
+        name: NEWEST.name,
+        requestedBy: { userId: owner.userId, deviceId: owner.deviceId },
+        newDevice: null,
+      },
     ]);
     expect(auditRows()).toEqual([
       {

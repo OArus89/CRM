@@ -2,7 +2,7 @@ import type { Backup } from '@motoservice/contracts';
 import { fill, formatDateTime, plural, ru } from '@motoservice/i18n';
 import { Alert, Button, Dialog, Field, Input } from '@motoservice/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { BACKUPS_KEY, backupsList, restoreBackup } from '../api/backups.ts';
 import {
   endsSession,
@@ -11,10 +11,7 @@ import {
   ServerUnreachableError,
 } from '../api/client.ts';
 import { minutesToWait } from '../auth/sign-in-form.tsx';
-
-/** How often the page asks whether the server is back, and after how long it calls that slow. */
-const POLL_MS = 2_000;
-const SLOW_MS = 5 * 60_000;
+import { Restarting } from './restarting.tsx';
 
 /** A restore the server has taken: what to tell the user, and the latest restore before it. */
 interface Restart {
@@ -60,7 +57,9 @@ export function RestoreDialog({
             onClose={onClose}
           />
         ) : (
-          <Restarting message={restart.message} since={restart.since} />
+          <div className="p-6">
+            <Restarting message={restart.message} since={restart.since} isBack={serverIsBack} />
+          </div>
         ))}
     </Dialog>
   );
@@ -149,59 +148,6 @@ function Confirmation({
 }
 
 /**
- * While the server restores a backup and restarts: it asks every few seconds whether the server
- * is back, and opens the page again once it is, so that nothing from the replaced data stays.
- */
-function Restarting({ message, since }: Restart) {
-  const text = ru.app.backups.restore;
-  const [slow, setSlow] = useState(false);
-  const heading = useRef<HTMLHeadingElement>(null);
-
-  // The button that had the focus is gone: the heading takes it, and a screen reader goes on there.
-  useEffect(() => heading.current?.focus(), []);
-
-  useEffect(() => {
-    let stopped = false;
-    const started = Date.now();
-    void (async () => {
-      while (!stopped) {
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-        if (stopped) return;
-        if (await serverIsBack(since)) {
-          window.location.reload();
-          return;
-        }
-        if (Date.now() - started >= SLOW_MS) setSlow(true);
-      }
-    })();
-    return () => {
-      stopped = true;
-    };
-  }, [since]);
-
-  return (
-    <div className="space-y-4 p-6">
-      <h2 ref={heading} tabIndex={-1} className="text-lg font-semibold outline-none">
-        {text.restartingHeading}
-      </h2>
-      <p role="status" className="text-sm text-muted-foreground">
-        {message}
-      </p>
-      {slow && (
-        // A way out: a server that never comes back, or one that keeps a finished restore's
-        // record and answers CONFLICT, which leaves nothing to wait for.
-        <>
-          <Alert variant="destructive">{text.slow}</Alert>
-          <div className="flex justify-end">
-            <Button onClick={() => window.location.reload()}>{text.reload}</Button>
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
-/**
  * Whether the server is back from the restore. Restored, it has signed everyone out; a restore
  * that failed leaves a lastRestore newer than SINCE. Until then the server answers as before, or
  * not at all.
@@ -211,7 +157,8 @@ async function serverIsBack(since: number | null): Promise<boolean> {
     const { lastRestore } = await backupsList();
     return lastRestore !== null && lastRestore.at !== since;
   } catch (error) {
-    return endsSession(error);
+    // Back in safe mode, as the server is when the database it restored is damaged.
+    return endsSession(error) || isRefusal(error, 'SAFE_MODE');
   }
 }
 

@@ -19,6 +19,11 @@ export type RouteAccess =
 declare module 'fastify' {
   interface FastifyContextConfig {
     access?: RouteAccess;
+    /**
+     * Whether a route under /api/ answers while the server runs in safe mode (architecture §15):
+     * only what restores a backup does, and meta. The others answer SAFE_MODE (safeModeGate).
+     */
+    servedInSafeMode?: boolean;
   }
   interface FastifyRequest {
     /** Who called a protected route, once the access check let them through; null on others. */
@@ -121,6 +126,34 @@ export function enforceRouteAccess(
   });
 
   return routes;
+}
+
+/**
+ * Makes every route under /api/ that isn't servedInSafeMode answer 503 SAFE_MODE, before its access
+ * check: a server in safe mode has an empty database (architecture §15), so a device would read
+ * DEVICE_NOT_PAIRED there as its pairing revoked, and a user a sign-in refused as a wrong password.
+ * The web UI and the app download stay. Call it before enforceRouteAccess, so that it runs first.
+ */
+export function safeModeGate(app: FastifyInstance): void {
+  app.addHook('onRequest', (request, _reply, done) => {
+    const url = request.routeOptions.url;
+    if (
+      request.is404 ||
+      url === undefined ||
+      !url.startsWith('/api/') ||
+      request.routeOptions.config.servedInSafeMode === true
+    ) {
+      done();
+      return;
+    }
+    done(
+      new ApiError(
+        'SAFE_MODE',
+        503,
+        'The server runs in safe mode: it found its database damaged, and only restores a backup (POST /setup/restore)',
+      ),
+    );
+  });
 }
 
 /** The caller of a protected route, which the access check has let through. */

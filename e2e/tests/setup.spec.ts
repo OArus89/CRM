@@ -132,7 +132,7 @@ test('the setup wizard sets up a new server, through a lost answer, and gives th
   await expect(panel.getByText(OWNER.displayName)).toBeVisible();
   // The setup is done: the server waits for none any more.
   const state = await page.request.get(`${freshServer.baseURL}/api/v1/setup`);
-  expect(await state.json()).toEqual({ needed: false });
+  expect(await state.json()).toEqual({ needed: false, safeMode: false });
 
   // Signing out, then in again on the PC the setup paired, with a wrong password first.
   await panel.getByRole('button', { name: ru.app.auth.signOut.action }).click();

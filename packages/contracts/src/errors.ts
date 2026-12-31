@@ -17,6 +17,7 @@ export const ERROR_CODES = [
   'FORBIDDEN',
   'ALREADY_SET_UP',
   'SETUP_IN_PROGRESS',
+  'SAFE_MODE',
   'NOT_FOUND',
   'CONFLICT',
   'OWN_DEVICE',

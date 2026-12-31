@@ -32,6 +32,13 @@ export const narrow = (page: Page): boolean => (page.viewportSize()?.width ?? 0)
 export interface FreshServer {
   readonly baseURL: string;
   readonly code: string;
+  /** Its data folder. */
+  readonly dataDir: string;
+  /**
+   * Stops the server, makes CHANGE to its data folder while it is stopped, and starts it again:
+   * the setup code it then has, as a server that is not set up, or is in safe mode, makes one.
+   */
+  restart(change?: () => Promise<void>): Promise<string>;
 }
 
 export const test = base.extend<{ signedIn: boolean; freshServer: FreshServer }>({
@@ -82,12 +89,27 @@ export const test = base.extend<{ signedIn: boolean; freshServer: FreshServer }>
       });
     };
     launch();
+    const baseURL = `https://127.0.0.1:${httpsPort}`;
+    // Written before the server listens (architecture §6, First run), and gone once it is set up.
+    const setupCode = async () =>
+      (await readFile(path.join(dataDir, 'setup-code'), 'utf8').catch(() => '')).trim();
     try {
-      const baseURL = `https://127.0.0.1:${httpsPort}`;
       await serving(baseURL, () => server?.exitCode !== null);
-      // Written before the server listens (architecture §6, First run).
-      const code = (await readFile(path.join(dataDir, 'setup-code'), 'utf8')).trim();
-      await use({ baseURL, code });
+      await use({
+        baseURL,
+        code: await setupCode(),
+        dataDir,
+        restart: async (change) => {
+          stopping = true;
+          server?.kill();
+          await exited;
+          await change?.();
+          stopping = false;
+          launch();
+          await serving(baseURL, () => server?.exitCode !== null);
+          return setupCode();
+        },
+      });
     } finally {
       stopping = true;
       server?.kill();

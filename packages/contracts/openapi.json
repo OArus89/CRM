@@ -196,6 +196,46 @@
           "device"
         ]
       },
+      "SetupRestoreDeviceInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "A name for the PC that asks for the restore: the restored data pairs it as a new device"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "SetupRestoreRequestInput": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "The setup code, such as 7KQ4-M2XD-9H3B, in any case and with or without its hyphens"
+          },
+          "backup": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[\\w.-]+$",
+            "description": "The backup's name, as the list gives it"
+          },
+          "device": {
+            "$ref": "#/components/schemas/SetupRestoreDeviceInput"
+          }
+        },
+        "required": [
+          "code",
+          "backup",
+          "device"
+        ]
+      },
       "SessionWorkshop": {
         "type": "object",
         "properties": {
@@ -614,7 +654,7 @@
             "properties": {
               "code": {
                 "type": "string",
-                "description": "A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, WRONG_PASSWORD, INTERNAL"
+                "description": "A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, SAFE_MODE, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, WRONG_PASSWORD, INTERNAL"
               },
               "message": {
                 "type": "string",
@@ -725,10 +765,40 @@
           "needed": {
             "type": "boolean",
             "description": "Whether the server still waits to be set up. Until it is, nobody can sign in, and the first PC sets it up with the setup code."
+          },
+          "safeMode": {
+            "type": "boolean",
+            "description": "Whether the server runs in safe mode: it found its database damaged as it started, so it serves none of the workshop's data and offers only to restore a backup (POST /setup/restore). It then waits to be set up as well, but refuses a setup."
           }
         },
         "required": [
-          "needed"
+          "needed",
+          "safeMode"
+        ]
+      },
+      "SetupBackups": {
+        "type": "object",
+        "properties": {
+          "backups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Backup"
+            },
+            "description": "The backups in the server's backups folder, the newest first"
+          },
+          "lastRestore": {
+            "nullable": true,
+            "description": "The latest restore, which the server carried out as it started; null if none",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BackupRestore"
+              }
+            ]
+          }
+        },
+        "required": [
+          "backups",
+          "lastRestore"
         ]
       },
       "SetupResult": {
@@ -824,11 +894,11 @@
     "/api/v1/setup": {
       "get": {
         "operationId": "getSetup",
-        "summary": "Whether the server still waits to be set up",
+        "summary": "Whether the server still waits to be set up, or runs in safe mode",
         "tags": [
           "setup"
         ],
-        "description": "True until the server has a workshop and has heard from a device it paired since: the answer to a setup may never have reached its PC, which then sets the server up again.",
+        "description": "needed is true until the server has a workshop and has heard from a device it paired since: the answer to a setup may never have reached its PC, which then sets the server up again. safeMode is true when the server found its database damaged as it started: it then serves none of the workshop's data, and every route but this one, GET /setup/backups, POST /setup/restore and GET /meta answers SAFE_MODE.",
         "responses": {
           "200": {
             "description": "Default Response",
@@ -858,7 +928,7 @@
         "tags": [
           "setup"
         ],
-        "description": "Takes the setup code that install.sh printed. The owner is signed in on this PC, which becomes the first paired device: a browser gets both credentials as cookies. A wrong code always gets INVALID_SETUP_CODE, and after too many an address gets RATE_LIMITED for a while. While another setup is being made, the answer is SETUP_IN_PROGRESS. Until a device reaches the server with its credential, a setup replaces the one before, as its answer may have been lost: the devices paired before are revoked. After that, the code is spent and the answer is ALREADY_SET_UP.",
+        "description": "Takes the setup code that install.sh printed. The owner is signed in on this PC, which becomes the first paired device: a browser gets both credentials as cookies. A wrong code always gets INVALID_SETUP_CODE, and after too many an address gets RATE_LIMITED for a while. While another setup is being made, or a backup restored in place of one (POST /setup/restore), the answer is SETUP_IN_PROGRESS, as it is once such a restore is taken. Until a device reaches the server with its credential, a setup replaces the one before, as its answer may have been lost: the devices paired before are revoked. After that, the code is spent and the answer is ALREADY_SET_UP. A server in safe mode answers SAFE_MODE: it only restores a backup (POST /setup/restore).",
         "requestBody": {
           "required": true,
           "content": {
@@ -876,6 +946,80 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SetupResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/setup/backups": {
+      "get": {
+        "operationId": "listSetupBackups",
+        "summary": "The backups a server can restore in place of its setup, or in safe mode",
+        "tags": [
+          "setup"
+        ],
+        "description": "While the server waits for its setup or runs in safe mode (GET /setup): the backups in its backups folder, the newest first, and what came of the latest restore. Once it is set up, the answer is ALREADY_SET_UP, and GET /backups lists them to whoever may see them.",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupBackups"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/setup/restore": {
+      "post": {
+        "operationId": "restoreAtSetup",
+        "summary": "Restores a backup in place of a setup, or in safe mode",
+        "tags": [
+          "setup"
+        ],
+        "description": "In place of a setup, restores a backup that GET /setup/backups lists: one of the server this one replaces, copied into its backups folder, or, in safe mode, one made before the database was damaged. It takes the setup code, as POST /setup does: INVALID_SETUP_CODE, RATE_LIMITED, ALREADY_SET_UP once the server is set up, and SETUP_IN_PROGRESS while a setup is being made or another restore checked. Then, as POST /backups/{name}/restore: BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_NO_SPACE, NOT_FOUND, and CONFLICT while a restore is under way. It answers, restarts and restores the backup. The PC that sends this becomes a device paired in the restored data: a browser gets its credential as a cookie, and signs in with an account of the backup.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetupRestoreRequestInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoreStarted"
                 }
               }
             }

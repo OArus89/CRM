@@ -7,14 +7,18 @@ import {
   type Sqlite,
 } from '@motoservice/db';
 import {
+  closeSync,
   copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
+  writeSync,
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,9 +27,11 @@ import { STATE_FILE } from '../launcher-files.ts';
 import { COPIES_DIR, readChanges, writeChanges } from './changes.ts';
 import {
   DATABASE_FILE,
+  DatabaseDamagedError,
   keepChangesOnceCurrent,
   KEPT_CHANGES,
   openServiceDatabase,
+  startsInSafeMode,
 } from './open.ts';
 
 /** The migrations of the versions below, in order: each version knows the first few. */
@@ -147,6 +153,34 @@ const addClient = (id: string) => (db: Sqlite) => {
 const addVehicle = (id: string, client: string) => (db: Sqlite) => {
   db.prepare('INSERT INTO vehicles (id, client_id) VALUES (?, ?)').run(id, client);
 };
+
+/** Enough clients for them to fill pages of their own. */
+const addClients = (db: Sqlite) => {
+  const insert = db.prepare('INSERT INTO clients (id) VALUES (?)');
+  db.transaction(() => {
+    for (let n = 0; n < 3_000; n += 1) {
+      insert.run(`client-${String(n).padStart(6, '0')}-${'x'.repeat(40)}`);
+    }
+  })();
+};
+
+/**
+ * Damages the database in DATA_DIR as a failing disk might: its last page, which holds clients,
+ * no longer reads as part of a b-tree. What leaves clients alone, such as a migration, doesn't
+ * notice; the integrity check does.
+ */
+function damageLastPage(dataDir: string): void {
+  const file = path.join(dataDir, DATABASE_FILE);
+  const db = openDatabase(file);
+  const pageSize = db.pragma('page_size', { simple: true }) as number;
+  closeDatabase(db);
+  const fd = openSync(file, 'r+');
+  try {
+    writeSync(fd, Buffer.alloc(4, 0xff), 0, 4, statSync(file).size - pageSize);
+  } finally {
+    closeSync(fd);
+  }
+}
 
 /** As if the start that undid the changes had stopped before it recorded that. */
 async function forgetUndoing(dataDir: string): Promise<void> {
@@ -487,6 +521,63 @@ describe('openServiceDatabase', () => {
     expect(ids(db, 'clients')).toEqual(['c1', 'c2']);
   });
 
+  it.each([
+    [
+      'is no database',
+      (copy: string) => writeFileSync(copy, 'not a database'),
+      /^SQLite finds backups\/database\/\S+ damaged: file is not a database$/,
+    ],
+    [
+      'fails its integrity check',
+      (copy: string) => {
+        const db = openDatabase(copy);
+        db.pragma('foreign_keys = OFF');
+        addVehicle('v1', 'nobody')(db);
+        closeDatabase(db);
+      },
+      /^backups\/database\/\S+ fails its integrity check: Row 1 of vehicles refers to a missing row of clients$/,
+    ],
+  ])(
+    'starts the current version in safe mode when the copy to put back %s, and changes nothing',
+    async (_, damage, message) => {
+      const dataDir = temporaryDirectory();
+      await run(dataDir, Y, { current: Y }, addClient('c1'));
+      await run(dataDir, W, { current: Y, pending: W });
+      const changes = await readChanges(dataDir);
+      // The copy made before W migrated, damaged on the disk since.
+      damage(path.join(dataDir, changes[1]?.copy ?? ''));
+      const database = readFileSync(path.join(dataDir, DATABASE_FILE));
+
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const opening = start(dataDir, Y, { current: Y, pending: W });
+        await expect(opening).rejects.toThrow(DatabaseDamagedError);
+        await expect(opening).rejects.toThrow(message);
+      }
+
+      expect(await readChanges(dataDir)).toEqual(changes);
+      expect(readFileSync(path.join(dataDir, DATABASE_FILE))).toEqual(database);
+      expect(existsSync(path.join(dataDir, `${DATABASE_FILE}.restore`))).toBe(false);
+    },
+  );
+
+  it('checks a database before migrating it, so that a trial records no change on a damaged one', async () => {
+    const dataDir = temporaryDirectory();
+    await run(dataDir, C, { current: C }, addClients);
+    damageLastPage(dataDir);
+    const changes = await readChanges(dataDir);
+    const copies = readdirSync(path.join(dataDir, COPIES_DIR)).sort();
+
+    // The restart into an update is what meets the damage first, as it often is.
+    await expect(start(dataDir, Y, { current: C, pending: Y })).rejects.toThrow(
+      DatabaseDamagedError,
+    );
+
+    expect(await readChanges(dataDir)).toEqual(changes);
+    expect(readdirSync(path.join(dataDir, COPIES_DIR)).sort()).toEqual(copies);
+    // The launcher then starts C, which has nothing to undo and finds the damage: safe mode.
+    await expect(start(dataDir, C, { current: C })).rejects.toThrow(DatabaseDamagedError);
+  });
+
   it('removes what a start that stopped part way left, even when it then refuses to start', async () => {
     const dataDir = temporaryDirectory();
     await run(dataDir, C, { current: C });
@@ -505,16 +596,59 @@ describe('openServiceDatabase', () => {
     expect(existsSync(path.join(dataDir, `${DATABASE_FILE}.restore`))).toBe(false);
   });
 
-  it('refuses a database that fails its integrity check', async () => {
+  it('refuses a database that fails its integrity check, as damaged', async () => {
     const dataDir = temporaryDirectory();
     await run(dataDir, Y, { current: Y }, (db) => {
       db.pragma('foreign_keys = OFF');
       addVehicle('v1', 'nobody')(db);
     });
 
-    await expect(start(dataDir, Y, { current: Y })).rejects.toThrow(
-      "The database fails its integrity check, so the server doesn't start: Row 1 of vehicles refers to a missing row of clients",
+    const opening = start(dataDir, Y, { current: Y });
+
+    await expect(opening).rejects.toThrow(DatabaseDamagedError);
+    await expect(opening).rejects.toThrow(
+      'The database fails its integrity check: Row 1 of vehicles refers to a missing row of clients',
     );
+  });
+
+  it('refuses a file that SQLite finds is no database, as damaged', async () => {
+    const dataDir = temporaryDirectory();
+    await run(dataDir, Y, { current: Y });
+    // The header that names the file a database, overwritten.
+    const file = openSync(path.join(dataDir, DATABASE_FILE), 'r+');
+    writeSync(file, Buffer.alloc(16, 0x2a), 0, 16, 0);
+    closeSync(file);
+
+    const opening = start(dataDir, Y, { current: Y });
+
+    await expect(opening).rejects.toThrow(DatabaseDamagedError);
+    await expect(opening).rejects.toThrow(/^SQLite finds the database damaged: /);
+  });
+
+  it('starts the current version in safe mode on a damaged database, and fails a trial', () => {
+    const damaged = new DatabaseDamagedError('The database fails its integrity check: …');
+    const state = (current: string) => ({
+      state: { current, previous: undefined, failed: [] },
+      pending: undefined,
+    });
+
+    // In development, without the launcher, the version that runs is the current one.
+    expect(startsInSafeMode(damaged, undefined, Y)).toBe(true);
+    expect(startsInSafeMode(damaged, state(Y), Y)).toBe(true);
+    // A trial: the launcher starts the current version in its place.
+    expect(startsInSafeMode(damaged, state(C), Y)).toBe(false);
+    expect(startsInSafeMode(new SchemaMismatchError('newer'), state(Y), Y)).toBe(false);
+    expect(startsInSafeMode(new Error('EIO'), undefined, Y)).toBe(false);
+  });
+
+  it('refuses a database newer than the server as it is, not as damaged', async () => {
+    const dataDir = temporaryDirectory();
+    await run(dataDir, Y, { current: Y });
+
+    const opening = start(dataDir, C, { current: Y });
+
+    await expect(opening).rejects.toThrow(SchemaMismatchError);
+    await expect(opening).rejects.not.toThrow(DatabaseDamagedError);
   });
 
   it(`keeps the copies of the last ${KEPT_CHANGES} changes`, async () => {

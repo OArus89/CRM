@@ -1,14 +1,24 @@
 // The composition root: `pnpm dev` runs this file directly, and the server bundle is built from it.
 import { setupStage } from '@motoservice/api';
-import { closeDatabase, loadMigrations, MIGRATIONS_DIR } from '@motoservice/db';
 import {
-  finishRestoreAtStart,
+  applyMigrations,
+  closeDatabase,
+  loadMigrations,
+  MIGRATIONS_DIR,
+  openDatabase,
+  planMigrations,
+  type Migration,
+  type Sqlite,
+} from '@motoservice/db';
+import {
+  concludeRestoreAtStart,
   forgetRestore,
   readRestoreResult,
   resumeRestore,
+  type RestoredState,
 } from './backups/restore.ts';
 import { startBackups, type Backups } from './backups/schedule.ts';
-import { keepChangesOnceCurrent, openServiceDatabase } from './database/open.ts';
+import { keepChangesOnceCurrent, openServiceDatabase, startsInSafeMode } from './database/open.ts';
 import { currentHostProfile } from './host/index.ts';
 import { readLauncherState, readPending } from './launcher-files.ts';
 import { connectToLauncher, RESTART_EXIT_CODE } from './launcher-link.ts';
@@ -35,27 +45,42 @@ const launcher =
         state: await readLauncherState(profile.dataDir),
         pending: await readPending(profile.dataDir),
       };
-// Before the server listens and reports ready (architecture §8, step 5).
-const database = await openServiceDatabase({
-  dataDir: profile.dataDir,
-  version: SERVER_VERSION,
-  migrations,
-  launcher,
-  log: (message) => console.log(message),
-});
+// Before the server listens and reports ready (architecture §8, step 5). On a damaged database, the
+// current version starts in safe mode, which leaves it alone and offers only to restore a backup
+// (architecture §15); a trial of an update fails, and the launcher starts the current one.
+let database: Sqlite;
+let safeMode = false;
+try {
+  database = await openServiceDatabase({
+    dataDir: profile.dataDir,
+    version: SERVER_VERSION,
+    migrations,
+    launcher,
+    log: (message) => console.log(message),
+  });
+} catch (error) {
+  if (!startsInSafeMode(error, launcher, SERVER_VERSION)) throw error;
+  console.error(
+    `${(error as Error).message}. The server starts in safe mode: it serves none of the workshop's data, and offers to restore a backup with the setup code`,
+  );
+  safeMode = true;
+  database = emptyDatabase(migrations);
+}
 // Before anything is served: the backup's sessions end, and what was revoked since stays revoked.
-// A trial of an update keeps the record of the restore until it is current.
-const unfinishedRestore =
-  restore.kind === 'restored'
-    ? await finishRestoreAtStart({
-        dataDir: profile.dataDir,
-        database,
-        state: restore.state,
-        version: SERVER_VERSION,
-        launcher,
-        log: startLog,
-      })
-    : undefined;
+// A trial of an update keeps the record of the restore until it is current. A restored database
+// that is damaged leaves the restore failed, and another backup to restore.
+let unfinishedRestore: RestoredState | undefined;
+if (restore.kind === 'restored') {
+  unfinishedRestore = await concludeRestoreAtStart({
+    dataDir: profile.dataDir,
+    database,
+    state: restore.state,
+    version: SERVER_VERSION,
+    launcher,
+    safeMode,
+    log: startLog,
+  });
+}
 // Before the server listens, so that install.sh finds it once the server is ready.
 const setupCode = await prepareSetupCode(profile.dataDir, setupStage(database) !== 'done');
 // The backups, once they run: the API answers 503 until then.
@@ -67,6 +92,7 @@ const server = await startServer({
   serverVersion: SERVER_VERSION,
   logger: true,
   backups: () => running.backups,
+  safeMode,
 });
 // The day's backup (architecture §15), looked for a minute after the start, then every ten.
 const backups = startBackups({
@@ -85,6 +111,7 @@ const backups = startBackups({
   restart: () => {
     shutDown(RESTART_EXIT_CODE);
   },
+  safeMode,
 });
 running.backups = backups;
 
@@ -120,8 +147,8 @@ process.once('SIGTERM', stop);
 connectToLauncher(SERVER_VERSION, stop);
 
 // Its changes to the database are tentative until the launcher, told it is ready, makes it current,
-// and so is a restore it finished.
-if (profile.updates !== undefined) {
+// and so is a restore it finished. Safe mode starts only on the current version, and changes none.
+if (profile.updates !== undefined && !safeMode) {
   keepChangesOnceCurrent({
     dataDir: profile.dataDir,
     version: SERVER_VERSION,
@@ -138,8 +165,10 @@ if (profile.updates !== undefined) {
     .catch((error: unknown) => server.log.error(error));
 }
 
-// An installed server updates itself (architecture §8); a development one never does.
-if (profile.updates !== undefined) {
+// An installed server updates itself (architecture §8); a development one never does, nor one in
+// safe mode: an update would find the same damage and fail to start, and the launcher never tries
+// a version that failed again, not even once a restore brought the data back.
+if (profile.updates !== undefined && !safeMode) {
   const { config, dataDir, updates } = profile;
   updater = startUpdater({
     version: SERVER_VERSION,
@@ -157,4 +186,14 @@ if (profile.updates !== undefined) {
     firstCheckAfterMs: 30_000,
     checkEveryMs: config.updateCheckMinutes * 60_000,
   });
+}
+
+/**
+ * The database of a server in safe mode: an empty one in memory, migrated, so that the server
+ * serves as one that waits for its setup, and nothing it does reaches the workshop's files.
+ */
+function emptyDatabase(all: readonly Migration[]): Sqlite {
+  const db = openDatabase(':memory:');
+  applyMigrations(db, planMigrations(db, all), Date.now());
+  return db;
 }

@@ -6,13 +6,16 @@ import { api, call, callForNothing, isRefusal, isTransient } from './client.ts';
 export type Access =
   | { readonly kind: 'signed-in'; readonly session: Session }
   | { readonly kind: 'signed-out' }
-  | { readonly kind: 'unpaired' };
+  | { readonly kind: 'unpaired' }
+  /** The server found its database damaged: it only restores a backup (architecture §15). */
+  | { readonly kind: 'safe-mode' };
 
 export const ACCESS_KEY = ['auth', 'access'] as const;
 
 /**
  * GET /api/v1/auth/session, as where the browser stands. Being signed out or unpaired is an
- * answer, kept as data; a lost connection is an error, and the last answer stays meanwhile.
+ * answer, kept as data, and so is a server in safe mode; a lost connection is an error, and the
+ * last answer stays meanwhile.
  */
 export const accessQuery = queryOptions({
   queryKey: ACCESS_KEY,
@@ -23,6 +26,7 @@ export const accessQuery = queryOptions({
     } catch (error) {
       if (isRefusal(error, 'UNAUTHENTICATED')) return { kind: 'signed-out' };
       if (isRefusal(error, 'DEVICE_NOT_PAIRED')) return { kind: 'unpaired' };
+      if (isRefusal(error, 'SAFE_MODE')) return { kind: 'safe-mode' };
       throw error;
     }
   },

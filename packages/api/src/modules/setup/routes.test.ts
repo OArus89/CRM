@@ -1,9 +1,23 @@
-import { errorResponse, session, setupResult, setupState } from '@motoservice/contracts';
+import {
+  errorResponse,
+  session,
+  setupBackups,
+  setupResult,
+  setupState,
+  type Backup,
+} from '@motoservice/contracts';
 import { ormOf, schema } from '@motoservice/db';
 import { canonicalCode, PERMISSIONS, PRESETS, RECOVERY_CODE_GROUPS } from '@motoservice/domain';
 import { asc, eq } from 'drizzle-orm';
-import { afterEach, describe, expect, it } from 'vitest';
-import { verifyPassword } from '../../platform/auth/secrets.ts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type {
+  BackupService,
+  RestoreRequest,
+  RestoreRequestOutcome,
+  RestoreResult,
+} from '../../options.ts';
+import { DEVICE_COOKIE } from '../../platform/auth/credentials.ts';
+import { hashToken, verifyPassword } from '../../platform/auth/secrets.ts';
 import {
   buildFreshTestApi,
   buildTestApi,
@@ -445,5 +459,267 @@ describe('what setting up keeps', () => {
     const typed = canonicalCode(recoveryCode.toLowerCase(), RECOVERY_CODE_GROUPS) ?? '';
     expect(await verifyPassword(typed, hash)).toBe(true);
     expect(await verifyPassword('0'.repeat(20), hash)).toBe(false);
+  });
+});
+
+describe('restoring a backup in place of a setup', () => {
+  const NEWEST: Backup = {
+    name: 'motoservice-2026-12-30T00-00-00.000Z.tar.gz',
+    createdAt: Date.UTC(2026, 11, 30),
+    size: 12,
+  };
+  const OLDER: Backup = {
+    name: 'motoservice-2026-12-29T00-00-00.000Z.tar.gz',
+    createdAt: Date.UTC(2026, 11, 29),
+    size: 34,
+  };
+  const LAST_RESTORE: RestoreResult = {
+    at: TEST_NOW - 120_000,
+    backup: OLDER.name,
+    backupCreatedAt: OLDER.createdAt,
+    outcome: 'failed',
+    reason: 'failed',
+  };
+
+  /** Backups as the setup routes see them: two kept, and what a request for a restore comes to. */
+  function stubBackups(
+    outcome: RestoreRequestOutcome = { kind: 'requested' },
+    checked: Promise<void> = Promise.resolve(),
+  ) {
+    const requests: ({ name: string } & RestoreRequest)[] = [];
+    let restarts = 0;
+    const service: BackupService = {
+      list: () => Promise.resolve([NEWEST, OLDER]),
+      status: () => ({ lastFailure: null, retryAt: null, lastRestore: LAST_RESTORE }),
+      schedule: { dailyHour: 3, keptDaily: 14, keptWeekly: 8 },
+      create: () => Promise.resolve({ kind: 'stopped' }),
+      fileOf: () => Promise.resolve(undefined),
+      requestRestore: async (name, request) => {
+        requests.push({ name, ...request });
+        await checked;
+        return outcome;
+      },
+      restart: () => {
+        restarts += 1;
+      },
+    };
+    return { service, requests, restarts: () => restarts };
+  }
+
+  function restoreBody(code = TEST_SETUP_CODE, backup = NEWEST.name) {
+    return { code, backup, device: { name: ' Office PC ' } };
+  }
+
+  function restore(
+    api: FreshTestApi,
+    body: ReturnType<typeof restoreBody>,
+    remoteAddress = '192.168.1.50',
+  ) {
+    return api.app.inject({
+      method: 'POST',
+      url: '/api/v1/setup/restore',
+      payload: body,
+      remoteAddress,
+    });
+  }
+
+  /** The device credential a response sets as a cookie; undefined when it sets none. */
+  function deviceCredential(response: { headers: Record<string, unknown> }): string | undefined {
+    return cookiesSet(response)
+      .split('; ')
+      .find((cookie) => cookie.startsWith(`${DEVICE_COOKIE}=`))
+      ?.slice(DEVICE_COOKIE.length + 1);
+  }
+
+  it('lists the backups the server keeps, and the latest restore, while it waits for its setup', async () => {
+    const backups = stubBackups();
+    const api = await freshApi({ backups: () => backups.service });
+
+    const response = await api.app.inject({ method: 'GET', url: '/api/v1/setup/backups' });
+
+    expect(response.statusCode).toBe(200);
+    expect(setupBackups.parse(response.json())).toEqual({
+      backups: [NEWEST, OLDER],
+      lastRestore: {
+        at: LAST_RESTORE.at,
+        backupName: OLDER.name,
+        backupCreatedAt: OLDER.createdAt,
+        outcome: 'failed',
+        reason: 'failed',
+      },
+    });
+  });
+
+  it('restores a backup with the setup code, and the PC becomes a device of the restored data', async () => {
+    const backups = stubBackups();
+    const api = await freshApi({ backups: () => backups.service });
+
+    const response = await restore(api, restoreBody(TEST_SETUP_CODE.toLowerCase()));
+
+    expect(response.statusCode).toBe(202);
+    expect(response.json()).toEqual({ restarting: true });
+    const credential = deviceCredential(response);
+    expect(credential).toMatch(/^[\w-]{43}$/);
+    expect(backups.requests).toEqual([
+      {
+        name: NEWEST.name,
+        requestedBy: null,
+        newDevice: {
+          id: expect.any(String) as unknown,
+          kind: 'pc',
+          name: 'Office PC',
+          credentialHash: hashToken(credential ?? ''),
+          lastSeenAt: null,
+          createdAt: TEST_NOW,
+        },
+      },
+    ]);
+    // Once the answer is out, as for a restore a signed-in user asks for.
+    expect(backups.restarts()).toBe(1);
+    // The setup code stays until a device reaches the restored server: this may never get through.
+    expect(api.spent()).toBe(0);
+  });
+
+  it('turns away a wrong code, and counts it with the wrong codes of setting up', async () => {
+    const backups = stubBackups();
+    const api = await freshApi({ backups: () => backups.service });
+    for (let attempt = 0; attempt < 9; attempt += 1) {
+      expect((await setUp(api, setupBody(WRONG_CODE))).statusCode).toBe(401);
+    }
+
+    const wrong = await restore(api, restoreBody(WRONG_CODE));
+    const right = await restore(api, restoreBody());
+
+    expect(wrong.statusCode).toBe(401);
+    expect(errorCode(wrong)).toBe('INVALID_SETUP_CODE');
+    expect(right.statusCode).toBe(429);
+    expect(errorCode(right)).toBe('RATE_LIMITED');
+    expect(Number(right.headers['retry-after'])).toBeGreaterThan(0);
+    expect(backups.requests).toEqual([]);
+    expect(deviceCredential(wrong)).toBeUndefined();
+  });
+
+  it('restores or sets up, one at a time, and sets up no more once a restore is taken', async () => {
+    // The check of the backup takes a while, as a real one does.
+    let check!: () => void;
+    const backups = stubBackups(
+      { kind: 'requested' },
+      new Promise<void>((resolve) => (check = resolve)),
+    );
+    const api = await freshApi({ backups: () => backups.service });
+
+    const restoring = restore(api, restoreBody());
+    await vi.waitFor(() => expect(backups.requests).toHaveLength(1));
+    const meanwhile = await setUp(api, setupBody());
+    const alongside = await restore(api, restoreBody());
+    check();
+    const taken = await restoring;
+    const after = await setUp(api, setupBody());
+    const again = await restore(api, restoreBody());
+
+    expect([meanwhile.statusCode, errorCode(meanwhile)]).toEqual([409, 'SETUP_IN_PROGRESS']);
+    // The first may yet be refused: the PC that asked alongside is to try again, not to wait for
+    // a restart that may never come.
+    expect([alongside.statusCode, errorCode(alongside)]).toEqual([409, 'SETUP_IN_PROGRESS']);
+    expect(taken.statusCode).toBe(202);
+    expect([after.statusCode, errorCode(after)]).toEqual([409, 'SETUP_IN_PROGRESS']);
+    // Taken, it is under way, as the backups screen says of one: the page waits for the restart.
+    expect([again.statusCode, errorCode(again)]).toEqual([409, 'CONFLICT']);
+    expect(backups.requests).toHaveLength(1);
+    expect(ormOf(api.db).select().from(schema.workshops).all()).toEqual([]);
+  });
+
+  it('turns a restore away while a setup is being made, and lets a setup go on after a refused one', async () => {
+    const backups = stubBackups({ kind: 'damaged' });
+    const api = await freshApi({ backups: () => backups.service });
+
+    const [setup, meanwhile] = await Promise.all([
+      setUp(api, setupBody()),
+      restore(api, restoreBody()),
+    ]);
+    const refused = await restore(api, restoreBody());
+
+    expect(setup.statusCode).toBe(200);
+    expect([meanwhile.statusCode, errorCode(meanwhile)]).toEqual([409, 'SETUP_IN_PROGRESS']);
+    expect([refused.statusCode, errorCode(refused)]).toEqual([422, 'BACKUP_DAMAGED']);
+    expect(backups.requests).toHaveLength(1);
+    // The setup is still unconfirmed, so another may replace it: the refused restore is no obstacle.
+    expect((await setUp(api, setupBody())).statusCode).toBe(200);
+  });
+
+  it('turns both away once the server is set up', async () => {
+    const backups = stubBackups();
+    const api = await freshApi({ backups: () => backups.service });
+    await sessionWith(api, await setUp(api, setupBody()));
+
+    const listed = await api.app.inject({ method: 'GET', url: '/api/v1/setup/backups' });
+    const restored = await restore(api, restoreBody());
+
+    expect([listed.statusCode, restored.statusCode]).toEqual([409, 409]);
+    expect([errorCode(listed), errorCode(restored)]).toEqual(['ALREADY_SET_UP', 'ALREADY_SET_UP']);
+    expect(backups.requests).toEqual([]);
+  });
+
+  it('answers 503 until the backups run', async () => {
+    const api = await freshApi();
+
+    const listed = await api.app.inject({ method: 'GET', url: '/api/v1/setup/backups' });
+    const restored = await restore(api, restoreBody());
+
+    expect([listed.statusCode, restored.statusCode]).toEqual([503, 503]);
+  });
+
+  it.each([
+    [{ kind: 'not-found' }, 404, 'NOT_FOUND'],
+    [{ kind: 'damaged' }, 422, 'BACKUP_DAMAGED'],
+    [{ kind: 'before-setup' }, 422, 'BACKUP_BEFORE_SETUP'],
+    [{ kind: 'no-space' }, 507, 'BACKUP_NO_SPACE'],
+    [{ kind: 'pending' }, 409, 'CONFLICT'],
+    [{ kind: 'stopped' }, 503, 'INTERNAL'],
+    [{ kind: 'failed', error: new Error('The disk failed') }, 500, 'INTERNAL'],
+  ] satisfies [RestoreRequestOutcome, number, string][])(
+    'says why it is not restored: %o',
+    async (outcome, status, code) => {
+      const backups = stubBackups(outcome);
+      const api = await freshApi({ backups: () => backups.service });
+
+      const response = await restore(api, restoreBody());
+
+      expect(response.statusCode).toBe(status);
+      expect(errorCode(response)).toBe(code);
+      expect(deviceCredential(response)).toBeUndefined();
+      expect(backups.restarts()).toBe(0);
+    },
+  );
+
+  it('takes only a backup name, and a name for the PC', async () => {
+    const backups = stubBackups();
+    const api = await freshApi({ backups: () => backups.service });
+
+    const responses = await Promise.all([
+      restore(api, { ...restoreBody(), backup: '../motoservice.db' }),
+      restore(api, { ...restoreBody(), device: { name: '  ' } }),
+    ]);
+
+    expect(responses.map((response) => response.statusCode)).toEqual([400, 400]);
+    expect(responses.map(errorCode)).toEqual(['VALIDATION_FAILED', 'VALIDATION_FAILED']);
+    expect(backups.requests).toEqual([]);
+  });
+
+  it('says whether the server runs in safe mode', async () => {
+    const backups = stubBackups();
+    const normal = await freshApi();
+    const safe = await freshApi({ safeMode: true, backups: () => backups.service });
+
+    const answers = await Promise.all(
+      [normal, safe].map(async (api) =>
+        setupState.parse((await api.app.inject({ method: 'GET', url: '/api/v1/setup' })).json()),
+      ),
+    );
+
+    expect(answers).toEqual([
+      { needed: true, safeMode: false },
+      { needed: true, safeMode: true },
+    ]);
   });
 });
