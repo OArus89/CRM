@@ -198,6 +198,7 @@ test('the backups page says how the latest restore failed, and why the server to
   const refusals: [number, string, Record<string, string>, string][] = [
     [422, 'BACKUP_DAMAGED', {}, text.damaged],
     [422, 'BACKUP_BEFORE_SETUP', {}, text.beforeSetup],
+    [507, 'BACKUP_NO_SPACE', {}, text.noSpace],
     [404, 'NOT_FOUND', {}, text.notFound],
     [409, 'CONFLICT', {}, text.pending],
     [429, 'RATE_LIMITED', { 'retry-after': '840' }, plural(14, text.rateLimited)],
