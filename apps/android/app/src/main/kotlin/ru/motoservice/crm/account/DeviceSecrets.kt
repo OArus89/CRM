@@ -1,0 +1,120 @@
+package ru.motoservice.crm.account
+
+import android.annotation.SuppressLint
+import android.content.Context
+import java.io.IOException
+import java.security.GeneralSecurityException
+import java.security.ProviderException
+import java.util.Base64
+
+/** Where sealed secrets are kept: a string for each slot. */
+interface SecretSlots {
+    fun read(slot: String): String?
+
+    /**
+     * Keeps [value] in [slot], or removes the slot for null, before it returns.
+     *
+     * @throws IOException when it can't.
+     */
+    fun write(
+        slot: String,
+        value: String?,
+    )
+
+    /** Removes every slot, before it returns. */
+    fun clear()
+}
+
+/** The slots in the app's private preferences, which never leave the phone (backup_rules.xml). */
+class PreferenceSlots(
+    context: Context,
+) : SecretSlots {
+    private val preferences = context.getSharedPreferences("device_secrets", Context.MODE_PRIVATE)
+
+    override fun read(slot: String): String? = preferences.getString(slot, null)
+
+    override fun write(
+        slot: String,
+        value: String?,
+    ) {
+        val editor = preferences.edit()
+        if (value == null) editor.remove(slot) else editor.putString(slot, value)
+        if (!editor.commit()) throw IOException("The phone didn't keep the $slot")
+    }
+
+    // The KTX edit can't say whether the commit succeeded.
+    @SuppressLint("UseKtx")
+    override fun clear() {
+        if (!preferences.edit().clear().commit()) throw IOException("The phone didn't forget its secrets")
+    }
+}
+
+/**
+ * The phone's device credential and session token, sealed by [cipher] (CLAUDE.md, Android app):
+ * - the credential comes from pairing, and goes when the phone is revoked or forgets its server;
+ * - the session token comes from signing in, and goes when the session ends.
+ *
+ * A secret that won't open, as after the Keystore lost its key, reads as none and is removed: the
+ * phone then pairs or signs in again. Reading and writing block: call them off the main thread.
+ */
+class DeviceSecrets(
+    private val slots: SecretSlots,
+    private val cipher: SecretCipher,
+) {
+    val credential: String? get() = read(CREDENTIAL)
+
+    val sessionToken: String? get() = read(SESSION)
+
+    /** @throws IOException or [GeneralSecurityException] when it can't keep it. */
+    fun saveCredential(credential: String) = write(CREDENTIAL, credential)
+
+    /** @throws IOException or [GeneralSecurityException] when it can't keep it. */
+    fun saveSessionToken(token: String) = write(SESSION, token)
+
+    fun forgetSession() = slots.write(SESSION, null)
+
+    fun forgetAll() = slots.clear()
+
+    private fun write(
+        slot: String,
+        value: String,
+    ) {
+        val sealed =
+            try {
+                cipher.seal(value.toByteArray(Charsets.UTF_8), slot)
+            } catch (error: ProviderException) {
+                // How some Keystores report a failure; the caller handles GeneralSecurityException.
+                throw GeneralSecurityException("The Keystore refused to seal the $slot", error)
+            }
+        slots.write(slot, Base64.getEncoder().encodeToString(sealed))
+    }
+
+    private fun read(slot: String): String? {
+        val stored = slots.read(slot) ?: return null
+        val opened =
+            try {
+                cipher.open(Base64.getDecoder().decode(stored), slot)
+            } catch (ignored: IllegalArgumentException) {
+                // Not Base64: written by something else.
+                null
+            } catch (ignored: GeneralSecurityException) {
+                null
+            } catch (ignored: ProviderException) {
+                null
+            }
+        if (opened == null) {
+            try {
+                slots.write(slot, null)
+            } catch (ignored: IOException) {
+                // It reads as none all the same, and goes with the next write or wipe.
+            }
+            return null
+        }
+        return String(opened, Charsets.UTF_8)
+    }
+
+    private companion object {
+        const val CREDENTIAL = "device_credential"
+        const val SESSION = "session_token"
+    }
+}

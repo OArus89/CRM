@@ -1,0 +1,369 @@
+package ru.motoservice.crm.account
+
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import ru.motoservice.crm.api.ApiException
+import ru.motoservice.crm.api.generated.MotoServiceApi
+import ru.motoservice.crm.api.generated.PairRequestInput
+import ru.motoservice.crm.api.generated.SignInRequestInput
+import ru.motoservice.crm.pairing.PairedServer
+import ru.motoservice.crm.pairing.ServerStore
+import ru.motoservice.crm.server.ServerApi
+import java.io.IOException
+import java.security.GeneralSecurityException
+
+/** Who this phone is to the server it is paired with. */
+sealed interface AccountState {
+    /** Not paired. [revoked]: because the owner revoked the phone, which the phone then says. */
+    data class Unpaired(
+        val revoked: Boolean = false,
+    ) : AccountState
+
+    /** Paired, and no one is signed in. [sessionEnded]: because the server ended the session. */
+    data class SignedOut(
+        val sessionEnded: Boolean = false,
+    ) : AccountState
+
+    /** Paired and signed in. [user] is null after a restart, until the server says who it is. */
+    data class SignedIn(
+        val user: SignedInUser?,
+    ) : AccountState {
+        /**
+         * Whether the user may look scanned codes up, once the server has said: the server refuses
+         * anyone else all the same (scan.resolve, packages/domain/src/permissions.ts).
+         */
+        val mayScan: Boolean get() = user?.permissions?.contains(SCAN_RESOLVE) == true
+    }
+}
+
+/** The user signed in on this phone, as the server described them. */
+data class SignedInUser(
+    val displayName: String,
+    val permissions: Set<String>,
+)
+
+/** How pairing or signing in ended. */
+sealed interface AccountOutcome {
+    data object Done : AccountOutcome
+
+    /** The server refused with the API error [code], and said to wait [retryAfterSeconds] if it did. */
+    data class Refused(
+        val code: String,
+        val retryAfterSeconds: Long? = null,
+    ) : AccountOutcome
+
+    /** No host answered, so nothing changed. */
+    data object Unreachable : AccountOutcome
+
+    /** The server agreed, but the phone couldn't keep what it sent, so it must try again. */
+    data object NotKept : AccountOutcome
+}
+
+/**
+ * This phone's account with its workshop server: its pairing and the user signed in on it
+ * (architecture §7.4, §13). It keeps the device credential and the session token in [secrets], sends
+ * them with each request [call] makes, and forgets what the server's answer says to:
+ * - DEVICE_NOT_PAIRED, once the owner revoked the phone: the credential, the session token, the
+ *   paired server and the local cache (CLAUDE.md, Android app);
+ * - UNAUTHENTICATED, once the session ended: the session token and the local cache.
+ *
+ * What a request learns too late, after the phone paired or signed in anew, changes nothing.
+ */
+class Account(
+    private val servers: ServerStore,
+    private val secrets: DeviceSecrets,
+    private val wipeCache: () -> Unit,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+) {
+    private val mutableState = MutableStateFlow<AccountState>(AccountState.Unpaired())
+    val state: StateFlow<AccountState> = mutableState.asStateFlow()
+
+    // In memory as well, so that a request needn't open them.
+    @Volatile
+    private var credential: String? = null
+
+    @Volatile
+    private var token: String? = null
+
+    private val changes = Mutex()
+
+    /**
+     * Reads what the phone keeps, and returns the paired server, if it is paired: that takes both the
+     * server and its credential. A server pinned before devices (R0), or a credential that no longer
+     * opens, is forgotten, and the phone pairs anew.
+     */
+    suspend fun load(): PairedServer? =
+        changes.withLock {
+            val (server, credential, token) =
+                withContext(io) {
+                    val server = servers.load()
+                    Triple(server, server?.let { secrets.credential }, secrets.sessionToken)
+                }
+            if (server == null || credential == null) {
+                forgetEach(io, secrets::forgetAll, servers::clear, wipeCache)
+                return@withLock null
+            }
+            // Signed out, the phone holds no cache, whatever ended the session: a token that no
+            // longer opens did too.
+            if (token == null) forgetEach(io, wipeCache)
+            this.credential = credential
+            this.token = token
+            mutableState.value = if (token == null) AccountState.SignedOut() else AccountState.SignedIn(user = null)
+            server
+        }
+
+    /**
+     * Pairs this phone as [name] with the owner's one-time [code], on the server [connection] reaches
+     * and [server] pins (architecture §7.4). It is paired only once the credential and the server are
+     * kept. Cancelled once the server's answer is in, it keeps them all the same; cancelled before,
+     * the credential the server may have issued is lost, and the code with it.
+     */
+    suspend fun pair(
+        connection: ServerApi,
+        server: PairedServer,
+        code: String,
+        name: String,
+    ): AccountOutcome =
+        try {
+            val credential = connection.call { it.pairDevice(PairRequestInput(kind = PHONE, code = code, name = name)) }.credential
+            if (credential == null) AccountOutcome.Refused(ApiException.INTERNAL) else keepPairing(server, credential)
+        } catch (error: ApiException) {
+            AccountOutcome.Refused(error.code, error.retryAfterSeconds)
+        } catch (ignored: IOException) {
+            AccountOutcome.Unreachable
+        }
+
+    /** Signs [login] in with [password] on this phone (AUTH-001), and keeps the session token. */
+    suspend fun signIn(
+        connection: ServerApi,
+        login: String,
+        password: String,
+    ): AccountOutcome =
+        try {
+            val signedIn = call(connection) { it.signIn(SignInRequestInput(login = login, password = password)) }
+            val token = signedIn.token
+            if (token == null) {
+                AccountOutcome.Refused(ApiException.INTERNAL)
+            } else {
+                keepSession(token, SignedInUser(signedIn.user.displayName, signedIn.permissions.toSet()))
+            }
+        } catch (error: ApiException) {
+            AccountOutcome.Refused(error.code, error.retryAfterSeconds)
+        } catch (ignored: IOException) {
+            AccountOutcome.Unreachable
+        }
+
+    /**
+     * Signs the user out: the phone forgets its token and the local cache at once, then the server
+     * ends the session. The phone forgets first, so that no one else works as this user on it even
+     * when no host answers or the request is cut off, as when the app closes; the session then ends
+     * on the server by itself. Returns whether the server answered.
+     */
+    suspend fun signOut(connection: ServerApi): Boolean {
+        val sent = Sent(credential, token)
+        if (sent.token == null) return true
+        lose(sent, AccountState.SignedOut())
+        return try {
+            connection.call(sent.headers()) { it.signOut() }
+            true
+        } catch (error: ApiException) {
+            if (error.code == ApiException.DEVICE_NOT_PAIRED) lose(sent, AccountState.Unpaired(revoked = true))
+            true
+        } catch (ignored: IOException) {
+            false
+        }
+    }
+
+    /**
+     * Asks the server who this phone and its user are: after a restart, and when the app comes back
+     * to the front, so that a revoked phone or an ended session shows at once rather than at the next
+     * request. With no host answering, nothing changes.
+     */
+    suspend fun checkSession(connection: ServerApi) {
+        if (credential == null) return
+        val sent = token
+        val session =
+            try {
+                call(connection) { it.getSession() }
+            } catch (ignored: ApiException) {
+                // A revoked phone or an ended session is handled in call. Signed out, UNAUTHENTICATED
+                // only says that the phone is still paired.
+                null
+            } catch (ignored: IOException) {
+                null
+            }
+        changes.withLock {
+            if (session != null && sent != null && token == sent) {
+                mutableState.value = AccountState.SignedIn(SignedInUser(session.user.displayName, session.permissions.toSet()))
+            }
+        }
+    }
+
+    /**
+     * Runs [request] as this phone and its user, with their credentials in its headers. When the
+     * answer says that the phone was revoked or the session ended, the phone forgets what it must
+     * before the [ApiException] reaches the caller.
+     */
+    suspend fun <T> call(
+        connection: ServerApi,
+        request: suspend (MotoServiceApi) -> T,
+    ): T {
+        val sent = Sent(credential, token)
+        try {
+            return connection.call(sent.headers(), request)
+        } catch (error: ApiException) {
+            when (error.code) {
+                ApiException.DEVICE_NOT_PAIRED -> lose(sent, AccountState.Unpaired(revoked = true))
+                ApiException.UNAUTHENTICATED -> lose(sent, AccountState.SignedOut(sessionEnded = true))
+            }
+            throw error
+        }
+    }
+
+    /**
+     * Forgets the server and all the phone had from it, as when its user disconnects it. The phone
+     * stays in the owner's list until the owner revokes it; its session, when the server can be
+     * reached through [connection], ends now rather than by itself.
+     */
+    suspend fun forget(connection: ServerApi?) {
+        val sent = Sent(credential, token)
+        lose(sent, AccountState.Unpaired())
+        if (connection == null || sent.token == null) return
+        try {
+            connection.call(sent.headers()) { it.signOut() }
+        } catch (ignored: ApiException) {
+            // Over already.
+        } catch (ignored: IOException) {
+            // It ends by itself.
+        }
+    }
+
+    /** Keeps the [credential] the server paired this phone with, and the [server] that did; once it has, the phone is paired. */
+    private suspend fun keepPairing(
+        server: PairedServer,
+        credential: String,
+    ): AccountOutcome =
+        withContext(NonCancellable) {
+            changes.withLock {
+                val kept =
+                    stored(io) {
+                        secrets.forgetAll()
+                        secrets.saveCredential(credential)
+                        servers.save(server)
+                    }
+                if (kept) {
+                    this@Account.credential = credential
+                    token = null
+                    mutableState.value = AccountState.SignedOut()
+                    AccountOutcome.Done
+                } else {
+                    // Half kept would read as unpaired anyway: nothing of it stays.
+                    forgetEach(io, secrets::forgetAll, servers::clear)
+                    AccountOutcome.NotKept
+                }
+            }
+        }
+
+    /** Keeps the session [token] of [user]; once it has, the user is signed in. */
+    private suspend fun keepSession(
+        token: String,
+        user: SignedInUser,
+    ): AccountOutcome =
+        withContext(NonCancellable) {
+            changes.withLock {
+                if (credential != null && stored(io) { secrets.saveSessionToken(token) }) {
+                    this@Account.token = token
+                    mutableState.value = AccountState.SignedIn(user)
+                    AccountOutcome.Done
+                } else {
+                    AccountOutcome.NotKept
+                }
+            }
+        }
+
+    /**
+     * Forgets what the phone no longer has once it is [then]: everything from the server once it is
+     * unpaired, the session token once it is signed out, and the local cache either way. What a
+     * request [sent] learns too late, after the phone paired or signed in anew, changes nothing.
+     */
+    private suspend fun lose(
+        sent: Sent,
+        then: AccountState,
+    ) = withContext(NonCancellable) {
+        changes.withLock {
+            val stillSo =
+                when (then) {
+                    is AccountState.Unpaired -> !then.revoked || (sent.credential != null && credential == sent.credential)
+                    else -> sent.token != null && token == sent.token
+                }
+            if (!stillSo) return@withLock
+            if (then is AccountState.Unpaired) credential = null
+            token = null
+            if (then is AccountState.Unpaired) {
+                forgetEach(io, secrets::forgetAll, servers::clear, wipeCache)
+            } else {
+                forgetEach(io, secrets::forgetSession, wipeCache)
+            }
+            mutableState.value = then
+        }
+    }
+
+    private companion object {
+        const val PHONE = "phone"
+    }
+}
+
+/** Runs [write] on [io], off the main thread; false if the phone couldn't keep or forget it. */
+private suspend fun stored(
+    io: CoroutineDispatcher,
+    write: () -> Unit,
+): Boolean =
+    withContext(io) {
+        try {
+            write()
+            true
+        } catch (ignored: IOException) {
+            false
+        } catch (ignored: GeneralSecurityException) {
+            false
+        }
+    }
+
+/**
+ * Runs each of [steps] on [io], the rest even when one fails, so that as much as can goes. What
+ * stays of a pairing is forgotten at the next start, which finds it incomplete.
+ */
+private suspend fun forgetEach(
+    io: CoroutineDispatcher,
+    vararg steps: () -> Unit,
+) {
+    for (step in steps) stored(io, step)
+}
+
+/** The credentials a request carried, to tell afterwards whether the phone still has them. */
+private class Sent(
+    val credential: String?,
+    val token: String?,
+) {
+    fun headers(): Map<String, String> =
+        buildMap {
+            credential?.let { put(DEVICE_HEADER, it) }
+            token?.let { put(SESSION_HEADER, it) }
+        }
+}
+
+/** The header that carries the device credential: the phone's equivalent of a PC's device cookie. */
+const val DEVICE_HEADER = "X-Motoservice-Device"
+
+/** The header that carries the session token. */
+const val SESSION_HEADER = "X-Motoservice-Session"
+
+/** The permission to look scanned codes up. */
+private const val SCAN_RESOLVE = "scan.resolve"

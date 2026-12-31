@@ -181,6 +181,41 @@ class MotoServiceApiTest {
     }
 
     @Test
+    fun `sends the headers it was made with on every request`() {
+        answer(200, """{"kind":"unknown","matches":[]}""")
+        val headers = mapOf("X-Motoservice-Device" to "device-credential-1", "X-Motoservice-Session" to "session-token-1")
+        val signedIn = MotoServiceApi(ApiTransport(OkHttpClient(), server.url("/"), headers))
+
+        runBlocking { signedIn.resolveScan(ScanResolveRequestInput("4601234567890")) }
+
+        val request = server.takeRequest()
+        assertEquals("device-credential-1", request.headers["X-Motoservice-Device"])
+        assertEquals("session-token-1", request.headers["X-Motoservice-Session"])
+        assertEquals("application/json", request.headers["Accept"])
+    }
+
+    @Test
+    fun `reads how long a refusal says to wait, when it says so in seconds`() {
+        val error = """{"error":{"code":"RATE_LIMITED","message":"Too many attempts"}}"""
+        listOf("120", "0", "Wed, 21 Oct 2026 07:28:00 GMT", "-1").forEach { retryAfter ->
+            server.enqueue(
+                MockResponse
+                    .Builder()
+                    .code(429)
+                    .addHeader("Retry-After", retryAfter)
+                    .body(error)
+                    .build(),
+            )
+        }
+        answer(429, error)
+
+        val refusals = List(5) { assertThrows(ApiException::class.java) { runBlocking { api.getMeta() } } }
+
+        assertEquals(List(5) { ApiException.RATE_LIMITED }, refusals.map { it.code })
+        assertEquals(listOf(120L, 0L, null, null, null), refusals.map { it.retryAfterSeconds })
+    }
+
+    @Test
     fun `leaves a network failure an IOException, never an answer`() {
         server.close()
 

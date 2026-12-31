@@ -7,7 +7,7 @@
     <string name="open_settings">Открыть настройки</string>
 
     <string name="home_not_paired">Телефон ещё не подключён к серверу мастерской</string>
-    <string name="home_pair_hint">На компьютере мастерской откройте страницу подключения к серверу MotoService и отсканируйте QR-код из раздела «Телефон».</string>
+    <string name="home_pair_hint">Попросите владельца открыть на компьютере «Настройки» → «Устройства» → «Подключить телефон» и отсканируйте QR-код с экрана.</string>
     <string name="home_pair_button">Сканировать QR-код подключения</string>
     <string name="home_version">Версия %1$s</string>
     <string name="home_server">Сервер мастерской: %1$s</string>
@@ -19,16 +19,55 @@
     <string name="home_retry">Проверить связь</string>
     <string name="home_forget">Отключить от сервера</string>
     <string name="forget_title">Отключить телефон от сервера?</string>
-    <string name="forget_text">Чтобы подключить его снова, понадобится QR-код со страницы подключения.</string>
+    <string name="forget_text">Телефон забудет сервер, и вход на нём закончится. Чтобы подключить его снова, понадобится новый код от владельца.</string>
     <string name="forget_confirm">Отключить</string>
 
     <string name="pairing_progress">Подключаемся к серверу…</string>
-    <string name="pairing_done">Телефон подключён к серверу мастерской.</string>
+    <string name="pairing_done">Телефон подключён. Войдите, чтобы начать работу.</string>
+    <string name="pairing_needs_code">В этом QR-коде нет кода подключения. Попросите владельца открыть на компьютере «Настройки» → «Устройства» → «Подключить телефон» и отсканируйте QR-код с экрана.</string>
+    <string name="pairing_invalid_code">Код подключения не подошёл: он истёк или уже использован. Попросите владельца показать новый.</string>
+    <string name="pairing_wrong_kind">Этот код — для компьютера. Попросите владельца показать код для телефона.</string>
+    <string name="pairing_not_kept">Не удалось сохранить подключение на телефоне. Попросите у владельца новый код и попробуйте снова.</string>
+    <plurals name="pairing_rate_limited">
+        <item quantity="one">Слишком много попыток подключения. Попробуйте снова через %1$d минуту.</item>
+        <item quantity="few">Слишком много попыток подключения. Попробуйте снова через %1$d минуты.</item>
+        <item quantity="many">Слишком много попыток подключения. Попробуйте снова через %1$d минут.</item>
+        <item quantity="other">Слишком много попыток подключения. Попробуйте снова через %1$d минуты.</item>
+    </plurals>
     <string name="pairing_not_a_code">Это не QR-код подключения MotoService.</string>
     <string name="pairing_newer_format">Этот QR-код требует более новой версии приложения. Обновите приложение со страницы подключения.</string>
     <string name="pairing_unreachable">Не удалось связаться с сервером. Телефон должен быть в той же сети, что и сервер.</string>
     <string name="pairing_wrong_certificate">Сервер предъявил не тот сертификат, что указан в QR-коде. Телефон не подключён.</string>
     <string name="pairing_server_error">Сервер ответил ошибкой. Попробуйте ещё раз.</string>
+
+    <string name="device_name_title">Как назвать этот телефон?</string>
+    <string name="device_name_hint">Сервер %1$s на связи. Имя телефона владелец увидит в списке устройств.</string>
+    <string name="device_name_label">Имя телефона</string>
+    <string name="device_name_empty">Введите имя телефона.</string>
+    <string name="device_name_button">Подключить</string>
+
+    <string name="account_revoked">Телефон отключён от сервера мастерской. Чтобы работать на нём, попросите владельца подключить его снова.</string>
+    <string name="account_session_ended">Сеанс закончился. Войдите снова.</string>
+
+    <string name="sign_in_title">Вход</string>
+    <string name="sign_in_login">Логин</string>
+    <string name="sign_in_password">Пароль</string>
+    <string name="sign_in_button">Войти</string>
+    <string name="sign_in_empty">Введите логин и пароль.</string>
+    <string name="sign_in_wrong">Неверный логин или пароль.</string>
+    <string name="sign_in_unreachable">Нет связи с сервером, вход не выполнен. Проверьте, что телефон в сети мастерской, и попробуйте снова.</string>
+    <string name="sign_in_not_kept">Не удалось сохранить вход на телефоне. Попробуйте ещё раз.</string>
+    <string name="sign_in_failed">Сервер не смог выполнить вход (%1$s).</string>
+    <plurals name="sign_in_rate_limited">
+        <item quantity="one">Слишком много неудачных попыток. Попробуйте снова через %1$d минуту.</item>
+        <item quantity="few">Слишком много неудачных попыток. Попробуйте снова через %1$d минуты.</item>
+        <item quantity="many">Слишком много неудачных попыток. Попробуйте снова через %1$d минут.</item>
+        <item quantity="other">Слишком много неудачных попыток. Попробуйте снова через %1$d минуты.</item>
+    </plurals>
+    <string name="signed_in">Вход выполнен.</string>
+    <string name="signed_in_as">Вы вошли как %1$s.</string>
+    <string name="sign_out_button">Выйти</string>
+    <string name="sign_out_offline">Вы вышли на этом телефоне. Сервер недоступен, поэтому сеанс на нём закончится сам.</string>
 
     <string name="scan_title_pairing">Наведите камеру на QR-код подключения</string>
     <string name="scan_title_code">Наведите камеру на код</string>
@@ -42,8 +81,7 @@
     <string name="result_format">Формат: %1$s</string>
     <string name="result_resolving">Ищем на сервере…</string>
     <string name="result_none">Записей с этим кодом не найдено.</string>
-    <string name="result_pairing">Код прочитан. Чтобы найти запись, телефон нужно подключить к MotoService по коду от владельца: это появится в одной из следующих версий.</string>
-    <string name="result_sign_in">Код прочитан. Чтобы найти запись, нужен вход в систему: он появится в одной из следующих версий.</string>
+    <string name="result_forbidden">У вас нет прав на поиск по коду.</string>
     <string name="result_unreachable">Сервер недоступен, код не отправлен.</string>
     <string name="result_failed">Сервер не смог обработать код (%1$s).</string>
     <string name="result_scan_again">Сканировать ещё</string>

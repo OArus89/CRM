@@ -1,0 +1,98 @@
+package ru.motoservice.crm.account
+
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import java.security.GeneralSecurityException
+import java.security.KeyStore
+import javax.crypto.AEADBadTagException
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * Seals the phone's secrets, its device credential and session token, so that what is stored is
+ * useless without a key that never leaves the phone (architecture §7.4; CLAUDE.md, Android app).
+ */
+interface SecretCipher {
+    /** [plain], sealed for [slot]: it opens for that slot only, so one secret can't stand in for another. */
+    fun seal(
+        plain: ByteArray,
+        slot: String,
+    ): ByteArray
+
+    /**
+     * What [seal] sealed for [slot].
+     *
+     * @throws GeneralSecurityException when [sealed] isn't that, or the key is gone.
+     */
+    fun open(
+        sealed: ByteArray,
+        slot: String,
+    ): ByteArray
+}
+
+/**
+ * AES-256-GCM with a key in the Android Keystore, made on first use. The key needs no user
+ * authentication: every request carries the credential, and unlocking with a PIN or a fingerprint
+ * comes later (architecture §13).
+ *
+ * What it seals is the 12-byte IV the Keystore chose, then the ciphertext and its tag. The slot's
+ * name is the associated data.
+ */
+class KeystoreCipher(
+    private val alias: String = DEFAULT_ALIAS,
+) : SecretCipher {
+    override fun seal(
+        plain: ByteArray,
+        slot: String,
+    ): ByteArray {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        // The Keystore picks a random IV itself, and refuses one from the caller.
+        cipher.init(Cipher.ENCRYPT_MODE, existingKey() ?: newKey())
+        cipher.updateAAD(slot.toByteArray(Charsets.UTF_8))
+        val sealed = cipher.doFinal(plain)
+        val iv = cipher.iv
+        if (iv.size != IV_BYTES) throw GeneralSecurityException("The Keystore chose a ${iv.size}-byte IV")
+        return iv + sealed
+    }
+
+    override fun open(
+        sealed: ByteArray,
+        slot: String,
+    ): ByteArray {
+        if (sealed.size <= IV_BYTES) throw AEADBadTagException("Too short to be sealed")
+        val key = existingKey() ?: throw GeneralSecurityException("The key is gone")
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, sealed, 0, IV_BYTES))
+        cipher.updateAAD(slot.toByteArray(Charsets.UTF_8))
+        return cipher.doFinal(sealed, IV_BYTES, sealed.size - IV_BYTES)
+    }
+
+    private fun existingKey(): SecretKey? {
+        val keyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
+        return keyStore.getKey(alias, null) as? SecretKey
+    }
+
+    private fun newKey(): SecretKey {
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
+        generator.init(
+            KeyGenParameterSpec
+                .Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(KEY_BITS)
+                .build(),
+        )
+        return generator.generateKey()
+    }
+
+    companion object {
+        const val DEFAULT_ALIAS = "device_secrets"
+        private const val KEYSTORE = "AndroidKeyStore"
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val IV_BYTES = 12
+        private const val TAG_BITS = 128
+        private const val KEY_BITS = 256
+    }
+}
