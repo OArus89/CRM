@@ -236,8 +236,15 @@ Scanned workshop labels encode `MS1:<type>:<id>`, never a URL or an IP address. 
 
 `ladoga-staging` (an ssh alias on the development PC) is the prototype and canary server. It runs Ubuntu 24.04 LTS and is shared with Ladoga's staging environment.
 - **Ports:** MotoService runs there as its own systemd service and user, on ports 443 and 8088: the CRM is https://192.168.1.236 and the bootstrap page http://192.168.1.236:8088. Ladoga keeps ports 80, 8080 and 5050.
-- **Never touch anything outside MotoService's own user, directories, unit and ports.** Ladoga's services, containers, nginx and firewall rules are off limits.
-  - **Port 80 there is a public website.** Ladoga's `ladoga-caddy-1` container (ports 80 and 8080) serves Ladoga's site, which its VPS passes to port 80 here through the WireGuard tunnel. Stopping the container, or giving MotoService port 80 or 8080, takes that site down.
+- **Ladoga's public domain now serves the CRM** in place of Ladoga's site, as the owner decided on 2026-12-31. Only this test server is on the internet; customer servers stay on their LAN.
+  - Ladoga's VPS passes that domain through the WireGuard tunnel to port 80 here. There Ladoga's `ladoga-caddy-1` container proxies the VPS's requests to https://192.168.1.236, and redirects every other plain-HTTP request to that address. Ladoga's site containers keep running, with no route to them.
+  - The routing is a change to Ladoga's own Caddyfile, `/home/trakx/actions-runner/_work/ladoga/ladoga/deploy/Caddyfile`, which the container reads through a bind mount. A copy is kept in `/home/trakx/Caddyfile.motoservice`, and the site's own version in `/home/trakx/Caddyfile.ladoga-before-motoservice`.
+  - Any Ladoga CI run, on any branch, checks the site's version out at that path again. Caddy keeps routing to the CRM until its container restarts, which Ladoga's next deploy or a reboot does: then the site is back.
+  - Caddy trusts the workshop CA written into that file: a reinstall that makes a new CA needs the new one there too.
+  - The server sees every visitor through that domain at Caddy's address, so they share every limit kept per address: signing in, pairing and the app download.
+  - The Android app can't use that domain: it pins the workshop CA, and the domain presents a public certificate.
+- **Never touch anything else outside MotoService's own user, directories, unit and ports.** Ladoga's services, containers, nginx and firewall rules are off limits. Change that Caddyfile only when the owner asks.
+  - **Never stop `ladoga-caddy-1` or give MotoService port 80 or 8080:** that container is the only way from Ladoga's domain to the CRM.
   - To change MotoService's ports, run `install.sh` again with only the flag that changes, such as `--bootstrap-port 8088`: it keeps the other settings.
 - **Privileged steps:** agents run them themselves, from Git Bash, through one helper:
   `pwsh -NoProfile -File scripts/dev/test-server-sudo.ps1 '<command>'`
@@ -248,8 +255,8 @@ Scanned workshop labels encode `MS1:<type>:<id>`, never a URL or an IP address. 
   - Use sudo only for MotoService's own unit, user and directories.
 - **Network:**
   - ufw is off on that host, so MotoService needs no firewall rules.
-  - The host has a WireGuard interface to Ladoga's VPS. So MotoService must listen on its LAN address only: `install.sh --listen 192.168.1.236` (architecture §6).
-- **Data:** synthetic only (spec §20).
+  - The host has a WireGuard interface to Ladoga's VPS. So MotoService must listen on its LAN address only, where Caddy reaches it: `install.sh --listen 192.168.1.236` (architecture §6).
+- **Data:** synthetic only (spec §20). Through Ladoga's domain, the CRM there is on the internet.
 
 ## Testing
 
