@@ -23,6 +23,7 @@ readonly HELD=/var/lib/motoservice/downgraded-from
 readonly CA=/var/lib/motoservice/tls/ca/ca.crt
 readonly DATABASE=/var/lib/motoservice/motoservice.db
 readonly DROP_IN=/etc/systemd/system/motoservice.service.d
+readonly LOW_PORTS=$DROP_IN/low-ports.conf
 readonly SETUP_CODE=/var/lib/motoservice/setup-code
 
 work=$(mktemp -d)
@@ -258,6 +259,20 @@ expect "the API still serves $v2" "$(served)" "$v2"
 "$work/second/install.sh" --bootstrap-port 8088
 expect "the bootstrap page is back on 8088" \
   "$(curl -fsS -o /dev/null -w '%{http_code}' http://localhost:8088/)" 200
+
+echo "--- A port below 1024 gets the one capability it needs, while it is set"
+"$work/second/install.sh" --bootstrap-port 1000
+expect "the bootstrap page moved to 1000" \
+  "$(curl -fsS -o /dev/null -w '%{http_code}' http://localhost:1000/)" 200
+expect "the drop-in grants it" "$(grep -x 'AmbientCapabilities=.*' "$LOW_PORTS")" \
+  AmbientCapabilities=CAP_NET_BIND_SERVICE
+expect "the service runs as its own user" "$(systemctl show -p User --value motoservice)" motoservice
+"$work/second/install.sh" --bootstrap-port 8088
+expect "the bootstrap page is back on 8088" \
+  "$(curl -fsS -o /dev/null -w '%{http_code}' http://localhost:8088/)" 200
+expect "the drop-in is gone" "$(if [ -e "$LOW_PORTS" ]; then echo there; else echo gone; fi)" gone
+refused "port 0" "the HTTPS port must be a number from 1 to 65535, not 0" \
+  "$work/second/install.sh" --https-port 0
 
 echo "--- A listen address kept from before that is gone, and going back to every interface"
 jq '.listen = "192.168.255.254"' "$CONFIG" >"$work/config.json"

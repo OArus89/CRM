@@ -214,7 +214,7 @@ systemd: motoservice.service
   - **Restart:** the server exits with code 75 to be started again, for instance into an update it staged.
   - **Launcher gone:** the server stops when the launcher goes away and the IPC channel closes.
 - **Ports and address:**
-  - By default 8443 (HTTPS) and 8088 (bootstrap HTTP). They are configurable, and all are ≥ 1024, so the service never needs root.
+  - By default 8443 (HTTPS) and 8088 (bootstrap HTTP). They are configurable. For a port below 1024, such as 443 and 80, `install.sh` grants the service `CAP_NET_BIND_SERVICE`, and no other capability, in a drop-in (`motoservice.service.d/low-ports.conf`) that it keeps only while such a port is set. The service never runs as root (#70).
   - The server listens on all interfaces by default. The `listen` setting (`--listen` in `install.sh`) restricts the listeners and the DNS-SD advertisement to one LAN address. That is needed on a host with other networks, such as the VPN interface on the test server.
   - `install.sh` refuses ports that are already in use, which matters on a shared host such as the test server.
 - **The server never depends on the host's timezone, locale or user session.** The workshop timezone is a setting.

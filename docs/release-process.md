@@ -68,7 +68,7 @@ Repository: <https://github.com/OArus89/CRM> (public, under AGPL-3.0-only). It h
 
 **Test server: `ladoga-staging`**
 - An Ubuntu 24.04 LTS machine in the developer's LAN (4 cores, 15 GB RAM, KVM) that also hosts Ladoga's staging environment.
-- MotoService runs there as its own systemd service, under its own user, on ports 8443/8088. Ports 80, 8080 and 5050 belong to Ladoga.
+- MotoService runs there as its own systemd service, under its own user, on ports 443 and 80, in place of Ladoga's site, which is stopped at the owner's request (#70). Port 5050 belongs to Ladoga.
 - It follows the canary channel through the `github` feed, with no token, and checks every 15 minutes (`"updateCheckMinutes": 15` in `/etc/motoservice/config.json`; the default is 240).
 - Synthetic data only (spec §20).
 - **Never touch anything outside MotoService's own user, directories, unit and ports.** Ladoga's services, containers, nginx and firewall rules are off limits.

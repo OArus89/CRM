@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import { DEFAULT_FEED_URL, isFeedUrl } from './updates/feed.ts';
 
-// Ports of 1024 and above, so the service never needs root (architecture §6).
-const port = z.coerce.number().int().min(1024).max(65_535);
+// Any port. One below 1024, such as 443 or 80, needs CAP_NET_BIND_SERVICE, which install.sh grants
+// while one is set; the service never runs as root (architecture §6).
+const port = z.coerce.number().int().min(1).max(65_535);
 
 /**
  * The server settings: environment variables in development, /etc/motoservice/config.json when
