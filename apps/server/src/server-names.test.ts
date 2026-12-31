@@ -63,9 +63,12 @@ describe('serverNames', () => {
 
 describe('httpsUrls', () => {
   it("leaves out port 443, the scheme's own (#70)", () => {
-    const names = { dnsNames: ['localhost'], ipAddresses: ['127.0.0.1', '192.168.1.236'] };
+    const names = {
+      dnsNames: ['localhost'],
+      ipAddresses: ['127.0.0.1', '192.168.1.236', 'fd00::5'],
+    };
 
-    expect(httpsUrls(names, 443)).toEqual(['https://192.168.1.236/']);
+    expect(httpsUrls(names, 443)).toEqual(['https://192.168.1.236/', 'https://[fd00::5]/']);
   });
 
   it('shows LAN addresses, with IPv6 in brackets', () => {
