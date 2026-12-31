@@ -16,7 +16,8 @@ readonly DATA_DIR=/var/lib/motoservice
 readonly CONFIG_DIR=/etc/motoservice
 readonly CONFIG_FILE=$CONFIG_DIR/config.json
 readonly UNIT_FILE=/etc/systemd/system/motoservice.service
-readonly LOW_PORTS_FILE=/etc/systemd/system/motoservice.service.d/low-ports.conf
+readonly DROP_IN_DIR=$UNIT_FILE.d
+readonly LOW_PORTS_FILE=$DROP_IN_DIR/low-ports.conf
 readonly UPGRADE_DIR=$INSTALL_DIR/.upgrade
 readonly SERVICE=motoservice
 readonly VERSION_PATTERN='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
@@ -280,7 +281,7 @@ try {
 console.log([config.httpsPort ?? 8443, config.bootstrapPort ?? 8088].some((port) => port < 1024));
 ' "$CONFIG_FILE")
   if [ "$low" = true ]; then
-    install -d -m 0755 -o root -g root "$(dirname "$LOW_PORTS_FILE")"
+    install -d -m 0755 -o root -g root "$DROP_IN_DIR"
     printf '%s\n' \
       '# install.sh writes this while a port of the service is below 1024, and removes it after.' \
       '[Service]' \
@@ -288,6 +289,10 @@ console.log([config.httpsPort ?? 8443, config.bootstrapPort ?? 8088].some((port)
       'CapabilityBoundingSet=CAP_NET_BIND_SERVICE' | write_file "$LOW_PORTS_FILE" root:root 0644
   else
     rm -f "$LOW_PORTS_FILE"
+    # The folder goes too, unless it holds a drop-in of someone else's (systemctl edit).
+    if [ -d "$DROP_IN_DIR" ]; then
+      rmdir --ignore-fail-on-non-empty "$DROP_IN_DIR"
+    fi
   fi
   systemctl daemon-reload
 }

@@ -270,7 +270,8 @@ expect "the service runs as its own user" "$(systemctl show -p User --value moto
 "$work/second/install.sh" --bootstrap-port 8088
 expect "the bootstrap page is back on 8088" \
   "$(curl -fsS -o /dev/null -w '%{http_code}' http://localhost:8088/)" 200
-expect "the drop-in is gone" "$(if [ -e "$LOW_PORTS" ]; then echo there; else echo gone; fi)" gone
+expect "the drop-in is gone, and its folder" \
+  "$(if [ -e "$LOW_PORTS" ] || [ -e "$DROP_IN" ]; then echo there; else echo gone; fi)" gone
 refused "port 0" "the HTTPS port must be a number from 1 to 65535, not 0" \
   "$work/second/install.sh" --https-port 0
 
