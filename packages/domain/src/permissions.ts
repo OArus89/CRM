@@ -10,6 +10,8 @@ export const PERMISSIONS = [
   'users.manage',
   /** Pair PCs and phones, rename and revoke them (architecture §7.5). */
   'devices.manage',
+  /** See the backups, make one on demand and download one (architecture §15). */
+  'backups.manage',
 ] as const;
 
 export type PermissionCode = (typeof PERMISSIONS)[number];

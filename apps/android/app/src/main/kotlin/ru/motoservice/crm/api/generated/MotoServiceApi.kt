@@ -178,4 +178,52 @@ class MotoServiceApi(
             body = ApiBody(body, RevokeDeviceRequestInput.serializer()),
             response = Device.serializer(),
         )
+
+    /**
+     * The backups the server keeps, and how the latest one fared
+     *
+     * The server makes a backup every day from dailyHour on the workshop's clock, and keeps the
+     * newest of each of the last keptDaily days and keptWeekly weeks that have one. After a
+     * failure, lastFailure says why until a backup succeeds, and retryAt when the schedule tries
+     * again.
+     *
+     * `GET /api/v1/backups`
+     */
+    suspend fun listBackups(): BackupList =
+        transport.call(
+            method = "GET",
+            path = listOf("api", "v1", "backups"),
+            response = BackupList.serializer(),
+        )
+
+    /**
+     * Makes a backup now
+     *
+     * Answers once the backup is made and has passed its check, after any backup under way; that
+     * can take minutes when there are many files. A failed one leaves nothing: BACKUP_NO_SPACE when
+     * the disk lacks room for it, BACKUP_CHECK_FAILED when it failed its check, BACKUP_FAILED
+     * otherwise.
+     *
+     * `POST /api/v1/backups`
+     */
+    suspend fun createBackup(): Backup =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "backups"),
+            response = Backup.serializer(),
+        )
+
+    /**
+     * Downloads a backup
+     *
+     * The archive holds all of the workshop's data and its CA key, so each download is recorded in
+     * the audit log. A browser gets it as a file to save.
+     *
+     * `GET /api/v1/backups/{name}/download`
+     */
+    suspend fun downloadBackup(name: String): Unit =
+        transport.send(
+            method = "GET",
+            path = listOf("api", "v1", "backups", name, "download"),
+        )
 }

@@ -341,7 +341,7 @@ describe('GET /api/v1/auth/session', () => {
 
     expect(session.parse(response.json())).toMatchObject({
       user: { login: 'anna', displayName: 'Anna' },
-      permissions: ['devices.manage', 'scan.resolve', 'users.manage'],
+      permissions: ['backups.manage', 'devices.manage', 'scan.resolve', 'users.manage'],
     });
   });
 });

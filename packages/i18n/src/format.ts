@@ -60,6 +60,37 @@ export function plural(count: number, forms: PluralForms): string {
   return form.replaceAll('{count}', countFormat.format(count));
 }
 
+const SIZE_UNITS = ['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte'] as const;
+const sizeFormats = new Map<string, Intl.NumberFormat>();
+
+/**
+ * A file's size in the largest unit it fills, counted in 1024s, such as «8,3 кБ» or «1,2 ГБ»:
+ * with one decimal under ten units, and none above.
+ */
+export function formatFileSize(bytes: number): string {
+  let value = bytes;
+  let index = 0;
+  while (value >= 1024 && index < SIZE_UNITS.length - 1) {
+    value /= 1024;
+    index += 1;
+  }
+  const unit = SIZE_UNITS[index] ?? 'byte';
+  const digits = unit !== 'byte' && value < 10 ? 1 : 0;
+  const key = `${unit}:${digits}`;
+  let format = sizeFormats.get(key);
+  if (format === undefined) {
+    format = new Intl.NumberFormat(LOCALE, {
+      style: 'unit',
+      unit,
+      unitDisplay: 'short',
+      maximumFractionDigits: digits,
+    });
+    sizeFormats.set(key, format);
+  }
+  // Kept on one line: Intl puts a plain space before the unit.
+  return format.format(value).replace(/[ \u202f]/g, '\u00a0');
+}
+
 const offsetFormats = new Map<string, Intl.DateTimeFormat>();
 
 /** How far TIMEZONE is from UTC at a moment, in epoch milliseconds: «GMT+3», «GMT+5:30». */

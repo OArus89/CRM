@@ -1,4 +1,9 @@
-import { registerApi, type PairingInfo, type SetupCode } from '@motoservice/api';
+import {
+  registerApi,
+  type BackupService,
+  type PairingInfo,
+  type SetupCode,
+} from '@motoservice/api';
 import Fastify, {
   type FastifyBaseLogger,
   type FastifyInstance,
@@ -24,6 +29,8 @@ export type StartOptions = {
   readonly setupCode?: SetupCode;
   readonly serverVersion: string;
   readonly logger: FastifyServerOptions['logger'];
+  /** The backups, once they run (backups/schedule.ts); undefined before that. */
+  readonly backups?: () => BackupService | undefined;
 };
 
 /** Where the HTTPS origin serves the APK (architecture §6). */
@@ -65,6 +72,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     database: options.database,
     setupCode: options.setupCode,
     pairing: () => pairing,
+    backups: options.backups,
   });
   await registerAppDownload(api, APP_PATH, appRelease);
   await registerWebUi(api, webDir);

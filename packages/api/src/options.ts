@@ -1,3 +1,4 @@
+import type { Backup, BackupFailureReason } from '@motoservice/contracts';
 import type { Sqlite } from '@motoservice/db';
 import type { AuthSettings } from './platform/auth/caller.ts';
 
@@ -20,6 +21,35 @@ export interface PairingInfo {
   readonly bootstrapUrl: string | null;
   /** The pairing QR code's text with CODE in it (format 1); null without a LAN address. */
   qrText(code: string): string | null;
+}
+
+/** What came of a backup made on demand. */
+export type BackupOutcome =
+  | { readonly kind: 'made'; readonly backup: Backup }
+  /** ERROR says why, for the server's log; REASON, for the client. */
+  | { readonly kind: 'failed'; readonly reason: BackupFailureReason; readonly error: unknown }
+  /** The server is stopping, and starts no backup. */
+  | { readonly kind: 'stopped' };
+
+/** The backups of the workshop's data, which the server makes (architecture §15). */
+export interface BackupService {
+  /** The backups the server keeps, the newest first. */
+  list(): Promise<readonly Backup[]>;
+  /** The latest failure, while no backup has succeeded since, and when the schedule tries again. */
+  status(): {
+    readonly lastFailure: { readonly at: number; readonly reason: BackupFailureReason } | null;
+    readonly retryAt: number | null;
+  };
+  /** The hour each day's backup is due from, and how many days and weeks keep their newest. */
+  readonly schedule: {
+    readonly dailyHour: number;
+    readonly keptDaily: number;
+    readonly keptWeekly: number;
+  };
+  /** Makes a backup now, once whatever runs is done; it counts only once it passes its check. */
+  create(): Promise<BackupOutcome>;
+  /** The file of the backup NAME, for a download; undefined when the server keeps none so named. */
+  fileOf(name: string): Promise<string | undefined>;
 }
 
 /** What the composition root tells the API about the running release. */
@@ -45,6 +75,8 @@ export type ApiOptions = {
    * undefined before that.
    */
   readonly pairing?: () => PairingInfo | undefined;
+  /** The backups, once the server runs them; undefined before that. */
+  readonly backups?: () => BackupService | undefined;
 };
 
 /** What modules get: the options, with the defaults filled in. */
@@ -54,4 +86,5 @@ export type ApiContext = {
   readonly auth: AuthSettings;
   readonly setupCode: SetupCode | undefined;
   readonly pairing: () => PairingInfo | undefined;
+  readonly backups: () => BackupService | undefined;
 };

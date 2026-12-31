@@ -1,3 +1,4 @@
+import type { BackupOutcome } from '@motoservice/api';
 import {
   applyMigrations,
   loadMigrations,
@@ -11,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DATABASE_FILE } from '../database/open.ts';
-import { BACKUPS_DIR, BackupError, backupFileName, backupTimeOf } from './manifest.ts';
+import { BACKUPS_DIR, backupFileName, backupTimeOf } from './manifest.ts';
 import {
   backupsToDelete,
   dailyBackupDue,
@@ -273,6 +274,21 @@ describe('startBackups', { timeout: 30_000 }, () => {
 
   const namesInBackups = async () => (await readdir(backupsDir)).sort();
 
+  /** The name of the backup CREATING made; it fails the test when it made none. */
+  const madeName = async (creating: Promise<BackupOutcome>): Promise<string> => {
+    const outcome = await creating;
+    if (outcome.kind !== 'made') throw new Error(`No backup was made: ${outcome.kind}`);
+    return outcome.backup.name;
+  };
+
+  /** How CREATING failed; it fails the test when it didn't. */
+  const failureOf = async (creating: Promise<BackupOutcome>) => {
+    const outcome = await creating;
+    if (outcome.kind !== 'failed') throw new Error(`The backup did not fail: ${outcome.kind}`);
+    const { reason, error } = outcome;
+    return { reason, message: error instanceof Error ? error.message : String(error) };
+  };
+
   it('removes what an interrupted backup left, and nothing else', async () => {
     await mkdir(path.join(backupsDir, '.staging-a1b2c3', 'tls'), { recursive: true });
     await mkdir(path.join(backupsDir, '.unpack-d4e5f6'));
@@ -322,9 +338,9 @@ describe('startBackups', { timeout: 30_000 }, () => {
     );
     for (const time of older) await writeFile(path.join(backupsDir, backupFileName(time)), 'old');
 
-    const file = await start().create();
+    const name = await madeName(start().create());
 
-    const all = [...older, backupTimeOf(path.basename(file)) ?? 0];
+    const all = [...older, backupTimeOf(name) ?? 0];
     const deleted = backupsToDelete(all, 'Europe/Moscow');
     expect(deleted.length).toBeGreaterThan(0);
     expect(await namesInBackups()).toEqual(
@@ -344,12 +360,10 @@ describe('startBackups', { timeout: 30_000 }, () => {
     );
     for (const time of older) await writeFile(path.join(backupsDir, backupFileName(time)), 'old');
     // A server that knows fewer migrations than its database holds: every backup fails its check.
-    const creating = start({ migrations: MIGRATIONS.slice(0, -1) }).create();
+    const failure = await failureOf(start({ migrations: MIGRATIONS.slice(0, -1) }).create());
 
-    await expect(creating).rejects.toThrow(BackupError);
-    await expect(creating).rejects.toThrow(
-      /^The backup failed its check: .*newer than this server's/,
-    );
+    expect(failure.reason).toBe('check-failed');
+    expect(failure.message).toMatch(/^The backup failed its check: .*newer than this server's/);
     expect(await namesInBackups()).toEqual(older.map(backupFileName).sort());
   });
 
@@ -362,13 +376,18 @@ describe('startBackups', { timeout: 30_000 }, () => {
     );
     for (const time of older) await writeFile(path.join(backupsDir, backupFileName(time)), 'old');
 
-    const creating = start({ freeBytes: () => Promise.resolve(500 * MiB) }).create();
+    const running = start({ freeBytes: () => Promise.resolve(500 * MiB) });
+    const failure = await failureOf(running.create());
 
-    await expect(creating).rejects.toThrow(BackupError);
-    await expect(creating).rejects.toThrow(
+    expect(failure.reason).toBe('no-space');
+    expect(failure.message).toMatch(
       /^There is too little free disk space for a backup: 500 MiB free, 51\d MiB needed$/,
     );
     expect(await namesInBackups()).toEqual(older.map(backupFileName).sort());
+    // Made on demand, it holds back no scheduled backup.
+    const { lastFailure, retryAt } = running.status();
+    expect(lastFailure?.reason).toBe('no-space');
+    expect(retryAt).toBeNull();
   });
 
   it('waits longer after each failed day’s backup, and goes back to the schedule once one is made', async () => {
@@ -477,9 +496,9 @@ describe('startBackups', { timeout: 30_000 }, () => {
     await rm(path.join(backupsDir, stuck));
     await mkdir(path.join(backupsDir, stuck));
 
-    const file = await start().create();
+    const name = await madeName(start().create());
 
-    expect(await namesInBackups()).toEqual(expect.arrayContaining([path.basename(file), stuck]));
+    expect(await namesInBackups()).toEqual(expect.arrayContaining([name, stuck]));
     expect(logged).toContainEqual(
       expect.stringMatching(
         new RegExp(`^warn: The old backup ${stuck.replaceAll('.', '\\.')} can't be deleted: `),
@@ -508,9 +527,9 @@ describe('startBackups', { timeout: 30_000 }, () => {
       const present = new Set(await readdir(backupsDir));
       return 512 * MiB + names.filter((name) => !present.has(name)).length * 16 * MiB;
     };
-    const file = await start({ freeBytes }).create();
+    const name = await madeName(start({ freeBytes }).create());
 
-    const all = [...older, backupTimeOf(path.basename(file)) ?? 0];
+    const all = [...older, backupTimeOf(name) ?? 0];
     const deleted = backupsToDelete(all, 'Europe/Moscow');
     expect(await namesInBackups()).toEqual(
       all
@@ -541,9 +560,12 @@ describe('startBackups', { timeout: 30_000 }, () => {
     }
 
     // As when the old backup is still open elsewhere, or linked: deleting it frees nothing yet.
-    const creating = start({ freeBytes: () => Promise.resolve(512 * MiB) }).create();
+    const failure = await failureOf(
+      start({ freeBytes: () => Promise.resolve(512 * MiB) }).create(),
+    );
 
-    await expect(creating).rejects.toThrow(
+    expect(failure.reason).toBe('no-space');
+    expect(failure.message).toMatch(
       /^There is too little free disk space for a backup: 512 MiB free, /,
     );
     // The oldest was deleted, as the pruning would have once a backup was made.
@@ -556,9 +578,11 @@ describe('startBackups', { timeout: 30_000 }, () => {
     await writeFile(today, 'today’s backup');
     await truncate(today, 16 * MiB);
 
-    const creating = start({ freeBytes: () => Promise.resolve(512 * MiB) }).create();
+    const failure = await failureOf(
+      start({ freeBytes: () => Promise.resolve(512 * MiB) }).create(),
+    );
 
-    await expect(creating).rejects.toThrow(/^There is too little free disk space for a backup: /);
+    expect(failure.reason).toBe('no-space');
     expect(await namesInBackups()).toEqual([path.basename(today)]);
   });
 
@@ -568,7 +592,55 @@ describe('startBackups', { timeout: 30_000 }, () => {
 
     await running.stop();
 
-    expect(await namesInBackups()).toEqual([path.basename(await creating)]);
-    await expect(running.create()).rejects.toThrow(/stopped/);
+    expect(await namesInBackups()).toEqual([await madeName(creating)]);
+    expect(await running.create()).toEqual({ kind: 'stopped' });
+  });
+
+  it('lists the backups it keeps, the newest first, with their sizes, and gives the file of each', async () => {
+    await mkdir(backupsDir);
+    const older = backupFileName(moscow('2026-12-30', 3));
+    await writeFile(path.join(backupsDir, older), 'an older backup');
+    // No backups: a folder named like one, and a file of another name.
+    const folder = backupFileName(moscow('2026-12-29', 3));
+    await mkdir(path.join(backupsDir, folder));
+    await writeFile(path.join(backupsDir, 'notes.txt'), 'notes');
+    const running = start();
+    const newest = await madeName(running.create());
+
+    const list = await running.list();
+
+    expect(list.map((backup) => backup.name)).toEqual([newest, older]);
+    expect(list[0]?.size).toBeGreaterThan(0);
+    expect(list[1]).toEqual({ name: older, createdAt: moscow('2026-12-30', 3), size: 15 });
+    expect(await running.fileOf(older)).toBe(path.join(backupsDir, older));
+    const missing = backupFileName(moscow('2026-12-28', 3));
+    // A path that leads back into the folder is no name either.
+    const roundabout = [`../${BACKUPS_DIR}/${older}`, `./${older}`, `backups/${older}`];
+    for (const name of ['notes.txt', folder, missing, ...roundabout]) {
+      expect(await running.fileOf(name)).toBeUndefined();
+    }
+  });
+
+  it('says how the latest backup fared until one succeeds, and when the schedule tries again', async () => {
+    let roomy = false;
+    const running = start({
+      firstCheckAfterMs: 0,
+      checkEveryMs: 5,
+      freeBytes: () => Promise.resolve(roomy ? Number.POSITIVE_INFINITY : 0),
+    });
+    expect(running.status()).toEqual({ lastFailure: null, retryAt: null });
+    expect(running.schedule).toEqual({ dailyHour: 3, keptDaily: 14, keptWeekly: 8 });
+
+    await eventually(() => expect(running.status().retryAt).not.toBeNull());
+    const { lastFailure, retryAt } = running.status();
+    expect(lastFailure?.reason).toBe('no-space');
+    // An hour after it failed, give or take the second each reading of the test's clock adds.
+    expect((retryAt ?? 0) - (lastFailure?.at ?? 0)).toBeGreaterThanOrEqual(3_600_000);
+    expect((retryAt ?? 0) - (lastFailure?.at ?? 0)).toBeLessThanOrEqual(3_602_000);
+
+    roomy = true;
+    await madeName(running.create());
+
+    expect(running.status()).toEqual({ lastFailure: null, retryAt: null });
   });
 });

@@ -718,6 +718,12 @@ Everything else stays in the web UI on PCs.
   - Old backups are deleted only after a new one passes its check, so a failing disk never costs the good ones. Only files named as backups (`motoservice-<UTC time>.tar.gz`) count; anything else in `backups/` stays.
   - The pre-migration copies of the last 5 changes to the database stay, with those of any change still tentative (§9, Migrations). Those copies hold the database alone.
   - A second destination (a mounted USB drive, or an SMB/NFS share) can be configured, and the wizard strongly recommends it.
+- **In the API and the web client** (`packages/api/src/modules/backups/`, Settings → Резервные копии):
+  - `backups.manage` lets a user see the backups, make one now and download one. Only the owner holds it by default, since a backup holds all of the workshop's data and its CA key.
+  - `GET /api/v1/backups` lists the backups, newest first, with the schedule, and the latest failure until a backup succeeds, with when the schedule tries again.
+  - `POST /api/v1/backups` makes one now, after any backup under way, and answers once it has passed its check. A failure says why: `BACKUP_NO_SPACE`, `BACKUP_CHECK_FAILED` or `BACKUP_FAILED`. The details go to the server's log.
+  - `GET /api/v1/backups/{name}/download` sends the archive to save. The name must be one the server made, so no path can reach out of `backups/`.
+  - Making a backup on demand and downloading one are written to the audit log, with the user and the device.
 - **Restore:**
   - An owner-only screen.
   - At start-up, a safe mode offers a restore if `PRAGMA integrity_check` or `foreign_key_check` fails.

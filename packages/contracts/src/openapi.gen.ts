@@ -196,6 +196,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The backups the server keeps, and how the latest one fared
+         * @description The server makes a backup every day from dailyHour on the workshop's clock, and keeps the newest of each of the last keptDaily days and keptWeekly weeks that have one. After a failure, lastFailure says why until a backup succeeds, and retryAt when the schedule tries again.
+         */
+        get: operations["listBackups"];
+        put?: never;
+        /**
+         * Makes a backup now
+         * @description Answers once the backup is made and has passed its check, after any backup under way; that can take minutes when there are many files. A failed one leaves nothing: BACKUP_NO_SPACE when the disk lacks room for it, BACKUP_CHECK_FAILED when it failed its check, BACKUP_FAILED otherwise.
+         */
+        post: operations["createBackup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backups/{name}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Downloads a backup
+         * @description The archive holds all of the workshop's data and its CA key, so each download is recorded in the audit log. A browser gets it as a file to save.
+         */
+        get: operations["downloadBackup"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -287,6 +331,34 @@ export interface components {
             /** @description The session token, for a client that sends its device credential in the X-Motoservice-Device header, as the app does; it sends the token back in X-Motoservice-Session. A browser gets it as a cookie instead. */
             token?: string;
         };
+        Backup: {
+            /** @description Its file name, which names it in a download, such as motoservice-2026-12-31T00-00-00.000Z.tar.gz */
+            name: string;
+            /** @description When it was made, in epoch milliseconds */
+            createdAt: number;
+            /** @description Its size in bytes */
+            size: number;
+        };
+        BackupFailure: {
+            /** @description When it failed, in epoch milliseconds */
+            at: number;
+            /** @description Why: no-space, check-failed, failed. A client treats a reason it doesn't know like failed */
+            reason: string;
+        };
+        BackupList: {
+            /** @description The backups the server keeps, the newest first */
+            backups: components["schemas"]["Backup"][];
+            /** @description The latest backup that failed, while none has succeeded since; null otherwise */
+            lastFailure: components["schemas"]["BackupFailure"] | null;
+            /** @description When the schedule tries again after its backup failed, in epoch milliseconds; null while no failure holds it back */
+            retryAt: number | null;
+            /** @description The hour, on the workshop's clock, from which each day's backup is due */
+            dailyHour: number;
+            /** @description How many of the last days that have a backup keep their newest one */
+            keptDaily: number;
+            /** @description How many of the last weeks that have a backup keep their newest one */
+            keptWeekly: number;
+        };
         PairingCode: {
             /** @description The one-time code, such as 7KQ4-M2XD. It pairs one device of its kind, until expiresAt. */
             code: string;
@@ -328,7 +400,7 @@ export interface components {
         };
         Error: {
             error: {
-                /** @description A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, INTERNAL */
+                /** @description A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, INTERNAL */
                 code: string;
                 /** @description An English description for developers. Clients never show it as UI text. */
                 message: string;
@@ -724,6 +796,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Device"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listBackups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupList"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Backup"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    downloadBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The backup's name, as the list gives it */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The backup archive */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/gzip": string;
                 };
             };
             /** @description Default Response */

@@ -304,6 +304,105 @@
           "expiresAt"
         ]
       },
+      "Backup": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Its file name, which names it in a download, such as motoservice-2026-12-31T00-00-00.000Z.tar.gz"
+          },
+          "createdAt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "When it was made, in epoch milliseconds"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Its size in bytes"
+          }
+        },
+        "required": [
+          "name",
+          "createdAt",
+          "size"
+        ]
+      },
+      "BackupFailure": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "When it failed, in epoch milliseconds"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why: no-space, check-failed, failed. A client treats a reason it doesn't know like failed"
+          }
+        },
+        "required": [
+          "at",
+          "reason"
+        ]
+      },
+      "BackupList": {
+        "type": "object",
+        "properties": {
+          "backups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Backup"
+            },
+            "description": "The backups the server keeps, the newest first"
+          },
+          "lastFailure": {
+            "nullable": true,
+            "description": "The latest backup that failed, while none has succeeded since; null otherwise",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BackupFailure"
+              }
+            ]
+          },
+          "retryAt": {
+            "nullable": true,
+            "description": "When the schedule tries again after its backup failed, in epoch milliseconds; null while no failure holds it back",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "dailyHour": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The hour, on the workshop's clock, from which each day's backup is due"
+          },
+          "keptDaily": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "How many of the last days that have a backup keep their newest one"
+          },
+          "keptWeekly": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "How many of the last weeks that have a backup keep their newest one"
+          }
+        },
+        "required": [
+          "backups",
+          "lastFailure",
+          "retryAt",
+          "dailyHour",
+          "keptDaily",
+          "keptWeekly"
+        ]
+      },
       "PairingCode": {
         "type": "object",
         "properties": {
@@ -438,7 +537,7 @@
             "properties": {
               "code": {
                 "type": "string",
-                "description": "A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, INTERNAL"
+                "description": "A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, INTERNAL"
               },
               "message": {
                 "type": "string",
@@ -1008,6 +1107,116 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Device"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/backups": {
+      "get": {
+        "operationId": "listBackups",
+        "summary": "The backups the server keeps, and how the latest one fared",
+        "tags": [
+          "backups"
+        ],
+        "description": "The server makes a backup every day from dailyHour on the workshop's clock, and keeps the newest of each of the last keptDaily days and keptWeekly weeks that have one. After a failure, lastFailure says why until a backup succeeds, and retryAt when the schedule tries again.",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createBackup",
+        "summary": "Makes a backup now",
+        "tags": [
+          "backups"
+        ],
+        "description": "Answers once the backup is made and has passed its check, after any backup under way; that can take minutes when there are many files. A failed one leaves nothing: BACKUP_NO_SPACE when the disk lacks room for it, BACKUP_CHECK_FAILED when it failed its check, BACKUP_FAILED otherwise.",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Backup"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/backups/{name}/download": {
+      "get": {
+        "operationId": "downloadBackup",
+        "summary": "Downloads a backup",
+        "tags": [
+          "backups"
+        ],
+        "description": "The archive holds all of the workshop's data and its CA key, so each download is recorded in the audit log. A browser gets it as a file to save.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[\\w.-]+$"
+            },
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "description": "The backup's name, as the list gives it"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The backup archive",
+            "content": {
+              "application/gzip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary",
+                  "description": "The backup archive, a gzipped tar file. It holds all of the workshop's data and its CA key."
                 }
               }
             }
