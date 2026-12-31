@@ -107,9 +107,11 @@ beforeAll(async () => {
   const workshopId = addWorkshop(database);
   const userId = await addUser(database, workshopId, { login: 'owner', presets: ['owner'] });
   const device = addDevice(database, workshopId);
+  // The server keeps real time, so the session starts now: one from TEST_NOW would go idle
+  // 12 hours after it.
   owner = credentialHeaders(
     device,
-    openSession(database, { workshopId, userId, deviceId: device.id }),
+    openSession(database, { workshopId, userId, deviceId: device.id, at: Date.now() }),
   );
   server = await start(dataDir, undefined, database);
 });
