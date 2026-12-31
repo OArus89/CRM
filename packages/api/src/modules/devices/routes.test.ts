@@ -282,6 +282,28 @@ describe('pairing', () => {
     );
   });
 
+  it('counts an IPv6 client by its /64, and an IPv4-mapped one by its IPv4 address (#60)', async () => {
+    const { code } = await pairingCode('pc');
+    // Each from another address of one /64, as privacy extensions hand them out.
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const remoteAddress = `2001:db8:1:2::${(attempt + 1).toString(16)}`;
+      expect((await pair('ZZZZ-ZZZZ', { remoteAddress })).statusCode).toBe(401);
+    }
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      expect((await pair('ZZZZ-ZZZZ', { remoteAddress: '::ffff:192.168.1.70' })).statusCode).toBe(
+        401,
+      );
+    }
+
+    const sameNetwork = await pair(code, { remoteAddress: '2001:db8:1:2:a:b:c:d' });
+    const sameClientOverIpv4 = await pair(code, { remoteAddress: '192.168.1.70' });
+    const otherNetwork = await pair(code, { name: 'Office', remoteAddress: '2001:db8:1:3::1' });
+
+    expect(sameNetwork.statusCode).toBe(429);
+    expect(sameClientOverIpv4.statusCode).toBe(429);
+    expect(otherNetwork.statusCode).toBe(200);
+  });
+
   it('validates the name before anything else', async () => {
     const { code } = await pairingCode('pc');
 

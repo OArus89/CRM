@@ -17,7 +17,7 @@ import {
   DEVICE_COOKIE_MAX_AGE_MS,
   setCookie,
 } from '../../platform/auth/credentials.ts';
-import { GuessThrottle } from '../../platform/auth/throttle.ts';
+import { addressKeyOf, GuessThrottle } from '../../platform/auth/throttle.ts';
 import { ApiError } from '../../platform/errors.ts';
 import { issuePairingCode, listDevices, pairDevice, revokeDevice } from './devices.ts';
 
@@ -77,7 +77,7 @@ export const devicesRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, cloc
     },
     handler: (request, reply) => {
       const now = clock();
-      const addressKey = [request.ip];
+      const addressKey = [addressKeyOf(request.ip)];
       const wait = byAddress.blockedFor(addressKey, now);
       if (wait > 0) {
         void reply.header('retry-after', String(Math.ceil(wait / 1000)));
