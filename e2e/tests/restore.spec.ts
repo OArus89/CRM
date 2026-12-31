@@ -10,6 +10,11 @@ function restoreDialog(page: Page, dateTime: string) {
   return page.getByRole('dialog', { name: fill(text.heading, { dateTime }) });
 }
 
+/** The same dialog once the server has taken a restore, while it waits for the server. */
+function restartingDialog(page: Page) {
+  return page.getByRole('dialog', { name: text.restartingHeading });
+}
+
 /** Opens the dialog for the backup made at DATE_TIME, and confirms with PASSWORD. */
 async function confirmRestore(page: Page, dateTime: string, password: string) {
   const dialog = restoreDialog(page, dateTime);
@@ -131,12 +136,18 @@ test.describe('on a server of its own', () => {
     const dialog = restoreDialog(page, dateTime);
     await expect(dialog.getByText(fill(text.dataLost, { dateTime }))).toBeVisible();
     expect(await scrollsSideways(page)).toBe(false);
+    // A modal dialog scrolls inside rather than widen the page: it must fit by itself.
+    expect(await dialog.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(
+      false,
+    );
 
     await confirmRestore(page, dateTime, 'not the password');
     await expect(dialog.getByRole('alert')).toHaveText(text.wrongPassword);
     await expect(dialog.getByLabel(text.password)).toHaveValue('');
     await confirmRestore(page, dateTime, OWNER.password);
-    await expect(dialog.getByRole('status')).toHaveText(fill(text.restarting, { dateTime }));
+    const restarting = restartingDialog(page);
+    await expect(restarting.getByRole('status')).toHaveText(fill(text.restarting, { dateTime }));
+    await expect(restarting.getByRole('heading', { name: text.restartingHeading })).toBeFocused();
 
     // Back with the backup's data, the page opens again, and everyone signs in again.
     await expect(heading(page, ru.app.auth.signIn.heading)).toBeVisible({ timeout: 60_000 });
@@ -164,7 +175,7 @@ const BACKUP = {
   size: 1024,
 };
 
-function listWithOneBackup(page: Page, lastRestore: object | null) {
+function listWithOneBackup(page: Page, lastRestore: () => object | null) {
   return page.route('**/api/v1/backups', (route) =>
     route.request().method() === 'GET'
       ? route.fulfill({
@@ -175,7 +186,7 @@ function listWithOneBackup(page: Page, lastRestore: object | null) {
             dailyHour: 3,
             keptDaily: 14,
             keptWeekly: 8,
-            lastRestore,
+            lastRestore: lastRestore(),
           },
         })
       : route.continue(),
@@ -188,21 +199,29 @@ test('the backups page says how the latest restore failed, and why the server to
   const backup = BACKUP;
   const dateTime = formatDateTime(backup.createdAt, TIME_ZONE);
   const failedAt = Date.UTC(2026, 11, 30, 9);
-  await listWithOneBackup(page, {
-    at: failedAt,
-    backupName: backup.name,
-    backupCreatedAt: backup.createdAt,
-    outcome: 'failed',
-    reason: 'failed',
+  let listReads = 0;
+  await listWithOneBackup(page, () => {
+    listReads += 1;
+    return {
+      at: failedAt,
+      backupName: backup.name,
+      backupCreatedAt: backup.createdAt,
+      outcome: 'failed',
+      reason: 'failed',
+    };
   });
-  const refusals: [number, string, Record<string, string>, string][] = [
+  // What the dialog says to each answer: nothing to an ended session, which the sign-in gate takes.
+  const refusals: [number, string, Record<string, string>, string | null][] = [
     [422, 'BACKUP_DAMAGED', {}, text.damaged],
     [422, 'BACKUP_BEFORE_SETUP', {}, text.beforeSetup],
     [507, 'BACKUP_NO_SPACE', {}, text.noSpace],
     [404, 'NOT_FOUND', {}, text.notFound],
-    [409, 'CONFLICT', {}, text.pending],
     [429, 'RATE_LIMITED', { 'retry-after': '840' }, plural(14, text.rateLimited)],
+    [403, 'FORBIDDEN', {}, text.forbidden],
+    [400, 'VALIDATION_FAILED', {}, text.refused],
+    [503, 'INTERNAL', {}, text.unavailable],
     [500, 'INTERNAL', {}, text.failed],
+    [401, 'UNAUTHENTICATED', {}, null],
   ];
   let next = 0;
   // The first answer waits, as the server's check of a large backup does.
@@ -225,15 +244,24 @@ test('the backups page says how the latest restore failed, and why the server to
   const dialog = restoreDialog(page, dateTime);
   await dialog.getByRole('button', { name: text.confirm }).click();
   await expect(dialog.getByText(ru.app.form.required)).toBeVisible();
-  for (const [index, [, , , message]] of refusals.entries()) {
+  for (const [index, [, code, , message]] of refusals.entries()) {
+    const readsBefore = listReads;
+    const answered = page.waitForResponse('**/api/v1/backups/*/restore');
     await confirmRestore(page, dateTime, 'any password');
     if (index === 0) {
       await expect(dialog.getByRole('status')).toHaveText(text.checking);
       await expect(dialog.getByRole('button', { name: text.confirming })).toBeDisabled();
       answer();
     }
-    await expect(dialog.getByRole('alert')).toHaveText(message);
+    await answered;
+    // Settled: the button is back, the status gone, and the password kept for another try.
+    await expect(dialog.getByRole('button', { name: text.confirm })).toBeEnabled();
     await expect(dialog.getByRole('status')).toBeHidden();
+    await expect(dialog.getByLabel(text.password)).toHaveValue('any password');
+    if (message === null) await expect(dialog.getByRole('alert')).toBeHidden();
+    else await expect(dialog.getByRole('alert')).toHaveText(message);
+    // Gone since the list showed it: the page reads the list again.
+    if (code === 'NOT_FOUND') await expect.poll(() => listReads).toBeGreaterThan(readsBefore);
   }
   // A lost connection: the server may have taken the request.
   await page.unroute('**/api/v1/backups/*/restore');
@@ -245,6 +273,68 @@ test('the backups page says how the latest restore failed, and why the server to
   await expect(dialog).toBeHidden();
 });
 
+/** The latest restore before the one a test asks for, and the failed one the server is back with. */
+const RESTORED_BEFORE = {
+  at: Date.UTC(2026, 11, 29, 9),
+  backupName: BACKUP.name,
+  backupCreatedAt: BACKUP.createdAt,
+  outcome: 'restored',
+  reason: null,
+};
+const FAILED_NOW = {
+  ...RESTORED_BEFORE,
+  at: Date.UTC(2026, 11, 31, 9),
+  outcome: 'failed',
+  reason: 'failed',
+};
+
+const restarts = [
+  {
+    title: 'once the server takes the restore',
+    answer: { status: 202, json: { restarting: true } },
+    message: (dateTime: string) => fill(text.restarting, { dateTime }),
+  },
+  {
+    title: 'when a restore is already under way',
+    answer: { status: 409, json: { error: { code: 'CONFLICT', message: 'CONFLICT' } } },
+    message: () => text.pending,
+  },
+];
+
+for (const { title, answer, message } of restarts) {
+  test(`${title}, the page waits for the server and opens again once it is back`, async ({
+    page,
+  }) => {
+    let lastRestore: object = RESTORED_BEFORE;
+    await listWithOneBackup(page, () => lastRestore);
+    // No restore reaches the shared server.
+    await page.route('**/api/v1/backups/*/restore', (route) => route.fulfill(answer));
+    const dateTime = formatDateTime(BACKUP.createdAt, TIME_ZONE);
+    await page.goto('/settings/backups');
+    await confirmRestore(page, dateTime, 'any password');
+    const restarting = restartingDialog(page);
+    await expect(restarting.getByRole('status')).toHaveText(message(dateTime));
+    await expect(restarting.getByRole('heading', { name: text.restartingHeading })).toBeFocused();
+
+    // Back from a restore that failed: the data and the sessions as they were, and a newer
+    // lastRestore. The page reads the list first, as it does when its tab comes to the front.
+    const reloaded = page.waitForEvent('load', { timeout: 10_000 });
+    lastRestore = FAILED_NOW;
+    const failed = fill(ru.app.backups.lastRestore.failed, {
+      backup: dateTime,
+      dateTime: formatDateTime(FAILED_NOW.at, TIME_ZONE),
+    });
+    // The page may open again before the event goes out: then it says the same.
+    await page
+      .evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+      .catch(() => undefined);
+    await expect(page.getByText(failed)).toBeAttached();
+    await reloaded;
+    await expect(restarting).toBeHidden();
+    await expect(page.getByRole('alert')).toHaveText(failed);
+  });
+}
+
 test('a user who may manage backups but not restore them gets no restore button', async ({
   page,
 }) => {
@@ -254,7 +344,7 @@ test('a user who may manage backups but not restore them gets no restore button'
     const permissions = session.permissions.filter((code) => code !== 'backups.restore');
     await route.fulfill({ response, json: { ...session, permissions } });
   });
-  await listWithOneBackup(page, null);
+  await listWithOneBackup(page, () => null);
   const dateTime = formatDateTime(BACKUP.createdAt, TIME_ZONE);
 
   await page.goto('/settings/backups');

@@ -1,20 +1,32 @@
 import type { Backup } from '@motoservice/contracts';
 import { fill, formatDateTime, plural, ru } from '@motoservice/i18n';
 import { Alert, Button, Dialog, Field, Input } from '@motoservice/ui';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
-import { backupsList, restoreBackup } from '../api/backups.ts';
-import { endsSession, isRefusal, ServerUnreachableError } from '../api/client.ts';
+import { BACKUPS_KEY, backupsList, restoreBackup } from '../api/backups.ts';
+import {
+  endsSession,
+  isRefusal,
+  ServerResponseError,
+  ServerUnreachableError,
+} from '../api/client.ts';
 import { minutesToWait } from '../auth/sign-in-form.tsx';
 
 /** How often the page asks whether the server is back, and after how long it calls that slow. */
 const POLL_MS = 2_000;
 const SLOW_MS = 5 * 60_000;
 
+/** A restore the server has taken: what to tell the user, and the latest restore before it. */
+interface Restart {
+  readonly message: string;
+  readonly since: number | null;
+}
+
 /**
  * Asks before restoring BACKUP, with the user's own password (architecture §15). Once the server
- * has taken the request, it says the server is restoring the backup, and opens the page again
- * once the server is back: restored, it has signed everyone out, and the page asks to sign in.
+ * has taken the request, or had one already, it says the server is restoring a backup, and opens
+ * the page again once the server is back: restored, it has signed everyone out, and the page asks
+ * to sign in; failed, it says so.
  */
 export function RestoreDialog({
   backup,
@@ -28,18 +40,28 @@ export function RestoreDialog({
   readonly timeZone: string;
   readonly onClose: () => void;
 }) {
+  const text = ru.app.backups.restore;
+  const [restart, setRestart] = useState<Restart | null>(null);
   const dateTime = backup === null ? '' : formatDateTime(backup.createdAt, timeZone);
   return (
-    <Dialog open={backup !== null} label={fill(ru.app.backups.restore.heading, { dateTime })}>
-      {backup !== null && (
-        <Confirmation
-          key={backup.name}
-          backup={backup}
-          dateTime={dateTime}
-          lastRestoreAt={lastRestoreAt}
-          onClose={onClose}
-        />
-      )}
+    <Dialog
+      open={backup !== null}
+      label={restart === null ? fill(text.heading, { dateTime }) : text.restartingHeading}
+    >
+      {backup !== null &&
+        (restart === null ? (
+          <Confirmation
+            key={backup.name}
+            backup={backup}
+            dateTime={dateTime}
+            // The latest restore as the list gave it when the server took this one: the list may
+            // be read again meanwhile, and it may show the outcome before the dialog asks.
+            onRestarting={(message) => setRestart({ message, since: lastRestoreAt })}
+            onClose={onClose}
+          />
+        ) : (
+          <Restarting message={restart.message} since={restart.since} />
+        ))}
     </Dialog>
   );
 }
@@ -47,29 +69,36 @@ export function RestoreDialog({
 function Confirmation({
   backup,
   dateTime,
-  lastRestoreAt,
+  onRestarting,
   onClose,
 }: {
   readonly backup: Backup;
   readonly dateTime: string;
-  readonly lastRestoreAt: number | null;
+  readonly onRestarting: (message: string) => void;
   readonly onClose: () => void;
 }) {
   const text = ru.app.backups.restore;
+  const queryClient = useQueryClient();
   const [password, setPassword] = useState('');
   const [missing, setMissing] = useState(false);
   const passwordField = useRef<HTMLInputElement>(null);
   const restoring = useMutation({
     mutationFn: restoreBackup,
+    onSuccess: () => onRestarting(fill(text.restarting, { dateTime })),
     onError: (error) => {
+      // One asked for already, from this page or another PC: the server restarts all the same.
+      if (isRefusal(error, 'CONFLICT')) onRestarting(text.pending);
+      // Gone since the list showed it: the list says what is there now.
+      if (isRefusal(error, 'NOT_FOUND'))
+        void queryClient.invalidateQueries({ queryKey: BACKUPS_KEY });
       if (isRefusal(error, 'WRONG_PASSWORD')) {
         setPassword('');
         passwordField.current?.focus();
       }
     },
   });
+  const failure = restoring.error === null ? null : restoreFailure(restoring.error);
 
-  if (restoring.isSuccess) return <Restarting dateTime={dateTime} lastRestoreAt={lastRestoreAt} />;
   return (
     <form
       noValidate
@@ -106,9 +135,7 @@ function Confirmation({
           {text.checking}
         </p>
       )}
-      {restoring.error !== null && (
-        <Alert variant="destructive">{restoreFailure(restoring.error)}</Alert>
-      )}
+      {failure !== null && <Alert variant="destructive">{failure}</Alert>}
       <div className="flex flex-wrap justify-end gap-2">
         <Button variant="outline" disabled={restoring.isPending} onClick={onClose}>
           {text.cancel}
@@ -122,18 +149,16 @@ function Confirmation({
 }
 
 /**
- * While the server restores the backup and restarts: it asks every few seconds whether the server
+ * While the server restores a backup and restarts: it asks every few seconds whether the server
  * is back, and opens the page again once it is, so that nothing from the replaced data stays.
  */
-function Restarting({
-  dateTime,
-  lastRestoreAt,
-}: {
-  readonly dateTime: string;
-  readonly lastRestoreAt: number | null;
-}) {
+function Restarting({ message, since }: Restart) {
   const text = ru.app.backups.restore;
   const [slow, setSlow] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  // The button that had the focus is gone: the heading takes it, and a screen reader goes on there.
+  useEffect(() => heading.current?.focus(), []);
 
   useEffect(() => {
     let stopped = false;
@@ -142,7 +167,7 @@ function Restarting({
       while (!stopped) {
         await new Promise((resolve) => setTimeout(resolve, POLL_MS));
         if (stopped) return;
-        if (await serverIsBack(lastRestoreAt)) {
+        if (await serverIsBack(since)) {
           window.location.reload();
           return;
         }
@@ -152,13 +177,15 @@ function Restarting({
     return () => {
       stopped = true;
     };
-  }, [lastRestoreAt]);
+  }, [since]);
 
   return (
     <div className="space-y-4 p-6">
-      <h2 className="text-lg font-semibold">{text.restartingHeading}</h2>
+      <h2 ref={heading} tabIndex={-1} className="text-lg font-semibold outline-none">
+        {text.restartingHeading}
+      </h2>
       <p role="status" className="text-sm text-muted-foreground">
-        {fill(text.restarting, { dateTime })}
+        {message}
       </p>
       {slow && <Alert variant="destructive">{text.slow}</Alert>}
     </div>
@@ -167,29 +194,36 @@ function Restarting({
 
 /**
  * Whether the server is back from the restore. Restored, it has signed everyone out; a restore
- * that failed leaves a newer lastRestore. Until then the server answers as before, or not at all.
+ * that failed leaves a lastRestore newer than SINCE. Until then the server answers as before, or
+ * not at all.
  */
-async function serverIsBack(lastRestoreAt: number | null): Promise<boolean> {
+async function serverIsBack(since: number | null): Promise<boolean> {
   try {
     const { lastRestore } = await backupsList();
-    return lastRestore !== null && lastRestore.at !== lastRestoreAt;
+    return lastRestore !== null && lastRestore.at !== since;
   } catch (error) {
     return endsSession(error);
   }
 }
 
-/** Why the server took no restore, or that it didn't answer, so it may have taken one. */
-function restoreFailure(error: Error): string {
+/**
+ * Why the server took no restore, or that it didn't answer, so it may have taken one. Nothing
+ * when the session has ended: the sign-in gate says that.
+ */
+function restoreFailure(error: Error): string | null {
   const text = ru.app.backups.restore;
   if (error instanceof ServerUnreachableError) return text.unreachable;
+  if (endsSession(error)) return null;
   if (isRefusal(error, 'WRONG_PASSWORD')) return text.wrongPassword;
   if (isRefusal(error, 'RATE_LIMITED')) {
     return plural(minutesToWait(error.retryAfterSeconds), text.rateLimited);
   }
+  if (isRefusal(error, 'FORBIDDEN')) return text.forbidden;
   if (isRefusal(error, 'BACKUP_DAMAGED')) return text.damaged;
   if (isRefusal(error, 'BACKUP_BEFORE_SETUP')) return text.beforeSetup;
   if (isRefusal(error, 'BACKUP_NO_SPACE')) return text.noSpace;
   if (isRefusal(error, 'NOT_FOUND')) return text.notFound;
-  if (isRefusal(error, 'CONFLICT')) return text.pending;
+  if (error instanceof ServerResponseError && error.status === 503) return text.unavailable;
+  if (error instanceof ServerResponseError && error.status < 500) return text.refused;
   return text.failed;
 }
