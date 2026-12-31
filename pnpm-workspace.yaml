@@ -8,3 +8,8 @@ overrides:
   # drizzle-kit's TypeScript loader (@esbuild-kit/core-utils, deprecated) pins esbuild 0.18, which
   # has GHSA-67mh-4wv8-2f99 (Dependabot alert 1). drizzle-kit itself already uses 0.25.
   '@esbuild-kit/core-utils>esbuild': ^0.25.12
+  # @fastify/static 11 declares glob ^14, which has GHSA-ph72-6qx5-m2gq (Dependabot alert 2). It
+  # calls glob only when wildcard is false, and the server registers it with serve: false. glob 15
+  # loads either way: the bundle inlines its CommonJS build, and Node 26 takes its ESM one. Only
+  # for @fastify/static 11, so that a later major's own glob range applies.
+  '@fastify/static@11>glob': ^15.0.5

@@ -22,6 +22,7 @@ import kotlin.coroutines.resumeWithException
  * Sends the requests of the generated client, [ru.motoservice.crm.api.generated.MotoServiceApi],
  * as JSON over [client], which trusts only the workshop CA (architecture §13).
  *
+ * - Every request carries [headers], such as the device credential and the session token.
  * - An answer other than 2xx becomes an [ApiException]. A network failure stays an [IOException],
  *   so the UI never takes it for a saved change.
  * - Properties the app doesn't know are ignored, so a newer server can add some.
@@ -30,6 +31,7 @@ import kotlin.coroutines.resumeWithException
 class ApiTransport(
     private val client: OkHttpClient,
     private val baseUrl: HttpUrl,
+    private val headers: Map<String, String> = emptyMap(),
 ) {
     // A required nullable property is always written, its null included; an optional one, which
     // defaults to null, only when it has a value (encodeDefaults stays false).
@@ -86,6 +88,7 @@ class ApiTransport(
                 .Builder()
                 .url(url)
                 .header("Accept", "application/json")
+                .apply { headers.forEach { (name, value) -> header(name, value) } }
                 .method(method, body?.let { it.encode(json).toRequestBody(JSON) } ?: emptyBodyFor(method))
                 .build()
         val reply = client.newCall(request).await()
@@ -105,12 +108,15 @@ class ApiTransport(
             status = reply.status,
             code = error?.code ?: ApiException.INTERNAL,
             message = error?.message ?: "HTTP ${reply.status}",
+            // Seconds, as the server sends it; never an HTTP date.
+            retryAfterSeconds = reply.retryAfter?.toLongOrNull()?.takeIf { it >= 0 },
         )
     }
 
     private class Reply(
         val status: Int,
         val text: String,
+        val retryAfter: String?,
     )
 
     /** The contract's `Error` response, which never changes shape: only codes are added. */
@@ -155,7 +161,7 @@ class ApiTransport(
                             response: Response,
                         ) {
                             try {
-                                val reply = response.use { Reply(it.code, it.body.string()) }
+                                val reply = response.use { Reply(it.code, it.body.string(), it.header("Retry-After")) }
                                 continuation.resume(reply)
                             } catch (e: IOException) {
                                 continuation.resumeWithException(e)
@@ -177,17 +183,24 @@ class ApiBody<B>(
 
 /**
  * The server answered [status] with the API error [code], one of the contract's error codes such
- * as UNAUTHENTICATED. A code the app doesn't know means the same as [INTERNAL].
+ * as UNAUTHENTICATED. A code the app doesn't know means the same as [INTERNAL]. [retryAfterSeconds]
+ * is how long to wait before trying again, when the server said, as it does with RATE_LIMITED.
  */
 class ApiException(
     val status: Int,
     val code: String,
     message: String,
     cause: Throwable? = null,
+    val retryAfterSeconds: Long? = null,
 ) : Exception(message, cause) {
     companion object {
         const val INTERNAL = "INTERNAL"
         const val DEVICE_NOT_PAIRED = "DEVICE_NOT_PAIRED"
         const val UNAUTHENTICATED = "UNAUTHENTICATED"
+        const val FORBIDDEN = "FORBIDDEN"
+        const val INVALID_CREDENTIALS = "INVALID_CREDENTIALS"
+        const val INVALID_PAIRING_CODE = "INVALID_PAIRING_CODE"
+        const val WRONG_DEVICE_KIND = "WRONG_DEVICE_KIND"
+        const val RATE_LIMITED = "RATE_LIMITED"
     }
 }

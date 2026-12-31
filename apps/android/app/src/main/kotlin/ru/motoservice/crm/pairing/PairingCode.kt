@@ -13,7 +13,7 @@ data class PairingLink(
     val httpsPort: Int,
     /** Where the server may answer, the likeliest first. */
     val hosts: List<String>,
-    /** The one-time pairing code. There is none until devices arrive (R0): pairing only pins the CA. */
+    /** The one-time pairing code, from the owner's screen. The bootstrap page's QR code holds none, and pairs nothing. */
     val code: String?,
 )
 

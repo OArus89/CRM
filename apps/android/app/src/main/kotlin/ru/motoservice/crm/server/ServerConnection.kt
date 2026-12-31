@@ -27,15 +27,29 @@ fun baseUrl(
         .port(port)
         .build()
 
+/** A server's API as the app's repositories use it: a [ServerConnection], or a fake in tests. */
+interface ServerApi {
+    /**
+     * Runs [request] on the server's API, each request carrying [headers]. An [IOException] means
+     * no host answered; an [ApiException], that the server refused.
+     */
+    suspend fun <T> call(
+        headers: Map<String, String> = emptyMap(),
+        request: suspend (MotoServiceApi) -> T,
+    ): T
+}
+
 /**
  * The API of the paired server, over TLS that trusts only its pinned CA. A request goes to the
- * server's hosts in turn until one answers, and the one that did is tried first next time.
- * Requests are safe to repeat: they read, or carry an idempotency key.
+ * server's hosts in turn until one answers, and the one that did is tried first next time. A
+ * request whose answer was lost can so reach the server twice: reads don't mind, and postings will
+ * carry an idempotency key. Pairing and signing in carry none, so a repeat uses the pairing code up,
+ * which then reads as refused, or leaves a session unused until it expires.
  */
 class ServerConnection(
     server: PairedServer,
     clientFor: (X509TrustManager) -> OkHttpClient = WorkshopTls::client,
-) {
+) : ServerApi {
     @Volatile
     var server: PairedServer = server
         private set
@@ -43,8 +57,10 @@ class ServerConnection(
     private val client = clientFor(WorkshopTls.trusting(server.caCertificate))
 
     /** Runs [request] on the API of the first host that answers, as [withHost] does. */
-    suspend fun <T> call(request: suspend (MotoServiceApi) -> T): T =
-        withHost { client, baseUrl -> request(MotoServiceApi(ApiTransport(client, baseUrl))) }
+    override suspend fun <T> call(
+        headers: Map<String, String>,
+        request: suspend (MotoServiceApi) -> T,
+    ): T = withHost { client, baseUrl -> request(MotoServiceApi(ApiTransport(client, baseUrl, headers))) }
 
     /**
      * Runs [request] with the pinned client and the base URL of each host in turn, until one
@@ -88,7 +104,8 @@ sealed interface PairingResult {
 /**
  * Pairs with the server a pairing QR code names (architecture §7.4): connects to its hosts in turn,
  * trusting only a chain that leads to the CA with the code's fingerprint, and reads
- * `GET /api/v1/meta`. Until devices arrive (R0), that is all pairing is.
+ * `GET /api/v1/meta`: the first contact, after which the phone pairs with the code
+ * ([ru.motoservice.crm.account.Account.pair]).
  */
 suspend fun pair(
     link: PairingLink,

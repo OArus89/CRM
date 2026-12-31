@@ -1,0 +1,427 @@
+package ru.motoservice.crm.account
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import okhttp3.tls.HeldCertificate
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import ru.motoservice.crm.api.ApiException
+import ru.motoservice.crm.api.generated.ScanResolveRequestInput
+import ru.motoservice.crm.pairing.PairedServer
+
+/** The phone's account with its server, answer by answer (architecture §7.4, §13; AUTH-001, AUTH-007). */
+class AccountTest {
+    private val mock = MockWebServer()
+    private val server = MockServer(mock)
+    private val slots = MemorySlots()
+    private val cipher = FakeCipher()
+    private val secrets = DeviceSecrets(slots, cipher)
+    private val servers = MemoryServers()
+    private var cacheWipes = 0
+    private val account = newAccount()
+    private val paired =
+        PairedServer(
+            HeldCertificate
+                .Builder()
+                .certificateAuthority(0)
+                .build()
+                .certificate.encoded,
+            8443,
+            listOf("192.168.1.10"),
+        )
+
+    @Before
+    fun start() {
+        mock.start()
+    }
+
+    @After
+    fun stop() {
+        mock.close()
+    }
+
+    @Test
+    fun `pairs with the owner's code as a phone, and keeps the credential and the server`() {
+        answer(200, PAIRED)
+
+        val outcome = runBlocking { account.pair(server, paired, "ABCD-EFGH", "Pixel 7") }
+
+        assertEquals(AccountOutcome.Done, outcome)
+        val request = mock.takeRequest()
+        assertEquals("/api/v1/devices/pair", request.url.encodedPath)
+        assertEquals("""{"kind":"phone","code":"ABCD-EFGH","name":"Pixel 7"}""", request.body?.utf8())
+        assertNull(request.headers[DEVICE_HEADER])
+        assertEquals(CREDENTIAL, secrets.credential)
+        assertArrayEquals(paired.caCertificateDer, servers.server?.caCertificateDer)
+        assertEquals(AccountState.SignedOut(), account.state.value)
+    }
+
+    @Test
+    fun `a refused code pairs nothing, and says why`() {
+        answer(401, error("INVALID_PAIRING_CODE"))
+        answer(409, error("WRONG_DEVICE_KIND"))
+        answer(429, error("RATE_LIMITED"), retryAfter = "600")
+
+        val outcomes = runBlocking { List(3) { account.pair(server, paired, "ABCD-EFGH", "Pixel 7") } }
+
+        assertEquals(
+            listOf(
+                AccountOutcome.Refused("INVALID_PAIRING_CODE"),
+                AccountOutcome.Refused("WRONG_DEVICE_KIND"),
+                AccountOutcome.Refused("RATE_LIMITED", retryAfterSeconds = 600),
+            ),
+            outcomes,
+        )
+        assertNothingKept()
+    }
+
+    @Test
+    fun `a lost connection pairs nothing`() {
+        assertEquals(AccountOutcome.Unreachable, runBlocking { account.pair(UnreachableServer, paired, "ABCD-EFGH", "Pixel 7") })
+        assertNothingKept()
+    }
+
+    @Test
+    fun `a pairing the phone can't keep leaves nothing behind`() {
+        answer(200, PAIRED)
+        servers.failing = true
+
+        assertEquals(AccountOutcome.NotKept, runBlocking { account.pair(server, paired, "ABCD-EFGH", "Pixel 7") })
+        servers.failing = false
+        assertNothingKept()
+    }
+
+    @Test
+    fun `signs in with the device credential, and keeps the session token`() {
+        pair()
+        answer(200, SIGNED_IN)
+
+        val outcome = runBlocking { account.signIn(server, "anna", "secret") }
+
+        assertEquals(AccountOutcome.Done, outcome)
+        val request = mock.takeRequest()
+        assertEquals("/api/v1/auth/sign-in", request.url.encodedPath)
+        assertEquals("""{"login":"anna","password":"secret"}""", request.body?.utf8())
+        assertEquals(CREDENTIAL, request.headers[DEVICE_HEADER])
+        assertNull(request.headers[SESSION_HEADER])
+        assertEquals(TOKEN, secrets.sessionToken)
+        assertEquals(AccountState.SignedIn(SignedInUser("Anna Petrova", setOf("scan.resolve"))), account.state.value)
+    }
+
+    @Test
+    fun `a wrong password or a lost connection signs no one in`() {
+        pair()
+        answer(401, error("INVALID_CREDENTIALS"))
+        answer(429, error("RATE_LIMITED"), retryAfter = "90")
+
+        val outcomes =
+            runBlocking {
+                listOf(
+                    account.signIn(server, "anna", "wrong"),
+                    account.signIn(server, "anna", "wrong"),
+                    account.signIn(UnreachableServer, "anna", "secret"),
+                )
+            }
+
+        assertEquals(
+            listOf(
+                AccountOutcome.Refused("INVALID_CREDENTIALS"),
+                AccountOutcome.Refused("RATE_LIMITED", retryAfterSeconds = 90),
+                AccountOutcome.Unreachable,
+            ),
+            outcomes,
+        )
+        assertNull(secrets.sessionToken)
+        assertEquals(AccountState.SignedOut(), account.state.value)
+    }
+
+    @Test
+    fun `every request carries the device credential and the session token`() {
+        signIn()
+        answer(200, """{"kind":"workshop_label","matches":[]}""")
+
+        runBlocking { account.call(server) { it.resolveScan(ScanResolveRequestInput("MS1:work_order:7")) } }
+
+        val request = mock.takeRequest()
+        assertEquals(CREDENTIAL, request.headers[DEVICE_HEADER])
+        assertEquals(TOKEN, request.headers[SESSION_HEADER])
+    }
+
+    @Test
+    fun `an ended session forgets the token and the cache, and keeps the pairing`() {
+        signIn()
+        answer(401, error("UNAUTHENTICATED"))
+
+        val error = assertThrows(ApiException::class.java) { runBlocking { account.call(server) { it.getSession() } } }
+
+        assertEquals("UNAUTHENTICATED", error.code)
+        assertEquals(AccountState.SignedOut(sessionEnded = true), account.state.value)
+        assertNull(secrets.sessionToken)
+        assertEquals(CREDENTIAL, secrets.credential)
+        assertEquals(1, cacheWipes)
+    }
+
+    @Test
+    fun `a revoked phone forgets its credential, its session, its server and the cache`() {
+        signIn()
+        answer(401, error("DEVICE_NOT_PAIRED"))
+
+        assertThrows(ApiException::class.java) { runBlocking { account.call(server) { it.getSession() } } }
+
+        assertEquals(AccountState.Unpaired(revoked = true), account.state.value)
+        assertNull(secrets.credential)
+        assertNull(secrets.sessionToken)
+        assertNull(servers.server)
+        assertEquals(1, cacheWipes)
+    }
+
+    @Test
+    fun `an answer that comes after someone signed in anew ends no session`() {
+        signIn()
+        val held = HeldServer()
+
+        runBlocking {
+            val late = async { runCatching { account.call(held) { it.getSession() } } }
+            held.sent.await()
+            // Meanwhile the user signs out and someone signs in.
+            answer(204, "")
+            account.signOut(server)
+            answer(200, SIGNED_IN.replace(TOKEN, "session-token-2"))
+            account.signIn(server, "anna", "secret")
+            held.refusal.complete(ApiException(401, ApiException.UNAUTHENTICATED, "The session ended"))
+            late.await()
+        }
+
+        assertEquals("session-token-2", secrets.sessionToken)
+        assertTrue(account.state.value is AccountState.SignedIn)
+    }
+
+    @Test
+    fun `a revocation that comes after the phone paired anew forgets nothing`() {
+        pair()
+        val held = HeldServer()
+
+        runBlocking {
+            val late = async { runCatching { account.call(held) { it.getSession() } } }
+            held.sent.await()
+            answer(200, PAIRED.replace(CREDENTIAL, "device-credential-2"))
+            account.pair(server, paired, "WXYZ-2345", "Pixel 7")
+            held.refusal.complete(ApiException(401, ApiException.DEVICE_NOT_PAIRED, "Revoked"))
+            late.await()
+        }
+
+        assertEquals("device-credential-2", secrets.credential)
+        assertEquals(AccountState.SignedOut(), account.state.value)
+    }
+
+    @Test
+    fun `signing out forgets the session and the cache, and ends the session on the server`() {
+        signIn()
+        answer(204, "")
+
+        val answered = runBlocking { account.signOut(server) }
+
+        assertTrue(answered)
+        val request = mock.takeRequest()
+        assertEquals("/api/v1/auth/sign-out", request.url.encodedPath)
+        assertEquals(TOKEN, request.headers[SESSION_HEADER])
+        assertNull(secrets.sessionToken)
+        assertEquals(CREDENTIAL, secrets.credential)
+        assertEquals(AccountState.SignedOut(), account.state.value)
+        assertEquals(1, cacheWipes)
+    }
+
+    @Test
+    fun `signing out forgets the session before the server answers, so a request cut off leaves nothing`() {
+        signIn()
+        val held = HeldServer()
+
+        runBlocking {
+            val signingOut = launch { account.signOut(held) }
+            assertEquals(TOKEN, held.sent.await()[SESSION_HEADER])
+            assertNull(secrets.sessionToken)
+            assertEquals(AccountState.SignedOut(), account.state.value)
+            // As when the app closes while no host answers.
+            signingOut.cancelAndJoin()
+        }
+
+        assertNull(secrets.sessionToken)
+        assertEquals(CREDENTIAL, secrets.credential)
+        assertEquals(1, cacheWipes)
+    }
+
+    @Test
+    fun `signing out with no server to answer still forgets the session on the phone`() {
+        signIn()
+
+        val answered = runBlocking { account.signOut(UnreachableServer) }
+
+        assertEquals(false, answered)
+        assertNull(secrets.sessionToken)
+        assertEquals(AccountState.SignedOut(), account.state.value)
+    }
+
+    @Test
+    fun `after a restart, the phone is paired only with both its server and its credential`() {
+        signIn()
+
+        val restarted = newAccount()
+        val server = runBlocking { restarted.load() }
+
+        assertArrayEquals(paired.caCertificateDer, server?.caCertificateDer)
+        assertEquals(AccountState.SignedIn(user = null), restarted.state.value)
+
+        // A server pinned before devices, with no credential, is forgotten.
+        secrets.forgetAll()
+        val unpaired = newAccount()
+        assertNull(runBlocking { unpaired.load() })
+        assertEquals(AccountState.Unpaired(), unpaired.state.value)
+        assertNull(servers.server)
+    }
+
+    @Test
+    fun `a credential the Keystore can no longer open leaves the phone unpaired`() {
+        signIn()
+        cipher.lostKey = true
+
+        val restarted = newAccount()
+
+        assertNull(runBlocking { restarted.load() })
+        assertEquals(AccountState.Unpaired(), restarted.state.value)
+        assertNull(servers.server)
+        assertEquals(emptyMap<String, String>(), slots.values)
+    }
+
+    @Test
+    fun `checking the session says who is signed in after a restart`() {
+        signIn()
+        val restarted = newAccount()
+        runBlocking { restarted.load() }
+        answer(200, SESSION)
+
+        runBlocking { restarted.checkSession(server) }
+
+        assertEquals(AccountState.SignedIn(SignedInUser("Anna Petrova", setOf("scan.resolve"))), restarted.state.value)
+    }
+
+    @Test
+    fun `signed out, the session check notices a revoked phone, and nothing else`() {
+        pair()
+        answer(401, error("UNAUTHENTICATED"))
+        answer(401, error("DEVICE_NOT_PAIRED"))
+
+        runBlocking { account.checkSession(server) }
+        assertEquals(AccountState.SignedOut(), account.state.value)
+
+        runBlocking { account.checkSession(server) }
+        assertEquals(AccountState.Unpaired(revoked = true), account.state.value)
+    }
+
+    @Test
+    fun `forgetting goes on past a step that fails, and the next start forgets what stayed`() {
+        signIn()
+        slots.failing = true
+
+        runBlocking { account.forget(null) }
+
+        assertEquals(AccountState.Unpaired(), account.state.value)
+        assertNull(servers.server)
+        assertEquals(1, cacheWipes)
+        slots.failing = false
+        assertNull(runBlocking { newAccount().load() })
+        assertEquals(emptyMap<String, String>(), slots.values)
+    }
+
+    @Test
+    fun `a phone that starts signed out holds no cache, and one signed in keeps it`() {
+        signIn()
+        runBlocking { newAccount().load() }
+        assertEquals(0, cacheWipes)
+
+        // A session token that no longer opens ended its session.
+        slots.values["session_token"] = "not base64!"
+        runBlocking { newAccount().load() }
+
+        assertEquals(1, cacheWipes)
+    }
+
+    @Test
+    fun `forgetting the server keeps nothing, and ends the session on the server`() {
+        signIn()
+        answer(204, "")
+
+        runBlocking { account.forget(server) }
+
+        assertEquals(AccountState.Unpaired(), account.state.value)
+        assertNothingKept()
+        assertEquals(TOKEN, mock.takeRequest().headers[SESSION_HEADER])
+    }
+
+    @Test
+    fun `only a user the server lets look codes up may scan, once the server has said who it is`() {
+        assertTrue(AccountState.SignedIn(SignedInUser("Anna Petrova", setOf("devices.manage", "scan.resolve"))).mayScan)
+        assertFalse(AccountState.SignedIn(SignedInUser("Anna Petrova", setOf("devices.manage"))).mayScan)
+        assertFalse(AccountState.SignedIn(user = null).mayScan)
+    }
+
+    private fun newAccount() = Account(servers, secrets, wipeCache = { cacheWipes++ }, io = Dispatchers.Unconfined)
+
+    private fun pair() {
+        answer(200, PAIRED)
+        assertEquals(AccountOutcome.Done, runBlocking { account.pair(server, paired, "ABCD-EFGH", "Pixel 7") })
+        mock.takeRequest()
+    }
+
+    private fun signIn() {
+        pair()
+        answer(200, SIGNED_IN)
+        assertEquals(AccountOutcome.Done, runBlocking { account.signIn(server, "anna", "secret") })
+        mock.takeRequest()
+    }
+
+    private fun assertNothingKept() {
+        assertNull(secrets.credential)
+        assertNull(secrets.sessionToken)
+        assertNull(servers.server)
+    }
+
+    private fun answer(
+        code: Int,
+        body: String,
+        retryAfter: String? = null,
+    ) {
+        val response =
+            MockResponse
+                .Builder()
+                .code(code)
+                .addHeader("Content-Type", "application/json")
+                .body(body)
+        if (retryAfter != null) response.addHeader("Retry-After", retryAfter)
+        mock.enqueue(response.build())
+    }
+
+    private fun error(code: String) = """{"error":{"code":"$code","message":"Refused"}}"""
+
+    private companion object {
+        const val CREDENTIAL = "device-credential-1"
+        const val TOKEN = "session-token-1"
+        const val PAIRED =
+            """{"device":{"id":"d1","kind":"phone","name":"Pixel 7","pairedAt":1,"lastSeenAt":null,""" +
+                """"revokedAt":null,"version":1,"current":false},"credential":"$CREDENTIAL"}"""
+        const val USER = """"user":{"id":"u1","login":"anna","displayName":"Anna Petrova"},"permissions":["scan.resolve"]"""
+        const val SIGNED_IN = """{$USER,"expiresAt":2,"token":"$TOKEN"}"""
+        const val SESSION = """{$USER,"expiresAt":2}"""
+    }
+}
