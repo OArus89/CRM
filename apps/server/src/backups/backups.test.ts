@@ -35,7 +35,7 @@ import {
   resumeRestore,
   type ResumedRestore,
 } from './restore.ts';
-import { readManifest, verifyBackup } from './verify.ts';
+import { readManifest, unpackBackup, verifyBackup } from './verify.ts';
 
 /**
  * Failures to inject: how many renames onto a path fail, as a removed drive would make them fail,
@@ -357,6 +357,15 @@ describe('readManifest', () => {
   it('throws what goes wrong on the server, such as a missing file, as it is', async () => {
     await expect(readManifest(path.join(dataDir, 'missing.tar.gz'))).rejects.toThrow(/ENOENT/);
   });
+
+  it('refuses a manifest larger than a manifest may be, before it reads it, and so does unpacking', async () => {
+    const { file } = await backup();
+    const tooLarge = /^its manifest takes \d+ bytes, more than a manifest may \(100\)$/;
+
+    await expect(readManifest(file, { maxManifestBytes: 100 })).rejects.toThrow(tooLarge);
+    await expect(unpackBackup(file, dataDir, { maxManifestBytes: 100 })).rejects.toThrow(tooLarge);
+    expect(await readdir(dataDir)).not.toContainEqual(expect.stringMatching(/^\.unpack-/));
+  });
 });
 
 describe('verifyBackup', () => {
@@ -518,6 +527,35 @@ describe('restoring a backup', () => {
     } finally {
       await rm(otherMachine, { recursive: true, force: true });
     }
+  });
+
+  it('refuses a backup a newer server made as it is asked for, before it unpacks it', async () => {
+    const { file } = await backup();
+    const newer = await tamper(file, async (dir) => {
+      const manifest = path.join(dir, 'manifest.json');
+      const parsed = JSON.parse(await readFile(manifest, 'utf8')) as { schemaVersion: number };
+      await writeFile(
+        manifest,
+        JSON.stringify({ ...parsed, schemaVersion: MIGRATIONS.length + 1 }),
+      );
+    });
+    await copyFile(newer, path.join(dataDir, BACKUPS_DIR, 'newer.tar.gz'));
+    const before = await readdir(dataDir);
+
+    const refusal = await ask('newer.tar.gz').then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+    expect(refusal).toBeInstanceOf(RestoreRefusal);
+    expect(refusal).toMatchObject({
+      reason: 'too-new',
+      message: expect.stringMatching(
+        /^it was made by MotoService .+: update the server first$/,
+      ) as unknown,
+    });
+    expect((await readdir(dataDir)).sort()).toEqual(before.sort());
+    expect(await besideBackups()).toEqual([]);
   });
 
   it('refuses a backup that fails its check as it is asked for, and leaves nothing', async () => {

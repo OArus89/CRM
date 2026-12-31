@@ -21,7 +21,7 @@ const ARCHIVE = 'archive.tar.gz';
 
 /** Why the server doesn't take in a backup sent to it. */
 export type ReceiveRefusalReason =
-  'damaged' | 'before-setup' | 'no-space' | 'exists' | 'incomplete';
+  'damaged' | 'before-setup' | 'too-new' | 'no-space' | 'exists' | 'incomplete';
 
 /** A backup sent to the server that it doesn't take in: REASON says why, the message more. */
 export class ReceiveRefusal extends Error {
@@ -53,11 +53,17 @@ type Space = {
  * Writes the SIZE bytes of a backup that SOURCE sends, such as a PC's upload, into a new folder in
  * BACKUPS_DIR, and onto the disk (architecture §15). Refused when the disk has too little room for
  * it, and when SOURCE breaks off or ends early, as a lost connection leaves it: then nothing stays.
- * SOURCE is left as it is on a failure, so that the PC that sends it can still be answered.
+ * SOURCE is left as it is on a failure, so that the PC that sends it can still be answered, but
+ * when nothing of it arrives for IDLE_MS: a connection that died without a word keeps it waiting
+ * otherwise, and its file with it. Then SOURCE is destroyed.
  */
 export async function receive(
   source: Readable,
-  options: Space & { readonly backupsDir: string; readonly size: number },
+  options: Space & {
+    readonly backupsDir: string;
+    readonly size: number;
+    readonly idleMs: number;
+  },
 ): Promise<Arrived> {
   // The loop below sees SOURCE break off, even before it starts; meanwhile, an error with no
   // listener would take the server down.
@@ -80,15 +86,20 @@ export async function receive(
     const file = await open(archive, 'wx', 0o600);
     try {
       const chunks = source.iterator({ destroyOnReturn: false }) as AsyncIterator<Buffer>;
+      const idle = setTimeout(() => {
+        source.destroy(new Error(`nothing of it arrived for ${options.idleMs / 1000} s`));
+      }, options.idleMs);
       try {
         for (;;) {
           let next: IteratorResult<Buffer>;
+          // Counts the wait for the next bytes alone, not the time it takes to write them.
+          idle.refresh();
           try {
             next = await chunks.next();
           } catch (error) {
             throw new ReceiveRefusal(
               'incomplete',
-              `it broke off after ${size} of its ${options.size} bytes`,
+              `it broke off after ${size} of its ${options.size} bytes: ${messageOf(error)}`,
               { cause: error },
             );
           }
@@ -98,6 +109,7 @@ export async function receive(
           await writeAll(file, next.value);
         }
       } finally {
+        clearTimeout(idle);
         await chunks.return?.();
       }
       await file.sync();
@@ -141,8 +153,15 @@ export async function adopt(
 ): Promise<{ readonly name: string; readonly createdAt: number }> {
   try {
     const manifest = await readManifest(arrived.archive);
+    if (manifest.schemaVersion > options.migrations.length) {
+      throw new ReceiveRefusal(
+        'too-new',
+        `it was made by MotoService ${manifest.appVersion}, whose database is newer than this server's: update the server first`,
+      );
+    }
     const name = nameOf(manifest);
-    const needed = manifest.files.reduce((sum, file) => sum + file.size, 0) + options.margin;
+    const listedBytes = manifest.files.reduce((sum, file) => sum + file.size, 0);
+    const needed = listedBytes + options.margin;
     const free = await options.freeBytes(options.backupsDir);
     if (free < needed) {
       throw new ReceiveRefusal(
@@ -150,7 +169,7 @@ export async function adopt(
         `there is too little free disk space to check it: ${mebibytes(free)} free, ${mebibytes(needed)} needed`,
       );
     }
-    const unpacked = await unpackBackup(arrived.archive, arrived.folder);
+    const unpacked = await unpackBackup(arrived.archive, arrived.folder, { listedBytes });
     try {
       const check = await checkUnpacked(unpacked, options.migrations);
       if (check.problems.length > 0) throw new ReceiveRefusal('damaged', check.problems.join('; '));

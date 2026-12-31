@@ -45,6 +45,8 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 const MIGRATIONS = loadMigrations(MIGRATIONS_DIR);
 const NOW = Date.UTC(2026, 11, 31, 8, 15, 0);
 const MIB = 1024 * 1024;
+/** Longer than any test waits between two pieces of a file. */
+const IDLE_MS = 60_000;
 
 /** The data folder of the server that made the backups, and the backups folder of the new one. */
 let oldDataDir: string;
@@ -106,7 +108,12 @@ async function upload(
 ) {
   const { size } = await stat(file);
   const space = disk(...(options.free ?? [Infinity]));
-  const arrived = await receive(createReadStream(file), { backupsDir, size, ...space });
+  const arrived = await receive(createReadStream(file), {
+    backupsDir,
+    size,
+    idleMs: IDLE_MS,
+    ...space,
+  });
   try {
     return await adopt(arrived, {
       backupsDir,
@@ -144,13 +151,17 @@ function retimed(file: string, createdAt: number): Promise<string> {
   });
 }
 
-async function reasonOf(taking: Promise<unknown>): Promise<string> {
+async function refusalOf(taking: Promise<unknown>): Promise<ReceiveRefusal> {
   const error = await taking.then(
     () => undefined,
     (failure: unknown) => failure,
   );
   if (!(error instanceof ReceiveRefusal)) throw new Error(`Not refused: ${String(error)}`);
-  return error.reason;
+  return error;
+}
+
+async function reasonOf(taking: Promise<unknown>): Promise<string> {
+  return (await refusalOf(taking)).reason;
 }
 
 /** What the backups folder holds. */
@@ -204,6 +215,32 @@ describe('taking in a backup sent to the server', () => {
     );
 
     expect(await reasonOf(upload(changed))).toBe('damaged');
+    expect(await names()).toEqual([]);
+  });
+
+  it('refuses a backup a newer server made, whose database this one cannot open', async () => {
+    const newer = await tamper(await made(), async (dir) => {
+      const manifest = path.join(dir, 'manifest.json');
+      const parsed = JSON.parse(await readFile(manifest, 'utf8')) as { schemaVersion: number };
+      await writeFile(
+        manifest,
+        JSON.stringify({ ...parsed, schemaVersion: MIGRATIONS.length + 1 }),
+      );
+    });
+
+    expect(await reasonOf(upload(newer))).toBe('too-new');
+    expect(await names()).toEqual([]);
+  });
+
+  it('unpacks no more than its manifest lists, so that a backup made to fill the disk cannot', async () => {
+    const stuffed = await tamper(await made(), (dir) =>
+      writeFile(path.join(dir, 'tls', 'stuffing.bin'), Buffer.alloc(2 * MIB, 1)),
+    );
+
+    const refusal = await refusalOf(upload(stuffed));
+
+    expect(refusal.reason).toBe('damaged');
+    expect(refusal.message).toMatch(/^it holds more than the \d+ bytes its manifest lists$/);
     expect(await names()).toEqual([]);
   });
 
@@ -270,9 +307,11 @@ describe('taking in a backup sent to the server', () => {
     const { size } = await stat(file);
     const source = createReadStream(file);
 
-    expect(await reasonOf(receive(source, { backupsDir, size, ...disk(size + MIB - 1) }))).toBe(
-      'no-space',
-    );
+    expect(
+      await reasonOf(
+        receive(source, { backupsDir, size, idleMs: IDLE_MS, ...disk(size + MIB - 1) }),
+      ),
+    ).toBe('no-space');
 
     expect(source.bytesRead).toBe(0);
     expect(source.destroyed).toBe(false);
@@ -295,9 +334,9 @@ describe('taking in a backup sent to the server', () => {
     const source = createReadStream(file);
     failing.writes = true;
 
-    expect(await reasonOf(receive(source, { backupsDir, size, ...disk(Infinity) }))).toBe(
-      'no-space',
-    );
+    expect(
+      await reasonOf(receive(source, { backupsDir, size, idleMs: IDLE_MS, ...disk(Infinity) })),
+    ).toBe('no-space');
 
     // Still open, so that the PC that sends it can be answered.
     expect(source.destroyed).toBe(false);
@@ -306,9 +345,43 @@ describe('taking in a backup sent to the server', () => {
     source.destroy();
   });
 
+  it('waits for a file that arrives slowly, as long as no pause in it is too long', async () => {
+    const slow = new PassThrough();
+    const receiving = receive(slow, { backupsDir, size: 10 * 100, idleMs: 300, ...disk(Infinity) });
+    // A second in all, more than three times the longest pause it may have.
+    for (let piece = 0; piece < 10; piece += 1) {
+      slow.write(Buffer.alloc(100, piece));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    slow.end();
+
+    const arrived = await receiving;
+
+    expect(arrived.size).toBe(1000);
+    await rm(arrived.folder, { recursive: true, force: true });
+  });
+
+  it('gives up on a file that stops arriving, as from a PC gone without a word, and leaves nothing', async () => {
+    const silent = new PassThrough();
+    const receiving = receive(silent, { backupsDir, size: 1000, idleMs: 50, ...disk(Infinity) });
+    silent.write(Buffer.alloc(400, 1));
+
+    const refusal = await refusalOf(receiving);
+
+    expect(refusal.reason).toBe('incomplete');
+    expect(refusal.message).toMatch(/nothing of it arrived for 0\.05 s$/);
+    expect(silent.destroyed).toBe(true);
+    expect(await names()).toEqual([]);
+  });
+
   it('stops at a connection that breaks off, or a file that ends short of its size, and leaves nothing', async () => {
     const broken = new PassThrough();
-    const receiving = receive(broken, { backupsDir, size: 1000, ...disk(Infinity) });
+    const receiving = receive(broken, {
+      backupsDir,
+      size: 1000,
+      idleMs: IDLE_MS,
+      ...disk(Infinity),
+    });
     broken.write(Buffer.alloc(400, 1));
     broken.destroy(Object.assign(new Error('aborted'), { code: 'ECONNRESET' }));
 
@@ -318,6 +391,7 @@ describe('taking in a backup sent to the server', () => {
         receive(Readable.from([Buffer.alloc(400, 1)]), {
           backupsDir,
           size: 1000,
+          idleMs: IDLE_MS,
           ...disk(Infinity),
         }),
       ),

@@ -74,6 +74,8 @@ export type RestoreRequestOutcome =
   | { readonly kind: 'damaged' }
   /** The backup was made before the setup: it holds no workshop, and restoring it would wipe all. */
   | { readonly kind: 'before-setup' }
+  /** A newer version of the server made the backup: this one can't open its database. */
+  | { readonly kind: 'too-new' }
   /** The disk has too little room to unpack the backup. */
   | { readonly kind: 'no-space' }
   /** A restore is already asked for. */
@@ -91,6 +93,8 @@ export type ReceiveOutcome =
   | { readonly kind: 'damaged' }
   /** It was made before the setup: it holds no workshop, and no restore would take it. */
   | { readonly kind: 'before-setup' }
+  /** A newer version of the server made it: this one can't open its database. */
+  | { readonly kind: 'too-new' }
   /** The disk has too little room for it, or to check it. */
   | { readonly kind: 'no-space' }
   /** Another backup made at the same time, which passes its check, has its name. */

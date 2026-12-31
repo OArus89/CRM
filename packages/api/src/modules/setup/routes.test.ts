@@ -11,6 +11,8 @@ import {
 import { ormOf, schema } from '@motoservice/db';
 import { canonicalCode, PERMISSIONS, PRESETS, RECOVERY_CODE_GROUPS } from '@motoservice/domain';
 import { asc, eq } from 'drizzle-orm';
+import { connect } from 'node:net';
+import type { AddressInfo } from 'node:net';
 import { Readable } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
@@ -529,6 +531,58 @@ describe('restoring a backup in place of a setup', () => {
     return { service, requests, uploads, restarts: () => restarts };
   }
 
+  /**
+   * Uploads SIZE bytes to the server on PORT as a browser does, which sends the whole file before
+   * it reads the answer, and gives the answer's first line: undefined when none comes in 10 s.
+   */
+  function sentWhole(port: number, size: number): Promise<string | undefined> {
+    return new Promise((resolve) => {
+      const socket = connect(port, '127.0.0.1');
+      const chunk = Buffer.alloc(256 * 1024, 7);
+      let answer = '';
+      const done = (line: string | undefined) => {
+        clearTimeout(timer);
+        socket.destroy();
+        resolve(line);
+      };
+      const timer = setTimeout(() => {
+        done(undefined);
+      }, 10_000);
+      socket.on('error', () => {
+        done(undefined);
+      });
+      socket.on('data', (data: Buffer) => {
+        answer += data.toString('latin1');
+        const end = answer.indexOf('\r\n');
+        if (end >= 0) done(answer.slice(0, end));
+      });
+      socket.on('connect', () => {
+        socket.write(
+          [
+            'POST /api/v1/setup/backups HTTP/1.1',
+            'Host: 127.0.0.1',
+            'Content-Type: application/gzip',
+            `Content-Length: ${size}`,
+            `${SETUP_CODE_HEADER}: ${TEST_SETUP_CODE}`,
+            '',
+            '',
+          ].join('\r\n'),
+        );
+        let sent = 0;
+        const send = () => {
+          while (sent < size) {
+            sent += chunk.length;
+            if (!socket.write(chunk)) {
+              socket.once('drain', send);
+              return;
+            }
+          }
+        };
+        send();
+      });
+    });
+  }
+
   /** Uploads FILE, as the restore page sends it, with CODE in its header unless it is null. */
   function upload(
     api: FreshTestApi,
@@ -753,6 +807,7 @@ describe('restoring a backup in place of a setup', () => {
   it.each([
     [{ kind: 'damaged' }, 422, 'BACKUP_DAMAGED'],
     [{ kind: 'before-setup' }, 422, 'BACKUP_BEFORE_SETUP'],
+    [{ kind: 'too-new' }, 422, 'BACKUP_TOO_NEW'],
     [{ kind: 'no-space' }, 507, 'BACKUP_NO_SPACE'],
     [{ kind: 'exists' }, 409, 'BACKUP_EXISTS'],
     [{ kind: 'incomplete' }, 400, 'BAD_REQUEST'],
@@ -770,6 +825,24 @@ describe('restoring a backup in place of a setup', () => {
       expect([response.statusCode, errorCode(response)]).toEqual([status, code]);
     },
   );
+
+  it('reads the rest of a file it turns away part way, so that a browser, which sends all of it before it reads the answer, gets the answer', async () => {
+    const backups = stubBackups();
+    // Reads a little, then turns it away, as when the disk fills.
+    backups.service.receive = async (source) => {
+      const chunks = source.iterator({ destroyOnReturn: false });
+      await chunks.next();
+      await chunks.return?.();
+      return { kind: 'no-space' };
+    };
+    const api = await freshApi({ backups: () => backups.service });
+    await api.app.listen({ port: 0, host: '127.0.0.1' });
+    const { port } = api.app.server.address() as AddressInfo;
+
+    const answer = await sentWhole(port, 16 * 1024 * 1024);
+
+    expect(answer).toMatch(/^HTTP\/1\.1 507 /);
+  });
 
   it('takes a gzip file with its size, and the code in its header alone', async () => {
     const backups = stubBackups();
@@ -795,6 +868,7 @@ describe('restoring a backup in place of a setup', () => {
     [{ kind: 'not-found' }, 404, 'NOT_FOUND'],
     [{ kind: 'damaged' }, 422, 'BACKUP_DAMAGED'],
     [{ kind: 'before-setup' }, 422, 'BACKUP_BEFORE_SETUP'],
+    [{ kind: 'too-new' }, 422, 'BACKUP_TOO_NEW'],
     [{ kind: 'no-space' }, 507, 'BACKUP_NO_SPACE'],
     [{ kind: 'pending' }, 409, 'CONFLICT'],
     [{ kind: 'stopped' }, 503, 'INTERNAL'],

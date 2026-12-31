@@ -1,7 +1,7 @@
 // Restoring with the setup code (architecture §15): on a server that found its database damaged,
 // which starts in safe mode, and in place of the setup, on a server that replaces another.
 import { fill, formatDateTime, formatFileSize, ru } from '@motoservice/i18n';
-import type { Page } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
 import {
   mkdir,
   mkdtemp,
@@ -233,6 +233,37 @@ test('the restore page offers a file from the PC when the server keeps no backup
   await expect(page.getByText(text.copyInstead)).toBeVisible();
   await expect(page.getByRole('button', { name: text.refresh })).toBeVisible();
   expect(await scrollsSideways(page)).toBe(false);
+});
+
+test('the page keeps the way back to the setup closed while it sends a file', async ({
+  page,
+  freshServer,
+}) => {
+  const file = path.join(
+    await mkdtemp(path.join(os.tmpdir(), 'motoservice-e2e-pc-')),
+    'motoservice-2026-12-30T03-00-00.000Z.tar.gz',
+  );
+  await writeFile(file, Buffer.alloc(64 * 1024, 7));
+  // Held, as a large file takes minutes to send.
+  let held: Route | undefined;
+  await page.route('**/api/v1/setup/backups', async (route) => {
+    if (route.request().method() === 'POST') held = route;
+    else await route.fallback();
+  });
+  await page.goto(freshServer.baseURL);
+  await page.getByRole('button', { name: text.start }).click();
+
+  await restoreFromFile(page, file, freshServer.code, 'Office PC');
+
+  await expect(page.getByRole('progressbar')).toBeVisible();
+  await expect(page.getByRole('button', { name: text.back })).toBeDisabled();
+  // Once the upload fails, the way back opens again.
+  await expect.poll(() => held).toBeDefined();
+  await held?.abort();
+  await expect(page.getByRole('alert')).toHaveText(text.fileUnreachable);
+  await expect(page.getByRole('button', { name: text.back })).toBeEnabled();
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await rm(path.dirname(file), { recursive: true, force: true, maxRetries: 5 });
 });
 
 test('a server that replaces another restores a backup file uploaded from the PC', async ({

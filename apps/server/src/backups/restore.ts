@@ -178,7 +178,15 @@ export async function requestRestore(
   let unpacked: string;
   try {
     const manifest = await readManifest(archive);
-    const needed = manifest.files.reduce((sum, file) => sum + file.size, 0) + options.margin;
+    // A server that can't open its database: an update would.
+    if (manifest.schemaVersion > options.migrations.length) {
+      throw new RestoreRefusal(
+        'too-new',
+        `it was made by MotoService ${manifest.appVersion}, whose database is newer than this server's: update the server first`,
+      );
+    }
+    const listedBytes = manifest.files.reduce((sum, file) => sum + file.size, 0);
+    const needed = listedBytes + options.margin;
     const free = await options.freeBytes(backupsDir);
     if (free < needed) {
       throw new RestoreRefusal(
@@ -186,7 +194,7 @@ export async function requestRestore(
         `there is too little free disk space to unpack it: ${mebibytes(free)} free, ${mebibytes(needed)} needed`,
       );
     }
-    unpacked = await unpackBackup(archive, backupsDir);
+    unpacked = await unpackBackup(archive, backupsDir, { listedBytes });
   } catch (error) {
     throw refusalOf(error);
   }
@@ -215,7 +223,7 @@ export async function requestRestore(
   }
 }
 
-type RefusalReason = 'damaged' | 'before-setup' | 'no-space';
+type RefusalReason = 'damaged' | 'before-setup' | 'too-new' | 'no-space';
 
 /** ERROR, as the refusal it makes: a damaged backup, or a full disk; anything else as it is. */
 function refusalOf(error: unknown): unknown {

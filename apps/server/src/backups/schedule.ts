@@ -43,6 +43,12 @@ const LEFTOVER = /^\.(?:staging|unpack|upload)-/;
  */
 const FREE_SPACE_MARGIN = 512 * 1024 * 1024;
 
+/**
+ * How long a backup sent to the server may go without a byte arriving: a PC on the LAN sends one
+ * without a pause, and one that dies without a word leaves the connection open for good.
+ */
+const UPLOAD_IDLE_MS = 2 * 60_000;
+
 /** After a scheduled backup fails, the wait before it is tried again: doubled each time, to a day. */
 const FIRST_RETRY_MS = 60 * 60 * 1000;
 const LAST_RETRY_MS = 24 * 60 * 60 * 1000;
@@ -450,7 +456,13 @@ export function startBackups(options: BackupsOptions): Backups {
         // Behind the removal of what an interrupted backup left, which could take this one's folder
         // for such.
         await exclusively(() => Promise.resolve());
-        arrived = await receive(source, { backupsDir, size, freeBytes, margin: FREE_SPACE_MARGIN });
+        arrived = await receive(source, {
+          backupsDir,
+          size,
+          freeBytes,
+          margin: FREE_SPACE_MARGIN,
+          idleMs: UPLOAD_IDLE_MS,
+        });
         const received = arrived;
         return await exclusively(async (): Promise<ReceiveOutcome> => {
           if (stopped) return { kind: 'stopped' };

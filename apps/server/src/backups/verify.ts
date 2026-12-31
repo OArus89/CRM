@@ -51,29 +51,63 @@ export async function verifyBackup(
   }
 }
 
+/** The most a manifest may take: one that lists half a million files takes about 64 MiB. */
+export const MAX_MANIFEST_BYTES = 64 * 1024 * 1024;
+
+/** How unpackBackup and readManifest bound what they read. */
+export interface UnpackLimits {
+  /**
+   * The bytes the backup's manifest lists: unpacking writes no more, so that a backup that holds
+   * more, as one made to fill the disk does, can't take more room than the server made for it.
+   */
+  readonly listedBytes?: number;
+  readonly maxManifestBytes?: number;
+}
+
 /**
  * Unpacks the backup FILE into a new folder in INTO_DIR, and returns that folder. Only the
  * manifest, the database and the files and folders under a backup's folders come out: any other
  * entry, such as a link or a path outside, makes it throw a BackupError, and nothing stays. So
- * does an archive that can't be read, such as one cut short.
+ * do an archive that can't be read, such as one cut short, and one that holds more than LIMITS.
  */
-export async function unpackBackup(file: string, intoDir: string): Promise<string> {
+export async function unpackBackup(
+  file: string,
+  intoDir: string,
+  limits: UnpackLimits = {},
+): Promise<string> {
+  const maxManifestBytes = limits.maxManifestBytes ?? MAX_MANIFEST_BYTES;
   const unpacked = await mkdtemp(path.join(intoDir, '.unpack-'));
   try {
     const refused: string[] = [];
+    let written = 0;
+    // Once set, nothing more comes out.
+    let tooLarge: string | undefined;
     await tar.x({
       file,
       cwd: unpacked,
       strict: true,
-      filter: (entry, { type }) => {
+      filter: (entry, { type, size }) => {
+        if (tooLarge !== undefined) return false;
+        if (type === 'File' && entry === MANIFEST_ENTRY) {
+          if (size <= maxManifestBytes) return true;
+          tooLarge = `its manifest takes ${size} bytes, more than a manifest may (${maxManifestBytes})`;
+          return false;
+        }
         const allowed =
-          type === 'File'
-            ? entry === MANIFEST_ENTRY || isBackedUpPath(entry)
-            : type === 'Directory' && isBackedUpFolder(entry);
-        if (!allowed) refused.push(entry);
-        return allowed;
+          type === 'File' ? isBackedUpPath(entry) : type === 'Directory' && isBackedUpFolder(entry);
+        if (!allowed) {
+          refused.push(entry);
+          return false;
+        }
+        written += size;
+        if (limits.listedBytes !== undefined && written > limits.listedBytes) {
+          tooLarge = `it holds more than the ${limits.listedBytes} bytes its manifest lists`;
+          return false;
+        }
+        return true;
       },
     });
+    if (tooLarge !== undefined) throw new BackupError(tooLarge);
     if (refused.length > 0) {
       throw new BackupError(`it holds what no backup holds: ${refused.join(', ')}`);
     }
@@ -90,12 +124,22 @@ export async function unpackBackup(file: string, intoDir: string): Promise<strin
  * can't be read, or doesn't start with a manifest that can; what goes wrong on the server, such as
  * a missing file, throws as it is.
  */
-export async function readManifest(file: string): Promise<BackupManifest> {
+export async function readManifest(
+  file: string,
+  limits: Pick<UnpackLimits, 'maxManifestBytes'> = {},
+): Promise<BackupManifest> {
+  const maxManifestBytes = limits.maxManifestBytes ?? MAX_MANIFEST_BYTES;
   const reader = tar.entries(createReadStream(file));
   try {
     const first = await reader.next();
     if (first.done === true || first.value.path !== MANIFEST_ENTRY) {
       throw new BackupError("it doesn't start with its manifest");
+    }
+    // Read whole, so no larger than a manifest may be.
+    if (first.value.size > maxManifestBytes) {
+      throw new BackupError(
+        `its manifest takes ${first.value.size} bytes, more than a manifest may (${maxManifestBytes})`,
+      );
     }
     const text = await first.value.text();
     try {

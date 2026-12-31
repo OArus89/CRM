@@ -36,6 +36,8 @@ export function restoreRefusal(
         422,
         'The backup was made before the setup and holds no workshop, so it is not restored',
       );
+    case 'too-new':
+      return tooNew();
     case 'no-space':
       return new ApiError(
         'BACKUP_NO_SPACE',
@@ -50,6 +52,15 @@ export function restoreRefusal(
       log.error({ err: outcome.error }, 'A restore could not be asked for');
       return new ApiError('INTERNAL', 500, 'The restore could not be asked for');
   }
+}
+
+/** A backup made by a newer version of the server, whose database this one can't open. */
+function tooNew(): ApiError {
+  return new ApiError(
+    'BACKUP_TOO_NEW',
+    422,
+    'A newer version of the server made the backup, and this one cannot open its database: update the server first',
+  );
 }
 
 /**
@@ -73,6 +84,8 @@ export function receiveRefusal(
         422,
         'The backup was made before the setup and holds no workshop, so no restore would take it',
       );
+    case 'too-new':
+      return tooNew();
     case 'no-space':
       return new ApiError(
         'BACKUP_NO_SPACE',

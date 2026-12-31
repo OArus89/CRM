@@ -3,7 +3,7 @@ import type { Backup, BackupRestore } from '@motoservice/contracts';
 import { canonicalCode, DEVICE_NAME_MAX_LENGTH, SETUP_CODE_GROUPS } from '@motoservice/domain';
 import { fill, formatDateTime, formatFileSize, plural, ru } from '@motoservice/i18n';
 import { Alert, Button, Field, Input, Radio, Select } from '@motoservice/ui';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { ACCESS_KEY } from '../api/auth.ts';
 import { isRefusal, ServerResponseError, ServerUnreachableError } from '../api/client.ts';
@@ -30,6 +30,9 @@ interface Restart {
   readonly since: number | null;
 }
 
+/** The restore this page asks for, upload and all, while it is under way. */
+const RESTORING_KEY = ['setup', 'restoring'] as const;
+
 /**
  * Restoring a backup with the setup code (architecture §15): on a server in SAFE_MODE, which found
  * its database damaged, or in place of the setup, on a server that replaces another, with ON_BACK
@@ -46,6 +49,8 @@ export function RestoreAtSetup({
   const text = ru.app.setup.restore;
   const list = useQuery(setupBackupsQuery);
   const [restart, setRestart] = useState<Restart | null>(null);
+  // Back to the setup would leave the upload going, and the restore it asks for after it.
+  const busy = useIsMutating({ mutationKey: RESTORING_KEY }) > 0;
   // The server has no workshop time zone to give yet: the PC's own.
   const [timeZone] = useState(browserTimeZone);
   // Other PCs wait on this page too: once one of them restores, the page opens again.
@@ -121,7 +126,7 @@ export function RestoreAtSetup({
           )}
           {onBack !== undefined && (
             <div className="border-t pt-4">
-              <Button variant="outline" onClick={onBack}>
+              <Button variant="outline" disabled={busy} onClick={onBack}>
                 {text.back}
               </Button>
             </div>
@@ -174,7 +179,8 @@ function RestoreForm({
     uploaded === null || backups.some(({ name }) => name === uploaded.name)
       ? backups
       : [uploaded, ...backups];
-  const [source, setSource] = useState<Source>('server');
+  // A file chosen while the server had none stays chosen once a backup turns up on the server.
+  const [source, setSource] = useState<Source>(kept.length === 0 ? 'file' : 'server');
   // A server with no backup has only the file to offer.
   const from: Source = kept.length === 0 ? 'file' : source;
   const [backupName, setBackupName] = useState(kept[0]?.name ?? '');
@@ -189,6 +195,7 @@ function RestoreForm({
   // One gone since the list was read leaves the newest chosen.
   const chosen = kept.find((backup) => backup.name === backupName) ?? kept[0];
   const restoring = useMutation({
+    mutationKey: RESTORING_KEY,
     mutationFn: async (asked: Asked): Promise<Backup> => {
       let backup: Backup;
       if (asked.from.kind === 'file') {
@@ -295,6 +302,8 @@ function RestoreForm({
                 checked={from === 'file'}
                 onChange={() => {
                   setSource('file');
+                  // The file field comes back empty: no file chosen before goes unseen.
+                  setFile(null);
                 }}
               />
               {text.fromFile}
@@ -477,6 +486,7 @@ function uploadFailure(error: Error): string | null {
   }
   if (isRefusal(error, 'BACKUP_DAMAGED')) return text.fileDamaged;
   if (isRefusal(error, 'BACKUP_BEFORE_SETUP')) return ru.app.backups.restore.beforeSetup;
+  if (isRefusal(error, 'BACKUP_TOO_NEW')) return ru.app.backups.restore.tooNew;
   if (isRefusal(error, 'BACKUP_NO_SPACE')) return text.fileNoSpace;
   if (isRefusal(error, 'BACKUP_EXISTS')) return text.fileExists;
   if (isRefusal(error, 'CONFLICT')) return null;
@@ -502,6 +512,7 @@ function restoreFailure(error: Error): string | null {
   if (isRefusal(error, 'SETUP_IN_PROGRESS')) return ru.app.setup.restore.inProgress;
   if (isRefusal(error, 'BACKUP_DAMAGED')) return text.damaged;
   if (isRefusal(error, 'BACKUP_BEFORE_SETUP')) return text.beforeSetup;
+  if (isRefusal(error, 'BACKUP_TOO_NEW')) return text.tooNew;
   if (isRefusal(error, 'BACKUP_NO_SPACE')) return text.noSpace;
   if (isRefusal(error, 'NOT_FOUND')) return text.notFound;
   if (error instanceof ServerResponseError && error.status === 503) return text.unavailable;

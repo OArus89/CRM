@@ -135,7 +135,7 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
       operationId: 'restoreAtSetup',
       summary: 'Restores a backup in place of a setup, or in safe mode',
       description:
-        'In place of a setup, restores a backup that GET /setup/backups lists: one of the server this one replaces, copied into its backups folder, or, in safe mode, one made before the database was damaged. It takes the setup code, as POST /setup does: INVALID_SETUP_CODE, RATE_LIMITED, ALREADY_SET_UP once the server is set up, and SETUP_IN_PROGRESS while a setup is being made or another restore checked. Then, as POST /backups/{name}/restore: BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_NO_SPACE, NOT_FOUND, and CONFLICT while a restore is under way. It answers, restarts and restores the backup. The PC that sends this becomes a device paired in the restored data: a browser gets its credential as a cookie, and signs in with an account of the backup.',
+        'In place of a setup, restores a backup that GET /setup/backups lists: one of the server this one replaces, copied into its backups folder, or, in safe mode, one made before the database was damaged. It takes the setup code, as POST /setup does: INVALID_SETUP_CODE, RATE_LIMITED, ALREADY_SET_UP once the server is set up, and SETUP_IN_PROGRESS while a setup is being made or another restore checked. Then, as POST /backups/{name}/restore: BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_NO_SPACE, NOT_FOUND, and CONFLICT while a restore is under way. It answers, restarts and restores the backup. The PC that sends this becomes a device paired in the restored data: a browser gets its credential as a cookie, and signs in with an account of the backup.',
       tags: ['setup'],
       body: setupRestoreRequest,
       response: { 202: restoreStarted, default: errorResponse },
@@ -201,11 +201,18 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
       schema: {
         operationId: 'uploadSetupBackup',
         summary: 'Uploads a backup to restore in place of a setup, or in safe mode',
-        description: `While the server waits for its setup or runs in safe mode (GET /setup): takes in a backup file from the PC, such as one downloaded from the server this one replaces (GET /backups/{name}/download), to restore with POST /setup/restore. The body is the file, as ${BACKUP_MEDIA_TYPE}, with its size in Content-Length; the setup code goes in the ${SETUP_CODE_HEADER} header. It takes the code as POST /setup/restore does: INVALID_SETUP_CODE, RATE_LIMITED, and ALREADY_SET_UP once the server is set up. The server checks the backup as a restore would: BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, or BACKUP_NO_SPACE when the disk has too little room for it. Then it names the backup as the server that made it did. One of that name on the server already stays when it is the same file, and is replaced when it fails its check. Another that passes its check keeps its name: BACKUP_EXISTS. While a restore is under way, the answer is CONFLICT. A browser reads the answer only once it has sent the whole file, a refusal such as to a wrong code too.`,
+        description: `While the server waits for its setup or runs in safe mode (GET /setup): takes in a backup file from the PC, such as one downloaded from the server this one replaces (GET /backups/{name}/download), to restore with POST /setup/restore. The body is the file, as ${BACKUP_MEDIA_TYPE}, with its size in Content-Length; the setup code goes in the ${SETUP_CODE_HEADER} header. It takes the code as POST /setup/restore does: INVALID_SETUP_CODE, RATE_LIMITED, and ALREADY_SET_UP once the server is set up. The server checks the backup as a restore would: BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, or BACKUP_NO_SPACE when the disk has too little room for it. Then it names the backup as the server that made it did. One of that name on the server already stays when it is the same file, and is replaced when it fails its check. Another that passes its check keeps its name: BACKUP_EXISTS. While a restore is under way, the answer is CONFLICT. A browser reads the answer only once it has sent the whole file, a refusal such as to a wrong code too: the server reads the rest of the file and drops it. It gives up on an upload that sends nothing for two minutes.`,
         tags: ['setup'],
         consumes: [BACKUP_MEDIA_TYPE],
         headers: setupUploadHeaders,
         response: { 201: uploadedBackup, default: errorResponse },
+      },
+      // A browser reads the answer only once it has sent the whole file, and Node reads and drops
+      // the rest only of a request nobody started reading. Whatever the answer, the rest of the
+      // file is read, so that the answer reaches the PC rather than leave it waiting.
+      onSend: async (request, _reply, payload) => {
+        if (!request.raw.readableEnded) request.raw.resume();
+        return payload;
       },
       handler: async (request, reply) => {
         const now = clock();
