@@ -39,11 +39,19 @@ export const test = base.extend<{ signedIn: boolean; freshServer: FreshServer }>
   signedIn: [true, { option: true }],
   page: async ({ page, signedIn }, use) => {
     if (signedIn) {
-      // Through the page's own cookies: the session cookie lands in its browser.
-      const response = await page.request.post('/api/v1/auth/sign-in', {
-        data: { login: OWNER.login, password: OWNER.password },
-      });
-      if (!response.ok()) throw new Error(`Signing in failed: ${response.status()}`);
+      // Through the page's own cookies: the session cookie lands in its browser. Every test signs
+      // in on the same paired PC, and the server counts a sign-in against the PC as failed until
+      // it succeeds (throttle.ts): one turned away while other tests' are checked tries again.
+      for (let attempt = 1; ; attempt += 1) {
+        const response = await page.request.post('/api/v1/auth/sign-in', {
+          data: { login: OWNER.login, password: OWNER.password },
+        });
+        if (response.ok()) break;
+        if (response.status() !== 429 || attempt === 40) {
+          throw new Error(`Signing in failed: ${response.status()}`);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
     }
     await use(page);
   },
