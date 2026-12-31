@@ -1,4 +1,5 @@
 import { errorResponse, metaResponse, pairingCode } from '@motoservice/contracts';
+import { ru } from '@motoservice/i18n';
 import { X509Certificate } from 'node:crypto';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -164,10 +165,11 @@ describe('bootstrap server', () => {
     expect(html).toContain(`https://127.0.0.1:${server.httpsPort}/`);
   });
 
-  it('shows no pairing QR code while the server listens on loopback only', async () => {
-    const response = await get(`http://127.0.0.1:${server.bootstrapPort}/`);
+  it("shows no pairing QR code: phones pair with the owner's code (#32)", async () => {
+    const html = (await get(`http://127.0.0.1:${server.bootstrapPort}/`)).body.toString('utf8');
 
-    expect(response.body.toString('utf8')).not.toContain('<svg');
+    expect(html).toContain(ru.bootstrap.phoneIntro);
+    expect(html).not.toContain('<svg');
   });
 
   it('offers the CA certificate for download', async () => {

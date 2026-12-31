@@ -79,7 +79,6 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
         caCertificatePem: tls.caCertificatePem,
         caFingerprint: tls.caFingerprint,
         httpsUrls: urls,
-        pairing: { hosts: pairingHosts(names), httpsPort },
         appRelease,
       },
       options.logger,
