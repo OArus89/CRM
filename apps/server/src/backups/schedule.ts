@@ -190,10 +190,10 @@ export function startBackups(options: BackupsOptions): Backups {
   };
 
   /**
-   * Makes SHORT more bytes free, for a backup made at NOW, by deleting first what the pruning
-   * would delete once it is made: the oldest first, and never the newest backup, which stays
-   * should the new one fail. Deletes none when all of them would not free as much. Whether it
-   * made the room.
+   * Makes SHORT more bytes free, by the files' sizes, for a backup made at NOW: deletes first what
+   * the pruning would delete once it is made, the oldest first, and never the newest backup, which
+   * stays should the new one fail. Deletes none when all of them would not free as much. Whether
+   * it deleted as much; the disk is measured again after, since a file still open frees nothing.
    */
   const makeRoom = async (now: number, short: number): Promise<boolean> => {
     const backups = await backupsUpTo(now);
@@ -231,8 +231,9 @@ export function startBackups(options: BackupsOptions): Backups {
     await mkdir(backupsDir, { recursive: true });
     const now = clock();
     const needed = 2 * (await dataSize(options.dataDir)) + FREE_SPACE_MARGIN;
-    const free = await freeBytes(backupsDir);
-    if (free < needed && !(await makeRoom(now, needed - free))) {
+    let free = await freeBytes(backupsDir);
+    if (free < needed && (await makeRoom(now, needed - free))) free = await freeBytes(backupsDir);
+    if (free < needed) {
       throw new BackupError(
         `There is too little free disk space for a backup: ${mebibytes(free)} free, ${mebibytes(needed)} needed`,
       );
@@ -263,8 +264,11 @@ export function startBackups(options: BackupsOptions): Backups {
   const checkSchedule = async (): Promise<void> => {
     if (stopped) return;
     const now = clock();
-    // A wait that ends further off than it was set for: the clock has been set back since.
-    if (retry !== undefined && retry.at - now > retry.waitMs) retry = undefined;
+    // A wait that ends further off than it was set for: the clock has been set back since. It
+    // ends now, and the next one still doubles.
+    if (retry !== undefined && retry.at - now > retry.waitMs) {
+      retry = { at: now, waitMs: retry.waitMs };
+    }
     if (retry !== undefined && now < retry.at) return;
     const newest = Math.max(...(await backupsUpTo(now)).values());
     const timeZone = workshopTimeZone(options.db);

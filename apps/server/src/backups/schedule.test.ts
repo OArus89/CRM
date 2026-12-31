@@ -429,7 +429,7 @@ describe('startBackups', { timeout: 30_000 }, () => {
     ).toHaveLength(1);
   });
 
-  it('drops a wait set while the clock was ahead, once the clock is set back', async () => {
+  it('ends a wait set while the clock was ahead once the clock is set back, and still doubles the next', async () => {
     let roomy = false;
     let attempts = 0;
     now += 86_400_000;
@@ -447,14 +447,22 @@ describe('startBackups', { timeout: 30_000 }, () => {
       );
     });
 
-    // The clock is put right, a day back, and there is room again: the wait no longer holds.
-    roomy = true;
+    // The clock is put right, a day back: the wait no longer holds, and the next is twice as long.
     now -= 86_400_000;
+    await eventually(() => {
+      expect(logged).toContainEqual(
+        expect.stringMatching(/^warn: The day's backup failed: .*; it is tried again in 2 h$/),
+      );
+    });
+    expect(attempts).toBe(2);
+    // Then, with room again, the backup is made once that wait is over.
+    roomy = true;
+    now += 2 * 3_600_000;
 
     await eventually(() => {
       expect(logged).toContainEqual(expect.stringMatching(/^Made the backup /));
     });
-    expect(attempts).toBe(2);
+    expect(attempts).toBe(3);
   });
 
   it('keeps a good backup when an old one can’t be deleted, and says so', async () => {
@@ -494,8 +502,13 @@ describe('startBackups', { timeout: 30_000 }, () => {
       // As large as it counts, though it takes no room on a disk that leaves holes.
       await truncate(name, 16 * MiB);
     }
-    // Short by twice the data, which one old backup makes up for.
-    const file = await start({ freeBytes: () => Promise.resolve(512 * MiB) }).create();
+    // Short by twice the data, which one old backup makes up for: the disk gains what each held.
+    const names = older.map(backupFileName);
+    const freeBytes = async () => {
+      const present = new Set(await readdir(backupsDir));
+      return 512 * MiB + names.filter((name) => !present.has(name)).length * 16 * MiB;
+    };
+    const file = await start({ freeBytes }).create();
 
     const all = [...older, backupTimeOf(path.basename(file)) ?? 0];
     const deleted = backupsToDelete(all, 'Europe/Moscow');
@@ -513,6 +526,28 @@ describe('startBackups', { timeout: 30_000 }, () => {
     expect(logged.indexOf(forRoom[0] ?? '')).toBeLessThan(
       logged.findIndex((line) => line.startsWith('Made the backup ')),
     );
+  });
+
+  it('measures the disk again after making room, and makes none when that freed nothing', async () => {
+    await mkdir(backupsDir);
+    const older = Array.from(
+      { length: 20 },
+      (_, index) => moscow('2026-12-11', 3) + index * 86_400_000,
+    );
+    for (const time of older) {
+      const name = path.join(backupsDir, backupFileName(time));
+      await writeFile(name, 'old');
+      await truncate(name, 16 * MiB);
+    }
+
+    // As when the old backup is still open elsewhere, or linked: deleting it frees nothing yet.
+    const creating = start({ freeBytes: () => Promise.resolve(512 * MiB) }).create();
+
+    await expect(creating).rejects.toThrow(
+      /^There is too little free disk space for a backup: 512 MiB free, /,
+    );
+    // The oldest was deleted, as the pruning would have once a backup was made.
+    expect(await namesInBackups()).toEqual(older.slice(1).map(backupFileName).sort());
   });
 
   it('never deletes the newest backup to make room, which stays should the new one fail', async () => {
