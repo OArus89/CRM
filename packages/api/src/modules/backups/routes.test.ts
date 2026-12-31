@@ -213,6 +213,17 @@ describe('GET /api/v1/backups/{name}/download', () => {
     expect(auditRows()).toEqual([]);
   });
 
+  it('sends nothing for a HEAD request, and records no download', async () => {
+    const response = await api.app.inject({
+      method: 'HEAD',
+      url: `/api/v1/backups/${NEWEST.name}/download`,
+      headers: owner.headers,
+    });
+
+    expect(response.statusCode).toBe(404);
+    expect(auditRows()).toEqual([]);
+  });
+
   it('refuses a name that reaches into another folder', async () => {
     const response = await api.app.inject({
       method: 'GET',

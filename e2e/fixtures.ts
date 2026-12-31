@@ -13,6 +13,9 @@ export const OWNER = {
   password: 'e2e-password-2026',
 } as const;
 
+/** The workshop's time zone, on the shared server and on every server a test sets up. */
+export const TIME_ZONE = 'Europe/Moscow';
+
 /** The browser state the setup project leaves: a PC paired with the shared server, signed out. */
 export const PAIRED_PC = path.join(import.meta.dirname, '.auth', 'paired-pc.json');
 
@@ -71,6 +74,19 @@ export const test = base.extend<{ signedIn: boolean; freshServer: FreshServer }>
     }
   },
 });
+
+/** Sets SERVER up through the API, as its first PC: PAGE is then signed in on it as the owner. */
+export async function setUp(page: Page, server: FreshServer): Promise<void> {
+  const response = await page.request.post(`${server.baseURL}/api/v1/setup`, {
+    data: {
+      code: server.code,
+      workshop: { name: 'E2E workshop', timezone: TIME_ZONE },
+      owner: OWNER,
+      device: { name: 'Front desk' },
+    },
+  });
+  if (response.status() !== 200) throw new Error(`Setting up failed: ${response.status()}`);
+}
 
 /** Waits until the server at BASE_URL answers, unless it has STOPPED. */
 async function serving(baseURL: string, stopped: () => boolean): Promise<void> {

@@ -78,6 +78,9 @@ export const backupsRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, cloc
   app.route({
     method: 'GET',
     url: '/backups/:name/download',
+    // Without the HEAD route Fastify adds by itself, which would open and read the whole archive,
+    // and record a download that never was.
+    exposeHeadRoute: false,
     config: { access: { requires: ['backups.manage'] } },
     schema: {
       operationId: 'downloadBackup',
