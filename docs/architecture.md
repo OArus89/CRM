@@ -409,6 +409,7 @@ tls/ca/            workshop CA; losing it means pairing every device again
 tls/server.*       server certificate and key, issued again whenever needed
 backups/           backups: gzipped tar archives, each with its manifest first (§15)
 backups/database/  copies of the database made before each change to it, plain SQLite files (§8)
+backups/replaced-<time>/  what a restore replaced, as it was (§15)
 database-changes.json  the latest changes to the database and their copies: kept, tentative or undone
 state.json         launcher state: the current, previous and failed versions
 pending.json       a version to try at the next start, from the updater or install.sh
@@ -416,6 +417,8 @@ install-id         random ID made at the first update check; picks the rollout b
 downgraded-from    the newest version install.sh --downgrade went back from; the updater skips it and older ones (§8)
 manifests-seen.json  when the newest manifest of each channel was signed; an older copy is refused (§8)
 ```
+
+**Files are never written in place** under `tls/` and `attachments/`: a new file is written under a `.tmp` name, then renamed over the old one. A backup's hard links then keep the old file as it was (§15).
 
 **Conventions**
 - **IDs:** UUIDv7 text primary keys, time-ordered and safe for a later merge into a shared database.
@@ -692,11 +695,12 @@ Everything else stays in the web UI on PCs.
 
 - **What a backup contains** (`apps/server/src/backups/`): `backups/motoservice-<UTC time>.tar.gz`, a gzipped tar archive.
   - Its first entry is `manifest.json`: format, app version, schema version, time, and each file's size and SHA-256.
-  - Then `database.db`, an online copy through SQLite's backup API, made while the database stays in use, and `tls/` and `attachments/` as they are at one moment: hard links, so that nothing is copied twice.
+  - Then `database.db`, an online copy through SQLite's backup API, made while the database stays in use.
+  - Then `tls/` and `attachments/`, taken file by file as hard links, so that nothing is copied twice. A file the server replaces meanwhile stays in the backup as it was, since files there are only ever replaced by renaming (§9). A `*.tmp` file, still being written, stays out. A file with two names becomes two files, since a backup holds no links.
   - Tar rather than zip: no 4 GB limits, and the `tar` package the updater already uses reads it safely. Windows 11 opens it too.
-  - The archive gets its name only once it is complete and on the disk, and it never replaces another.
+  - The archive is readable by the service user alone (mode 0600), since it holds the CA's private key. It gets its name only once it is complete and on the disk, and it never replaces another. Backups run one at a time.
   - The server's own files (the install ID, the feed token, the launcher's state, the setup code) stay out.
-- **Checking a backup:** it is unpacked into a scratch folder; only the manifest, the database and files under its folders may come out, never a link or a path outside. Each file must match the manifest, with nothing extra. The database must suit the server's migrations (none newer, none changed since it shipped) and pass `PRAGMA integrity_check` and `foreign_key_check`.
+- **Checking a backup:** it is unpacked into a scratch folder; only the manifest, the database and files under its folders may come out, never a link or a path outside. Each file must match the manifest, with nothing extra. The database must suit the server's migrations (none newer, none changed since it shipped) and pass `PRAGMA integrity_check` and `foreign_key_check`. What is wrong with a backup is reported; what goes wrong on the server, such as a full disk, is an error.
 - **When backups run:**
   - daily;
   - before every migration, which is mandatory and done by the server at start-up (§8);
@@ -708,7 +712,9 @@ Everything else stays in the web UI on PCs.
   - An owner-only screen.
   - At start-up, a safe mode offers a restore if `PRAGMA integrity_check` or `foreign_key_check` fails.
   - A backup restores onto a replacement server machine.
-  - Restoring, with the server stopped, checks the backup first and changes nothing if it fails. What it replaces moves to `backups/replaced-<time>/`: the database with its WAL, `tls/`, `attachments/`, and the record of database changes with their copies (§8), which belong to the replaced database. The next start migrates the restored database if it is older.
+  - Restoring runs with the server stopped and no backup running. It checks the backup first, and changes nothing if the check fails; then it writes the unpacked files through to the disk before any of them takes a name the server opens.
+  - What it replaces moves to `backups/replaced-<time>/`: the database with its WAL, `tls/`, `attachments/`, and the record of database changes with their copies (§8). The record and the copies belong to the replaced database; left in place, they could make the next start put an old copy back over the restored one. Should a move fail, what moved goes back.
+  - The next start migrates the restored database if it is older.
 - **Testing:** CI runs a backup → restore → integrity-check round trip on every PR (`apps/server/src/backups/backups.test.ts`, on Linux and Windows).
 
 ## 16. Repository layout and commands

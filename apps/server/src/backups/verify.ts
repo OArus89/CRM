@@ -28,7 +28,9 @@ export type BackupCheck = {
 
 /**
  * Checks the backup FILE without restoring it (architecture §15): it is unpacked into a scratch
- * folder in SCRATCH_DIR, then checked as `checkUnpacked` does, and the scratch folder goes.
+ * folder in SCRATCH_DIR, then checked as `checkUnpacked` does, and the scratch folder goes. What
+ * is wrong with the backup is reported; what goes wrong on the server, such as a missing FILE or a
+ * full disk, is thrown.
  */
 export async function verifyBackup(
   file: string,
@@ -38,11 +40,8 @@ export async function verifyBackup(
   try {
     unpacked = await unpackBackup(file, options.scratchDir);
   } catch (error) {
-    return {
-      problems: [
-        error instanceof BackupError ? error.message : `it can't be read: ${String(error)}`,
-      ],
-    };
+    if (error instanceof BackupError) return { problems: [error.message] };
+    throw error;
   }
   try {
     return await checkUnpacked(unpacked, options.migrations);
@@ -54,7 +53,8 @@ export async function verifyBackup(
 /**
  * Unpacks the backup FILE into a new folder in INTO_DIR, and returns that folder. Only the
  * manifest, the database and the files and folders under a backup's folders come out: any other
- * entry, such as a link or a path outside, makes it throw a BackupError, and nothing stays.
+ * entry, such as a link or a path outside, makes it throw a BackupError, and nothing stays. So
+ * does an archive that can't be read, such as one cut short.
  */
 export async function unpackBackup(file: string, intoDir: string): Promise<string> {
   const unpacked = await mkdtemp(path.join(intoDir, '.unpack-'));
@@ -79,8 +79,14 @@ export async function unpackBackup(file: string, intoDir: string): Promise<strin
     return unpacked;
   } catch (error) {
     await rm(unpacked, { recursive: true, force: true });
-    throw error;
+    throw isUnreadable(error) ? new BackupError(`it can't be read: ${String(error)}`) : error;
   }
+}
+
+/** An error of tar or zlib about the archive's content, not of the file system. */
+function isUnreadable(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && (code.startsWith('TAR_') || code.startsWith('Z_'));
 }
 
 /**
@@ -102,7 +108,14 @@ export async function checkUnpacked(
   }
 
   const problems: string[] = [];
-  const { files, others } = await describeFolder(unpacked, [MANIFEST_ENTRY]);
+  let described: Awaited<ReturnType<typeof describeFolder>>;
+  try {
+    described = await describeFolder(unpacked, [MANIFEST_ENTRY]);
+  } catch (error) {
+    // Its own modes can make a file unreadable, such as one of mode 000.
+    return { manifest, problems: [`its files can't be read: ${String(error)}`] };
+  }
+  const { files, others } = described;
   const found = new Map(files.map((entry) => [entry.path, entry]));
   for (const expected of manifest.files) {
     const actual = found.get(expected.path);

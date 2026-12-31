@@ -1,10 +1,11 @@
 import type { Migration } from '@motoservice/db';
-import { access, mkdir, rename, rm } from 'node:fs/promises';
+import { access, mkdir, rename, rm, rmdir } from 'node:fs/promises';
 import path from 'node:path';
 import { syncToDisk } from '../host/index.ts';
 import { CHANGES_FILE, COPIES_DIR } from '../database/changes.ts';
 import { DATABASE_FILE } from '../database/open.ts';
 import { BACKED_UP_FOLDERS, BACKUPS_DIR, BackupError, DATABASE_ENTRY } from './manifest.ts';
+import { syncTree } from './tree.ts';
 import { checkUnpacked, unpackBackup } from './verify.ts';
 
 export type RestoreOptions = {
@@ -32,11 +33,12 @@ const SET_ASIDE = [
 
 /**
  * Restores the backup FILE into the data folder (architecture §15), which may be another
- * machine's, with the server stopped: its database must not be open. The backup is unpacked and
- * checked first; one that fails its check throws a BackupError, and nothing changes. What it
- * replaces moves to backups/replaced-<time>/, which is returned. Should a move fail, what moved
- * goes back. At the next start the server migrates the restored database, if it is older, as it
- * does after an update.
+ * machine's, with the server stopped: its database must not be open, and no backup runs. The
+ * backup is unpacked, checked and written through to the disk first; one that can't be read or
+ * fails its check throws a BackupError, and nothing changes. What it replaces moves to
+ * backups/replaced-<time>/, which is returned. Should a move fail, what moved goes back. At the
+ * next start the server migrates the restored database, if it is older, as it does after an
+ * update.
  */
 export async function restoreBackup(
   file: string,
@@ -45,14 +47,19 @@ export async function restoreBackup(
   const { dataDir } = options;
   const backupsDir = path.join(dataDir, BACKUPS_DIR);
   await mkdir(backupsDir, { recursive: true });
-  const unpacked = await unpackBackup(file, backupsDir);
+  const refuse = (problems: readonly string[]) =>
+    new BackupError(`${path.basename(file)} can't be restored: ${problems.join('; ')}`);
+  let unpacked: string;
+  try {
+    unpacked = await unpackBackup(file, backupsDir);
+  } catch (error) {
+    throw error instanceof BackupError ? refuse([error.message]) : error;
+  }
   try {
     const check = await checkUnpacked(unpacked, options.migrations);
-    if (check.problems.length > 0) {
-      throw new BackupError(
-        `${path.basename(file)} can't be restored: ${check.problems.join('; ')}`,
-      );
-    }
+    if (check.problems.length > 0) throw refuse(check.problems);
+    // Before any of it takes a name the server opens.
+    await syncTree(unpacked);
 
     const replaced = path.join(
       backupsDir,
@@ -85,10 +92,15 @@ export async function restoreBackup(
       for (const name of setAside.reverse()) {
         await rename(path.join(replaced, name), path.join(dataDir, name)).catch(() => undefined);
       }
+      // Empty once all is back; what couldn't go back stays there.
+      await rmdir(path.join(replaced, path.dirname(COPIES_DIR))).catch(() => undefined);
+      await rmdir(replaced).catch(() => undefined);
       throw error;
     }
     await syncToDisk(dataDir);
     await syncToDisk(replaced);
+    await syncToDisk(path.join(replaced, path.dirname(COPIES_DIR)));
+    await syncToDisk(backupsDir);
     return { replaced };
   } finally {
     await rm(unpacked, { recursive: true, force: true });

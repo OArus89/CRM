@@ -13,6 +13,9 @@ import {
 } from './manifest.ts';
 import { describeFolder, snapshotFolder } from './tree.ts';
 
+/** The archive while it is made, in the staging folder. */
+const PARTIAL_ARCHIVE = '.archive.tar.gz';
+
 export type BackupOptions = {
   /** The server's database, which stays open and in use. */
   readonly db: Sqlite;
@@ -25,9 +28,9 @@ export type BackupOptions = {
 /**
  * Makes a backup in the data folder's backups/ (architecture §15): a gzipped tar archive of an
  * online copy of the database, `tls/` and `attachments/`, with the manifest as its first entry.
- * The database stays in use meanwhile. The folders are taken as they are at one moment, as
- * hard links. The archive gets its name only once it is complete and on the disk, and never
- * replaces another.
+ * The database stays in use meanwhile. The folders are taken file by file, as hard links: what the
+ * server replaces meanwhile stays as it was (`snapshotFolder`). The archive gets its name only
+ * once it is complete and on the disk, and never replaces another. Backups run one at a time.
  */
 export async function createBackup(
   options: BackupOptions,
@@ -37,8 +40,9 @@ export async function createBackup(
   const staging = await mkdtemp(path.join(backupsDir, '.staging-'));
   try {
     await backupDatabase(options.db, path.join(staging, DATABASE_ENTRY));
+    const seen = new Set<string>();
     for (const folder of BACKED_UP_FOLDERS) {
-      await snapshotFolder(path.join(options.dataDir, folder), path.join(staging, folder));
+      await snapshotFolder(path.join(options.dataDir, folder), path.join(staging, folder), seen);
     }
     const { files } = await describeFolder(staging);
     const manifest: BackupManifest = {
@@ -52,20 +56,17 @@ export async function createBackup(
     await writeFile(path.join(staging, MANIFEST_ENTRY), `${JSON.stringify(manifest, null, 2)}\n`);
 
     const file = path.join(backupsDir, backupFileName(options.now));
-    const partial = path.join(backupsDir, `.partial-${path.basename(file)}`);
-    try {
-      // Strict, so that a file that went missing stops it. Readable by the service user alone,
-      // since it holds the CA's private key.
-      await tar.c(
-        { file: partial, cwd: staging, gzip: true, portable: true, strict: true, mode: 0o600 },
-        [MANIFEST_ENTRY, ...files.map((entry) => entry.path)],
-      );
-      await syncToDisk(partial);
-      // A link, not a rename, so that a backup of the same name is never replaced.
-      await link(partial, file);
-    } finally {
-      await rm(partial, { force: true });
-    }
+    // Made in the staging folder, out of the archive's own list, so that it goes with the folder.
+    const partial = path.join(staging, PARTIAL_ARCHIVE);
+    // Strict, so that a file that went missing stops it. Readable by the service user alone,
+    // since it holds the CA's private key.
+    await tar.c(
+      { file: partial, cwd: staging, gzip: true, portable: true, strict: true, mode: 0o600 },
+      [MANIFEST_ENTRY, ...files.map((entry) => entry.path)],
+    );
+    await syncToDisk(partial);
+    // A link, not a rename, so that a backup of the same name is never replaced.
+    await link(partial, file);
     await syncToDisk(backupsDir);
     return { file, manifest };
   } finally {
