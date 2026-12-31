@@ -59,7 +59,7 @@ export const backupRestore = z
       .string()
       .nullable()
       .describe(
-        "Why it failed: check-failed when the backup failed its check, failed otherwise; null once restored. A client treats a reason it doesn't know like failed",
+        "Why it failed: failed, whose details are in the server's log; null once restored. A backup that fails its check is refused as the restore is asked for, so it never gets here. A client treats a reason it doesn't know like failed",
       ),
   })
   .meta({ id: 'BackupRestore' });

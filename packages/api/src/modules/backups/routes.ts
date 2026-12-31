@@ -18,7 +18,6 @@ import type { Caller } from '../../platform/auth/caller.ts';
 import { verifyPassword } from '../../platform/auth/secrets.ts';
 import { GuessThrottle } from '../../platform/auth/throttle.ts';
 import { ApiError } from '../../platform/errors.ts';
-import { carryOverOf } from './restore.ts';
 
 /** Wrong passwords a user, or a device, may give to confirm a restore before it must wait. */
 const CONFIRMATION_LIMIT = 5;
@@ -148,7 +147,7 @@ export const backupsRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, cloc
       operationId: 'restoreBackup',
       summary: 'Restores a backup',
       description:
-        "Replaces all of the workshop's data with the backup's. The caller confirms with their own password: WRONG_PASSWORD otherwise, and RATE_LIMITED after too many. The server checks the backup first, and answers BACKUP_DAMAGED when it fails its check. Then it restarts, and restores the backup before it serves again: whatever changed since the backup was made is lost, everyone signs in again, and devices revoked and users deactivated since lose their access again. GET /backups then says what came of it.",
+        "Replaces all of the workshop's data with the backup's. The caller confirms with their own password: WRONG_PASSWORD otherwise, and RATE_LIMITED after too many. The server unpacks and checks the backup first, which can take minutes for a large one: BACKUP_DAMAGED when it fails its check, and BACKUP_BEFORE_SETUP for one made before the setup, which holds no workshop. Then it answers, restarts, and restores the backup before it serves again: whatever changed since the backup was made is lost, everyone signs in again, devices revoked and users deactivated since lose their access again, and the device that asked stays paired. GET /backups then says what came of it.",
       tags: ['backups'],
       params: backupParams,
       body: restoreBackupRequest,
@@ -174,13 +173,14 @@ export const backupsRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, cloc
 
       const outcome = await service.requestRestore(name, {
         requestedBy: { userId: caller.user.id, deviceId: caller.device.id },
-        carryOver: () => carryOverOf(db, caller.device.id),
       });
       switch (outcome.kind) {
         case 'requested':
           // Asked for, the restore happens at the next start, whatever fails now: the server
-          // restarts once the answer is out, or the client has gone, and the answer says so.
-          reply.raw.once('close', () => service.restart());
+          // restarts once the answer is out, or at once should the client have gone meanwhile,
+          // and the answer says so.
+          if (reply.raw.destroyed) service.restart();
+          else reply.raw.once('close', () => service.restart());
           try {
             audit(db, caller, clock(), 'backup.restore_requested', name);
           } catch (error) {
@@ -194,6 +194,12 @@ export const backupsRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, cloc
             'BACKUP_DAMAGED',
             422,
             "The backup failed its check, so it can't be restored",
+          );
+        case 'before-setup':
+          throw new ApiError(
+            'BACKUP_BEFORE_SETUP',
+            422,
+            'The backup was made before the setup and holds no workshop, so it is not restored',
           );
         case 'pending':
           throw new ApiError('CONFLICT', 409, 'A restore is already under way');

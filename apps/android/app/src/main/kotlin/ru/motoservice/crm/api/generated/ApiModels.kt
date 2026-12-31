@@ -85,8 +85,9 @@ data class BackupRestore(
      */
     val outcome: String,
     /**
-     * Why it failed: check-failed when the backup failed its check, failed otherwise; null once
-     * restored. A client treats a reason it doesn't know like failed
+     * Why it failed: failed, whose details are in the server's log; null once restored. A backup
+     * that fails its check is refused as the restore is asked for, so it never gets here. A client
+     * treats a reason it doesn't know like failed
      */
     val reason: String?,
 )
@@ -140,7 +141,7 @@ data class ApiError(
          * DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, INVALID_PAIRING_CODE,
          * WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, NOT_FOUND, CONFLICT,
          * OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED,
-         * BACKUP_DAMAGED, WRONG_PASSWORD, INTERNAL
+         * BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, WRONG_PASSWORD, INTERNAL
          */
         val code: String,
         /**

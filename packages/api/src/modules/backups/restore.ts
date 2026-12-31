@@ -5,23 +5,27 @@ import type { CarryOver } from '../../options.ts';
 const { auditLog, devices, pairingCodes, sessions, users, workshops } = schema;
 
 /**
- * What this database knows that a restore asked for from the device REQUESTING_DEVICE_ID must keep
- * (CarryOver): the devices revoked in it, the users deactivated, and that device.
+ * What this database, which a restore replaced, knows that the restored one must keep (CarryOver):
+ * the devices revoked in it, the users deactivated, and the device REQUESTING_DEVICE_ID that asked
+ * for the restore, unless it has been revoked since.
  */
-export function carryOverOf(db: Sqlite, requestingDeviceId: string): CarryOver {
+export function carryOverOf(db: Sqlite, requestingDeviceId: string | null): CarryOver {
   const orm = ormOf(db);
-  const requesting = orm
-    .select({
-      id: devices.id,
-      kind: devices.kind,
-      name: devices.name,
-      credentialHash: devices.credentialHash,
-      lastSeenAt: devices.lastSeenAt,
-      createdAt: devices.createdAt,
-    })
-    .from(devices)
-    .where(and(eq(devices.id, requestingDeviceId), isNull(devices.revokedAt)))
-    .get();
+  const requesting =
+    requestingDeviceId === null
+      ? undefined
+      : orm
+          .select({
+            id: devices.id,
+            kind: devices.kind,
+            name: devices.name,
+            credentialHash: devices.credentialHash,
+            lastSeenAt: devices.lastSeenAt,
+            createdAt: devices.createdAt,
+          })
+          .from(devices)
+          .where(and(eq(devices.id, requestingDeviceId), isNull(devices.revokedAt)))
+          .get();
   return {
     requestingDevice:
       requesting === undefined

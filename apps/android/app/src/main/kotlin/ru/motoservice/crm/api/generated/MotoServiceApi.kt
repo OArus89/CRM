@@ -231,11 +231,13 @@ class MotoServiceApi(
      * Restores a backup
      *
      * Replaces all of the workshop's data with the backup's. The caller confirms with their own
-     * password: WRONG_PASSWORD otherwise, and RATE_LIMITED after too many. The server checks the
-     * backup first, and answers BACKUP_DAMAGED when it fails its check. Then it restarts, and
-     * restores the backup before it serves again: whatever changed since the backup was made is
-     * lost, everyone signs in again, and devices revoked and users deactivated since lose their
-     * access again. GET /backups then says what came of it.
+     * password: WRONG_PASSWORD otherwise, and RATE_LIMITED after too many. The server unpacks and
+     * checks the backup first, which can take minutes for a large one: BACKUP_DAMAGED when it fails
+     * its check, and BACKUP_BEFORE_SETUP for one made before the setup, which holds no workshop.
+     * Then it answers, restarts, and restores the backup before it serves again: whatever changed
+     * since the backup was made is lost, everyone signs in again, devices revoked and users
+     * deactivated since lose their access again, and the device that asked stays paired. GET
+     * /backups then says what came of it.
      *
      * `POST /api/v1/backups/{name}/restore`
      */

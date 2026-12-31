@@ -251,7 +251,7 @@ export interface paths {
         put?: never;
         /**
          * Restores a backup
-         * @description Replaces all of the workshop's data with the backup's. The caller confirms with their own password: WRONG_PASSWORD otherwise, and RATE_LIMITED after too many. The server checks the backup first, and answers BACKUP_DAMAGED when it fails its check. Then it restarts, and restores the backup before it serves again: whatever changed since the backup was made is lost, everyone signs in again, and devices revoked and users deactivated since lose their access again. GET /backups then says what came of it.
+         * @description Replaces all of the workshop's data with the backup's. The caller confirms with their own password: WRONG_PASSWORD otherwise, and RATE_LIMITED after too many. The server unpacks and checks the backup first, which can take minutes for a large one: BACKUP_DAMAGED when it fails its check, and BACKUP_BEFORE_SETUP for one made before the setup, which holds no workshop. Then it answers, restarts, and restores the backup before it serves again: whatever changed since the backup was made is lost, everyone signs in again, devices revoked and users deactivated since lose their access again, and the device that asked stays paired. GET /backups then says what came of it.
          */
         post: operations["restoreBackup"];
         delete?: never;
@@ -378,7 +378,7 @@ export interface components {
             backupCreatedAt: number | null;
             /** @description restored or failed. A client treats an outcome it doesn't know like failed */
             outcome: string;
-            /** @description Why it failed: check-failed when the backup failed its check, failed otherwise; null once restored. A client treats a reason it doesn't know like failed */
+            /** @description Why it failed: failed, whose details are in the server's log; null once restored. A backup that fails its check is refused as the restore is asked for, so it never gets here. A client treats a reason it doesn't know like failed */
             reason: string | null;
         };
         BackupList: {
@@ -445,7 +445,7 @@ export interface components {
         };
         Error: {
             error: {
-                /** @description A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, BACKUP_DAMAGED, WRONG_PASSWORD, INTERNAL */
+                /** @description A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, WRONG_PASSWORD, INTERNAL */
                 code: string;
                 /** @description An English description for developers. Clients never show it as UI text. */
                 message: string;

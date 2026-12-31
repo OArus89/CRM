@@ -1,17 +1,18 @@
-import type { Migration } from '@motoservice/db';
+import { carryOverOf, finishRestore, type CarryOver } from '@motoservice/api';
+import { closeDatabase, openDatabase, type Migration, type Sqlite } from '@motoservice/db';
 import { access, mkdir, readdir, readFile, rename, rm, rmdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { replaceFileDurably, syncToDisk } from '../host/index.ts';
 import { CHANGES_FILE, COPIES_DIR } from '../database/changes.ts';
-import { DATABASE_FILE } from '../database/open.ts';
+import { DATABASE_FILE, keptAtStart, type DatabaseOptions } from '../database/open.ts';
 import { BACKED_UP_FOLDERS, BACKUPS_DIR, BackupError, DATABASE_ENTRY } from './manifest.ts';
 import { syncTree } from './tree.ts';
 import { checkUnpacked, unpackBackup } from './verify.ts';
 
 /**
- * The record of a restore in the data folder, from its request until the restored database is
- * open (architecture §15): written before the first file moves and removed after the last, so
+ * The record of a restore in the data folder, from its request until the server that finished it
+ * is current (architecture §15): written before the first file moves, and removed only then, so
  * that the next start finishes a restore a power loss cut short, or puts back what it replaced.
  */
 export const RESTORE_FILE = 'restore.json';
@@ -48,21 +49,6 @@ function placeOf(entry: (typeof BRING_IN)[number]): string {
   return entry === DATABASE_ENTRY ? DATABASE_FILE : entry;
 }
 
-const carryOverSchema = z.object({
-  revokedDevices: z.array(z.object({ id: z.string().min(1), revokedAt: z.number().int() })),
-  deactivatedUsers: z.array(z.string().min(1)),
-  requestingDevice: z
-    .object({
-      id: z.string().min(1),
-      kind: z.enum(['pc', 'phone']),
-      name: z.string(),
-      credentialHash: z.string().min(1),
-      lastSeenAt: z.number().int().nullable(),
-      createdAt: z.number().int(),
-    })
-    .nullable(),
-});
-
 /** A file in backups/, by its name: never a path, nor a hidden file. */
 const backupName = z.string().regex(/^[\w-][\w.-]*$/);
 
@@ -70,20 +56,21 @@ const request = {
   backup: backupName,
   requestedAt: z.number().int(),
   requestedBy: z.object({ userId: z.string().min(1), deviceId: z.string().min(1) }).nullable(),
-  carryOver: carryOverSchema,
 };
+
+/** The folder in backups/ that holds the backup, unpacked, checked and written to the disk. */
+const unpackedName = z.string().regex(/^\.unpack-[\w-]+$/);
 
 /** The folder in backups/ that takes what the restore replaces. */
 const replacedName = z.string().regex(/^replaced-[\w.-]+$/);
 
 const stateSchema = z.discriminatedUnion('phase', [
-  z.object({ phase: z.literal('requested'), ...request }),
+  z.object({ phase: z.literal('requested'), ...request, unpacked: unpackedName }),
   z.object({
     phase: z.literal('moving'),
     ...request,
+    unpacked: unpackedName,
     replaced: replacedName,
-    /** The folder in backups/ the backup is unpacked into. */
-    unpacked: z.string().regex(/^\.unpack-[\w-]+$/),
     /** What there was to set aside, and to bring in: each moves once. */
     setAside: z.array(z.enum(SET_ASIDE)),
     bringIn: z.array(z.enum(BRING_IN)),
@@ -98,10 +85,11 @@ const stateSchema = z.discriminatedUnion('phase', [
 ]);
 
 type RestoreState = z.output<typeof stateSchema>;
+type Requested = Extract<RestoreState, { phase: 'requested' }>;
 type Moving = Extract<RestoreState, { phase: 'moving' }>;
 
-/** A restore as it is asked for: the backup, by its name in backups/, and what it carries over. */
-export type RestoreRequest = Omit<Extract<RestoreState, { phase: 'requested' }>, 'phase'>;
+/** A restore as it is asked for: the backup, by its name in backups/, when, and by whom. */
+export type RestoreRequest = Omit<Requested, 'phase' | 'unpacked'>;
 
 /** A restore whose files are in place, which the restored database is yet to finish. */
 export type RestoredState = Extract<RestoreState, { phase: 'restored' }>;
@@ -110,7 +98,7 @@ const resultSchema = z.object({
   at: z.number().int(),
   backup: backupName,
   outcome: z.enum(['restored', 'failed']),
-  reason: z.enum(['check-failed', 'failed']).nullable(),
+  reason: z.enum(['failed']).nullable(),
 });
 
 export type RestoreResult = z.output<typeof resultSchema>;
@@ -120,38 +108,93 @@ export type RestoreLog = {
   readonly warn: (message: string) => void;
 };
 
-/**
- * Asks for REQUEST's backup to be restored as the server starts next (resumeRestore). Throws when
- * a restore is already asked for or under way.
- */
-export async function requestRestore(dataDir: string, request: RestoreRequest): Promise<void> {
-  if ((await readState(dataDir)) !== undefined) {
-    throw new Error('A restore is already asked for');
+/** Why a backup can't be restored: it fails its check, or it was made before the setup. */
+export class RestoreRefusal extends Error {
+  readonly reason: 'damaged' | 'before-setup';
+
+  constructor(reason: 'damaged' | 'before-setup', message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'RestoreRefusal';
+    this.reason = reason;
   }
-  await writeState(dataDir, { phase: 'requested', ...request });
+}
+
+/** A restore asked for while one is already asked for, or not yet settled (finishRestoreAtStart). */
+export class RestoreUnderWay extends Error {
+  constructor() {
+    super('A restore is already asked for');
+    this.name = 'RestoreUnderWay';
+  }
+}
+
+/**
+ * Asks for REQUEST's backup to be restored as the server starts next (resumeRestore). The slow
+ * part happens here, while the server still serves, so that the start only renames: the launcher
+ * gives a start 120 s, whatever the size of the backup. The backup is unpacked into backups/ and
+ * checked, and so that a restore never wipes the setup, one made before it is refused; then it is
+ * written through to the disk before the request names it. A backup that can't be restored
+ * throws a RestoreRefusal; what goes wrong on the server throws as it is. Either way nothing stays.
+ * Throws a RestoreUnderWay when a restore is already asked for, or not yet settled.
+ */
+export async function requestRestore(
+  dataDir: string,
+  request: RestoreRequest,
+  options: { readonly migrations: readonly Migration[] },
+): Promise<void> {
+  if ((await readState(dataDir)) !== undefined) throw new RestoreUnderWay();
+  const backupsDir = path.join(dataDir, BACKUPS_DIR);
+  let unpacked: string;
+  try {
+    unpacked = await unpackBackup(path.join(backupsDir, request.backup), backupsDir);
+  } catch (error) {
+    if (!(error instanceof BackupError)) throw error;
+    throw new RestoreRefusal('damaged', error.message, { cause: error });
+  }
+  try {
+    const check = await checkUnpacked(unpacked, options.migrations);
+    if (check.problems.length > 0) throw new RestoreRefusal('damaged', check.problems.join('; '));
+    if (!holdsWorkshop(path.join(unpacked, DATABASE_ENTRY))) {
+      throw new RestoreRefusal(
+        'before-setup',
+        'it was made before the setup, so it holds no workshop',
+      );
+    }
+    // Before any of it takes a name the server opens.
+    await syncTree(unpacked);
+    await syncToDisk(backupsDir);
+    await writeState(dataDir, {
+      phase: 'requested',
+      ...request,
+      unpacked: path.basename(unpacked),
+    });
+  } catch (error) {
+    // A record that reached the disk though writing it failed would ask for a restore all the same.
+    await rm(path.join(dataDir, RESTORE_FILE), { force: true });
+    await rm(unpacked, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 /** What resumeRestore found to do, and what came of it. */
 export type ResumedRestore =
   | { readonly kind: 'none' }
-  /** The files are in place: the restored database is yet to finish (completeRestore). */
+  /** The files are in place: the restored database is yet to finish (finishRestoreAtStart). */
   | { readonly kind: 'restored'; readonly state: RestoredState }
   /** It failed, and the data folder is as it was: RESTORE_RESULT_FILE says why. */
   | { readonly kind: 'failed' };
 
 /**
  * Carries a restore through as the server starts, before it opens the database (architecture
- * §15). A requested one is unpacked into backups/, checked and written through to the disk; then
- * what it replaces moves to backups/replaced-<time>/, and the backup's files take their places,
- * each move written through before the next. One that a power loss cut short goes on from where it
- * was. Should the backup fail its check, or a move fail, what moved goes back, the request goes,
- * and RESTORE_RESULT_FILE says it failed. Should something fail to go back, this throws, and the
- * record stays for the next start, which tries again: the server must not start on half a restore.
+ * §15). What a requested one replaces moves to backups/replaced-<time>/, and the backup's files,
+ * unpacked as it was asked for, take their places, each move written through before the next.
+ * One that a power loss cut short goes on from where it was. Should a move fail, what moved goes
+ * back, the request goes, and RESTORE_RESULT_FILE says it failed. Should something fail to go
+ * back, this throws, and the record stays for the next start, which tries again: the server must
+ * not start on half a restore. A restore whose files are in place is handed on, as long as its
+ * record stays.
  */
 export async function resumeRestore(options: {
   readonly dataDir: string;
-  /** The server's migrations: a backup whose database doesn't suit them is refused. */
-  readonly migrations: readonly Migration[];
   readonly clock?: () => number;
   readonly log: RestoreLog;
 }): Promise<ResumedRestore> {
@@ -161,12 +204,12 @@ export async function resumeRestore(options: {
   if (state === undefined) return { kind: 'none' };
   if (state.phase === 'requested') {
     try {
-      state = await prepare(dataDir, state, options.migrations);
+      state = await plan(dataDir, state);
     } catch (error) {
       log.warn(
         `The backup ${state.backup} can't be restored, and nothing changed: ${messageOf(error)}`,
       );
-      await fail(dataDir, state, error instanceof BackupError ? 'check-failed' : 'failed', clock());
+      await fail(dataDir, state, clock());
       return { kind: 'failed' };
     }
   }
@@ -179,19 +222,11 @@ export async function resumeRestore(options: {
         `The restore of ${moving.backup} failed part way, so what it replaced goes back: ${messageOf(error)}`,
       );
       await putBack(dataDir, moving);
-      await fail(dataDir, moving, 'failed', clock());
+      await fail(dataDir, moving, clock());
       return { kind: 'failed' };
     }
-    const { backup, requestedAt, requestedBy, carryOver, replaced } = moving;
-    state = {
-      phase: 'restored',
-      backup,
-      requestedAt,
-      requestedBy,
-      carryOver,
-      replaced,
-      restoredAt: clock(),
-    };
+    const { backup, requestedAt, requestedBy, replaced } = moving;
+    state = { phase: 'restored', backup, requestedAt, requestedBy, replaced, restoredAt: clock() };
     await writeState(dataDir, state);
     // Its manifest is all that is left, which the next start removes otherwise.
     await rm(path.join(dataDir, BACKUPS_DIR, moving.unpacked), {
@@ -204,23 +239,87 @@ export async function resumeRestore(options: {
 }
 
 /**
- * Ends a restore once the restored database has finished it (finishRestore in packages/api):
- * says it succeeded, forgets it, and deletes the folders of what older restores replaced, but the
- * newest KEPT_REPLACED.
+ * What the database a restore replaced had taken away, and the device that asked, as the restored
+ * database is to keep it (CarryOver): read at the start that finishes the restore, so that what
+ * changed after the request counts too. A database that can't be read, as a damaged one may be,
+ * gives nothing, and says so.
  */
-export async function completeRestore(
+export async function readCarryOver(
   dataDir: string,
   state: RestoredState,
   log: RestoreLog,
-): Promise<void> {
+): Promise<CarryOver> {
+  const nothing: CarryOver = { revokedDevices: [], deactivatedUsers: [], requestingDevice: null };
+  const file = path.join(dataDir, BACKUPS_DIR, state.replaced, DATABASE_FILE);
+  if (!(await exists(file))) return nothing;
+  try {
+    const db = openDatabase(file);
+    try {
+      return carryOverOf(db, state.requestedBy?.deviceId ?? null);
+    } finally {
+      closeDatabase(db);
+    }
+  } catch (error) {
+    log.warn(
+      `The database the restore replaced can't be read, so devices revoked and users deactivated since the backup was made keep what the backup gives them: ${messageOf(error)}`,
+    );
+    return nothing;
+  }
+}
+
+/**
+ * Finishes the restore STATE in the restored DATABASE, open and migrated, before the server serves
+ * anything (finishRestore), then says that it succeeded. It is forgotten at once if the changes of
+ * this VERSION, which LAUNCHER runs, are kept (keptAtStart). If not, they are tentative (ADR 0002):
+ * should the version never become current, the next start puts back the database it migrated, and
+ * must finish the restore again. So the record stays, and the state comes back, for forgetRestore
+ * once the version is current.
+ */
+export async function finishRestoreAtStart(options: {
+  readonly dataDir: string;
+  readonly database: Sqlite;
+  readonly state: RestoredState;
+  readonly version: string;
+  readonly launcher: DatabaseOptions['launcher'];
+  readonly log: RestoreLog;
+}): Promise<RestoredState | undefined> {
+  const { dataDir, state, log } = options;
+  const carryOver = await readCarryOver(dataDir, state, log);
+  finishRestore(options.database, {
+    backup: state.backup,
+    restoredAt: state.restoredAt,
+    requestedBy: state.requestedBy,
+    carryOver,
+  });
+  await recordRestored(dataDir, state);
+  if (!keptAtStart(options.launcher, options.version)) return state;
+  await forgetRestore(dataDir, state, log);
+  return undefined;
+}
+
+/** Says, once the restored database has finished it (finishRestore), that the restore succeeded. */
+export async function recordRestored(dataDir: string, state: RestoredState): Promise<void> {
   await writeResult(dataDir, {
     at: state.restoredAt,
     backup: state.backup,
     outcome: 'restored',
     reason: null,
   });
+}
+
+/**
+ * Forgets a restore, once the server that finished it is current, and deletes the folders of what
+ * older restores replaced, but the newest KEPT_REPLACED and its own. Until then the record stays:
+ * a version that never becomes current has its changes to the database undone (ADR 0002), and the
+ * start that undoes them finishes the restore again.
+ */
+export async function forgetRestore(
+  dataDir: string,
+  state: RestoredState,
+  log: RestoreLog,
+): Promise<void> {
   await removeState(dataDir);
-  await pruneReplaced(path.join(dataDir, BACKUPS_DIR), log);
+  await pruneReplaced(path.join(dataDir, BACKUPS_DIR), state.replaced, log);
 }
 
 /** What came of the latest restore; null if none, or if its record can't be read. */
@@ -233,22 +332,16 @@ export async function readRestoreResult(dataDir: string): Promise<RestoreResult 
   }
 }
 
-/** Unpacks, checks and writes through the backup REQUESTED names, and plans the moves. */
-async function prepare(
-  dataDir: string,
-  requested: Extract<RestoreState, { phase: 'requested' }>,
-  migrations: readonly Migration[],
-): Promise<Moving> {
+/** Plans the moves of the restore REQUESTED, whose backup is unpacked and checked already. */
+async function plan(dataDir: string, requested: Requested): Promise<Moving> {
   const backupsDir = path.join(dataDir, BACKUPS_DIR);
-  await mkdir(backupsDir, { recursive: true });
-  const unpacked = await unpackBackup(path.join(backupsDir, requested.backup), backupsDir);
+  const unpacked = path.join(backupsDir, requested.unpacked);
   // Named after the request, so that one cut short before it moved anything uses it again.
   const replaced = `${REPLACED_PREFIX}${new Date(requested.requestedAt).toISOString().replaceAll(':', '-')}`;
   try {
-    const check = await checkUnpacked(unpacked, migrations);
-    if (check.problems.length > 0) throw new BackupError(check.problems.join('; '));
-    // Before any of it takes a name the server opens.
-    await syncTree(unpacked);
+    if (!(await exists(path.join(unpacked, DATABASE_ENTRY)))) {
+      throw new Error(`${BACKUPS_DIR}/${requested.unpacked} no longer holds the backup`);
+    }
     // Whatever were in it would count as set aside already.
     if (!(await holdsNothing(path.join(backupsDir, replaced)))) {
       throw new Error(`${BACKUPS_DIR}/${replaced} holds files already`);
@@ -260,14 +353,12 @@ async function prepare(
       ...requested,
       phase: 'moving',
       replaced,
-      unpacked: path.basename(unpacked),
       setAside: await existing(SET_ASIDE, (name) => path.join(dataDir, name)),
       bringIn: await existing(BRING_IN, (entry) => path.join(unpacked, entry)),
     };
     await writeState(dataDir, moving);
     return moving;
   } catch (error) {
-    await rm(unpacked, { recursive: true, force: true });
     await removeEmpty(path.join(backupsDir, replaced));
     throw error;
   }
@@ -343,30 +434,32 @@ async function putBack(dataDir: string, moving: Moving): Promise<void> {
 }
 
 /**
- * Says the restore STATE failed for REASON and forgets it, once all is back in place; then removes
- * what it unpacked. Never the other way round: a record of moves whose unpacked backup is gone
- * would read as a restore all but done.
+ * Says the restore STATE failed and forgets it, once all is back in place; then removes what it
+ * unpacked. Never the other way round: a record of moves whose unpacked backup is gone would read
+ * as a restore all but done.
  */
-async function fail(
-  dataDir: string,
-  state: RestoreState,
-  reason: 'check-failed' | 'failed',
-  now: number,
-): Promise<void> {
-  await writeResult(dataDir, { at: now, backup: state.backup, outcome: 'failed', reason });
+async function fail(dataDir: string, state: Requested | Moving, now: number): Promise<void> {
+  await writeResult(dataDir, {
+    at: now,
+    backup: state.backup,
+    outcome: 'failed',
+    reason: 'failed',
+  });
   await removeState(dataDir);
-  if (state.phase === 'moving') {
-    const backupsDir = path.join(dataDir, BACKUPS_DIR);
-    // What is left otherwise, the next start removes; an empty folder only takes a name.
-    await rm(path.join(backupsDir, state.unpacked), { recursive: true, force: true }).catch(
-      () => undefined,
-    );
-    await removeEmpty(path.join(backupsDir, state.replaced));
-  }
+  const backupsDir = path.join(dataDir, BACKUPS_DIR);
+  // What is left otherwise, the next start removes; an empty folder only takes a name.
+  await rm(path.join(backupsDir, state.unpacked), { recursive: true, force: true }).catch(
+    () => undefined,
+  );
+  if (state.phase === 'moving') await removeEmpty(path.join(backupsDir, state.replaced));
 }
 
-/** Deletes the replaced folders in BACKUPS_DIR but the newest KEPT_REPLACED; says what it can't. */
-async function pruneReplaced(backupsDir: string, log: RestoreLog): Promise<void> {
+/**
+ * Deletes the replaced folders in BACKUPS_DIR but the newest KEPT_REPLACED and OWN, which holds
+ * what the restore just finished replaced whatever its name: a clock set back would date it older.
+ * Says what it can't delete.
+ */
+async function pruneReplaced(backupsDir: string, own: string, log: RestoreLog): Promise<void> {
   const folders: string[] = [];
   for (const name of await readdir(backupsDir)) {
     if (!name.startsWith(REPLACED_PREFIX)) continue;
@@ -378,6 +471,7 @@ async function pruneReplaced(backupsDir: string, log: RestoreLog): Promise<void>
   }
   // Named by the time of their request, which sorts as the names do.
   for (const name of folders.sort().reverse().slice(KEPT_REPLACED)) {
+    if (name === own) continue;
     try {
       await rm(path.join(backupsDir, name), { recursive: true, force: true });
       log.info(`Deleted ${BACKUPS_DIR}/${name}, what an older restore replaced`);
@@ -416,6 +510,17 @@ async function holdsNothing(dir: string): Promise<boolean> {
   const copiesParent = path.dirname(COPIES_DIR);
   if (names.some((name) => name !== copiesParent)) return false;
   return names.length === 0 || (await readdir(path.join(dir, copiesParent))).length === 0;
+}
+
+/** Whether the database FILE holds a workshop: one made before the setup holds none. */
+function holdsWorkshop(file: string): boolean {
+  const db = openDatabase(file);
+  try {
+    const row = db.prepare('SELECT COUNT(*) AS count FROM workshops').get() as { count: number };
+    return row.count > 0;
+  } finally {
+    closeDatabase(db);
+  }
 }
 
 /** Removes the folder DIR if it holds nothing but empty folders. */

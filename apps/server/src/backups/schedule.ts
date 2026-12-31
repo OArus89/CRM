@@ -1,9 +1,4 @@
-import type {
-  BackupOutcome,
-  BackupService,
-  CarryOver,
-  RestoreRequestOutcome,
-} from '@motoservice/api';
+import type { BackupOutcome, BackupService, RestoreRequestOutcome } from '@motoservice/api';
 import type { Backup, BackupFailureReason } from '@motoservice/contracts';
 import type { Migration, Sqlite } from '@motoservice/db';
 import { wallClock } from '@motoservice/domain';
@@ -12,9 +7,15 @@ import path from 'node:path';
 import { DATABASE_FILE } from '../database/open.ts';
 import { createBackup } from './create.ts';
 import { BACKED_UP_FOLDERS, BACKUPS_DIR, BackupError, backupTimeOf } from './manifest.ts';
-import { requestRestore, type RestoreResult } from './restore.ts';
+import { requestRestore, RestoreRefusal, RestoreUnderWay, type RestoreResult } from './restore.ts';
 import { folderSize } from './tree.ts';
 import { verifyBackup } from './verify.ts';
+
+/**
+ * How long after a restore is asked for the server restarts by itself, should nothing have called
+ * restart: as when the client that asked is gone before the answer, and nothing else would.
+ */
+const RESTART_FALLBACK_MS = 10_000;
 
 /** The hour, on the workshop's clock, from which each day's backup is due: before it opens. */
 export const DAILY_BACKUP_HOUR = 3;
@@ -134,6 +135,8 @@ export type BackupsOptions = {
   readonly restart?: () => void;
   /** What came of the latest restore, as the server found it when it started. */
   readonly lastRestore?: RestoreResult | null;
+  /** RESTART_FALLBACK_MS otherwise. */
+  readonly restartFallbackMs?: number;
 };
 
 /**
@@ -165,6 +168,8 @@ export function startBackups(options: BackupsOptions): Backups {
   let lastFailure: { readonly at: number; readonly reason: BackupFailureReason } | null = null;
   // Once a restore is asked for, until the server restarts to carry it out: no backup starts.
   let restoring = false;
+  let restarted = false;
+  let restartFallback: NodeJS.Timeout | undefined;
   const lastRestore = options.lastRestore ?? null;
   const warnedAhead = new Set<string>();
 
@@ -329,6 +334,18 @@ export function startBackups(options: BackupsOptions): Backups {
     return (await fileSize(file)) === undefined ? undefined : file;
   };
 
+  /** Restarts the server once, as a requested restore needs; says so when nothing can. */
+  function restart(): void {
+    clearTimeout(restartFallback);
+    if (restarted) return;
+    restarted = true;
+    if (options.restart === undefined) {
+      options.log.warn('Nothing restarts this server: start it again, and it restores the backup');
+      return;
+    }
+    options.restart();
+  }
+
   exclusively(() => removeLeftovers(backupsDir)).catch(
     warn("What an interrupted backup left can't be removed"),
   );
@@ -354,13 +371,19 @@ export function startBackups(options: BackupsOptions): Backups {
     }),
     schedule: { dailyHour: hour, keptDaily: keep.daily, keptWeekly: keep.weekly },
     create: async (): Promise<BackupOutcome> => {
-      if (stopped || restoring) return { kind: 'stopped' };
+      if (stopped) return { kind: 'stopped' };
       try {
-        const file = await exclusively(makeOrRecord);
+        const file = await exclusively(() => {
+          // Once a restore is asked for, even behind it in the queue: the server restarts, and makes
+          // none. One asked for before the backups stopped still runs.
+          if (restoring) throw new StoppedError();
+          return makeOrRecord();
+        });
         const name = path.basename(file);
         const size = (await fileSize(file)) ?? 0;
         return { kind: 'made', backup: { name, createdAt: backupTimeOf(name) ?? clock(), size } };
       } catch (error) {
+        if (error instanceof StoppedError) return { kind: 'stopped' };
         return { kind: 'failed', reason: reasonOf(error), error };
       }
     },
@@ -374,57 +397,41 @@ export function startBackups(options: BackupsOptions): Backups {
           if (restoring) return { kind: 'pending' };
           const file = await fileOf(name);
           if (file === undefined) return { kind: 'not-found' };
-          const check = await verifyBackup(file, {
-            scratchDir: backupsDir,
-            migrations: options.migrations,
-          });
-          if (check.problems.length > 0) {
-            options.log.warn(`The backup ${name} can't be restored: ${check.problems.join('; ')}`);
-            return { kind: 'damaged' };
+          try {
+            await requestRestore(
+              options.dataDir,
+              { backup: name, requestedAt: clock(), requestedBy: request.requestedBy },
+              { migrations: options.migrations },
+            );
+          } catch (error) {
+            // The last restore stays until the version that carried it out is current.
+            if (error instanceof RestoreUnderWay) return { kind: 'pending' };
+            if (!(error instanceof RestoreRefusal)) throw error;
+            options.log.warn(`The backup ${name} can't be restored: ${error.message}`);
+            return { kind: error.reason };
           }
-          await requestRestore(options.dataDir, {
-            backup: name,
-            requestedAt: clock(),
-            requestedBy: request.requestedBy,
-            carryOver: copyOf(request.carryOver()),
-          });
           restoring = true;
           options.log.info(
             `The backup ${name} is to be restored: the server restarts to restore it`,
           );
+          restartFallback = setTimeout(restart, options.restartFallbackMs ?? RESTART_FALLBACK_MS);
           return { kind: 'requested' };
         });
       } catch (error) {
         return { kind: 'failed', error };
       }
     },
-    restart: () => {
-      if (options.restart === undefined) {
-        options.log.warn(
-          'Nothing restarts this server: start it again, and it restores the backup',
-        );
-        return;
-      }
-      options.restart();
-    },
+    restart,
     stop: async () => {
       stopped = true;
       clearTimeout(timer);
+      clearTimeout(restartFallback);
       await queue;
     },
   };
 }
 
 /** CARRY_OVER, as the record of a restore keeps it. */
-function copyOf(carryOver: CarryOver) {
-  return {
-    revokedDevices: carryOver.revokedDevices.map(({ id, revokedAt }) => ({ id, revokedAt })),
-    deactivatedUsers: [...carryOver.deactivatedUsers],
-    requestingDevice:
-      carryOver.requestingDevice === null ? null : { ...carryOver.requestingDevice },
-  };
-}
-
 function reasonOf(error: unknown): BackupFailureReason {
   return error instanceof BackupError ? error.reason : 'failed';
 }
@@ -514,5 +521,13 @@ async function namesIn(dir: string): Promise<string[]> {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw error;
+  }
+}
+
+/** A backup asked for once the backups stopped, or a restore was asked for. */
+class StoppedError extends Error {
+  constructor() {
+    super('The backups have stopped');
+    this.name = 'StoppedError';
   }
 }

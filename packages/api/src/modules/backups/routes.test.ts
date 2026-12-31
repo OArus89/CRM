@@ -1,13 +1,13 @@
 import type { Backup, BackupList, ErrorResponse } from '@motoservice/contracts';
 import { PASSWORD_MAX_LENGTH } from '@motoservice/domain';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   BackupOutcome,
   BackupService,
-  CarryOver,
   RestoreRequestOutcome,
   RestoreResult,
 } from '../../options.ts';
@@ -39,7 +39,7 @@ const LAST_RESTORE: RestoreResult = {
   backup: OLDER.name,
   backupCreatedAt: OLDER.createdAt,
   outcome: 'failed',
-  reason: 'check-failed',
+  reason: 'failed',
 };
 
 let api: TestApi;
@@ -48,14 +48,11 @@ let owner: { headers: Record<string, string>; userId: string; deviceId: string }
 /** What the next backup made on demand comes to. */
 let outcome: BackupOutcome;
 let running: boolean;
-/** What the next request for a restore comes to. */
+/** What the next request for a restore comes to, and what it waits for first, if anything. */
 let restoreOutcome: RestoreRequestOutcome;
+let restoreGate: (() => Promise<void>) | undefined;
 /** The restores asked for, as the service got them, and how often it was told to restart. */
-let restoreRequests: {
-  name: string;
-  requestedBy: { userId: string; deviceId: string };
-  carryOver: CarryOver;
-}[];
+let restoreRequests: { name: string; requestedBy: { userId: string; deviceId: string } }[];
 let restarts: number;
 
 /** A stand-in for the server's backups: NEWEST is in FOLDER, OLDER is listed but gone. */
@@ -72,13 +69,10 @@ const backups: BackupService = {
     Promise.resolve(
       name === NEWEST.name || name === OLDER.name ? path.join(folder, name) : undefined,
     ),
-  requestRestore: (name, request) => {
-    restoreRequests.push({
-      name,
-      requestedBy: request.requestedBy,
-      carryOver: request.carryOver(),
-    });
-    return Promise.resolve(restoreOutcome);
+  requestRestore: async (name, request) => {
+    restoreRequests.push({ name, requestedBy: request.requestedBy });
+    await restoreGate?.();
+    return restoreOutcome;
   },
   restart: () => {
     restarts += 1;
@@ -91,6 +85,7 @@ beforeEach(async () => {
   outcome = { kind: 'made', backup: NEWEST };
   running = true;
   restoreOutcome = { kind: 'requested' };
+  restoreGate = undefined;
   restoreRequests = [];
   restarts = 0;
   api = await buildTestApi({ backups: () => (running ? backups : undefined) });
@@ -143,7 +138,7 @@ describe('GET /api/v1/backups', () => {
         backupName: OLDER.name,
         backupCreatedAt: OLDER.createdAt,
         outcome: 'failed',
-        reason: 'check-failed',
+        reason: 'failed',
       },
     });
   });
@@ -293,27 +288,12 @@ describe('POST /api/v1/backups/{name}/restore', () => {
   }
 
   it('asks for the restore once the password checks out, records it, and restarts once the answer is out', async () => {
-    // What the restored database is to take away again.
-    const revoked = addDevice(api.db, api.workshopId);
-    api.db
-      .prepare('UPDATE devices SET revoked_at = ? WHERE id = ?')
-      .run(TEST_NOW - 5_000, revoked.id);
-    const gone = await addUser(api.db, api.workshopId, { login: 'gone', status: 'deactivated' });
-
     const response = await restore();
 
     expect(response.statusCode).toBe(202);
     expect(response.json()).toEqual({ restarting: true });
     expect(restoreRequests).toEqual([
-      {
-        name: NEWEST.name,
-        requestedBy: { userId: owner.userId, deviceId: owner.deviceId },
-        carryOver: {
-          revokedDevices: [{ id: revoked.id, revokedAt: TEST_NOW - 5_000 }],
-          deactivatedUsers: [gone],
-          requestingDevice: expect.objectContaining({ id: owner.deviceId, kind: 'pc' }) as unknown,
-        },
-      },
+      { name: NEWEST.name, requestedBy: { userId: owner.userId, deviceId: owner.deviceId } },
     ]);
     expect(auditRows()).toEqual([
       {
@@ -326,6 +306,31 @@ describe('POST /api/v1/backups/{name}/restore', () => {
       },
     ]);
     expect(restarts).toBe(1);
+  });
+
+  it('restarts at once when the client is gone before the answer, which can take minutes', async () => {
+    let reached!: () => void;
+    const asked = new Promise<void>((resolve) => (reached = resolve));
+    let answer!: () => void;
+    restoreGate = () => {
+      reached();
+      return new Promise<void>((resolve) => (answer = resolve));
+    };
+    const address = await api.app.listen({ host: '127.0.0.1', port: 0 });
+    const client = http.request(`${address}/api/v1/backups/${NEWEST.name}/restore`, {
+      method: 'POST',
+      headers: { ...owner.headers, 'content-type': 'application/json' },
+    });
+    client.on('error', () => undefined);
+    client.end(JSON.stringify({ password: TEST_PASSWORD }));
+    await asked;
+
+    client.destroy();
+    await vi.waitFor(async () => expect(await connections()).toBe(0));
+    answer();
+
+    await vi.waitFor(() => expect(restarts).toBe(1));
+    expect(restoreRequests).toHaveLength(1);
   });
 
   it('still says the server restarts when the audit log cannot record the request', async () => {
@@ -392,6 +397,7 @@ describe('POST /api/v1/backups/{name}/restore', () => {
   it.each([
     [{ kind: 'not-found' }, 404, 'NOT_FOUND'],
     [{ kind: 'damaged' }, 422, 'BACKUP_DAMAGED'],
+    [{ kind: 'before-setup' }, 422, 'BACKUP_BEFORE_SETUP'],
     [{ kind: 'pending' }, 409, 'CONFLICT'],
     [{ kind: 'stopped' }, 503, 'INTERNAL'],
     [{ kind: 'failed', error: new Error('The disk is full') }, 500, 'INTERNAL'],
@@ -439,3 +445,13 @@ it('needs backups.manage to list, make and download backups', async () => {
   }
   expect(auditRows()).toEqual([]);
 });
+
+/** How many connections the test API's server holds. */
+function connections(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    api.app.server.getConnections((error, count) => {
+      if (error) reject(error);
+      else resolve(count);
+    });
+  });
+}

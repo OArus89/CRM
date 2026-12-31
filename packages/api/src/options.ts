@@ -53,10 +53,9 @@ export interface RequestingDevice {
   readonly createdAt: number;
 }
 
-/** Who asks for a restore, and what it carries over (CarryOver), read once the backup checks out. */
+/** Who asks for a restore. */
 export interface RestoreRequest {
   readonly requestedBy: { readonly userId: string; readonly deviceId: string };
-  readonly carryOver: () => CarryOver;
 }
 
 /** What came of asking for a restore. */
@@ -66,6 +65,8 @@ export type RestoreRequestOutcome =
   | { readonly kind: 'not-found' }
   /** The backup failed its check, and can't be restored. */
   | { readonly kind: 'damaged' }
+  /** The backup was made before the setup: it holds no workshop, and restoring it would wipe all. */
+  | { readonly kind: 'before-setup' }
   /** A restore is already asked for. */
   | { readonly kind: 'pending' }
   /** The server is stopping, and asks for nothing more. */
@@ -80,8 +81,8 @@ export interface RestoreResult {
   /** When the backup was made, as its name says; null for a name that says nothing. */
   readonly backupCreatedAt: number | null;
   readonly outcome: 'restored' | 'failed';
-  /** Why it failed: the backup failed its check, or anything else. Null once restored. */
-  readonly reason: 'check-failed' | 'failed' | null;
+  /** Why it failed; null once restored. The backup is checked as the restore is asked for. */
+  readonly reason: 'failed' | null;
 }
 
 /** The backups of the workshop's data, which the server makes (architecture §15). */
@@ -109,7 +110,8 @@ export interface BackupService {
   fileOf(name: string): Promise<string | undefined>;
   /**
    * Asks for the backup NAME to be restored as the server starts again, once whatever runs is
-   * done and the backup has passed its check. From then on, no backup starts.
+   * done and the backup, unpacked, has passed its check. From then on, no backup starts, and the
+   * server restarts by itself shortly should restart not be called.
    */
   requestRestore(name: string, request: RestoreRequest): Promise<RestoreRequestOutcome>;
   /** Stops the server and starts it again, as a requested restore needs. */

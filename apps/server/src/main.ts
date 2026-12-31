@@ -1,7 +1,12 @@
 // The composition root: `pnpm dev` runs this file directly, and the server bundle is built from it.
-import { finishRestore, setupStage } from '@motoservice/api';
+import { setupStage } from '@motoservice/api';
 import { closeDatabase, loadMigrations, MIGRATIONS_DIR } from '@motoservice/db';
-import { completeRestore, readRestoreResult, resumeRestore } from './backups/restore.ts';
+import {
+  finishRestoreAtStart,
+  forgetRestore,
+  readRestoreResult,
+  resumeRestore,
+} from './backups/restore.ts';
 import { startBackups, type Backups } from './backups/schedule.ts';
 import { keepChangesOnceCurrent, openServiceDatabase } from './database/open.ts';
 import { currentHostProfile } from './host/index.ts';
@@ -20,28 +25,37 @@ const startLog = {
   warn: (message: string) => console.warn(message),
 };
 // A restore asked for, or one a power loss cut short, before the database opens (architecture §15).
-const restore = await resumeRestore({ dataDir: profile.dataDir, migrations, log: startLog });
-// Before the server listens and reports ready (architecture §8, step 5). An installed server runs
-// under the launcher, whose files say which changes to the database to keep; a development one
-// doesn't.
+const restore = await resumeRestore({ dataDir: profile.dataDir, log: startLog });
+// An installed server runs under the launcher, whose files say which changes to the database to
+// keep; a development one doesn't.
+const launcher =
+  profile.updates === undefined
+    ? undefined
+    : {
+        state: await readLauncherState(profile.dataDir),
+        pending: await readPending(profile.dataDir),
+      };
+// Before the server listens and reports ready (architecture §8, step 5).
 const database = await openServiceDatabase({
   dataDir: profile.dataDir,
   version: SERVER_VERSION,
   migrations,
-  launcher:
-    profile.updates === undefined
-      ? undefined
-      : {
-          state: await readLauncherState(profile.dataDir),
-          pending: await readPending(profile.dataDir),
-        },
+  launcher,
   log: (message) => console.log(message),
 });
 // Before anything is served: the backup's sessions end, and what was revoked since stays revoked.
-if (restore.kind === 'restored') {
-  finishRestore(database, restore.state);
-  await completeRestore(profile.dataDir, restore.state, startLog);
-}
+// A trial of an update keeps the record of the restore until it is current.
+const unfinishedRestore =
+  restore.kind === 'restored'
+    ? await finishRestoreAtStart({
+        dataDir: profile.dataDir,
+        database,
+        state: restore.state,
+        version: SERVER_VERSION,
+        launcher,
+        log: startLog,
+      })
+    : undefined;
 // Before the server listens, so that install.sh finds it once the server is ready.
 const setupCode = await prepareSetupCode(profile.dataDir, setupStage(database) !== 'done');
 // The backups, once they run: the API answers 503 until then.
@@ -105,13 +119,23 @@ process.once('SIGINT', stop);
 process.once('SIGTERM', stop);
 connectToLauncher(SERVER_VERSION, stop);
 
-// Its changes to the database are tentative until the launcher, told it is ready, makes it current.
+// Its changes to the database are tentative until the launcher, told it is ready, makes it current,
+// and so is a restore it finished.
 if (profile.updates !== undefined) {
   keepChangesOnceCurrent({
     dataDir: profile.dataDir,
     version: SERVER_VERSION,
     log: (message) => server.log.warn(message),
-  }).catch((error: unknown) => server.log.error(error));
+  })
+    .then(async (current) => {
+      if (current && unfinishedRestore !== undefined) {
+        await forgetRestore(profile.dataDir, unfinishedRestore, {
+          info: (message) => server.log.info(message),
+          warn: (message) => server.log.warn(message),
+        });
+      }
+    })
+    .catch((error: unknown) => server.log.error(error));
 }
 
 // An installed server updates itself (architecture §8); a development one never does.

@@ -97,6 +97,7 @@ describe('carryOverOf', () => {
       },
     });
     expect(carryOverOf(db, revoked).requestingDevice).toBeNull();
+    expect(carryOverOf(db, null).requestingDevice).toBeNull();
   });
 });
 
@@ -227,39 +228,30 @@ describe('finishRestore', () => {
     ]);
   });
 
-  it('leaves the device that asked as the backup has it, should it know it', () => {
-    const name = (
-      db.prepare('SELECT name FROM devices WHERE id = ?').get(frontDesk) as { name: string }
-    ).name;
+  it('leaves the device that asked as the backup has it, should it know it by its ID or its credential', () => {
+    const known = db
+      .prepare('SELECT id, name, credential_hash FROM devices WHERE id = ?')
+      .get(frontDesk) as { id: string; name: string; credential_hash: string };
 
+    // Known by its ID: as the backup has it, not as the request does.
     finishRestore(
       db,
       restored({ ...NOTHING, requestingDevice: { ...OFFICE, id: frontDesk, name: 'Renamed' } }),
     );
-    // A credential the backup gives another device: one device, which the backup knows.
-    finishRestore(db, {
-      ...restored({ ...NOTHING, requestingDevice: OFFICE }),
-      restoredAt: RESTORED_AT + 1,
-    });
-    const { credential_hash: hash } = db
-      .prepare('SELECT credential_hash FROM devices WHERE id = ?')
-      .get(frontDesk) as { credential_hash: string };
+    // Known by its credential under another ID: the same device, which the backup knows.
     finishRestore(db, {
       ...restored({
         ...NOTHING,
-        requestingDevice: { ...OFFICE, id: 'other-id', credentialHash: hash },
+        requestingDevice: { ...OFFICE, id: 'other-id', credentialHash: known.credential_hash },
       }),
-      restoredAt: RESTORED_AT + 2,
+      restoredAt: RESTORED_AT + 1,
     });
 
-    expect(db.prepare('SELECT id, name FROM devices ORDER BY created_at, id').all()).toEqual(
-      expect.arrayContaining([{ id: frontDesk, name }]),
-    );
-    expect(
-      db.prepare('SELECT COUNT(*) AS count FROM devices WHERE id = ?').get('other-id'),
-    ).toEqual({
-      count: 0,
-    });
+    expect(db.prepare('SELECT id, name, credential_hash FROM devices').all()).toEqual([known]);
+    expect(auditRows().map((row) => (row as { action: string }).action)).toEqual([
+      'backup.restored',
+      'backup.restored',
+    ]);
   });
 
   it('changes nothing more when a start that stopped short runs it again', () => {

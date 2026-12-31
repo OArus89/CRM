@@ -646,23 +646,9 @@ describe('startBackups', { timeout: 30_000 }, () => {
   });
 
   describe('asking for a restore', () => {
-    const REQUEST = {
-      requestedBy: { userId: 'u1', deviceId: 'd1' },
-      carryOver: () => ({
-        revokedDevices: [{ id: 'd9', revokedAt: NOW - 5 }],
-        deactivatedUsers: ['u9'],
-        requestingDevice: {
-          id: 'd1',
-          kind: 'pc' as const,
-          name: 'Front desk',
-          credentialHash: 'hash-d1',
-          lastSeenAt: NOW - 1,
-          createdAt: NOW - 2,
-        },
-      }),
-    };
+    const REQUEST = { requestedBy: { userId: 'u1', deviceId: 'd1' } };
 
-    it('checks the backup, then records the request with what it carries over, and makes no more backups', async () => {
+    it('unpacks and checks the backup, then records the request, and makes no more backups', async () => {
       const restart = vi.fn<() => void>();
       const running = start({ restart });
       const name = await madeName(running.create());
@@ -671,26 +657,17 @@ describe('startBackups', { timeout: 30_000 }, () => {
 
       const record = JSON.parse(await readFile(path.join(dataDir, RESTORE_FILE), 'utf8')) as {
         requestedAt: number;
+        unpacked: string;
       };
       expect(record).toEqual({
         phase: 'requested',
         backup: name,
         requestedAt: record.requestedAt,
         requestedBy: { userId: 'u1', deviceId: 'd1' },
-        carryOver: {
-          revokedDevices: [{ id: 'd9', revokedAt: NOW - 5 }],
-          deactivatedUsers: ['u9'],
-          requestingDevice: {
-            id: 'd1',
-            kind: 'pc',
-            name: 'Front desk',
-            credentialHash: 'hash-d1',
-            lastSeenAt: NOW - 1,
-            createdAt: NOW - 2,
-          },
-        },
+        unpacked: expect.stringMatching(/^\.unpack-/) as unknown,
       });
       expect(record.requestedAt).toBeGreaterThan(NOW);
+      expect(await namesInBackups()).toEqual([record.unpacked, name].sort());
       expect(await running.create()).toEqual({ kind: 'stopped' });
       expect(await running.requestRestore(name, REQUEST)).toEqual({ kind: 'pending' });
       // Restarting is for the route to start, once its answer is out.
@@ -714,12 +691,78 @@ describe('startBackups', { timeout: 30_000 }, () => {
       expect(await running.requestRestore(damaged, REQUEST)).toEqual({ kind: 'damaged' });
 
       expect(logged).toContainEqual(
-        expect.stringMatching(
-          /^warn: The backup motoservice-.* can't be restored: it can't be read/,
-        ),
+        expect.stringMatching(/^warn: The backup motoservice-.* can't be restored: /),
       );
       await expect(readFile(path.join(dataDir, RESTORE_FILE))).rejects.toThrow(/ENOENT/);
+      expect(await namesInBackups()).toEqual([damaged]);
       expect((await running.create()).kind).toBe('made');
+    });
+
+    it('says a restore is under way while the last one is not yet settled', async () => {
+      const running = start();
+      const name = await madeName(running.create());
+      // What a start that carried out a restore leaves until its version is current.
+      await writeFile(
+        path.join(dataDir, RESTORE_FILE),
+        JSON.stringify({
+          phase: 'restored',
+          backup: name,
+          requestedAt: NOW - 2,
+          requestedBy: null,
+          replaced: 'replaced-2026-12-31T08-14-59.998Z',
+          restoredAt: NOW - 1,
+        }),
+      );
+
+      expect(await running.requestRestore(name, REQUEST)).toEqual({ kind: 'pending' });
+
+      expect((await running.create()).kind).toBe('made');
+    });
+
+    it('refuses a backup made before the setup', async () => {
+      db.prepare('DELETE FROM workshops').run();
+      const running = start();
+      const name = await madeName(running.create());
+
+      expect(await running.requestRestore(name, REQUEST)).toEqual({ kind: 'before-setup' });
+
+      expect(logged).toContainEqual(expect.stringMatching(/made before the setup/));
+    });
+
+    it('restarts by itself shortly should nothing else restart it, and only once', async () => {
+      const restart = vi.fn<() => void>();
+      const running = start({ restart, restartFallbackMs: 50 });
+      const name = await madeName(running.create());
+
+      expect(await running.requestRestore(name, REQUEST)).toEqual({ kind: 'requested' });
+
+      await eventually(() => expect(restart).toHaveBeenCalledTimes(1));
+      running.restart();
+      expect(restart).toHaveBeenCalledTimes(1);
+    });
+
+    it('never restarts by itself once it has stopped', async () => {
+      const restart = vi.fn<() => void>();
+      const running = start({ restart, restartFallbackMs: 50 });
+      const name = await madeName(running.create());
+      expect(await running.requestRestore(name, REQUEST)).toEqual({ kind: 'requested' });
+
+      await running.stop();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+
+      expect(restart).not.toHaveBeenCalled();
+    });
+
+    it('makes no backup asked for while the request was checked', async () => {
+      const running = start();
+      const name = await madeName(running.create());
+
+      const asking = running.requestRestore(name, REQUEST);
+      const creating = running.create();
+
+      expect(await asking).toEqual({ kind: 'requested' });
+      expect(await creating).toEqual({ kind: 'stopped' });
+      expect((await namesInBackups()).filter((entry) => entry.endsWith('.tar.gz'))).toEqual([name]);
     });
 
     it('asks for nothing once it is stopping', async () => {
@@ -742,7 +785,7 @@ describe('startBackups', { timeout: 30_000 }, () => {
       expect(await running.requestRestore(name, REQUEST)).toEqual({ kind: 'requested' });
       await new Promise((resolve) => setTimeout(resolve, 1_000));
 
-      expect(await namesInBackups()).toEqual([name]);
+      expect((await namesInBackups()).filter((entry) => entry.endsWith('.tar.gz'))).toEqual([name]);
       expect(logged.filter((message) => message.startsWith('Made the backup'))).toEqual([]);
     });
 
