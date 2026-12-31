@@ -63,6 +63,7 @@ export const backupRestore = z
       ),
   })
   .meta({ id: 'BackupRestore' });
+export type BackupRestore = z.infer<typeof backupRestore>;
 
 export const backupList = z
   .object({

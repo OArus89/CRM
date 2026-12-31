@@ -9,8 +9,10 @@ type Backup = { readonly name: string; readonly createdAt: number; readonly size
 
 /** Answers PAGE's requests to list the backups with LIST, and lets the rest through. */
 function listAs(page: Page, list: object) {
+  // No restore, unless LIST says otherwise.
+  const json = { lastRestore: null, ...list };
   return page.route('**/api/v1/backups', (route) =>
-    route.request().method() === 'GET' ? route.fulfill({ json: list }) : route.continue(),
+    route.request().method() === 'GET' ? route.fulfill({ json }) : route.continue(),
   );
 }
 
