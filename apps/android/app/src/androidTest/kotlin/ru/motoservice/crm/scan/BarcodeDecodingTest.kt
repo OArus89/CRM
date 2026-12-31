@@ -27,7 +27,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * ML Kit's bundled model reads the codes the workshop meets (architecture §14, Testing): the
- * pairing QR code as the server draws it, workshop labels, part barcodes and VIN labels. The codes
+ * pairing QR code as the owner's screen draws it, workshop labels, part barcodes and VIN labels. The codes
  * are drawn here, then turned and shrunk the way a hand-held phone sees them.
  */
 @RunWith(AndroidJUnit4::class)
@@ -41,7 +41,7 @@ class BarcodeDecodingTest {
     }
 
     @Test
-    fun readsThePairingQrCodeTheServerDraws() {
+    fun readsThePairingQrCodeTheOwnersScreenDraws() {
         val expected =
             fixtures
                 .open("pairing/format-1.json")

@@ -298,7 +298,7 @@ systemd: motoservice.service
    - It accepts the server only if the certificate chain ends at a CA with that fingerprint, and it stores the CA (pinning).
    - It asks for the phone's name, which the owner sees in the list of devices. It suggests the name from the phone's settings, or else its model.
    - It exchanges the pairing code for a device credential, stored encrypted with an Android Keystore key (§13).
-   - A QR code without a pairing code, such as one from before the owner's screen, pairs nothing: the app asks for the owner's.
+   - A QR code without a pairing code, such as the bootstrap page showed before #32, pairs nothing: the app asks for the owner's.
 4. **Staff sign in** with their login and password (AUTH-001). Later, a PIN or a fingerprint (BiometricPrompt) gives fast unlock, and shared phones get fast user switching.
 
 **The pairing QR code** (format 1) is a link to the bootstrap page, with the pairing data in its fragment:

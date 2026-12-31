@@ -72,7 +72,8 @@ function phoneSection(app: BootstrapPageData['app']): string {
   const text = ru.bootstrap;
   const install =
     app === undefined
-      ? ''
+      ? `<p>${escapeHtml(text.appMissing)}</p>
+`
       : `<p>${escapeHtml(text.appIntro)}</p>
 <p>${escapeHtml(text.appQrHint)}</p>
 <p><a class="button" href="/motoservice.apk" download>${escapeHtml(text.downloadApp)}</a></p>

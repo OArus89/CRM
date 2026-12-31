@@ -206,7 +206,7 @@ class AppViewModel(
             val notice =
                 when {
                     parsed is PairingCode.NewerFormat -> R.string.pairing_newer_format
-                    // The bootstrap page's QR code names the server but holds no code: only the owner gives one.
+                    // A QR code without a code, as the bootstrap page had before #32, names the server: only the owner gives one.
                     link != null -> R.string.pairing_needs_code
                     else -> R.string.pairing_not_a_code
                 }

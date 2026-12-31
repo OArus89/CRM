@@ -19,6 +19,7 @@ describe('bootstrapPage', () => {
     expect(html).toContain('<code>1.4.0-canary.7</code>');
     expect(html).toContain(`<code>${'abcd '.repeat(15)}abcd</code>`);
     expect(html).toContain(ru.bootstrap.appChecksumHint);
+    expect(html).not.toContain(ru.bootstrap.appMissing);
   });
 
   // Over plain HTTP, whoever controls the LAN could swap in their own CA (#32).
@@ -35,6 +36,7 @@ describe('bootstrapPage', () => {
 
     expect(html).toContain(ru.bootstrap.phoneIntro);
     expect(html).not.toContain(ru.bootstrap.appIntro);
+    expect(html).toContain(ru.bootstrap.appMissing);
     expect(html).not.toContain('motoservice.apk');
   });
 });

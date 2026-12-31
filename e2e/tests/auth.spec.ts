@@ -174,7 +174,7 @@ test.describe('signed in', () => {
   }) => {
     await page.goto('/');
     await expect(heading(page, ru.app.sections.home)).toBeVisible();
-    // The owner revokes the PC (#32): every request that needs it is refused.
+    // The owner revokes the PC (architecture §7.5): every request that needs it is refused.
     const refusal = { code: 'DEVICE_NOT_PAIRED', message: 'This device is not paired' };
     await page.route('**/api/v1/auth/session', (route) =>
       route.fulfill({ status: 401, json: { error: refusal } }),

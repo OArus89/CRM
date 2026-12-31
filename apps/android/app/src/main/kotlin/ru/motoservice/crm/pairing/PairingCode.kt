@@ -13,7 +13,7 @@ data class PairingLink(
     val httpsPort: Int,
     /** Where the server may answer, the likeliest first. */
     val hosts: List<String>,
-    /** The one-time pairing code, from the owner's screen. The bootstrap page's QR code holds none, and pairs nothing. */
+    /** The one-time pairing code, from the owner's screen. A QR code without one, as the bootstrap page had, pairs nothing. */
     val code: String?,
 )
 
