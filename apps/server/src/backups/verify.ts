@@ -5,6 +5,7 @@ import {
   planMigrations,
   type Migration,
 } from '@motoservice/db';
+import { createReadStream } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import * as tar from 'tar';
@@ -80,6 +81,32 @@ export async function unpackBackup(file: string, intoDir: string): Promise<strin
   } catch (error) {
     await rm(unpacked, { recursive: true, force: true });
     throw isUnreadable(error) ? new BackupError(`it can't be read: ${String(error)}`) : error;
+  }
+}
+
+/**
+ * The manifest of the backup FILE, from its first entry, without unpacking the rest: so that what
+ * unpacking it takes is known before anything is unpacked. Throws a BackupError when the archive
+ * can't be read, or doesn't start with a manifest that can; what goes wrong on the server, such as
+ * a missing file, throws as it is.
+ */
+export async function readManifest(file: string): Promise<BackupManifest> {
+  const reader = tar.entries(createReadStream(file));
+  try {
+    const first = await reader.next();
+    if (first.done === true || first.value.path !== MANIFEST_ENTRY) {
+      throw new BackupError("it doesn't start with its manifest");
+    }
+    const text = await first.value.text();
+    try {
+      return manifestSchema.parse(JSON.parse(text));
+    } catch (error) {
+      throw new BackupError(`its manifest can't be read: ${String(error)}`);
+    }
+  } catch (error) {
+    throw isUnreadable(error) ? new BackupError(`it can't be read: ${String(error)}`) : error;
+  } finally {
+    await reader.return?.();
   }
 }
 

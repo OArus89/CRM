@@ -173,6 +173,15 @@ function isDamaged(error: unknown): boolean {
   );
 }
 
+/**
+ * Whether VERSION's changes to the database are kept from the start: when the launcher has made it
+ * current, or when no launcher runs it, as in development, where nothing is ever undone. Otherwise
+ * they stay tentative until it is current, and the next start undoes them if it never was.
+ */
+export function keptAtStart(launcher: DatabaseOptions['launcher'], version: string): boolean {
+  return launcher === undefined || launcher.state.current === version;
+}
+
 /** When to look whether the launcher has made this version current, after it reported ready. */
 const CURRENT_CHECKS_MS = [500, 1_000, 2_000, 5_000, 10_000, 30_000, 60_000];
 
@@ -181,26 +190,28 @@ const CURRENT_CHECKS_MS = [500, 1_000, 2_000, 5_000, 10_000, 30_000, 60_000];
  * soon as it reports ready (architecture §6). Each start keeps the changes of the current version
  * too, but a version can run for weeks before the next start, and if that start is of a release
  * that ignores the database, such as one from before it, the changes would wait, tentative, for a
- * later version to undo them. Run it once the server has reported ready.
+ * later version to undo them. Run it once the server has reported ready. Says whether the
+ * version became current.
  */
 export async function keepChangesOnceCurrent(options: {
   readonly dataDir: string;
   readonly version: string;
   readonly log: (message: string) => void;
   readonly checksMs?: readonly number[];
-}): Promise<void> {
+}): Promise<boolean> {
   const { dataDir, version } = options;
   for (const delay of options.checksMs ?? CURRENT_CHECKS_MS) {
     await sleep(delay, undefined, { ref: false });
     const state = await readLauncherState(dataDir).catch(() => undefined);
     if (state?.current === version) {
       await keepChangesOf(dataDir, await readChanges(dataDir), version);
-      return;
+      return true;
     }
   }
   options.log(
     `The launcher hasn't made ${version} current, so its changes to the database stay tentative`,
   );
+  return false;
 }
 
 /** install.sh --downgrade asked for this version, which isn't current yet. */
@@ -277,8 +288,7 @@ async function migrate(
     schemaBefore: plan.schemaVersion,
     schemaAfter: plan.targetVersion,
     at: now(),
-    // Without the launcher, as in development, nothing is ever undone.
-    kept: launcher === undefined || launcher.state.current === version,
+    kept: keptAtStart(launcher, version),
   };
   const next = [...changes, change];
   await writeChanges(dataDir, next);

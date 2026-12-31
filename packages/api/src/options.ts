@@ -31,14 +31,74 @@ export type BackupOutcome =
   /** The server is stopping, and starts no backup. */
   | { readonly kind: 'stopped' };
 
+/**
+ * What the database a restore replaces knows and the restored one may not. Devices revoked and
+ * users deactivated since the backup was made would otherwise get their access back, so the
+ * restored database takes it away again. The device that asks for the restore stays paired, should
+ * the backup not know it: its user would otherwise have no device left to sign in on.
+ */
+export interface CarryOver {
+  readonly revokedDevices: readonly { readonly id: string; readonly revokedAt: number }[];
+  readonly deactivatedUsers: readonly string[];
+  readonly requestingDevice: RequestingDevice | null;
+}
+
+/** The device that asks for a restore, as the restored database needs it to keep it paired. */
+export interface RequestingDevice {
+  readonly id: string;
+  readonly kind: 'pc' | 'phone';
+  readonly name: string;
+  readonly credentialHash: string;
+  readonly lastSeenAt: number | null;
+  readonly createdAt: number;
+}
+
+/** Who asks for a restore. */
+export interface RestoreRequest {
+  readonly requestedBy: { readonly userId: string; readonly deviceId: string };
+}
+
+/** What came of asking for a restore. */
+export type RestoreRequestOutcome =
+  /** Asked for: the server restores the backup as it starts again (restart). */
+  | { readonly kind: 'requested' }
+  | { readonly kind: 'not-found' }
+  /** The backup failed its check, and can't be restored. */
+  | { readonly kind: 'damaged' }
+  /** The backup was made before the setup: it holds no workshop, and restoring it would wipe all. */
+  | { readonly kind: 'before-setup' }
+  /** The disk has too little room to unpack the backup. */
+  | { readonly kind: 'no-space' }
+  /** A restore is already asked for. */
+  | { readonly kind: 'pending' }
+  /** The server is stopping, and asks for nothing more. */
+  | { readonly kind: 'stopped' }
+  /** ERROR says why, for the server's log. */
+  | { readonly kind: 'failed'; readonly error: unknown };
+
+/** The latest restore, which the server carried out as it started. */
+export interface RestoreResult {
+  readonly at: number;
+  readonly backup: string;
+  /** When the backup was made, as its name says; null for a name that says nothing. */
+  readonly backupCreatedAt: number | null;
+  readonly outcome: 'restored' | 'failed';
+  /** Why it failed; null once restored. The backup is checked as the restore is asked for. */
+  readonly reason: 'failed' | null;
+}
+
 /** The backups of the workshop's data, which the server makes (architecture §15). */
 export interface BackupService {
   /** The backups the server keeps, the newest first. */
   list(): Promise<readonly Backup[]>;
-  /** The latest failure, while no backup has succeeded since, and when the schedule tries again. */
+  /**
+   * The latest failure, while no backup has succeeded since, when the schedule tries again, and
+   * the latest restore.
+   */
   status(): {
     readonly lastFailure: { readonly at: number; readonly reason: BackupFailureReason } | null;
     readonly retryAt: number | null;
+    readonly lastRestore: RestoreResult | null;
   };
   /** The hour each day's backup is due from, and how many days and weeks keep their newest. */
   readonly schedule: {
@@ -50,6 +110,14 @@ export interface BackupService {
   create(): Promise<BackupOutcome>;
   /** The file of the backup NAME, for a download; undefined when the server keeps none so named. */
   fileOf(name: string): Promise<string | undefined>;
+  /**
+   * Asks for the backup NAME to be restored as the server starts again, once whatever runs is
+   * done and the backup, unpacked, has passed its check. From then on, no backup starts, and the
+   * server restarts by itself shortly should restart not be called.
+   */
+  requestRestore(name: string, request: RestoreRequest): Promise<RestoreRequestOutcome>;
+  /** Stops the server and starts it again, as a requested restore needs. */
+  restart(): void;
 }
 
 /** What the composition root tells the API about the running release. */

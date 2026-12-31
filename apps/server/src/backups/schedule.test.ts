@@ -7,12 +7,13 @@ import {
   planMigrations,
   type Sqlite,
 } from '@motoservice/db';
-import { mkdir, mkdtemp, readdir, rm, truncate, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, truncate, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DATABASE_FILE } from '../database/open.ts';
 import { BACKUPS_DIR, backupFileName, backupTimeOf } from './manifest.ts';
+import { RESTORE_FILE } from './restore.ts';
 import {
   backupsToDelete,
   dailyBackupDue,
@@ -628,7 +629,7 @@ describe('startBackups', { timeout: 30_000 }, () => {
       checkEveryMs: 5,
       freeBytes: () => Promise.resolve(roomy ? Number.POSITIVE_INFINITY : 0),
     });
-    expect(running.status()).toEqual({ lastFailure: null, retryAt: null });
+    expect(running.status()).toEqual({ lastFailure: null, retryAt: null, lastRestore: null });
     expect(running.schedule).toEqual({ dailyHour: 3, keptDaily: 14, keptWeekly: 8 });
 
     await eventually(() => expect(running.status().retryAt).not.toBeNull());
@@ -641,6 +642,187 @@ describe('startBackups', { timeout: 30_000 }, () => {
     roomy = true;
     await madeName(running.create());
 
-    expect(running.status()).toEqual({ lastFailure: null, retryAt: null });
+    expect(running.status()).toEqual({ lastFailure: null, retryAt: null, lastRestore: null });
+  });
+
+  describe('asking for a restore', () => {
+    const REQUEST = { requestedBy: { userId: 'u1', deviceId: 'd1' } };
+
+    it('unpacks and checks the backup, then records the request, and makes no more backups', async () => {
+      const restart = vi.fn<() => void>();
+      const running = start({ restart });
+      const name = await madeName(running.create());
+
+      expect(await running.requestRestore(name, REQUEST)).toEqual({ kind: 'requested' });
+
+      const record = JSON.parse(await readFile(path.join(dataDir, RESTORE_FILE), 'utf8')) as {
+        requestedAt: number;
+        unpacked: string;
+      };
+      expect(record).toEqual({
+        phase: 'requested',
+        backup: name,
+        requestedAt: record.requestedAt,
+        requestedBy: { userId: 'u1', deviceId: 'd1' },
+        unpacked: expect.stringMatching(/^\.unpack-/) as unknown,
+      });
+      expect(record.requestedAt).toBeGreaterThan(NOW);
+      expect(await namesInBackups()).toEqual([record.unpacked, name].sort());
+      expect(await running.create()).toEqual({ kind: 'stopped' });
+      expect(await running.requestRestore(name, REQUEST)).toEqual({ kind: 'pending' });
+      // Restarting is for the route to start, once its answer is out.
+      expect(restart).not.toHaveBeenCalled();
+      running.restart();
+      expect(restart).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses a backup it does not keep, or one that fails its check, and asks for nothing', async () => {
+      const running = start();
+      await mkdir(backupsDir);
+      const damaged = 'motoservice-2026-12-30T00-00-00.000Z.tar.gz';
+      await writeFile(path.join(backupsDir, damaged), 'not an archive');
+
+      expect(
+        await running.requestRestore('motoservice-2026-12-01T00-00-00.000Z.tar.gz', REQUEST),
+      ).toEqual({ kind: 'not-found' });
+      expect(await running.requestRestore(`../${BACKUPS_DIR}/${damaged}`, REQUEST)).toEqual({
+        kind: 'not-found',
+      });
+      expect(await running.requestRestore(damaged, REQUEST)).toEqual({ kind: 'damaged' });
+
+      expect(logged).toContainEqual(
+        expect.stringMatching(/^warn: The backup motoservice-.* can't be restored: /),
+      );
+      await expect(readFile(path.join(dataDir, RESTORE_FILE))).rejects.toThrow(/ENOENT/);
+      expect(await namesInBackups()).toEqual([damaged]);
+      expect((await running.create()).kind).toBe('made');
+    });
+
+    it('says a restore is under way while the last one is not yet settled', async () => {
+      const running = start();
+      const name = await madeName(running.create());
+      // What a start that carried out a restore leaves until its version is current.
+      await writeFile(
+        path.join(dataDir, RESTORE_FILE),
+        JSON.stringify({
+          phase: 'restored',
+          backup: name,
+          requestedAt: NOW - 2,
+          requestedBy: null,
+          replaced: 'replaced-2026-12-31T08-14-59.998Z',
+          restoredAt: NOW - 1,
+        }),
+      );
+
+      expect(await running.requestRestore(name, REQUEST)).toEqual({ kind: 'pending' });
+
+      expect((await running.create()).kind).toBe('made');
+    });
+
+    it('refuses a backup the disk has no room to unpack', async () => {
+      let free = Number.POSITIVE_INFINITY;
+      const running = start({ freeBytes: () => Promise.resolve(free) });
+      const name = await madeName(running.create());
+      free = 1024;
+
+      expect(await running.requestRestore(name, REQUEST)).toEqual({ kind: 'no-space' });
+
+      expect(logged).toContainEqual(
+        expect.stringMatching(/^warn: The backup .* too little free disk space to unpack it/),
+      );
+      expect(await namesInBackups()).toEqual([name]);
+    });
+
+    it('refuses a backup made before the setup', async () => {
+      db.prepare('DELETE FROM workshops').run();
+      const running = start();
+      const name = await madeName(running.create());
+
+      expect(await running.requestRestore(name, REQUEST)).toEqual({ kind: 'before-setup' });
+
+      expect(logged).toContainEqual(expect.stringMatching(/made before the setup/));
+    });
+
+    it('restarts by itself shortly should nothing else restart it, and only once', async () => {
+      const restart = vi.fn<() => void>();
+      const running = start({ restart, restartFallbackMs: 50 });
+      const name = await madeName(running.create());
+
+      expect(await running.requestRestore(name, REQUEST)).toEqual({ kind: 'requested' });
+
+      await eventually(() => expect(restart).toHaveBeenCalledTimes(1));
+      running.restart();
+      expect(restart).toHaveBeenCalledTimes(1);
+    });
+
+    it('never restarts by itself once it has stopped', async () => {
+      const restart = vi.fn<() => void>();
+      const running = start({ restart, restartFallbackMs: 50 });
+      const name = await madeName(running.create());
+      expect(await running.requestRestore(name, REQUEST)).toEqual({ kind: 'requested' });
+
+      await running.stop();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+
+      expect(restart).not.toHaveBeenCalled();
+    });
+
+    it('makes no backup asked for while the request was checked', async () => {
+      const running = start();
+      const name = await madeName(running.create());
+
+      const asking = running.requestRestore(name, REQUEST);
+      const creating = running.create();
+
+      expect(await asking).toEqual({ kind: 'requested' });
+      expect(await creating).toEqual({ kind: 'stopped' });
+      expect((await namesInBackups()).filter((entry) => entry.endsWith('.tar.gz'))).toEqual([name]);
+    });
+
+    it('asks for nothing once it is stopping', async () => {
+      const running = start();
+      const name = await madeName(running.create());
+      await running.stop();
+
+      expect(await running.requestRestore(name, REQUEST)).toEqual({ kind: 'stopped' });
+    });
+
+    it('makes no scheduled backup once a restore is asked for', async () => {
+      const first = start();
+      const name = await madeName(first.create());
+      await first.stop();
+      // Days on: the day's backup is due at the first check.
+      now = moscow('2027-01-02', 9);
+      const running = start({ firstCheckAfterMs: 200, checkEveryMs: 200 });
+      logged.length = 0;
+
+      expect(await running.requestRestore(name, REQUEST)).toEqual({ kind: 'requested' });
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+
+      expect((await namesInBackups()).filter((entry) => entry.endsWith('.tar.gz'))).toEqual([name]);
+      expect(logged.filter((message) => message.startsWith('Made the backup'))).toEqual([]);
+    });
+
+    it('says so when nothing can restart the server', () => {
+      start().restart();
+
+      expect(logged).toContain(
+        'warn: Nothing restarts this server: start it again, and it restores the backup',
+      );
+    });
+
+    it('hands on what came of the latest restore', () => {
+      const lastRestore = {
+        at: NOW - 1,
+        backup: 'motoservice-2026-12-30T00-00-00.000Z.tar.gz',
+        outcome: 'restored',
+        reason: null,
+      } as const;
+
+      expect(start({ lastRestore }).status().lastRestore).toEqual({
+        ...lastRestore,
+        backupCreatedAt: Date.UTC(2026, 11, 30),
+      });
+    });
   });
 });

@@ -9,11 +9,13 @@ if (!existsSync(path.join(webDir, 'index.html'))) {
   process.exit(1);
 }
 
-// Emptied at the start, not at the end: on Windows, Playwright stops the server without giving it
-// a chance to clean up. The fixed ports already rule out two runs at once. A test that needs a
-// server of its own, not set up yet, starts one on another folder (E2E_DATA_DIR, fixtures.ts).
-const dataDir = process.env.E2E_DATA_DIR ?? path.join(import.meta.dirname, '.data');
-rmSync(dataDir, { recursive: true, force: true });
+// The shared server's folder is emptied at the start, not at the end: on Windows, Playwright stops
+// the server without giving it a chance to clean up. The fixed ports already rule out two runs at
+// once. A test that needs a server of its own, not set up yet, starts one on a new folder of its
+// own (E2E_DATA_DIR, fixtures.ts), which stays as it is when that server starts again.
+const ownFolder = process.env.E2E_DATA_DIR;
+const dataDir = ownFolder ?? path.join(import.meta.dirname, '.data');
+if (ownFolder === undefined) rmSync(dataDir, { recursive: true, force: true });
 process.env.MOTOSERVICE_DATA_DIR = dataDir;
 process.env.MOTOSERVICE_WEB_DIR = webDir;
 

@@ -27,6 +27,20 @@
           "password"
         ]
       },
+      "RestoreBackupRequestInput": {
+        "type": "object",
+        "properties": {
+          "password": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "The caller's own password, which confirms that all data since the backup goes"
+          }
+        },
+        "required": [
+          "password"
+        ]
+      },
       "PairingCodeRequestInput": {
         "type": "object",
         "properties": {
@@ -349,6 +363,44 @@
           "reason"
         ]
       },
+      "BackupRestore": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "When the restore finished or failed, in epoch milliseconds"
+          },
+          "backupName": {
+            "type": "string",
+            "description": "The backup's name, as the list gave it"
+          },
+          "backupCreatedAt": {
+            "nullable": true,
+            "description": "When the backup was made, in epoch milliseconds, as its name says: the list may no longer hold it",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "outcome": {
+            "type": "string",
+            "description": "restored or failed. A client treats an outcome it doesn't know like failed"
+          },
+          "reason": {
+            "nullable": true,
+            "description": "Why it failed: failed, whose details are in the server's log; null once restored. A backup that fails its check is refused as the restore is asked for, so it never gets here. A client treats a reason it doesn't know like failed",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "backupName",
+          "backupCreatedAt",
+          "outcome",
+          "reason"
+        ]
+      },
       "BackupList": {
         "type": "object",
         "properties": {
@@ -392,6 +444,15 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991,
             "description": "How many of the last weeks that have a backup keep their newest one"
+          },
+          "lastRestore": {
+            "nullable": true,
+            "description": "The latest restore, which the server carried out as it started; null if none",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BackupRestore"
+              }
+            ]
           }
         },
         "required": [
@@ -400,7 +461,23 @@
           "retryAt",
           "dailyHour",
           "keptDaily",
-          "keptWeekly"
+          "keptWeekly",
+          "lastRestore"
+        ]
+      },
+      "RestoreStarted": {
+        "type": "object",
+        "properties": {
+          "restarting": {
+            "type": "boolean",
+            "enum": [
+              true
+            ],
+            "description": "The server restarts now, and restores the backup before it serves again. Everyone then signs in again"
+          }
+        },
+        "required": [
+          "restarting"
         ]
       },
       "PairingCode": {
@@ -537,7 +614,7 @@
             "properties": {
               "code": {
                 "type": "string",
-                "description": "A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, INTERNAL"
+                "description": "A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, WRONG_PASSWORD, INTERNAL"
               },
               "message": {
                 "type": "string",
@@ -1131,7 +1208,7 @@
         "tags": [
           "backups"
         ],
-        "description": "The server makes a backup every day from dailyHour on the workshop's clock, and keeps the newest of each of the last keptDaily days and keptWeekly weeks that have one. After a failure, lastFailure says why until a backup succeeds, and retryAt when the schedule tries again.",
+        "description": "The server makes a backup every day from dailyHour on the workshop's clock, and keeps the newest of each of the last keptDaily days and keptWeekly weeks that have one. After a failure, lastFailure says why until a backup succeeds, and retryAt when the schedule tries again. lastRestore says what came of the latest restore.",
         "responses": {
           "200": {
             "description": "Default Response",
@@ -1217,6 +1294,62 @@
                   "type": "string",
                   "format": "binary",
                   "description": "The backup archive, a gzipped tar file. It holds all of the workshop's data and its CA key."
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/backups/{name}/restore": {
+      "post": {
+        "operationId": "restoreBackup",
+        "summary": "Restores a backup",
+        "tags": [
+          "backups"
+        ],
+        "description": "Replaces all of the workshop's data with the backup's. The caller confirms with their own password: WRONG_PASSWORD otherwise, and RATE_LIMITED after too many. The server unpacks and checks the backup first, which can take minutes for a large one: BACKUP_DAMAGED when it fails its check, BACKUP_BEFORE_SETUP for one made before the setup, which holds no workshop, and BACKUP_NO_SPACE when the disk has too little room to unpack it. Then it answers, restarts, and restores the backup before it serves again: whatever changed since the backup was made is lost, everyone signs in again, devices revoked and users deactivated since lose their access again, and the device that asked stays paired. GET /backups then says what came of it.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreBackupRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[\\w.-]+$"
+            },
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "description": "The backup's name, as the list gives it"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoreStarted"
                 }
               }
             }

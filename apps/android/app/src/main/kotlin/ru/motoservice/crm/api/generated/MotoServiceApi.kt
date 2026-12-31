@@ -185,7 +185,7 @@ class MotoServiceApi(
      * The server makes a backup every day from dailyHour on the workshop's clock, and keeps the
      * newest of each of the last keptDaily days and keptWeekly weeks that have one. After a
      * failure, lastFailure says why until a backup succeeds, and retryAt when the schedule tries
-     * again.
+     * again. lastRestore says what came of the latest restore.
      *
      * `GET /api/v1/backups`
      */
@@ -225,5 +225,27 @@ class MotoServiceApi(
         transport.send(
             method = "GET",
             path = listOf("api", "v1", "backups", name, "download"),
+        )
+
+    /**
+     * Restores a backup
+     *
+     * Replaces all of the workshop's data with the backup's. The caller confirms with their own
+     * password: WRONG_PASSWORD otherwise, and RATE_LIMITED after too many. The server unpacks and
+     * checks the backup first, which can take minutes for a large one: BACKUP_DAMAGED when it fails
+     * its check, BACKUP_BEFORE_SETUP for one made before the setup, which holds no workshop, and
+     * BACKUP_NO_SPACE when the disk has too little room to unpack it. Then it answers, restarts,
+     * and restores the backup before it serves again: whatever changed since the backup was made is
+     * lost, everyone signs in again, devices revoked and users deactivated since lose their access
+     * again, and the device that asked stays paired. GET /backups then says what came of it.
+     *
+     * `POST /api/v1/backups/{name}/restore`
+     */
+    suspend fun restoreBackup(name: String, body: RestoreBackupRequestInput): RestoreStarted =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "backups", name, "restore"),
+            body = ApiBody(body, RestoreBackupRequestInput.serializer()),
+            response = RestoreStarted.serializer(),
         )
 }
