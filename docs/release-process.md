@@ -68,10 +68,10 @@ Repository: <https://github.com/OArus89/CRM> (public, under AGPL-3.0-only). It h
 
 **Test server: `ladoga-staging`**
 - An Ubuntu 24.04 LTS machine in the developer's LAN (4 cores, 15 GB RAM, KVM) that also hosts Ladoga's staging environment.
-- MotoService runs there as its own systemd service, under its own user, on ports 443 (the CRM) and 8088 (the bootstrap page). Ports 80, 8080 and 5050 belong to Ladoga; its website on port 80 is public, through its VPS (CLAUDE.md, Test server).
+- MotoService runs there as its own systemd service, under its own user, on ports 443 (the CRM) and 8088 (the bootstrap page). Ports 80, 8080 and 5050 belong to Ladoga. Its Caddy on port 80 receives Ladoga's public domain from its VPS and, since 2026-12-31, passes it to the CRM in place of Ladoga's site; customer servers stay on their LAN (CLAUDE.md, Test server).
 - It follows the canary channel through the `github` feed, with no token, and checks every 15 minutes (`"updateCheckMinutes": 15` in `/etc/motoservice/config.json`; the default is 240).
 - Synthetic data only (spec §20).
-- **Never touch anything outside MotoService's own user, directories, unit and ports.** Ladoga's services, containers, nginx and firewall rules are off limits.
+- **Never touch anything outside MotoService's own user, directories, unit and ports.** Ladoga's services, containers, nginx and firewall rules are off limits; its Caddyfile changes only when the owner asks.
 - **Privileged steps** (`sudo ./install.sh`, the `motoservice` unit) are run by agents themselves.
   - The owner's sudo password is kept in Windows Credential Manager on the development PC (target `ladoga-staging`).
   - `scripts/dev/test-server-sudo.ps1 '<command>'` writes it straight into ssh's stdin for `sudo -k -S`, and runs the command after `exec </dev/null`, so the command never sees it. The password is never written to a file, printed or logged.
