@@ -122,7 +122,8 @@ class Account(
     /**
      * Pairs this phone as [name] with the owner's one-time [code], on the server [connection] reaches
      * and [server] pins (architecture §7.4). It is paired only once the credential and the server are
-     * kept; once the server has paired it, a person leaving the screen doesn't stop that.
+     * kept. Cancelled once the server's answer is in, it keeps them all the same; cancelled before,
+     * the credential the server may have issued is lost, and the code with it.
      */
     suspend fun pair(
         connection: ServerApi,

@@ -43,7 +43,7 @@ sealed interface Screen {
 
     data object PairingScanner : Screen
 
-    /** The phone is talking to the server a pairing QR code names: first contact, then pairing. */
+    /** The phone is making first contact with the server a pairing QR code names. */
     data object Pairing : Screen
 
     /**
