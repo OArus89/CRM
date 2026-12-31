@@ -101,10 +101,11 @@ export const backupParams = z.object({
 
 export const restoreBackupRequest = z
   .object({
+    // As signing in: any password an account may have, whatever the rule for new ones becomes.
     password: z
       .string()
       .min(1)
-      .max(256)
+      .max(1024)
       .describe("The caller's own password, which confirms that all data since the backup goes"),
   })
   .meta({ id: 'RestoreBackupRequest' });

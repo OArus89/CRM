@@ -33,7 +33,7 @@
           "password": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 256,
+            "maxLength": 1024,
             "description": "The caller's own password, which confirms that all data since the backup goes"
           }
         },

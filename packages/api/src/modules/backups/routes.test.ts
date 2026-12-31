@@ -1,4 +1,5 @@
 import type { Backup, BackupList, ErrorResponse } from '@motoservice/contracts';
+import { PASSWORD_MAX_LENGTH } from '@motoservice/domain';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -333,6 +334,26 @@ describe('POST /api/v1/backups/{name}/restore', () => {
     expect(response.statusCode).toBe(202);
     expect(restoreRequests).toHaveLength(1);
     expect(restarts).toBe(1);
+  });
+
+  it('takes the longest password an account may have', async () => {
+    const password = 'p'.repeat(PASSWORD_MAX_LENGTH);
+    const userId = await addUser(api.db, api.workshopId, {
+      login: 'long',
+      password,
+      presets: ['owner'],
+    });
+    const device = addDevice(api.db, api.workshopId);
+    const token = openSession(api.db, {
+      workshopId: api.workshopId,
+      userId,
+      deviceId: device.id,
+      at: api.clock.now,
+    });
+
+    const response = await restore(password, credentialHeaders(device, token));
+
+    expect(response.statusCode).toBe(202);
   });
 
   it('refuses a wrong password, asks for nothing, and keeps the session', async () => {
