@@ -1,16 +1,19 @@
-import type { Backup, BackupList } from '@motoservice/contracts';
+import type { Backup, BackupList, BackupRestore } from '@motoservice/contracts';
 import { fill, formatDateTime, formatFileSize, plural, ru } from '@motoservice/i18n';
 import { Alert, Button, buttonClasses } from '@motoservice/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { DatabaseBackup, Download } from 'lucide-react';
+import { DatabaseBackup, Download, History } from 'lucide-react';
+import { useState } from 'react';
 import { backupDownloadUrl, BACKUPS_KEY, backupsQuery, createBackup } from '../api/backups.ts';
 import { isRefusal, ServerUnreachableError } from '../api/client.ts';
 import { useSignedIn } from '../auth/signed-in.ts';
 import { workshopTimeZone } from '../setup/time-zones.ts';
+import { RestoreDialog } from './restore-dialog.tsx';
 
 /**
  * Settings → Backups (architecture §15): the backups the server keeps, how the latest fared, one
- * made now, and downloads. The server allows it only with backups.manage.
+ * made now, downloads, and restoring one. The server allows it only with backups.manage, and a
+ * restore with backups.restore besides.
  */
 export function BackupsPage() {
   const { session } = useSignedIn();
@@ -18,7 +21,10 @@ export function BackupsPage() {
     <div className="space-y-4">
       <h1 className="text-2xl font-semibold tracking-tight">{ru.app.backups.heading}</h1>
       {session.permissions.includes('backups.manage') ? (
-        <Backups timeZone={workshopTimeZone(session)} />
+        <Backups
+          timeZone={workshopTimeZone(session)}
+          canRestore={session.permissions.includes('backups.restore')}
+        />
       ) : (
         <p className="text-sm text-muted-foreground">{ru.app.backups.noPermission}</p>
       )}
@@ -26,8 +32,15 @@ export function BackupsPage() {
   );
 }
 
-function Backups({ timeZone }: { readonly timeZone: string }) {
+function Backups({
+  timeZone,
+  canRestore,
+}: {
+  readonly timeZone: string;
+  readonly canRestore: boolean;
+}) {
   const queryClient = useQueryClient();
+  const [restoring, setRestoring] = useState<Backup | null>(null);
   const backups = useQuery(backupsQuery);
   const create = useMutation({
     mutationFn: createBackup,
@@ -53,6 +66,7 @@ function Backups({ timeZone }: { readonly timeZone: string }) {
   return (
     <>
       <p className="max-w-2xl text-sm text-muted-foreground">{scheduleText(list)}</p>
+      {list.lastRestore !== null && <LastRestore restore={list.lastRestore} timeZone={timeZone} />}
       {list.lastFailure !== null && (
         <Alert variant="destructive" className="max-w-2xl space-y-1">
           <p>
@@ -86,8 +100,18 @@ function Backups({ timeZone }: { readonly timeZone: string }) {
           </Alert>
         )}
       </div>
-      <BackupRows backups={list.backups} timeZone={timeZone} />
+      <BackupRows
+        backups={list.backups}
+        timeZone={timeZone}
+        {...(canRestore && { onRestore: setRestoring })}
+      />
       <p className="max-w-2xl text-sm text-muted-foreground">{ru.app.backups.downloadWarning}</p>
+      <RestoreDialog
+        backup={restoring}
+        lastRestoreAt={list.lastRestore?.at ?? null}
+        timeZone={timeZone}
+        onClose={() => setRestoring(null)}
+      />
     </>
   );
 }
@@ -95,9 +119,12 @@ function Backups({ timeZone }: { readonly timeZone: string }) {
 function BackupRows({
   backups,
   timeZone,
+  onRestore,
 }: {
   readonly backups: readonly Backup[];
   readonly timeZone: string;
+  /** Offers to restore each backup, for a user who may. */
+  readonly onRestore?: (backup: Backup) => void;
 }) {
   if (backups.length === 0) {
     return <p className="text-sm text-muted-foreground">{ru.app.backups.empty}</p>;
@@ -124,10 +151,52 @@ function BackupRows({
               <Download aria-hidden="true" />
               {ru.app.backups.download}
             </a>
+            {onRestore !== undefined && (
+              <Button
+                variant="outline"
+                aria-label={fill(ru.app.backups.restore.actionNamed, { dateTime })}
+                onClick={() => onRestore(backup)}
+              >
+                <History aria-hidden="true" />
+                {ru.app.backups.restore.action}
+              </Button>
+            )}
           </li>
         );
       })}
     </ul>
+  );
+}
+
+/** What came of the latest restore: a failure stands out, a restore that worked doesn't. */
+function LastRestore({
+  restore,
+  timeZone,
+}: {
+  readonly restore: BackupRestore;
+  readonly timeZone: string;
+}) {
+  const text = ru.app.backups.lastRestore;
+  const dateTime = formatDateTime(restore.at, timeZone);
+  const backup =
+    restore.backupCreatedAt === null ? null : formatDateTime(restore.backupCreatedAt, timeZone);
+  // An outcome this client doesn't know reads as a failure.
+  if (restore.outcome === 'restored') {
+    return (
+      <p className="max-w-2xl text-sm">
+        {backup === null
+          ? fill(text.restoredUnnamed, { dateTime })
+          : fill(text.restored, { backup, dateTime })}
+      </p>
+    );
+  }
+  // Whatever the reason, the details are in the server's log.
+  return (
+    <Alert variant="destructive" className="max-w-2xl">
+      {backup === null
+        ? fill(text.failedUnnamed, { dateTime })
+        : fill(text.failed, { backup, dateTime })}
+    </Alert>
   );
 }
 
