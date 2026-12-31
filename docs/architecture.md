@@ -701,12 +701,22 @@ Everything else stays in the web UI on PCs.
   - The archive is readable by the service user alone (mode 0600), since it holds the CA's private key. It gets its name only once it is complete and on the disk, and it never replaces another.
   - The server's own files (the install ID, the feed token, the launcher's state, the setup code) stay out.
 - **Checking a backup:** it is unpacked into a scratch folder; only the manifest, the database and files under its folders may come out, never a link or a path outside. Each file must match the manifest, with nothing extra. The database must suit the server's migrations (none newer, none changed since it shipped) and pass `PRAGMA integrity_check` and `foreign_key_check`. What is wrong with a backup is reported; what goes wrong on the server, such as a full disk, is an error.
-- **When backups run:**
-  - daily;
-  - before every migration, which is mandatory and done by the server at start-up (§8);
-  - on demand.
+- **When backups run** (`apps/server/src/backups/schedule.ts`):
+  - Daily, from 03:00 on the workshop's clock (`workshops.timezone`; UTC until the setup sets it). The server looks a minute after it starts, then every ten minutes. The day's backup is due once the clock has struck 03:00 since the newest backup. So a server that was off at 03:00 makes it once it is back, and a new server makes its first one at once.
+  - Before every migration, which is mandatory and done by the server at start-up (§8).
+  - On demand.
+  - Backups run one at a time. At start-up the server first removes what an interrupted one left in `backups/` (`.staging-*`, `.unpack-*`).
+  - Each new backup is checked before it gets its name. One that fails its check leaves nothing, the reason is logged, and the old backups stay.
+  - A backup starts only with room on the disk for twice the data (the database, `tls/` and `attachments/`) and 512 MiB more: the archive and its check's unpacked copy at most, with room left for the database to grow and for an update to download.
+  - When that room falls short, the backups the pruning would delete once the new one is made go first, the oldest first, as far as the room needs, but never the newest backup, which stays should the new one fail. When even all of them would not make the room, none goes. So a disk that holds the data and its retention keeps its backups coming, with fewer old ones where room is tight.
+  - An old backup that can't be deleted stays, and is logged; the backup just made counts either way.
+  - After a scheduled backup fails, the next try waits an hour, then twice as long each time, up to a day. Any backup that succeeds ends the wait, so a full disk or a damaged database is never retried every ten minutes.
+  - A backup dated more than a minute ahead of the clock, as one made before the clock was set back is, stays, but counts toward neither the schedule nor the pruning; it is logged once.
+  - A server told to stop lets a backup under way finish, within its grace of 8 s.
 - **Retention:**
-  - By default: 14 daily, 8 weekly, and the pre-migration copies of the last 5 changes to the database, with those of any change still tentative (§9, Migrations). Those copies hold the database alone.
+  - By default, the newest backup of each of the last 14 days that have one, and of each of the last 8 ISO weeks that have one, counted on the workshop's clock. Counting only days and weeks that have a backup, a server that was off for long never loses all of its backups at once.
+  - Old backups are deleted only after a new one passes its check, so a failing disk never costs the good ones. Only files named as backups (`motoservice-<UTC time>.tar.gz`) count; anything else in `backups/` stays.
+  - The pre-migration copies of the last 5 changes to the database stay, with those of any change still tentative (§9, Migrations). Those copies hold the database alone.
   - A second destination (a mounted USB drive, or an SMB/NFS share) can be configured, and the wizard strongly recommends it.
 - **Restore:**
   - An owner-only screen.

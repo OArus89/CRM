@@ -23,6 +23,11 @@ export type BackupOptions = {
   /** This server's version, for the manifest. */
   readonly appVersion: string;
   readonly now: number;
+  /**
+   * Checks the finished archive, as ARCHIVE, before it gets its name: what it throws stops the
+   * backup, and nothing is left.
+   */
+  readonly check?: ((archive: string) => Promise<void>) | undefined;
 };
 
 /**
@@ -30,7 +35,7 @@ export type BackupOptions = {
  * online copy of the database, `tls/` and `attachments/`, with the manifest as its first entry.
  * The database stays in use meanwhile. The folders are taken file by file, as hard links: what the
  * server replaces meanwhile stays as it was (`snapshotFolder`). The archive gets its name only
- * once it is complete and on the disk, and never replaces another.
+ * once it is complete, on the disk and checked, and never replaces another.
  */
 export async function createBackup(
   options: BackupOptions,
@@ -65,6 +70,11 @@ export async function createBackup(
       [MANIFEST_ENTRY, ...files.map((entry) => entry.path)],
     );
     await syncToDisk(partial);
+    // What the archive now holds, before the check unpacks it once more beside.
+    for (const entry of [MANIFEST_ENTRY, DATABASE_ENTRY, ...BACKED_UP_FOLDERS]) {
+      await rm(path.join(staging, entry), { recursive: true, force: true });
+    }
+    await options.check?.(partial);
     // A link, not a rename, so that a backup of the same name is never replaced.
     await link(partial, file);
     await syncToDisk(backupsDir);

@@ -66,3 +66,14 @@ export type BackupManifest = z.output<typeof manifestSchema>;
 export function backupFileName(now: number): string {
   return `motoservice-${new Date(now).toISOString().replaceAll(':', '-')}.tar.gz`;
 }
+
+const BACKUP_NAME = /^motoservice-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2}\.\d{3})Z\.tar\.gz$/;
+
+/** When the backup of file name NAME was made, as `backupFileName` wrote it; undefined for any other name. */
+export function backupTimeOf(name: string): number | undefined {
+  const match = BACKUP_NAME.exec(name);
+  if (match === null) return undefined;
+  const [, date, hours, minutes, seconds] = match;
+  const time = Date.parse(`${date}T${hours}:${minutes}:${seconds}Z`);
+  return Number.isNaN(time) || backupFileName(time) !== name ? undefined : time;
+}

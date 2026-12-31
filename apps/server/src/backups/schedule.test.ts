@@ -1,0 +1,574 @@
+import {
+  applyMigrations,
+  loadMigrations,
+  MIGRATIONS_DIR,
+  openDatabase,
+  planMigrations,
+  type Sqlite,
+} from '@motoservice/db';
+import { mkdir, mkdtemp, readdir, rm, truncate, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DATABASE_FILE } from '../database/open.ts';
+import { BACKUPS_DIR, BackupError, backupFileName, backupTimeOf } from './manifest.ts';
+import {
+  backupsToDelete,
+  dailyBackupDue,
+  isoWeek,
+  startBackups,
+  type Backups,
+  type BackupsOptions,
+} from './schedule.ts';
+
+/** An instant, given as the clock in Moscow shows it: three hours ahead of UTC, all year. */
+function moscow(date: string, hour: number, minute = 0): number {
+  const [year, month, day] = date.split('-').map(Number) as [number, number, number];
+  return Date.UTC(year, month - 1, day, hour - 3, minute);
+}
+
+describe('dailyBackupDue', () => {
+  const due = (now: number, newest: number | undefined) =>
+    dailyBackupDue(now, newest, 'Europe/Moscow', 3);
+
+  it('is due at once on a server with no backup', () => {
+    expect(due(moscow('2026-12-31', 14), undefined)).toBe(true);
+  });
+
+  it('is due once the clock has struck the hour since the newest backup', () => {
+    const lastNight = moscow('2026-12-30', 3, 10);
+
+    expect(due(moscow('2026-12-31', 2, 59), lastNight)).toBe(false);
+    expect(due(moscow('2026-12-31', 3), lastNight)).toBe(true);
+    expect(due(moscow('2026-12-31', 15), lastNight)).toBe(true);
+  });
+
+  it('counts a backup made since the hour, such as one on demand, as the day’s', () => {
+    expect(due(moscow('2026-12-31', 15), moscow('2026-12-31', 3, 0))).toBe(false);
+    expect(due(moscow('2026-12-31', 15), moscow('2026-12-31', 11, 30))).toBe(false);
+    expect(due(moscow('2026-12-31', 15), moscow('2026-12-31', 2, 59))).toBe(true);
+  });
+
+  it('makes up a day missed while the server was off, once it is back', () => {
+    expect(due(moscow('2026-12-31', 1), moscow('2026-12-29', 3, 10))).toBe(true);
+    expect(due(moscow('2026-12-31', 1), moscow('2026-12-30', 3, 10))).toBe(false);
+  });
+
+  it('counts the day by the workshop’s clock, not by UTC', () => {
+    // At 04:00 in Moscow, a backup made at 01:00 came before the day's 03:00. In UTC it is
+    // 01:00, and the backup, made at 22:00 the day before, came after that day's 03:00.
+    const now = moscow('2026-12-31', 4);
+    const newest = moscow('2026-12-31', 1);
+
+    expect(dailyBackupDue(now, newest, 'Europe/Moscow', 3)).toBe(true);
+    expect(dailyBackupDue(now, newest, 'UTC', 3)).toBe(false);
+  });
+});
+
+describe('dailyBackupDue at other hours and in other zones', () => {
+  it('takes the hour it is given, midnight being hour 0', () => {
+    // Made yesterday at 23:30 in UTC.
+    const yesterday = Date.UTC(2026, 11, 30, 23, 30);
+
+    expect(dailyBackupDue(Date.UTC(2026, 11, 31, 0, 0), yesterday, 'UTC', 0)).toBe(true);
+    expect(dailyBackupDue(Date.UTC(2026, 11, 31, 22, 59), yesterday, 'UTC', 23)).toBe(false);
+    expect(dailyBackupDue(Date.UTC(2026, 11, 31, 23, 0), yesterday, 'UTC', 23)).toBe(true);
+  });
+
+  it('is due once on the night the clocks go forward past 03:00, and once when they go back', () => {
+    // In Helsinki, 03:00 never comes on 2026-03-29: the clock goes from 02:59 to 04:00, at 01:00
+    // UTC. On 2026-10-25 it shows 03:00 to 03:59 twice, from 00:00 to 02:00 UTC.
+    const zone = 'Europe/Helsinki';
+    const before = Date.UTC(2026, 2, 28, 12);
+
+    expect(dailyBackupDue(Date.UTC(2026, 2, 29, 0, 59), before, zone, 3)).toBe(false);
+    expect(dailyBackupDue(Date.UTC(2026, 2, 29, 1, 0), before, zone, 3)).toBe(true);
+    const madeAt = Date.UTC(2026, 9, 25, 0, 10);
+    expect(dailyBackupDue(Date.UTC(2026, 9, 25, 1, 30), madeAt, zone, 3)).toBe(false);
+  });
+
+  it('counts the day far from UTC, ahead and behind', () => {
+    // 03:00 on 2027-01-01 in Kiritimati, UTC+14, is 13:00 on 2026-12-31 in UTC. In Pago Pago,
+    // UTC-11, 03:00 on 2026-12-31 is 14:00 in UTC.
+    const lastWeek = Date.UTC(2026, 11, 24);
+
+    expect(
+      dailyBackupDue(
+        Date.UTC(2026, 11, 31, 12, 59),
+        Date.UTC(2026, 11, 30, 13),
+        'Pacific/Kiritimati',
+        3,
+      ),
+    ).toBe(false);
+    expect(
+      dailyBackupDue(
+        Date.UTC(2026, 11, 31, 13, 0),
+        Date.UTC(2026, 11, 30, 13),
+        'Pacific/Kiritimati',
+        3,
+      ),
+    ).toBe(true);
+    expect(dailyBackupDue(Date.UTC(2026, 11, 31, 13, 59), lastWeek, 'Pacific/Pago_Pago', 3)).toBe(
+      true,
+    );
+    expect(
+      dailyBackupDue(
+        Date.UTC(2026, 11, 31, 13, 59),
+        Date.UTC(2026, 11, 30, 14),
+        'Pacific/Pago_Pago',
+        3,
+      ),
+    ).toBe(false);
+    expect(
+      dailyBackupDue(
+        Date.UTC(2026, 11, 31, 14, 0),
+        Date.UTC(2026, 11, 30, 14),
+        'Pacific/Pago_Pago',
+        3,
+      ),
+    ).toBe(true);
+  });
+});
+
+describe('isoWeek', () => {
+  it('starts weeks on Monday and gives a week the year of its Thursday', () => {
+    expect(isoWeek('2026-12-27')).toBe('2026-W52');
+    expect(isoWeek('2026-12-28')).toBe('2026-W53');
+    expect(isoWeek('2027-01-03')).toBe('2026-W53');
+    expect(isoWeek('2027-01-04')).toBe('2027-W01');
+    expect(isoWeek('2024-12-30')).toBe('2025-W01');
+    expect(isoWeek('2026-01-01')).toBe('2026-W01');
+  });
+});
+
+describe('backupsToDelete', () => {
+  const dates = (times: readonly number[]) =>
+    times.map((time) => new Date(time + 3 * 3_600_000).toISOString().slice(0, 10)).sort();
+
+  it('keeps the newest of the last 14 days, and of each of the last 8 weeks', () => {
+    // A backup at 03:00 every day, from 2026-12-02 to 2026-12-31, a Thursday.
+    const times = Array.from({ length: 30 }, (_, index) =>
+      moscow(`2026-12-${String(index + 2).padStart(2, '0')}`, 3),
+    );
+
+    const deleted = backupsToDelete(times, 'Europe/Moscow');
+
+    const kept = times.filter((time) => !deleted.includes(time));
+    expect(dates(kept)).toEqual([
+      // The newest of weeks 49 and 50.
+      '2026-12-06',
+      '2026-12-13',
+      // The last 14 days, which hold the newest of weeks 51 to 53.
+      ...Array.from({ length: 14 }, (_, index) => `2026-12-${String(index + 18)}`),
+    ]);
+  });
+
+  it('counts the weeks across a new year', () => {
+    // From 2026-12-14 to 2027-01-17, a backup every day: weeks 2026-W51 to 2027-W02. Week
+    // 2026-W53 runs from 2026-12-28 to 2027-01-03, and is one week.
+    const times = Array.from(
+      { length: 35 },
+      (_, index) => moscow('2026-12-14', 3) + index * 86_400_000,
+    );
+
+    const deleted = backupsToDelete(times, 'Europe/Moscow', { daily: 3, weekly: 4 });
+
+    expect(dates(times.filter((time) => !deleted.includes(time)))).toEqual([
+      '2026-12-27',
+      '2027-01-03',
+      '2027-01-10',
+      '2027-01-15',
+      '2027-01-16',
+      '2027-01-17',
+    ]);
+  });
+
+  it('keeps only the newest backup of a day', () => {
+    const times = [moscow('2026-12-31', 3), moscow('2026-12-31', 11), moscow('2026-12-31', 16)];
+
+    expect(backupsToDelete(times, 'Europe/Moscow')).toEqual([times[1], times[0]]);
+  });
+
+  it('never deletes all the backups of a server that was off for long', () => {
+    const old = Array.from({ length: 20 }, (_, index) =>
+      moscow(`2026-08-${String(index + 1).padStart(2, '0')}`, 3),
+    );
+    const times = [...old, moscow('2026-12-31', 3)];
+
+    const deleted = backupsToDelete(times, 'Europe/Moscow');
+
+    // Today's and the 13 newest days of August stay, August 8 to 20, and the newest of the week
+    // before them: August 1 and 2 are a Saturday and a Sunday.
+    expect(dates(times.filter((time) => !deleted.includes(time)))).toEqual([
+      '2026-08-02',
+      ...Array.from({ length: 13 }, (_, index) => `2026-08-${String(index + 8).padStart(2, '0')}`),
+      '2026-12-31',
+    ]);
+  });
+
+  it('counts days by the workshop’s clock', () => {
+    // Both on 2026-12-31 in UTC, but a day apart in Moscow.
+    const times = [Date.UTC(2026, 11, 31, 20, 0), Date.UTC(2026, 11, 31, 22, 0)];
+
+    expect(backupsToDelete(times, 'UTC')).toEqual([times[0]]);
+    expect(backupsToDelete(times, 'Europe/Moscow')).toEqual([]);
+  });
+});
+
+// Each test waits for real backups, which take a while on a busy machine.
+describe('startBackups', { timeout: 30_000 }, () => {
+  const MIGRATIONS = loadMigrations(MIGRATIONS_DIR);
+  const MiB = 1024 * 1024;
+  const eventually = (check: () => void) => vi.waitFor(check, { timeout: 10_000 });
+  const NOW = moscow('2026-12-31', 9);
+  let dataDir: string;
+  let backupsDir: string;
+  let db: Sqlite;
+  let backups: Backups | undefined;
+  const logged: string[] = [];
+  /** The clock: a second later at each reading, as two backups are always apart. */
+  let now = NOW;
+  let clockReadings = 0;
+
+  beforeEach(async () => {
+    dataDir = await mkdtemp(path.join(os.tmpdir(), 'motoservice-schedule-'));
+    backupsDir = path.join(dataDir, BACKUPS_DIR);
+    db = openDatabase(path.join(dataDir, DATABASE_FILE));
+    applyMigrations(db, planMigrations(db, MIGRATIONS), NOW);
+    db.prepare(
+      'INSERT INTO workshops (id, name, timezone, currency, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+    ).run('w1', 'Synthetic Workshop', 'Europe/Moscow', 'RUB', NOW, NOW);
+    logged.length = 0;
+    now = NOW;
+    clockReadings = 0;
+  });
+
+  afterEach(async () => {
+    await backups?.stop();
+    backups = undefined;
+    db.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  function start(options: Partial<BackupsOptions> = {}): Backups {
+    backups = startBackups({
+      db,
+      dataDir,
+      appVersion: '0.1.0-test',
+      migrations: MIGRATIONS,
+      log: {
+        info: (message) => logged.push(message),
+        warn: (message) => logged.push(`warn: ${message}`),
+      },
+      clock: () => {
+        clockReadings += 1;
+        return (now += 1000);
+      },
+      firstCheckAfterMs: 3_600_000,
+      checkEveryMs: 3_600_000,
+      ...options,
+    });
+    return backups;
+  }
+
+  const namesInBackups = async () => (await readdir(backupsDir)).sort();
+
+  it('removes what an interrupted backup left, and nothing else', async () => {
+    await mkdir(path.join(backupsDir, '.staging-a1b2c3', 'tls'), { recursive: true });
+    await mkdir(path.join(backupsDir, '.unpack-d4e5f6'));
+    const older = backupFileName(moscow('2026-12-30', 3));
+    await writeFile(path.join(backupsDir, older), 'an older backup');
+    await mkdir(path.join(backupsDir, 'database'));
+    await writeFile(path.join(backupsDir, 'kept-by-the-owner.txt'), 'notes');
+
+    await start().stop();
+
+    expect(await namesInBackups()).toEqual(['database', 'kept-by-the-owner.txt', older]);
+  });
+
+  it('makes the day’s backup at the first check when it is due', async () => {
+    start({ firstCheckAfterMs: 0 });
+
+    // Logged once it passed its check.
+    await eventually(() => {
+      expect(logged).toContainEqual(expect.stringMatching(/^Made the backup motoservice-/));
+    });
+    expect(
+      (await namesInBackups()).filter((name) => backupTimeOf(name) !== undefined),
+    ).toHaveLength(1);
+  });
+
+  it('makes none at the first check while the newest is the day’s', async () => {
+    await mkdir(backupsDir);
+    const today = backupFileName(moscow('2026-12-31', 3, 5));
+    await writeFile(path.join(backupsDir, today), 'today’s backup');
+    start({ firstCheckAfterMs: 0 });
+    // The check reads the clock first; stopping then waits for the check to end.
+    await eventually(() => {
+      expect(clockReadings).toBeGreaterThan(0);
+    });
+
+    await backups?.stop();
+
+    expect(await namesInBackups()).toEqual([today]);
+  });
+
+  it('makes one on demand, checks it, and prunes the old ones after it', async () => {
+    // A backup every day at 03:00 for the 20 days before.
+    await mkdir(backupsDir);
+    const older = Array.from(
+      { length: 20 },
+      (_, index) => moscow('2026-12-11', 3) + index * 86_400_000,
+    );
+    for (const time of older) await writeFile(path.join(backupsDir, backupFileName(time)), 'old');
+
+    const file = await start().create();
+
+    const all = [...older, backupTimeOf(path.basename(file)) ?? 0];
+    const deleted = backupsToDelete(all, 'Europe/Moscow');
+    expect(deleted.length).toBeGreaterThan(0);
+    expect(await namesInBackups()).toEqual(
+      all
+        .filter((time) => !deleted.includes(time))
+        .map(backupFileName)
+        .sort(),
+    );
+    expect(logged).toContainEqual(expect.stringMatching(/^Deleted the old backup motoservice-/));
+  });
+
+  it('names no backup that fails its check, says why, and keeps the old ones', async () => {
+    await mkdir(backupsDir);
+    const older = Array.from(
+      { length: 20 },
+      (_, index) => moscow('2026-12-11', 3) + index * 86_400_000,
+    );
+    for (const time of older) await writeFile(path.join(backupsDir, backupFileName(time)), 'old');
+    // A server that knows fewer migrations than its database holds: every backup fails its check.
+    const creating = start({ migrations: MIGRATIONS.slice(0, -1) }).create();
+
+    await expect(creating).rejects.toThrow(BackupError);
+    await expect(creating).rejects.toThrow(
+      /^The backup failed its check: .*newer than this server's/,
+    );
+    expect(await namesInBackups()).toEqual(older.map(backupFileName).sort());
+  });
+
+  it('makes none without room on the disk for it and its check, and deletes nothing for too little', async () => {
+    // The pruning would delete some of these after a backup, but they would free too little.
+    await mkdir(backupsDir);
+    const older = Array.from(
+      { length: 20 },
+      (_, index) => moscow('2026-12-11', 3) + index * 86_400_000,
+    );
+    for (const time of older) await writeFile(path.join(backupsDir, backupFileName(time)), 'old');
+
+    const creating = start({ freeBytes: () => Promise.resolve(500 * MiB) }).create();
+
+    await expect(creating).rejects.toThrow(BackupError);
+    await expect(creating).rejects.toThrow(
+      /^There is too little free disk space for a backup: 500 MiB free, 51\d MiB needed$/,
+    );
+    expect(await namesInBackups()).toEqual(older.map(backupFileName).sort());
+  });
+
+  it('waits longer after each failed day’s backup, and goes back to the schedule once one is made', async () => {
+    let roomy = false;
+    let attempts = 0;
+    start({
+      firstCheckAfterMs: 0,
+      checkEveryMs: 5,
+      freeBytes: () => {
+        attempts += 1;
+        return Promise.resolve(roomy ? Number.POSITIVE_INFINITY : 0);
+      },
+    });
+    const failures = () =>
+      logged.filter((line) => line.startsWith("warn: The day's backup failed"));
+
+    // Many checks, one try: the next waits an hour.
+    await eventually(() => expect(clockReadings).toBeGreaterThan(20));
+    expect(attempts).toBe(1);
+    expect(failures()).toEqual([
+      expect.stringMatching(/too little free disk space.*; it is tried again in 1 h$/),
+    ]);
+    // An hour on, it tries again, then waits two.
+    now += 3_600_000;
+    await eventually(() => expect(attempts).toBe(2));
+    await eventually(() => expect(failures()).toHaveLength(2));
+    expect(failures()[1]).toMatch(/; it is tried again in 2 h$/);
+    // Two hours on, with room again, the backup is made.
+    roomy = true;
+    now += 2 * 3_600_000;
+    await eventually(() => {
+      expect(logged).toContainEqual(expect.stringMatching(/^Made the backup /));
+    });
+    expect(attempts).toBe(3);
+    // The next failure, a day on, waits an hour again.
+    roomy = false;
+    now += 86_400_000;
+    await eventually(() => expect(failures()).toHaveLength(3));
+    expect(failures()[2]).toMatch(/; it is tried again in 1 h$/);
+  });
+
+  it('makes the day’s backup in spite of one dated ahead of the clock, and leaves that one alone', async () => {
+    await mkdir(backupsDir);
+    const ahead = backupFileName(moscow('2027-01-01', 12));
+    await writeFile(path.join(backupsDir, ahead), 'made while the clock was a day ahead');
+    start({ firstCheckAfterMs: 0 });
+
+    await eventually(() => {
+      expect(logged).toContainEqual(expect.stringMatching(/^Made the backup /));
+    });
+
+    expect(
+      (await namesInBackups()).filter((name) => backupTimeOf(name) !== undefined),
+    ).toHaveLength(2);
+    expect(await namesInBackups()).toContain(ahead);
+    expect(
+      logged.filter((line) => line.includes(`The backup ${ahead} is dated ahead of the clock`)),
+    ).toHaveLength(1);
+  });
+
+  it('ends a wait set while the clock was ahead once the clock is set back, and still doubles the next', async () => {
+    let roomy = false;
+    let attempts = 0;
+    now += 86_400_000;
+    start({
+      firstCheckAfterMs: 0,
+      checkEveryMs: 5,
+      freeBytes: () => {
+        attempts += 1;
+        return Promise.resolve(roomy ? Number.POSITIVE_INFINITY : 0);
+      },
+    });
+    await eventually(() => {
+      expect(logged).toContainEqual(
+        expect.stringMatching(/^warn: The day's backup failed: .*; it is tried again in 1 h$/),
+      );
+    });
+
+    // The clock is put right, a day back: the wait no longer holds, and the next is twice as long.
+    now -= 86_400_000;
+    await eventually(() => {
+      expect(logged).toContainEqual(
+        expect.stringMatching(/^warn: The day's backup failed: .*; it is tried again in 2 h$/),
+      );
+    });
+    expect(attempts).toBe(2);
+    // Then, with room again, the backup is made once that wait is over.
+    roomy = true;
+    now += 2 * 3_600_000;
+
+    await eventually(() => {
+      expect(logged).toContainEqual(expect.stringMatching(/^Made the backup /));
+    });
+    expect(attempts).toBe(3);
+  });
+
+  it('keeps a good backup when an old one can’t be deleted, and says so', async () => {
+    await mkdir(backupsDir);
+    const older = Array.from(
+      { length: 20 },
+      (_, index) => moscow('2026-12-11', 3) + index * 86_400_000,
+    );
+    for (const time of older) await writeFile(path.join(backupsDir, backupFileName(time)), 'old');
+    // The oldest, which the pruning deletes, is a folder: rm refuses it.
+    const stuck = backupFileName(moscow('2026-12-11', 3));
+    await rm(path.join(backupsDir, stuck));
+    await mkdir(path.join(backupsDir, stuck));
+
+    const file = await start().create();
+
+    expect(await namesInBackups()).toEqual(expect.arrayContaining([path.basename(file), stuck]));
+    expect(logged).toContainEqual(
+      expect.stringMatching(
+        new RegExp(`^warn: The old backup ${stuck.replaceAll('.', '\\.')} can't be deleted: `),
+      ),
+    );
+    expect(logged).toContainEqual(
+      `Deleted the old backup ${backupFileName(moscow('2026-12-12', 3))}`,
+    );
+  });
+
+  it('makes room for a backup by deleting first what the pruning would delete after it', async () => {
+    await mkdir(backupsDir);
+    const older = Array.from(
+      { length: 20 },
+      (_, index) => moscow('2026-12-11', 3) + index * 86_400_000,
+    );
+    for (const time of older) {
+      const name = path.join(backupsDir, backupFileName(time));
+      await writeFile(name, 'old');
+      // As large as it counts, though it takes no room on a disk that leaves holes.
+      await truncate(name, 16 * MiB);
+    }
+    // Short by twice the data, which one old backup makes up for: the disk gains what each held.
+    const names = older.map(backupFileName);
+    const freeBytes = async () => {
+      const present = new Set(await readdir(backupsDir));
+      return 512 * MiB + names.filter((name) => !present.has(name)).length * 16 * MiB;
+    };
+    const file = await start({ freeBytes }).create();
+
+    const all = [...older, backupTimeOf(path.basename(file)) ?? 0];
+    const deleted = backupsToDelete(all, 'Europe/Moscow');
+    expect(await namesInBackups()).toEqual(
+      all
+        .filter((time) => !deleted.includes(time))
+        .map(backupFileName)
+        .sort(),
+    );
+    // The oldest went first, before the backup was made; the pruning deleted the rest after it.
+    const forRoom = logged.filter((line) => line.endsWith(' to make room for a new one'));
+    expect(forRoom).toEqual([
+      `Deleted the old backup ${backupFileName(moscow('2026-12-11', 3))} to make room for a new one`,
+    ]);
+    expect(logged.indexOf(forRoom[0] ?? '')).toBeLessThan(
+      logged.findIndex((line) => line.startsWith('Made the backup ')),
+    );
+  });
+
+  it('measures the disk again after making room, and makes none when that freed nothing', async () => {
+    await mkdir(backupsDir);
+    const older = Array.from(
+      { length: 20 },
+      (_, index) => moscow('2026-12-11', 3) + index * 86_400_000,
+    );
+    for (const time of older) {
+      const name = path.join(backupsDir, backupFileName(time));
+      await writeFile(name, 'old');
+      await truncate(name, 16 * MiB);
+    }
+
+    // As when the old backup is still open elsewhere, or linked: deleting it frees nothing yet.
+    const creating = start({ freeBytes: () => Promise.resolve(512 * MiB) }).create();
+
+    await expect(creating).rejects.toThrow(
+      /^There is too little free disk space for a backup: 512 MiB free, /,
+    );
+    // The oldest was deleted, as the pruning would have once a backup was made.
+    expect(await namesInBackups()).toEqual(older.slice(1).map(backupFileName).sort());
+  });
+
+  it('never deletes the newest backup to make room, which stays should the new one fail', async () => {
+    await mkdir(backupsDir);
+    const today = path.join(backupsDir, backupFileName(moscow('2026-12-31', 3, 5)));
+    await writeFile(today, 'today’s backup');
+    await truncate(today, 16 * MiB);
+
+    const creating = start({ freeBytes: () => Promise.resolve(512 * MiB) }).create();
+
+    await expect(creating).rejects.toThrow(/^There is too little free disk space for a backup: /);
+    expect(await namesInBackups()).toEqual([path.basename(today)]);
+  });
+
+  it('lets a backup under way finish when it stops, and starts none after', async () => {
+    const running = start();
+    const creating = running.create();
+
+    await running.stop();
+
+    expect(await namesInBackups()).toEqual([path.basename(await creating)]);
+    await expect(running.create()).rejects.toThrow(/stopped/);
+  });
+});
