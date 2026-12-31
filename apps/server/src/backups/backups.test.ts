@@ -1,0 +1,323 @@
+import {
+  applyMigrations,
+  closeDatabase,
+  integrityProblems,
+  loadMigrations,
+  MIGRATIONS_DIR,
+  openDatabase,
+  planMigrations,
+  type Sqlite,
+} from '@motoservice/db';
+import { createHash } from 'node:crypto';
+import { rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import * as tar from 'tar';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { CHANGES_FILE } from '../database/changes.ts';
+import { DATABASE_FILE } from '../database/open.ts';
+import { createBackup } from './create.ts';
+import { BACKUPS_DIR, BackupError, manifestSchema } from './manifest.ts';
+import { restoreBackup } from './restore.ts';
+import { verifyBackup } from './verify.ts';
+
+const MIGRATIONS = loadMigrations(MIGRATIONS_DIR);
+const NOW = Date.UTC(2026, 11, 31, 8, 15, 0);
+const PHOTO = Buffer.alloc(70_000, 7);
+
+let dataDir: string;
+let db: Sqlite;
+
+beforeEach(async () => {
+  dataDir = await mkdtemp(path.join(os.tmpdir(), 'motoservice-backup-'));
+  db = openDatabase(path.join(dataDir, DATABASE_FILE));
+  applyMigrations(db, planMigrations(db, MIGRATIONS), NOW);
+  db.prepare(
+    'INSERT INTO workshops (id, name, timezone, currency, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+  ).run('w1', 'Synthetic Workshop', 'Europe/Moscow', 'RUB', NOW, NOW);
+  await mkdir(path.join(dataDir, 'tls', 'ca'), { recursive: true });
+  await writeFile(path.join(dataDir, 'tls', 'ca', 'ca.key'), 'not a real key\n', { mode: 0o600 });
+  await writeFile(path.join(dataDir, 'tls', 'server.crt'), 'not a real certificate\n');
+  await mkdir(path.join(dataDir, 'attachments', 'ab'), { recursive: true });
+  await writeFile(path.join(dataDir, 'attachments', 'ab', 'photo.jpg'), PHOTO);
+  // What a backup leaves out: the server's own files beside the data.
+  await writeFile(path.join(dataDir, 'install-id'), 'not a real install ID\n');
+});
+
+afterEach(async () => {
+  if (db.open) db.close();
+  await rm(dataDir, { recursive: true, force: true });
+});
+
+function backup(now = NOW) {
+  return createBackup({ db, dataDir, appVersion: '0.1.0-test', now });
+}
+
+async function entriesOf(file: string): Promise<string[]> {
+  const paths: string[] = [];
+  await tar.list({ file, onEntry: (entry) => void paths.push(entry.path) });
+  return paths;
+}
+
+function workshopName(file: string): string {
+  const restored = openDatabase(file);
+  try {
+    const row = restored.prepare('SELECT name FROM workshops').get() as { name: string };
+    expect(integrityProblems(restored)).toEqual([]);
+    return row.name;
+  } finally {
+    closeDatabase(restored);
+  }
+}
+
+/** Whether the file system keeps Unix permission bits; Windows doesn't. */
+function keepsPermissionBits(dir: string): boolean {
+  const probe = path.join(dir, 'mode-probe');
+  writeFileSync(probe, '', { mode: 0o600 });
+  const kept = (statSync(probe).mode & 0o777) === 0o600;
+  rmSync(probe);
+  return kept;
+}
+
+/** The backup FILE, unpacked, changed by CHANGE, and packed again with the entries it then has. */
+async function tamper(file: string, change: (dir: string) => Promise<void>): Promise<string> {
+  const dir = await mkdtemp(path.join(dataDir, 'tamper-'));
+  await tar.x({ file, cwd: dir });
+  await change(dir);
+  const entries = (await readdir(dir, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile())
+    .map((entry) =>
+      path.relative(dir, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'),
+    )
+    .sort((a, b) => (a === 'manifest.json' ? -1 : b === 'manifest.json' ? 1 : a.localeCompare(b)));
+  const out = path.join(dataDir, 'tampered.tar.gz');
+  await tar.c({ file: out, cwd: dir, gzip: true, portable: true }, entries);
+  return out;
+}
+
+function check(file: string, migrations = MIGRATIONS) {
+  return verifyBackup(file, { scratchDir: dataDir, migrations });
+}
+
+describe('createBackup', () => {
+  it('archives the database, the TLS material and the attachments, its manifest first', async () => {
+    const { file, manifest } = await backup();
+
+    expect(path.relative(dataDir, file)).toBe(
+      path.join(BACKUPS_DIR, 'motoservice-2026-12-31T08-15-00.000Z.tar.gz'),
+    );
+    const entries = await entriesOf(file);
+    expect(entries[0]).toBe('manifest.json');
+    expect(entries.slice(1).sort()).toEqual([
+      'attachments/ab/photo.jpg',
+      'database.db',
+      'tls/ca/ca.key',
+      'tls/server.crt',
+    ]);
+    expect(manifest).toMatchObject({
+      format: 1,
+      appVersion: '0.1.0-test',
+      schemaVersion: MIGRATIONS.length,
+      createdAt: NOW,
+    });
+    expect(manifest.files.find((entry) => entry.path === 'attachments/ab/photo.jpg')).toEqual({
+      path: 'attachments/ab/photo.jpg',
+      size: PHOTO.length,
+      sha256: createHash('sha256').update(PHOTO).digest('hex'),
+    });
+  });
+
+  it('leaves nothing behind but the archive, and never replaces a backup of the same name', async () => {
+    const { file } = await backup();
+
+    await expect(backup()).rejects.toThrow(/EEXIST/);
+    expect(await readdir(path.join(dataDir, BACKUPS_DIR))).toEqual([path.basename(file)]);
+  });
+
+  it('copies the open database with what is only in its WAL yet, as a copy of its file would not', async () => {
+    db.prepare('UPDATE workshops SET name = ?').run('Renamed In The WAL');
+    expect(statSync(path.join(dataDir, `${DATABASE_FILE}-wal`)).size).toBeGreaterThan(0);
+
+    const { file } = await backup();
+
+    const dir = await mkdtemp(path.join(dataDir, 'read-'));
+    await tar.x({ file, cwd: dir });
+    expect(workshopName(path.join(dir, 'database.db'))).toBe('Renamed In The WAL');
+    // The server's connection goes on as before.
+    expect(db.prepare('SELECT name FROM workshops').get()).toEqual({ name: 'Renamed In The WAL' });
+  });
+
+  it('keeps the CA key private, in the archive and once restored', async () => {
+    const { file } = await backup();
+    const otherMachine = await mkdtemp(path.join(os.tmpdir(), 'motoservice-restore-'));
+    try {
+      await restoreBackup(file, { dataDir: otherMachine, migrations: MIGRATIONS, now: NOW + 1 });
+
+      // Windows keeps no permission bits, and there only development runs.
+      if (keepsPermissionBits(dataDir)) {
+        expect(statSync(file).mode & 0o777).toBe(0o600);
+        expect(statSync(path.join(otherMachine, 'tls', 'ca', 'ca.key')).mode & 0o777).toBe(0o600);
+      }
+    } finally {
+      await rm(otherMachine, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('verifyBackup', () => {
+  it('passes a sound backup', async () => {
+    const { file, manifest } = await backup();
+
+    const result = await check(file);
+
+    expect(result).toEqual({ manifest, problems: [] });
+    expect(await readdir(dataDir)).not.toContainEqual(expect.stringMatching(/^\.unpack-/));
+  });
+
+  it('finds a file that changed since, one that is missing, and one it never listed', async () => {
+    const { file } = await backup();
+    const tampered = await tamper(file, async (dir) => {
+      await writeFile(path.join(dir, 'tls', 'server.crt'), 'another certificate\n');
+      await rm(path.join(dir, 'tls', 'ca', 'ca.key'));
+      await writeFile(path.join(dir, 'attachments', 'ab', 'extra.jpg'), 'extra');
+    });
+
+    const { problems } = await check(tampered);
+
+    expect(problems).toEqual([
+      'tls/ca/ca.key is missing',
+      'tls/server.crt is not as it was saved',
+      'attachments/ab/extra.jpg is not in its manifest',
+    ]);
+  });
+
+  it('refuses links and paths outside, and extracts none of them', async () => {
+    const outside = path.join(path.dirname(dataDir), `${path.basename(dataDir)}-escaped`);
+    const evil = path.join(dataDir, 'evil.tar.gz');
+    await tar.c({ file: evil, gzip: true }, [
+      new tar.WriteEntry({ path: 'manifest.json', mode: 0o644 }, '{}'),
+      new tar.WriteEntry({ path: 'tls/ca', type: 'SymbolicLink', linkpath: '/etc' }),
+      new tar.WriteEntry({ path: '../escaped', mode: 0o644 }, 'outside'),
+      new tar.WriteEntry({ path: 'install-id', mode: 0o644 }, 'not a backup file'),
+    ]);
+
+    const { problems } = await check(evil);
+
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(/^it holds what no backup holds: /);
+    expect(problems[0]).toContain('tls/ca');
+    expect(problems[0]).toContain('install-id');
+    await expect(readFile(outside)).rejects.toThrow();
+  });
+
+  it('refuses a database newer than the server, as a newer version left it', async () => {
+    const { file } = await backup();
+
+    const { problems } = await check(file, MIGRATIONS.slice(0, -1));
+
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(/newer than this server's/);
+  });
+
+  it('reports what is no archive at all', async () => {
+    const notAnArchive = path.join(dataDir, 'not-an-archive.tar.gz');
+    await writeFile(notAnArchive, 'plain text');
+
+    const { problems } = await check(notAnArchive);
+
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(/^it can't be read: /);
+  });
+
+  it('finds a damaged manifest', async () => {
+    const { file } = await backup();
+    const tampered = await tamper(file, (dir) =>
+      writeFile(path.join(dir, 'manifest.json'), '{"format": 2}'),
+    );
+
+    const { manifest, problems } = await check(tampered);
+
+    expect(manifest).toBeUndefined();
+    expect(problems[0]).toMatch(/^its manifest is missing or can't be read: /);
+  });
+});
+
+describe('restoreBackup', () => {
+  it('restores the database and the files, and the database passes the integrity check (spec §15, case 12)', async () => {
+    const { file } = await backup();
+    db.prepare('UPDATE workshops SET name = ?').run('Changed After The Backup');
+    await writeFile(path.join(dataDir, 'tls', 'server.crt'), 'a certificate issued since\n');
+    await writeFile(path.join(dataDir, CHANGES_FILE), '{"changes": []}\n');
+    closeDatabase(db);
+
+    const { replaced } = await restoreBackup(file, {
+      dataDir,
+      migrations: MIGRATIONS,
+      now: NOW + 1,
+    });
+
+    expect(workshopName(path.join(dataDir, DATABASE_FILE))).toBe('Synthetic Workshop');
+    expect(await readFile(path.join(dataDir, 'tls', 'server.crt'), 'utf8')).toBe(
+      'not a real certificate\n',
+    );
+    expect(await readFile(path.join(dataDir, 'attachments', 'ab', 'photo.jpg'))).toEqual(PHOTO);
+    // What it replaced, kept as it was.
+    expect(workshopName(path.join(replaced, DATABASE_FILE))).toBe('Changed After The Backup');
+    expect(await readFile(path.join(replaced, 'tls', 'server.crt'), 'utf8')).toBe(
+      'a certificate issued since\n',
+    );
+    expect(await readFile(path.join(replaced, CHANGES_FILE), 'utf8')).toBe('{"changes": []}\n');
+    await expect(readFile(path.join(dataDir, CHANGES_FILE))).rejects.toThrow();
+    // The server's own files stay.
+    expect(await readFile(path.join(dataDir, 'install-id'), 'utf8')).toBe(
+      'not a real install ID\n',
+    );
+    expect(
+      (await readdir(path.join(dataDir, BACKUPS_DIR))).filter((name) => name.startsWith('.')),
+    ).toEqual([]);
+  });
+
+  it('restores onto another machine, whose data folder is empty', async () => {
+    const { file } = await backup();
+    const otherMachine = await mkdtemp(path.join(os.tmpdir(), 'motoservice-restore-'));
+    try {
+      await restoreBackup(file, { dataDir: otherMachine, migrations: MIGRATIONS, now: NOW + 1 });
+
+      expect(workshopName(path.join(otherMachine, DATABASE_FILE))).toBe('Synthetic Workshop');
+      expect(await readFile(path.join(otherMachine, 'tls', 'ca', 'ca.key'), 'utf8')).toBe(
+        'not a real key\n',
+      );
+    } finally {
+      await rm(otherMachine, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a backup that fails its check, and changes nothing', async () => {
+    const { file } = await backup();
+    const tampered = await tamper(file, (dir) =>
+      writeFile(path.join(dir, 'tls', 'server.crt'), 'another certificate\n'),
+    );
+    closeDatabase(db);
+    const before = await readdir(dataDir);
+
+    const restoring = restoreBackup(tampered, { dataDir, migrations: MIGRATIONS, now: NOW + 1 });
+
+    await expect(restoring).rejects.toThrow(BackupError);
+    await expect(restoring).rejects.toThrow(/tls\/server\.crt is not as it was saved/);
+    expect(await readdir(dataDir)).toEqual(before);
+    expect(workshopName(path.join(dataDir, DATABASE_FILE))).toBe('Synthetic Workshop');
+  });
+
+  it('keeps a manifest that reads back as it was written', async () => {
+    const { file, manifest } = await backup();
+    const dir = await mkdtemp(path.join(dataDir, 'read-'));
+    await tar.x({ file, cwd: dir });
+
+    const read = manifestSchema.parse(
+      JSON.parse(await readFile(path.join(dir, 'manifest.json'), 'utf8')),
+    );
+
+    expect(read).toEqual(manifest);
+  });
+});

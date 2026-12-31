@@ -407,7 +407,7 @@ motoservice.db     SQLite database (WAL)
 attachments/       files named by UUID; metadata lives in the `attachments` table
 tls/ca/            workshop CA; losing it means pairing every device again
 tls/server.*       server certificate and key, issued again whenever needed
-backups/           zipped backups with a manifest
+backups/           backups: gzipped tar archives, each with its manifest first (§15)
 backups/database/  copies of the database made before each change to it, plain SQLite files (§8)
 database-changes.json  the latest changes to the database and their copies: kept, tentative or undone
 state.json         launcher state: the current, previous and failed versions
@@ -690,7 +690,13 @@ Everything else stays in the web UI on PCs.
 
 ## 15. Backup and restore (spec §14)
 
-- **What a backup contains:** an online backup through better-sqlite3 `backup()` plus `attachments/` and `tls/`, zipped with a manifest (app version, schema version, checksums).
+- **What a backup contains** (`apps/server/src/backups/`): `backups/motoservice-<UTC time>.tar.gz`, a gzipped tar archive.
+  - Its first entry is `manifest.json`: format, app version, schema version, time, and each file's size and SHA-256.
+  - Then `database.db`, an online copy through SQLite's backup API, made while the database stays in use, and `tls/` and `attachments/` as they are at one moment: hard links, so that nothing is copied twice.
+  - Tar rather than zip: no 4 GB limits, and the `tar` package the updater already uses reads it safely. Windows 11 opens it too.
+  - The archive gets its name only once it is complete and on the disk, and it never replaces another.
+  - The server's own files (the install ID, the feed token, the launcher's state, the setup code) stay out.
+- **Checking a backup:** it is unpacked into a scratch folder; only the manifest, the database and files under its folders may come out, never a link or a path outside. Each file must match the manifest, with nothing extra. The database must suit the server's migrations (none newer, none changed since it shipped) and pass `PRAGMA integrity_check` and `foreign_key_check`.
 - **When backups run:**
   - daily;
   - before every migration, which is mandatory and done by the server at start-up (§8);
@@ -702,7 +708,8 @@ Everything else stays in the web UI on PCs.
   - An owner-only screen.
   - At start-up, a safe mode offers a restore if `PRAGMA integrity_check` or `foreign_key_check` fails.
   - A backup restores onto a replacement server machine.
-- **Testing:** CI runs a backup → restore → integrity-check round trip on every PR.
+  - Restoring, with the server stopped, checks the backup first and changes nothing if it fails. What it replaces moves to `backups/replaced-<time>/`: the database with its WAL, `tls/`, `attachments/`, and the record of database changes with their copies (§8), which belong to the replaced database. The next start migrates the restored database if it is older.
+- **Testing:** CI runs a backup → restore → integrity-check round trip on every PR (`apps/server/src/backups/backups.test.ts`, on Linux and Windows).
 
 ## 16. Repository layout and commands
 
