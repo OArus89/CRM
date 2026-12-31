@@ -64,6 +64,8 @@ describe('addressKeyOf', () => {
     expect(new Set(sameNetwork.map(addressKeyOf))).toEqual(new Set(['2001:db8:1:2::/64']));
     expect(addressKeyOf('2001:db8:1:3::7')).toBe('2001:db8:1:3::/64');
     expect(addressKeyOf('fe80::1%eth0')).toBe('fe80:0:0:0::/64');
+    // Windows names the zone by its number.
+    expect(addressKeyOf('fe80::1%16')).toBe('fe80:0:0:0::/64');
     expect(addressKeyOf('64:ff9b::192.0.2.1')).toBe('64:ff9b:0:0::/64');
     expect(addressKeyOf('::1')).toBe('0:0:0:0::/64');
   });

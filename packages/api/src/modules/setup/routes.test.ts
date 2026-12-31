@@ -330,6 +330,20 @@ describe('POST /api/v1/setup', () => {
     expect(later.statusCode).toBe(200);
   });
 
+  it('counts an IPv6 client by its /64 (#60)', async () => {
+    const api = await freshApi();
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const address = `2001:db8:1:2::${(attempt + 1).toString(16)}`;
+      expect((await setUp(api, setupBody(WRONG_CODE), address)).statusCode).toBe(401);
+    }
+
+    const sameNetwork = await setUp(api, setupBody(), '2001:db8:1:2:a:b:c:d');
+    const otherNetwork = await setUp(api, setupBody(WRONG_CODE), '2001:db8:1:3::1');
+
+    expect(sameNetwork.statusCode).toBe(429);
+    expect(otherNetwork.statusCode).toBe(401);
+  });
+
   it('checks the rest before the code, so that a refusal never tells whether the code was right', async () => {
     const api = await freshApi();
     const mistakes: ((body: SetupBody) => void)[] = [

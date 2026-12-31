@@ -195,6 +195,31 @@ describe('POST /api/v1/auth/sign-in', () => {
     expect(errorCode(gone)).toBe('UNAUTHENTICATED');
   });
 
+  it('counts an IPv6 client by its /64 (#60)', async () => {
+    // Each from another device and another address of one /64, as privacy extensions hand them out.
+    for (let i = 0; i < 20; i += 1) {
+      await signIn(
+        credentialHeaders(addDevice(db, workshopId)),
+        { login: 'petr', password: 'x' },
+        `2001:db8:1:2::${(i + 1).toString(16)}`,
+      );
+    }
+
+    const sameNetwork = await signIn(
+      credentialHeaders(addDevice(db, workshopId)),
+      { login: 'petr', password: TEST_PASSWORD },
+      '2001:db8:1:2:a:b:c:d',
+    );
+    const otherNetwork = await signIn(
+      credentialHeaders(addDevice(db, workshopId)),
+      { login: 'petr', password: TEST_PASSWORD },
+      '2001:db8:1:3::1',
+    );
+
+    expect(sameNetwork.statusCode).toBe(429);
+    expect(otherNetwork.statusCode).toBe(200);
+  });
+
   it('stops an address after twenty failures, whatever device it names', async () => {
     for (let i = 0; i < 20; i += 1) {
       await signIn(
