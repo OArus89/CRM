@@ -215,6 +215,9 @@ systemd: motoservice.service
   - **Launcher gone:** the server stops when the launcher goes away and the IPC channel closes.
 - **Ports and address:**
   - By default 8443 (HTTPS) and 8088 (bootstrap HTTP). They are configurable. For a port below 1024, such as 443 and 80, `install.sh` grants the service `CAP_NET_BIND_SERVICE`, and no other capability, in a drop-in (`motoservice.service.d/low-ports.conf`) that it keeps only while such a port is set. The service never runs as root (#70).
+    - Change the ports with `install.sh`, which keeps the drop-in in step; a port edited into `config.json` by hand gets no capability.
+    - A version from before #70 refuses a port below 1024, and new network settings are tried with the running version first: update the server, then change its ports.
+    - Going back to such a version with `--downgrade` leaves the drop-in behind, since its `install.sh` doesn't know it: remove it, then `systemctl daemon-reload`.
   - The server listens on all interfaces by default. The `listen` setting (`--listen` in `install.sh`) restricts the listeners and the DNS-SD advertisement to one LAN address. That is needed on a host with other networks, such as the VPN interface on the test server.
   - `install.sh` refuses ports that are already in use, which matters on a shared host such as the test server.
 - **The server never depends on the host's timezone, locale or user session.** The workshop timezone is a setting.
@@ -254,7 +257,7 @@ systemd: motoservice.service
 **Production image** (O11)
 - It is built with `install.sh --channel stable --no-start` as the last step before capture, with no reboot in between, so the service never runs inside the image.
 - Everything unique to one server is created at its first start on the customer's machine: the workshop CA, the setup code and the install ID (which also picks the rollout bucket, §8). If the image carried them, every workshop would share one CA private key and one rollout bucket.
-- `install.sh --no-start` creates only the user, the unit, the empty directories and the config. Before capture, the build checks that nothing unique to a server exists: no `install-id`, no database, nothing in `tls/`. It also clears the machine ID and the SSH host keys.
+- `install.sh --no-start` creates only the user, the unit (with its drop-in for a port below 1024, if one is set), the empty directories and the config. Before capture, the build checks that nothing unique to a server exists: no `install-id`, no database, nothing in `tls/`. It also clears the machine ID and the SSH host keys.
 
 **Development:** `pnpm dev` runs the same server on the developer's machine (Windows or Linux), using the development profile of the host layer (data in a local folder, a development CA).
 

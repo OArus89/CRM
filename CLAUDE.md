@@ -237,7 +237,8 @@ Scanned workshop labels encode `MS1:<type>:<id>`, never a URL or an IP address. 
 `ladoga-staging` (an ssh alias on the development PC) is the prototype and canary server. It runs Ubuntu 24.04 LTS and is shared with Ladoga's staging environment.
 - **Ports:** MotoService runs there as its own systemd service and user, on ports 443 and 80: the CRM is https://192.168.1.236 and the bootstrap page http://192.168.1.236. Ladoga's API keeps port 5050.
 - **Never touch anything outside MotoService's own user, directories, unit and ports.** Ladoga's services, containers, nginx and firewall rules are off limits.
-  - **The one exception:** at the owner's request (2026-12-31), MotoService took over the ports of Ladoga's site, and that site is stopped. It is the `ladoga-caddy-1` container (ports 80 and 8080), whose restart policy `unless-stopped` keeps it stopped. `docker start ladoga-caddy-1` brings it back once MotoService has left port 80.
+  - **The one exception:** at the owner's request (2026-12-31), MotoService took over the ports of Ladoga's site, and that site is stopped. It is the `ladoga-caddy-1` container (ports 80 and 8080), whose restart policy `unless-stopped` keeps it stopped. `docker start ladoga-caddy-1` brings it back once MotoService has left port 80. The ssh user is in the `docker` group, so `docker stop` and `docker start` of that container need no sudo; nothing else of Ladoga's is touched.
+  - A `docker compose up` of Ladoga's starts caddy again. It then fails on port 80, or takes it while MotoService restarts (into an update, say), and MotoService can't start until caddy stops.
 - **Privileged steps:** agents run them themselves, from Git Bash, through one helper:
   `pwsh -NoProfile -File scripts/dev/test-server-sudo.ps1 '<command>'`
   - Git Bash rewrites an absolute Linux path in an argument (`/tmp/x` becomes `C:/Users/.../Temp/x`), so prefix the call with `MSYS_NO_PATHCONV=1` when the command names one.

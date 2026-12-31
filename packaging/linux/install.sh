@@ -44,9 +44,9 @@ Settings from an earlier install are kept unless an option changes them.
 Options:
   --listen ADDRESS         serve on this LAN address only; all for every interface (the default)
   --https-port PORT        port of the CRM and its API (default 8443)
-  --bootstrap-port PORT    port of the certificate page for new PCs (default 8088); for a port
-                           below 1024, such as 443 and 80, the service gets the one capability
-                           it needs to listen there
+  --bootstrap-port PORT    port of the certificate page for new PCs (default 8088)
+                           For either port, one below 1024, such as 443 and 80, gives the
+                           service the one capability it needs to listen there.
   --channel canary|stable  update channel (default stable)
   --feed-token-file FILE   token for the update feed; its public releases need none
   --open-firewall          open both ports in ufw or firewalld
@@ -295,6 +295,14 @@ console.log([config.httpsPort ?? 8443, config.bootstrapPort ?? 8088].some((port)
     fi
   fi
   systemctl daemon-reload
+}
+
+# The URL of HOST's root, without the port when it is the scheme's own: site_url SCHEME HOST PORT
+site_url() {
+  case $1:$3 in
+    https:443 | http:80) echo "$1://$2" ;;
+    *) echo "$1://$2:$3" ;;
+  esac
 }
 
 # Ends the transaction; the rename makes that all or nothing.
@@ -908,8 +916,8 @@ for host in "${hosts[@]}"; do
   case $host in
     *:*) host="[$host]" ;;
   esac
-  echo "  certificate page  http://$host:$bootstrap_port"
-  echo "  CRM               https://$host:$https_port"
+  echo "  certificate page  $(site_url http "$host" "$bootstrap_port")"
+  echo "  CRM               $(site_url https "$host" "$https_port")"
 done
 echo "Workshop certificate SHA-256: $fingerprint"
 # A server that is not set up yet keeps its one-time setup code in its data folder until the first

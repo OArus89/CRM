@@ -294,6 +294,12 @@ describe('pairing codes', () => {
     expect(info.qrText('7KQ4-M2XD')).toContain('&c=7KQ4-M2XD');
   });
 
+  it("leave out port 80, the scheme's own (#70)", () => {
+    expect(pairingInfo(['192.168.1.236'], 443, 80, 'AB:CD').bootstrapUrl).toBe(
+      'http://192.168.1.236/',
+    );
+  });
+
   it('write an IPv6 address in brackets', () => {
     expect(pairingInfo(['fd00::10'], 8443, 8088, 'AB:CD').bootstrapUrl).toBe(
       'http://[fd00::10]:8088/',

@@ -103,15 +103,16 @@ unpack() {
 
 # Holds TCP port 9443 until stop_holding: hold_port listen, or hold_port bind (bound without
 # listening, which install.sh can't see but the server can't bind either).
+# hold_port listen|bind [PORT]: another program takes PORT, 9443 by default, until stop_holding.
 hold_port() {
   python3 -c '
 import socket, sys, time
 held = socket.socket()
-held.bind(("0.0.0.0", 9443))
+held.bind(("0.0.0.0", int(sys.argv[2])))
 if sys.argv[1] == "listen":
     held.listen()
 time.sleep(600)
-' "$1" &
+' "$1" "${2:-9443}" &
   holder=$!
   sleep 1
 }
@@ -119,6 +120,13 @@ time.sleep(600)
 stop_holding() {
   kill "$holder"
   wait "$holder" 2>/dev/null || true
+}
+
+# The effective capabilities of the server, which the launcher starts, in /proc's hex.
+server_capabilities() {
+  local server
+  server=$(pgrep -P "$(systemctl show --property MainPID --value motoservice)" | head -n 1)
+  awk '/^CapEff:/ { print $2 }' "/proc/$server/status"
 }
 
 # refused DESCRIPTION MESSAGE COMMAND...: the command fails, saying MESSAGE.
@@ -261,19 +269,34 @@ expect "the bootstrap page is back on 8088" \
   "$(curl -fsS -o /dev/null -w '%{http_code}' http://localhost:8088/)" 200
 
 echo "--- A port below 1024 gets the one capability it needs, while it is set"
+expect "port 1000 is one only root may bind here" \
+  "$(($(sysctl -n net.ipv4.ip_unprivileged_port_start) > 1000))" 1
 "$work/second/install.sh" --bootstrap-port 1000
 expect "the bootstrap page moved to 1000" \
   "$(curl -fsS -o /dev/null -w '%{http_code}' http://localhost:1000/)" 200
 expect "the drop-in grants it" "$(grep -x 'AmbientCapabilities=.*' "$LOW_PORTS")" \
   AmbientCapabilities=CAP_NET_BIND_SERVICE
-expect "the service runs as its own user" "$(systemctl show -p User --value motoservice)" motoservice
+expect "the server has CAP_NET_BIND_SERVICE and no other" "$(server_capabilities)" 0000000000000400
 "$work/second/install.sh" --bootstrap-port 8088
 expect "the bootstrap page is back on 8088" \
   "$(curl -fsS -o /dev/null -w '%{http_code}' http://localhost:8088/)" 200
+expect "the server has no capability" "$(server_capabilities)" 0000000000000000
 expect "the drop-in is gone, and its folder" \
   "$(if [ -e "$LOW_PORTS" ] || [ -e "$DROP_IN" ]; then echo there; else echo gone; fi)" gone
 refused "port 0" "the HTTPS port must be a number from 1 to 65535, not 0" \
   "$work/second/install.sh" --https-port 0
+
+echo "--- A port below 1024 the server can't use is taken back, with its capability"
+hold_port bind 1000
+refused "port 1000 while another program holds it" \
+  "did not start with the new network settings (crashed), so the previous ones are back" \
+  "$work/second/install.sh" --bootstrap-port 1000
+stop_holding
+expect "no drop-in is left, nor its folder" \
+  "$(if [ -e "$LOW_PORTS" ] || [ -e "$DROP_IN" ]; then echo there; else echo gone; fi)" gone
+expect "the bootstrap page is still on 8088" \
+  "$(curl -fsS -o /dev/null -w '%{http_code}' http://localhost:8088/)" 200
+expect "the server has no capability" "$(server_capabilities)" 0000000000000000
 
 echo "--- A listen address kept from before that is gone, and going back to every interface"
 jq '.listen = "192.168.255.254"' "$CONFIG" >"$work/config.json"
