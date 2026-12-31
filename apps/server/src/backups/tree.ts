@@ -98,7 +98,8 @@ export async function describeFolder(
   return { files, others: others.sort() };
 }
 
-async function sha256Of(file: string): Promise<string> {
+/** The SHA-256 of the file FILE, in hex. */
+export async function sha256Of(file: string): Promise<string> {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
   return hash.digest('hex');

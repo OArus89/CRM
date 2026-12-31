@@ -80,10 +80,18 @@ async function send<T>(request: () => Promise<FetchResult<T>>): Promise<FetchRes
 }
 
 function refusal({ response, error }: FetchResult<unknown>): ServerResponseError {
-  const retryAfter = response.headers.get('retry-after');
+  return refusalOf(response.status, error, response.headers.get('retry-after'));
+}
+
+/** The server's error answer: its STATUS, its BODY, and its Retry-After header, if any. */
+export function refusalOf(
+  status: number,
+  body: unknown,
+  retryAfter: string | null,
+): ServerResponseError {
   return new ServerResponseError(
-    response.status,
-    errorCode(error),
+    status,
+    errorCode(body),
     retryAfter !== null && /^\d+$/.test(retryAfter) ? Number(retryAfter) : undefined,
   );
 }

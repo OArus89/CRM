@@ -75,6 +75,7 @@ const backups: BackupService = {
     await restoreGate?.();
     return restoreOutcome;
   },
+  receive: () => Promise.resolve({ kind: 'stopped' }),
   restart: () => {
     restarts += 1;
   },

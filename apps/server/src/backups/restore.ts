@@ -625,7 +625,7 @@ async function holdsNothing(dir: string): Promise<boolean> {
 }
 
 /** Whether the database FILE holds a workshop: one made before the setup holds none. */
-function holdsWorkshop(file: string): boolean {
+export function holdsWorkshop(file: string): boolean {
   const db = openDatabase(file);
   try {
     const row = db.prepare('SELECT COUNT(*) AS count FROM workshops').get() as { count: number };

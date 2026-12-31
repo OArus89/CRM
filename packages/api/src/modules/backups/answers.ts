@@ -1,5 +1,5 @@
 import type { FastifyBaseLogger } from 'fastify';
-import type { RestoreRequestOutcome, RestoreResult } from '../../options.ts';
+import type { ReceiveOutcome, RestoreRequestOutcome, RestoreResult } from '../../options.ts';
 import { ApiError } from '../../platform/errors.ts';
 
 /** The latest restore, as a client sees it. */
@@ -49,5 +49,50 @@ export function restoreRefusal(
     case 'failed':
       log.error({ err: outcome.error }, 'A restore could not be asked for');
       return new ApiError('INTERNAL', 500, 'The restore could not be asked for');
+  }
+}
+
+/**
+ * Why a backup sent to the server (BackupService.receive) was not taken in, as the API answers it.
+ * What failed on the server goes to LOG.
+ */
+export function receiveRefusal(
+  outcome: Exclude<ReceiveOutcome, { kind: 'received' }>,
+  log: FastifyBaseLogger,
+): ApiError {
+  switch (outcome.kind) {
+    case 'damaged':
+      return new ApiError(
+        'BACKUP_DAMAGED',
+        422,
+        "The file failed its check, as a restore checks a backup: it is damaged, or it isn't a backup",
+      );
+    case 'before-setup':
+      return new ApiError(
+        'BACKUP_BEFORE_SETUP',
+        422,
+        'The backup was made before the setup and holds no workshop, so no restore would take it',
+      );
+    case 'no-space':
+      return new ApiError(
+        'BACKUP_NO_SPACE',
+        507,
+        'There is too little free disk space to take the backup in and check it',
+      );
+    case 'exists':
+      return new ApiError(
+        'BACKUP_EXISTS',
+        409,
+        'The server has another backup made at the same time, which passes its check',
+      );
+    case 'incomplete':
+      return new ApiError('BAD_REQUEST', 400, 'The file broke off before all of it arrived');
+    case 'pending':
+      return new ApiError('CONFLICT', 409, 'A restore is under way');
+    case 'stopped':
+      return new ApiError('INTERNAL', 503, 'The server is stopping');
+    case 'failed':
+      log.error({ err: outcome.error }, 'A backup sent to the server could not be taken in');
+      return new ApiError('INTERNAL', 500, 'The backup could not be taken in');
   }
 }

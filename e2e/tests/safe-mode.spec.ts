@@ -2,7 +2,16 @@
 // which starts in safe mode, and in place of the setup, on a server that replaces another.
 import { fill, formatDateTime, formatFileSize, ru } from '@motoservice/i18n';
 import type { Page } from '@playwright/test';
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  truncate,
+  writeFile,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { expect, NEW_PC, OWNER, setUp, test, TIME_ZONE } from '../fixtures.ts';
@@ -34,6 +43,23 @@ function shown(backup: { createdAt: number; size: number }) {
 /** Asks, on the restore page, for the backup listed as OPTION, with CODE, for a PC named NAME. */
 async function restoreWith(page: Page, option: string, code: string, name: string) {
   await page.getByLabel(text.backup).selectOption({ label: option });
+  await page.getByLabel(ru.app.setup.code.label).fill(code);
+  await page.getByLabel(ru.app.setup.workshop.device).fill(name);
+  await page.getByRole('button', { name: text.submit }).click();
+}
+
+/** The backup NAME, downloaded by the PC of PAGE into a folder of its own, as an owner keeps one. */
+async function downloaded(page: Page, baseURL: string, name: string): Promise<string> {
+  const response = await page.request.get(`${baseURL}/api/v1/backups/${name}/download`);
+  expect(response.status()).toBe(200);
+  const file = path.join(await mkdtemp(path.join(os.tmpdir(), 'motoservice-e2e-pc-')), name);
+  await writeFile(file, await response.body());
+  return file;
+}
+
+/** Asks, on the restore page, for the backup in FILE on the PC, with CODE, for a PC named NAME. */
+async function restoreFromFile(page: Page, file: string, code: string, name: string) {
+  await page.getByLabel(text.file).setInputFiles(file);
   await page.getByLabel(ru.app.setup.code.label).fill(code);
   await page.getByLabel(ru.app.setup.workshop.device).fill(name);
   await page.getByRole('button', { name: text.submit }).click();
@@ -192,7 +218,7 @@ test('the setup wizard says that the latest restore failed, as such a restore br
   );
 });
 
-test('the restore page says what to do when the server keeps no backup', async ({
+test('the restore page offers a file from the PC when the server keeps no backup', async ({
   page,
   freshServer,
 }) => {
@@ -200,6 +226,111 @@ test('the restore page says what to do when the server keeps no backup', async (
   await page.getByRole('button', { name: text.start }).click();
 
   await expect(page.getByText(text.none)).toBeVisible();
-  await expect(page.getByRole('button', { name: text.refresh })).toBeVisible();
+  await expect(page.getByLabel(text.file)).toBeVisible();
   await expect(page.getByLabel(text.backup)).toHaveCount(0);
+  await expect(page.getByText(text.source)).toHaveCount(0);
+  // Copying the file onto the server does as well.
+  await expect(page.getByText(text.copyInstead)).toBeVisible();
+  await expect(page.getByRole('button', { name: text.refresh })).toBeVisible();
+  expect(await scrollsSideways(page)).toBe(false);
+});
+
+test('a server that replaces another restores a backup file uploaded from the PC', async ({
+  page,
+  freshServer,
+}) => {
+  test.setTimeout(180_000);
+  const base = freshServer.baseURL;
+  await setUp(page, freshServer);
+  const backup = await backupOn(page, base);
+  const { dateTime } = shown(backup);
+  const kept = await downloaded(page, base, backup.name);
+
+  // A new machine, whose data folder is empty: the backup is on the PC alone.
+  const code = await freshServer.restart(async () => {
+    for (const entry of await readdir(freshServer.dataDir)) {
+      await rm(path.join(freshServer.dataDir, entry), {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+      });
+    }
+  });
+
+  await page.goto(base);
+  await page.getByRole('button', { name: text.start }).click();
+  await restoreFromFile(page, kept, code, 'New front desk');
+  await expect(page.getByRole('status')).toHaveText(
+    fill(ru.app.backups.restore.restarting, { dateTime }),
+  );
+
+  await signInAsOwner(page);
+  expect(await deviceNames(page, base)).toEqual(['Front desk', 'New front desk']);
+  // The server keeps the backup it took in, under its own name, as it listed it.
+  expect(await readdir(path.join(freshServer.dataDir, 'backups'))).toContain(backup.name);
+  await rm(path.dirname(kept), { recursive: true, force: true });
+});
+
+test('in safe mode, the copy the owner kept on the PC replaces the damaged one on the server, and brings the data back', async ({
+  page,
+  freshServer,
+}) => {
+  test.setTimeout(180_000);
+  const base = freshServer.baseURL;
+  await setUp(page, freshServer);
+  const backup = await backupOn(page, base);
+  const { dateTime } = shown(backup);
+  const kept = await downloaded(page, base, backup.name);
+  // A failing disk, which damaged the database and cut short the backup beside it.
+  const cutShort = { ...backup, size: backup.size - 1000 };
+  const code = await freshServer.restart(async () => {
+    const file = path.join(freshServer.dataDir, 'motoservice.db');
+    await writeFile(file, DAMAGED);
+    await rm(`${file}-wal`, { force: true });
+    await rm(`${file}-shm`, { force: true });
+    await truncate(path.join(freshServer.dataDir, 'backups', backup.name), cutShort.size);
+  });
+
+  await page.goto(base);
+  await expect(heading(page, text.safeModeHeading)).toBeVisible();
+  // The damaged copy on the server fails its check.
+  await restoreWith(page, shown(cutShort).option, code, 'Office PC');
+  await expect(page.getByRole('alert')).toHaveText(ru.app.backups.restore.damaged);
+  await page.getByLabel(text.fromFile).check();
+  await restoreFromFile(page, kept, code, 'Office PC');
+  await expect(page.getByRole('status')).toHaveText(
+    fill(ru.app.backups.restore.restarting, { dateTime }),
+  );
+
+  await signInAsOwner(page);
+  expect(await deviceNames(page, base)).toEqual(['Front desk', 'Office PC']);
+  await rm(path.dirname(kept), { recursive: true, force: true });
+});
+
+test('a file goes to the server only with the right code, and one that is no backup is refused', async ({
+  page,
+  freshServer,
+}) => {
+  // Larger than the server reads before it answers a wrong code, which the browser still gets.
+  const junk = path.join(
+    await mkdtemp(path.join(os.tmpdir(), 'motoservice-e2e-pc-')),
+    'motoservice-2026-12-30T03-00-00.000Z.tar.gz',
+  );
+  await writeFile(junk, Buffer.alloc(8 * 1024 * 1024, 7));
+  await page.goto(freshServer.baseURL);
+  await page.getByRole('button', { name: text.start }).click();
+
+  await restoreFromFile(page, junk, '0000-0000-0000', 'Office PC');
+  await expect(page.getByText(ru.app.setup.code.wrong)).toBeVisible();
+  await expect(page.getByLabel(ru.app.setup.code.label)).toBeFocused();
+  await page.getByLabel(ru.app.setup.code.label).fill(freshServer.code);
+  await page.getByRole('button', { name: text.submit }).click();
+  await expect(page.getByRole('alert')).toHaveText(text.fileDamaged);
+  // Nothing of it stays on the server.
+  expect(
+    (await readdir(path.join(freshServer.dataDir, 'backups'))).filter((name) =>
+      name.startsWith('motoservice-'),
+    ),
+  ).toEqual([]);
+  await rm(path.dirname(junk), { recursive: true, force: true });
 });

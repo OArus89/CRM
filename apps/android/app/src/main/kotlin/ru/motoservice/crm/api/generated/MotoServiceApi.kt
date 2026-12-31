@@ -30,7 +30,7 @@ class MotoServiceApi(
      * the answer to a setup may never have reached its PC, which then sets the server up again.
      * safeMode is true when the server found its database damaged as it started: it then serves
      * none of the workshop's data, and every route but this one, GET /setup/backups, POST
-     * /setup/restore and GET /meta answers SAFE_MODE.
+     * /setup/backups, POST /setup/restore and GET /meta answers SAFE_MODE.
      *
      * `GET /api/v1/setup`
      */

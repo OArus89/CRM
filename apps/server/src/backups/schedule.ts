@@ -1,4 +1,9 @@
-import type { BackupOutcome, BackupService, RestoreRequestOutcome } from '@motoservice/api';
+import type {
+  BackupOutcome,
+  BackupService,
+  ReceiveOutcome,
+  RestoreRequestOutcome,
+} from '@motoservice/api';
 import type { Backup, BackupFailureReason } from '@motoservice/contracts';
 import type { Migration, Sqlite } from '@motoservice/db';
 import { wallClock } from '@motoservice/domain';
@@ -7,6 +12,7 @@ import path from 'node:path';
 import { DATABASE_FILE } from '../database/open.ts';
 import { createBackup } from './create.ts';
 import { BACKED_UP_FOLDERS, BACKUPS_DIR, BackupError, backupTimeOf } from './manifest.ts';
+import { adopt, receive, ReceiveRefusal, type Arrived } from './receive.ts';
 import { requestRestore, RestoreRefusal, RestoreUnderWay, type RestoreResult } from './restore.ts';
 import { folderSize, mebibytes } from './tree.ts';
 import { verifyBackup } from './verify.ts';
@@ -25,8 +31,11 @@ export const KEPT_BACKUPS = { daily: 14, weekly: 8 } as const;
 
 export type Retention = { readonly daily: number; readonly weekly: number };
 
-/** What an interrupted backup or check leaves in backups/: its staging or scratch folder. */
-const LEFTOVER = /^\.(?:staging|unpack)-/;
+/**
+ * What an interrupted backup, check or upload leaves in backups/: its staging or scratch folder, or
+ * the folder a backup arrives in (receive.ts).
+ */
+const LEFTOVER = /^\.(?:staging|unpack|upload)-/;
 
 /**
  * What a backup must leave free on the disk besides what it takes, at most twice the data, while
@@ -431,6 +440,38 @@ export function startBackups(options: BackupsOptions): Backups {
         });
       } catch (error) {
         return { kind: 'failed', error };
+      }
+    },
+    receive: async (source, size): Promise<ReceiveOutcome> => {
+      if (stopped) return { kind: 'stopped' };
+      if (restoring) return { kind: 'pending' };
+      let arrived: Arrived | undefined;
+      try {
+        // Behind the removal of what an interrupted backup left, which could take this one's folder
+        // for such.
+        await exclusively(() => Promise.resolve());
+        arrived = await receive(source, { backupsDir, size, freeBytes, margin: FREE_SPACE_MARGIN });
+        const received = arrived;
+        return await exclusively(async (): Promise<ReceiveOutcome> => {
+          if (stopped) return { kind: 'stopped' };
+          // The server restarts to restore another, and would never restore this one.
+          if (restoring) return { kind: 'pending' };
+          const { name, createdAt } = await adopt(received, {
+            backupsDir,
+            migrations: options.migrations,
+            freeBytes,
+            margin: FREE_SPACE_MARGIN,
+            log: options.log,
+          });
+          options.log.info(`The backup ${name} was received`);
+          return { kind: 'received', backup: { name, createdAt, size: received.size } };
+        });
+      } catch (error) {
+        if (!(error instanceof ReceiveRefusal)) return { kind: 'failed', error };
+        options.log.warn(`A backup sent to the server was not taken in: ${error.message}`);
+        return { kind: error.reason };
+      } finally {
+        if (arrived !== undefined) await rm(arrived.folder, { recursive: true, force: true });
       }
     },
     restart,

@@ -7,9 +7,21 @@ import {
   planMigrations,
   type Sqlite,
 } from '@motoservice/db';
-import { mkdir, mkdtemp, readdir, readFile, rm, truncate, writeFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  truncate,
+  writeFile,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { PassThrough, Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DATABASE_FILE } from '../database/open.ts';
 import { BACKUPS_DIR, backupFileName, backupTimeOf } from './manifest.ts';
@@ -293,6 +305,8 @@ describe('startBackups', { timeout: 30_000 }, () => {
   it('removes what an interrupted backup left, and nothing else', async () => {
     await mkdir(path.join(backupsDir, '.staging-a1b2c3', 'tls'), { recursive: true });
     await mkdir(path.join(backupsDir, '.unpack-d4e5f6'));
+    await mkdir(path.join(backupsDir, '.upload-g7h8i9'));
+    await writeFile(path.join(backupsDir, '.upload-g7h8i9', 'archive.tar.gz'), 'half a backup');
     const older = backupFileName(moscow('2026-12-30', 3));
     await writeFile(path.join(backupsDir, older), 'an older backup');
     await mkdir(path.join(backupsDir, 'database'));
@@ -375,6 +389,90 @@ describe('startBackups', { timeout: 30_000 }, () => {
       requestedBy: null,
       newDevice: { id: 'office', name: 'Office PC' },
     });
+  });
+
+  it('takes in a backup sent to it, in safe mode too, and lists it; takes none in once a restore is asked for, or once it stops', async () => {
+    const name = await madeName(start().create());
+    await backups?.stop();
+    // Out of the folder, as a PC keeps a download of it.
+    const kept = path.join(dataDir, 'kept.tar.gz');
+    await rename(path.join(backupsDir, name), kept);
+    const { size } = await stat(kept);
+    const safe = start({ safeMode: true, restart: vi.fn<() => void>() });
+
+    expect(await safe.receive(createReadStream(kept), size)).toEqual({
+      kind: 'received',
+      backup: { name, createdAt: backupTimeOf(name), size },
+    });
+    expect((await safe.list()).map((backup) => backup.name)).toEqual([name]);
+    // Nothing of its arrival stays.
+    expect(await namesInBackups()).toEqual([name]);
+    expect(await safe.receive(Readable.from([Buffer.from('not a backup')]), 12)).toEqual({
+      kind: 'damaged',
+    });
+    expect(logged).toContainEqual(
+      expect.stringMatching(/^warn: A backup sent to the server was not taken in: /),
+    );
+
+    expect(
+      await safe.requestRestore(name, {
+        requestedBy: null,
+        newDevice: {
+          id: 'office',
+          kind: 'pc',
+          name: 'Office PC',
+          credentialHash: 'hash-office',
+          lastSeenAt: null,
+          createdAt: now,
+        },
+      }),
+    ).toEqual({ kind: 'requested' });
+    const meanwhile = createReadStream(kept);
+    expect(await safe.receive(meanwhile, size)).toEqual({ kind: 'pending' });
+    // Left as it is, so that the PC can be answered.
+    expect(meanwhile.destroyed).toBe(false);
+    meanwhile.destroy();
+    await safe.stop();
+    const after = createReadStream(kept);
+    expect(await safe.receive(after, size)).toEqual({ kind: 'stopped' });
+    after.destroy();
+  });
+
+  it('takes in no backup whose file was still arriving when a restore was asked for', async () => {
+    const first = start();
+    const arriving = await madeName(first.create());
+    // Out of the folder before the next, which would prune it.
+    const kept = path.join(dataDir, 'kept.tar.gz');
+    await rename(path.join(backupsDir, arriving), kept);
+    const other = await madeName(first.create());
+    await first.stop();
+    const bytes = await readFile(kept);
+    const safe = start({ safeMode: true, restart: vi.fn<() => void>() });
+    const source = new PassThrough();
+    const outcome = safe.receive(source, bytes.length);
+    source.write(bytes.subarray(0, 1000));
+
+    expect(
+      await safe.requestRestore(other, {
+        requestedBy: null,
+        newDevice: {
+          id: 'office',
+          kind: 'pc',
+          name: 'Office PC',
+          credentialHash: 'hash-office',
+          lastSeenAt: null,
+          createdAt: now,
+        },
+      }),
+    ).toEqual({ kind: 'requested' });
+    source.end(bytes.subarray(1000));
+    // The server restarts to restore the other, and would never restore this one.
+    expect(await outcome).toEqual({ kind: 'pending' });
+    // Beside the other, nothing but what the restore unpacked for the restart.
+    expect((await namesInBackups()).filter((name) => !name.startsWith('.unpack-'))).toEqual([
+      other,
+    ]);
+    await safe.stop();
   });
 
   it('makes one on demand, checks it, and prunes the old ones after it', async () => {

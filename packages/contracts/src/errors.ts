@@ -27,6 +27,7 @@ export const ERROR_CODES = [
   'BACKUP_FAILED',
   'BACKUP_DAMAGED',
   'BACKUP_BEFORE_SETUP',
+  'BACKUP_EXISTS',
   'WRONG_PASSWORD',
   'INTERNAL',
 ] as const;

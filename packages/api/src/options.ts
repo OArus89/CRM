@@ -1,5 +1,6 @@
 import type { Backup, BackupFailureReason } from '@motoservice/contracts';
 import type { Sqlite } from '@motoservice/db';
+import type { Readable } from 'node:stream';
 import type { AuthSettings } from './platform/auth/caller.ts';
 
 /**
@@ -82,6 +83,27 @@ export type RestoreRequestOutcome =
   /** ERROR says why, for the server's log. */
   | { readonly kind: 'failed'; readonly error: unknown };
 
+/** What came of taking in a backup sent to the server, such as one a PC uploads. */
+export type ReceiveOutcome =
+  /** Checked and named, the server lists it: a backup of its name there already, if any, as it is. */
+  | { readonly kind: 'received'; readonly backup: Backup }
+  /** It failed its check, as a restore checks one, or is no backup at all. */
+  | { readonly kind: 'damaged' }
+  /** It was made before the setup: it holds no workshop, and no restore would take it. */
+  | { readonly kind: 'before-setup' }
+  /** The disk has too little room for it, or to check it. */
+  | { readonly kind: 'no-space' }
+  /** Another backup made at the same time, which passes its check, has its name. */
+  | { readonly kind: 'exists' }
+  /** It broke off before all of it arrived, as a lost connection leaves it. */
+  | { readonly kind: 'incomplete' }
+  /** A restore is asked for: the server restarts to carry it out. */
+  | { readonly kind: 'pending' }
+  /** The server is stopping, and takes nothing more in. */
+  | { readonly kind: 'stopped' }
+  /** ERROR says why, for the server's log. */
+  | { readonly kind: 'failed'; readonly error: unknown };
+
 /** The latest restore, which the server carried out as it started. */
 export interface RestoreResult {
   readonly at: number;
@@ -122,6 +144,12 @@ export interface BackupService {
    * server restarts by itself shortly should restart not be called.
    */
   requestRestore(name: string, request: RestoreRequest): Promise<RestoreRequestOutcome>;
+  /**
+   * Takes in the SIZE bytes of a backup that SOURCE sends, such as one a PC uploads, once whatever
+   * runs is done: checked as a restore checks one, it takes the name of the backup it is, and
+   * `list` lists it. SOURCE is left as it is on a refusal, so that the sender can be answered.
+   */
+  receive(source: Readable, size: number): Promise<ReceiveOutcome>;
   /** Stops the server and starts it again, as a requested restore needs. */
   restart(): void;
 }

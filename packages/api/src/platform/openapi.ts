@@ -39,11 +39,27 @@ export async function registerOpenApi(app: FastifyInstance): Promise<void> {
         version: String(API_VERSION),
       },
     },
-    transform: createJsonSchemaTransform({ zodToJsonConfig }),
+    transform: withFileBodies(createJsonSchemaTransform({ zodToJsonConfig })),
     // The type provider emits a request ("…Input") and a response variant of every named schema;
     // keep only the ones a route refers to.
     transformObject: (document) => withoutUnusedSchemas(transformComponents(document)),
   });
+}
+
+type RouteTransform = ReturnType<typeof createJsonSchemaTransform>;
+
+/**
+ * A route that takes a file, such as a backup upload, reads the file itself, as it arrives: its
+ * schema names the media types it consumes and has no body schema, which would make Fastify read
+ * the whole body first and validate it. The document describes such a body as the file's bytes.
+ */
+function withFileBodies(transform: RouteTransform): RouteTransform {
+  return (document) => {
+    const transformed = transform(document);
+    const { schema } = transformed;
+    if (schema.consumes === undefined || schema.body !== undefined) return transformed;
+    return { ...transformed, schema: { ...schema, body: { type: 'string', format: 'binary' } } };
+  };
 }
 
 /** The OpenAPI document exactly as committed in `packages/contracts/openapi.json`. */

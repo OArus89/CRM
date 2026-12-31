@@ -102,6 +102,24 @@ export const setupRestoreRequest = z
   })
   .meta({ id: 'SetupRestoreRequest' });
 
+/**
+ * The header that carries the setup code in a request whose body is a file: POST /setup/backups.
+ * Never in the URL, which logs and the browser's history keep.
+ */
+export const SETUP_CODE_HEADER = 'x-motoservice-setup-code';
+
+export const setupUploadHeaders = z.looseObject({
+  [SETUP_CODE_HEADER]: setupRequest.shape.code,
+});
+
+export const uploadedBackup = z
+  .object({
+    backup: backup.describe(
+      'The backup the server took in, which GET /setup/backups now lists, under the name the server that made it gave it',
+    ),
+  })
+  .meta({ id: 'UploadedBackup' });
+
 export const setupResult = session
   .extend({
     recoveryCode: z
@@ -117,3 +135,4 @@ export type SetupRequest = z.infer<typeof setupRequest>;
 export type SetupResult = z.infer<typeof setupResult>;
 export type SetupBackups = z.infer<typeof setupBackups>;
 export type SetupRestoreRequest = z.infer<typeof setupRestoreRequest>;
+export type UploadedBackup = z.infer<typeof uploadedBackup>;

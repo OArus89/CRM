@@ -1,11 +1,14 @@
 import {
   errorResponse,
   restoreStarted,
+  SETUP_CODE_HEADER,
   setupBackups,
   setupRequest,
   setupRestoreRequest,
   setupResult,
   setupState,
+  setupUploadHeaders,
+  uploadedBackup,
 } from '@motoservice/contracts';
 import { newId } from '@motoservice/db';
 import {
@@ -14,7 +17,7 @@ import {
   normalizeLogin,
   SETUP_CODE_GROUPS,
 } from '@motoservice/domain';
-import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import type { FastifyPluginAsyncZod, ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { ApiContext, RestoreRequestOutcome } from '../../options.ts';
 import { sessionOf } from '../../platform/auth/caller.ts';
 import { codeMatches } from '../../platform/auth/codes.ts';
@@ -27,7 +30,7 @@ import {
 import { hashToken, newToken } from '../../platform/auth/secrets.ts';
 import { addressKeyOf, GuessThrottle } from '../../platform/auth/throttle.ts';
 import { ApiError } from '../../platform/errors.ts';
-import { restoreOf, restoreRefusal } from '../backups/answers.ts';
+import { receiveRefusal, restoreOf, restoreRefusal } from '../backups/answers.ts';
 import { setUp, setupStage } from './set-up.ts';
 
 const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
@@ -35,6 +38,9 @@ const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
 function alreadySetUp(): ApiError {
   return new ApiError('ALREADY_SET_UP', 409, 'The server is set up already; sign in instead');
 }
+
+/** What a backup upload sends: the archive, as a download gets it (GET /backups/{name}/download). */
+const BACKUP_MEDIA_TYPE = 'application/gzip';
 
 function stillStarting(): ApiError {
   return new ApiError('INTERNAL', 503, 'The server is still starting');
@@ -89,7 +95,7 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
       operationId: 'getSetup',
       summary: 'Whether the server still waits to be set up, or runs in safe mode',
       description:
-        "needed is true until the server has a workshop and has heard from a device it paired since: the answer to a setup may never have reached its PC, which then sets the server up again. safeMode is true when the server found its database damaged as it started: it then serves none of the workshop's data, and every route but this one, GET /setup/backups, POST /setup/restore and GET /meta answers SAFE_MODE.",
+        "needed is true until the server has a workshop and has heard from a device it paired since: the answer to a setup may never have reached its PC, which then sets the server up again. safeMode is true when the server found its database damaged as it started: it then serves none of the workshop's data, and every route but this one, GET /setup/backups, POST /setup/backups, POST /setup/restore and GET /meta answers SAFE_MODE.",
       tags: ['setup'],
       response: { 200: setupState, default: errorResponse },
     },
@@ -178,6 +184,48 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
       setCookie(reply, DEVICE_COOKIE, credential, DEVICE_COOKIE_MAX_AGE_MS);
       return reply.code(202).send({ restarting: true });
     },
+  });
+
+  // In a scope of its own, so that no other route reads a body of this type.
+  void app.register((scope) => {
+    const uploads = scope.withTypeProvider<ZodTypeProvider>();
+    // The route reads the file itself, as it arrives, rather than have it read whole first.
+    uploads.addContentTypeParser(BACKUP_MEDIA_TYPE, (_request, _payload, done) => {
+      done(null);
+    });
+    uploads.route({
+      method: 'POST',
+      url: '/setup/backups',
+      // Public, as restoring is: the setup code stands in for a credential.
+      config: { access: { public: true }, servedInSafeMode: true },
+      schema: {
+        operationId: 'uploadSetupBackup',
+        summary: 'Uploads a backup to restore in place of a setup, or in safe mode',
+        description: `While the server waits for its setup or runs in safe mode (GET /setup): takes in a backup file from the PC, such as one downloaded from the server this one replaces (GET /backups/{name}/download), to restore with POST /setup/restore. The body is the file, as ${BACKUP_MEDIA_TYPE}, with its size in Content-Length; the setup code goes in the ${SETUP_CODE_HEADER} header. It takes the code as POST /setup/restore does: INVALID_SETUP_CODE, RATE_LIMITED, and ALREADY_SET_UP once the server is set up. The server checks the backup as a restore would: BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, or BACKUP_NO_SPACE when the disk has too little room for it. Then it names the backup as the server that made it did. One of that name on the server already stays when it is the same file, and is replaced when it fails its check. Another that passes its check keeps its name: BACKUP_EXISTS. While a restore is under way, the answer is CONFLICT. A browser reads the answer only once it has sent the whole file, a refusal such as to a wrong code too.`,
+        tags: ['setup'],
+        consumes: [BACKUP_MEDIA_TYPE],
+        headers: setupUploadHeaders,
+        response: { 201: uploadedBackup, default: errorResponse },
+      },
+      handler: async (request, reply) => {
+        const now = clock();
+        if (setupStage(db) === 'done') throw alreadySetUp();
+        checkCode(request.ip, reply, request.headers[SETUP_CODE_HEADER], now);
+        const service = backups();
+        if (service === undefined) throw stillStarting();
+        const size = Number(request.headers['content-length']);
+        if (!Number.isSafeInteger(size) || size < 0) {
+          throw new ApiError('BAD_REQUEST', 411, 'An upload states its size in Content-Length');
+        }
+        const outcome = await service.receive(request.raw, size);
+        if (outcome.kind !== 'received') throw receiveRefusal(outcome, request.log);
+        request.log.info(
+          `The backup ${outcome.backup.name} was uploaded, as a PC sent it with the setup code`,
+        );
+        return reply.code(201).send({ backup: outcome.backup });
+      },
+    });
+    return Promise.resolve();
   });
 
   app.route({

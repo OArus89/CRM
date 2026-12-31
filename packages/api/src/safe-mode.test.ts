@@ -20,6 +20,7 @@ const backups: BackupService = {
   create: () => Promise.resolve({ kind: 'stopped' }),
   fileOf: () => Promise.resolve(undefined),
   requestRestore: () => Promise.resolve({ kind: 'not-found' }),
+  receive: () => Promise.resolve({ kind: 'damaged' }),
   restart: () => undefined,
 };
 
@@ -32,7 +33,33 @@ const SERVED = new Set([
   'GET /api/v1/setup',
   'GET /api/v1/setup/backups',
   'POST /api/v1/setup/restore',
+  'POST /api/v1/setup/backups',
 ]);
+
+/** How a route safe mode serves is asked, and what it answers the stub's empty folder. */
+const ASKED: Record<
+  string,
+  { payload?: Record<string, unknown> | Buffer; headers?: Record<string, string>; status: number }
+> = {
+  'GET /api/v1/meta': { status: 200 },
+  'GET /api/v1/setup': { status: 200 },
+  'GET /api/v1/setup/backups': { status: 200 },
+  // The stub keeps no backups, so a restore finds none.
+  'POST /api/v1/setup/restore': {
+    payload: {
+      code: TEST_SETUP_CODE,
+      backup: 'motoservice-2026-12-30T00-00-00.000Z.tar.gz',
+      device: { name: 'Office PC' },
+    },
+    status: 404,
+  },
+  // The stub finds any upload damaged.
+  'POST /api/v1/setup/backups': {
+    payload: Buffer.from('not a backup'),
+    headers: { 'content-type': 'application/gzip', 'x-motoservice-setup-code': TEST_SETUP_CODE },
+    status: 422,
+  },
+};
 
 const apiRoutes = api.routes
   .filter((route) => route.url.startsWith('/api/v1/') && route.method !== 'HEAD')
@@ -65,20 +92,15 @@ describe('safe mode', () => {
 
   it.each([...SERVED])('serves %s', async (label) => {
     const [method = '', url = ''] = label.split(' ');
+    const asked = ASKED[label];
     const response = await api.app.inject({
       method: method as 'GET',
       url,
-      ...(method !== 'GET' && {
-        payload: {
-          code: TEST_SETUP_CODE,
-          backup: 'motoservice-2026-12-30T00-00-00.000Z.tar.gz',
-          device: { name: 'Office PC' },
-        },
-      }),
+      ...(asked?.payload !== undefined && { payload: asked.payload }),
+      ...(asked?.headers !== undefined && { headers: asked.headers }),
     });
 
-    // The stub keeps no backups, so a restore finds none.
-    expect(response.statusCode).toBe(method === 'GET' ? 200 : 404);
+    expect(response.statusCode).toBe(asked?.status);
   });
 
   it('leaves alone what is not the API, such as the web client', async () => {

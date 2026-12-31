@@ -30,7 +30,7 @@ export interface paths {
         };
         /**
          * Whether the server still waits to be set up, or runs in safe mode
-         * @description needed is true until the server has a workshop and has heard from a device it paired since: the answer to a setup may never have reached its PC, which then sets the server up again. safeMode is true when the server found its database damaged as it started: it then serves none of the workshop's data, and every route but this one, GET /setup/backups, POST /setup/restore and GET /meta answers SAFE_MODE.
+         * @description needed is true until the server has a workshop and has heard from a device it paired since: the answer to a setup may never have reached its PC, which then sets the server up again. safeMode is true when the server found its database damaged as it started: it then serves none of the workshop's data, and every route but this one, GET /setup/backups, POST /setup/backups, POST /setup/restore and GET /meta answers SAFE_MODE.
          */
         get: operations["getSetup"];
         put?: never;
@@ -58,7 +58,11 @@ export interface paths {
          */
         get: operations["listSetupBackups"];
         put?: never;
-        post?: never;
+        /**
+         * Uploads a backup to restore in place of a setup, or in safe mode
+         * @description While the server waits for its setup or runs in safe mode (GET /setup): takes in a backup file from the PC, such as one downloaded from the server this one replaces (GET /backups/{name}/download), to restore with POST /setup/restore. The body is the file, as application/gzip, with its size in Content-Length; the setup code goes in the x-motoservice-setup-code header. It takes the code as POST /setup/restore does: INVALID_SETUP_CODE, RATE_LIMITED, and ALREADY_SET_UP once the server is set up. The server checks the backup as a restore would: BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, or BACKUP_NO_SPACE when the disk has too little room for it. Then it names the backup as the server that made it did. One of that name on the server already stays when it is the same file, and is replaced when it fails its check. Another that passes its check keeps its name: BACKUP_EXISTS. While a restore is under way, the answer is CONFLICT. A browser reads the answer only once it has sent the whole file, a refusal such as to a wrong code too.
+         */
+        post: operations["uploadSetupBackup"];
         delete?: never;
         options?: never;
         head?: never;
@@ -496,7 +500,7 @@ export interface components {
         };
         Error: {
             error: {
-                /** @description A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, SAFE_MODE, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, WRONG_PASSWORD, INTERNAL */
+                /** @description A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, SAFE_MODE, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_EXISTS, WRONG_PASSWORD, INTERNAL */
                 code: string;
                 /** @description An English description for developers. Clients never show it as UI text. */
                 message: string;
@@ -544,6 +548,10 @@ export interface components {
             backups: components["schemas"]["Backup"][];
             /** @description The latest restore, which the server carried out as it started; null if none */
             lastRestore: components["schemas"]["BackupRestore"] | null;
+        };
+        UploadedBackup: {
+            /** @description The backup the server took in, which GET /setup/backups now lists, under the name the server that made it gave it */
+            backup: components["schemas"]["Backup"];
         };
         SetupResult: {
             user: {
@@ -677,6 +685,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SetupBackups"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    uploadSetupBackup: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The setup code, such as 7KQ4-M2XD-9H3B, in any case and with or without its hyphens */
+                "x-motoservice-setup-code": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/gzip": string;
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadedBackup"];
                 };
             };
             /** @description Default Response */
