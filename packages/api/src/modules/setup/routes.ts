@@ -77,8 +77,9 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
   // the earlier, and the browser could keep one's cookies and show the other's recovery code.
   let settingUp = false;
   // Nor a setup and a restore in its place at once, nor a setup once a restore is taken: either
-  // would undo the other, the restore at the restart it asks for.
-  let restoring = false;
+  // would undo the other, the restore at the restart it asks for. While a backup is being checked,
+  // it may yet be refused, so a second restore waits; once one is taken, it is under way.
+  let restoring: 'checking' | 'taken' | null = null;
 
   app.route({
     method: 'GET',
@@ -128,7 +129,7 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
       operationId: 'restoreAtSetup',
       summary: 'Restores a backup in place of a setup, or in safe mode',
       description:
-        'In place of a setup, restores a backup that GET /setup/backups lists: one of the server this one replaces, copied into its backups folder, or, in safe mode, one made before the database was damaged. It takes the setup code, as POST /setup does: INVALID_SETUP_CODE, RATE_LIMITED, ALREADY_SET_UP once the server is set up, and SETUP_IN_PROGRESS while a setup is being made. Then, as POST /backups/{name}/restore: BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_NO_SPACE, NOT_FOUND, and CONFLICT while a restore is under way. It answers, restarts and restores the backup. The PC that sends this becomes a device paired in the restored data: a browser gets its credential as a cookie, and signs in with an account of the backup.',
+        'In place of a setup, restores a backup that GET /setup/backups lists: one of the server this one replaces, copied into its backups folder, or, in safe mode, one made before the database was damaged. It takes the setup code, as POST /setup does: INVALID_SETUP_CODE, RATE_LIMITED, ALREADY_SET_UP once the server is set up, and SETUP_IN_PROGRESS while a setup is being made or another restore checked. Then, as POST /backups/{name}/restore: BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_NO_SPACE, NOT_FOUND, and CONFLICT while a restore is under way. It answers, restarts and restores the backup. The PC that sends this becomes a device paired in the restored data: a browser gets its credential as a cookie, and signs in with an account of the backup.',
       tags: ['setup'],
       body: setupRestoreRequest,
       response: { 202: restoreStarted, default: errorResponse },
@@ -141,8 +142,11 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
       const service = backups();
       if (service === undefined) throw stillStarting();
       if (settingUp) throw new ApiError('SETUP_IN_PROGRESS', 409, 'A setup is being made');
-      if (restoring) throw new ApiError('CONFLICT', 409, 'A restore is under way');
-      restoring = true;
+      if (restoring === 'checking') {
+        throw new ApiError('SETUP_IN_PROGRESS', 409, 'Another backup is being checked');
+      }
+      if (restoring === 'taken') throw new ApiError('CONFLICT', 409, 'A restore is under way');
+      restoring = 'checking';
       const credential = newToken();
       let outcome: RestoreRequestOutcome;
       try {
@@ -158,14 +162,15 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
           },
         });
       } catch (error) {
-        restoring = false;
+        restoring = null;
         throw error;
       }
-      // Taken, the restore stays in the way of a setup, which its restart would replace.
       if (outcome.kind !== 'requested') {
-        restoring = false;
+        restoring = null;
         throw restoreRefusal(outcome, request.log);
       }
+      // Taken, the restore stays in the way of a setup, which its restart would replace.
+      restoring = 'taken';
       // As for a restore a user asks for: the server restarts once the answer is out.
       if (reply.raw.destroyed) service.restart();
       else reply.raw.once('close', () => service.restart());
@@ -207,7 +212,7 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
 
       // After the checks above, so that their answers can't tell whether the code was right.
       checkCode(request.ip, reply, code, now);
-      if (restoring) {
+      if (restoring !== null) {
         throw new ApiError(
           'SETUP_IN_PROGRESS',
           409,

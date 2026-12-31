@@ -611,15 +611,20 @@ describe('restoring a backup in place of a setup', () => {
     const restoring = restore(api, restoreBody());
     await vi.waitFor(() => expect(backups.requests).toHaveLength(1));
     const meanwhile = await setUp(api, setupBody());
-    const again = await restore(api, restoreBody());
+    const alongside = await restore(api, restoreBody());
     check();
     const taken = await restoring;
     const after = await setUp(api, setupBody());
+    const again = await restore(api, restoreBody());
 
     expect([meanwhile.statusCode, errorCode(meanwhile)]).toEqual([409, 'SETUP_IN_PROGRESS']);
-    expect([again.statusCode, errorCode(again)]).toEqual([409, 'CONFLICT']);
+    // The first may yet be refused: the PC that asked alongside is to try again, not to wait for
+    // a restart that may never come.
+    expect([alongside.statusCode, errorCode(alongside)]).toEqual([409, 'SETUP_IN_PROGRESS']);
     expect(taken.statusCode).toBe(202);
     expect([after.statusCode, errorCode(after)]).toEqual([409, 'SETUP_IN_PROGRESS']);
+    // Taken, it is under way, as the backups screen says of one: the page waits for the restart.
+    expect([again.statusCode, errorCode(again)]).toEqual([409, 'CONFLICT']);
     expect(backups.requests).toHaveLength(1);
     expect(ormOf(api.db).select().from(schema.workshops).all()).toEqual([]);
   });
