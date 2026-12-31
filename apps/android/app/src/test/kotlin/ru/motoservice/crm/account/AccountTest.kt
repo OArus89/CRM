@@ -2,6 +2,8 @@ package ru.motoservice.crm.account
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -225,7 +227,7 @@ class AccountTest {
     }
 
     @Test
-    fun `signing out ends the session on the server, then forgets it and the cache`() {
+    fun `signing out forgets the session and the cache, and ends the session on the server`() {
         signIn()
         answer(204, "")
 
@@ -238,6 +240,25 @@ class AccountTest {
         assertNull(secrets.sessionToken)
         assertEquals(CREDENTIAL, secrets.credential)
         assertEquals(AccountState.SignedOut(), account.state.value)
+        assertEquals(1, cacheWipes)
+    }
+
+    @Test
+    fun `signing out forgets the session before the server answers, so a request cut off leaves nothing`() {
+        signIn()
+        val held = HeldServer()
+
+        runBlocking {
+            val signingOut = launch { account.signOut(held) }
+            assertEquals(TOKEN, held.sent.await()[SESSION_HEADER])
+            assertNull(secrets.sessionToken)
+            assertEquals(AccountState.SignedOut(), account.state.value)
+            // As when the app closes while no host answers.
+            signingOut.cancelAndJoin()
+        }
+
+        assertNull(secrets.sessionToken)
+        assertEquals(CREDENTIAL, secrets.credential)
         assertEquals(1, cacheWipes)
     }
 
@@ -306,6 +327,34 @@ class AccountTest {
 
         runBlocking { account.checkSession(server) }
         assertEquals(AccountState.Unpaired(revoked = true), account.state.value)
+    }
+
+    @Test
+    fun `forgetting goes on past a step that fails, and the next start forgets what stayed`() {
+        signIn()
+        slots.failing = true
+
+        runBlocking { account.forget(null) }
+
+        assertEquals(AccountState.Unpaired(), account.state.value)
+        assertNull(servers.server)
+        assertEquals(1, cacheWipes)
+        slots.failing = false
+        assertNull(runBlocking { newAccount().load() })
+        assertEquals(emptyMap<String, String>(), slots.values)
+    }
+
+    @Test
+    fun `a phone that starts signed out holds no cache, and one signed in keeps it`() {
+        signIn()
+        runBlocking { newAccount().load() }
+        assertEquals(0, cacheWipes)
+
+        // A session token that no longer opens ended its session.
+        slots.values["session_token"] = "not base64!"
+        runBlocking { newAccount().load() }
+
+        assertEquals(1, cacheWipes)
     }
 
     @Test

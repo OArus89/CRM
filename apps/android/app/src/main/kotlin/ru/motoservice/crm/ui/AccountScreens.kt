@@ -48,13 +48,15 @@ fun DeviceNameScreen(
             onValueChange = { name = it.take(DEVICE_NAME_MAX_LENGTH) },
             label = { Text(stringResource(R.string.device_name_label)) },
             singleLine = true,
+            enabled = !screen.working,
             isError = !named,
             supportingText = { if (!named) Text(stringResource(R.string.device_name_empty)) },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { if (named) onName(name) }),
             modifier = Modifier.fillMaxWidth(),
         )
-        WideButton(R.string.device_name_button, { onName(name) }, enabled = named)
+        Progress(screen.working, screen.notice)
+        WideButton(R.string.device_name_button, { onName(name) }, enabled = named && !screen.working)
         WideButton(R.string.cancel, onCancel, primary = false)
     }
 }
@@ -91,7 +93,7 @@ fun SignInForm(
         keyboardActions = KeyboardActions(onDone = { onSignIn(login, password) }),
         modifier = Modifier.fillMaxWidth(),
     )
-    SessionProgress(session)
+    Progress(session.working, session.notice)
     WideButton(R.string.sign_in_button, { onSignIn(login, password) }, enabled = !session.working)
 }
 
@@ -109,14 +111,17 @@ fun SignedInPanel(
         if (user == null) stringResource(R.string.signed_in) else stringResource(R.string.signed_in_as, user.displayName),
         style = MaterialTheme.typography.titleMedium,
     )
-    if (canScan) WideButton(R.string.home_scan_button, onScan)
-    SessionProgress(session)
+    if (canScan) WideButton(R.string.home_scan_button, onScan, enabled = !session.working)
+    Progress(session.working, session.notice)
     WideButton(R.string.sign_out_button, onSignOut, primary = false, enabled = !session.working)
 }
 
-/** A sign-in or sign-out under way, or what the last one ended with. */
+/** A request under way, while [working], or what the last one ended with: [notice]. */
 @Composable
-private fun SessionProgress(session: SessionState) {
-    if (session.working) CircularProgressIndicator()
-    session.notice?.let { Text(noticeText(it), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error) }
+private fun Progress(
+    working: Boolean,
+    notice: Notice?,
+) {
+    if (working) CircularProgressIndicator()
+    notice?.let { Text(noticeText(it), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error) }
 }

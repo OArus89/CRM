@@ -42,6 +42,32 @@ class NoticeTest {
     }
 
     @Test
+    fun `only a refused or used-up code sends the person back for a new one`() {
+        val newCode =
+            listOf(AccountOutcome.Refused("INVALID_PAIRING_CODE"), AccountOutcome.Refused("WRONG_DEVICE_KIND"), AccountOutcome.NotKept)
+        val tryAgain =
+            listOf(
+                AccountOutcome.Unreachable,
+                AccountOutcome.Refused("RATE_LIMITED", retryAfterSeconds = 60),
+                AccountOutcome.Refused("INTERNAL"),
+            )
+
+        assertEquals(List(3) { true }, newCode.map(::pairingNeedsNewCode))
+        assertEquals(List(3) { false }, tryAgain.map(::pairingNeedsNewCode))
+    }
+
+    @Test
+    fun `scanning ends with the session, whatever ended it`() {
+        val scanning = UiState(loaded = true, screen = Screen.CodeScanner, account = signedIn, server = server)
+
+        val signedOut = scanning.withAccount(AccountState.SignedOut())
+
+        assertEquals(Screen.Home, signedOut.screen)
+        assertNull(signedOut.notice)
+        assertEquals(Screen.CodeScanner, scanning.withAccount(signedIn.copy(user = null)).screen)
+    }
+
+    @Test
     fun `waits whole minutes, rounded up, and a minute when the server didn't say`() {
         assertEquals(listOf(1L, 1L, 1L, 2L, 15L), listOf(null, 0L, 60L, 61L, 900L).map(::minutesToWait))
     }

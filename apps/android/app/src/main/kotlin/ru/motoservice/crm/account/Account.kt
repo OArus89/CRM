@@ -107,12 +107,12 @@ class Account(
                     Triple(server, server?.let { secrets.credential }, secrets.sessionToken)
                 }
             if (server == null || credential == null) {
-                stored(io) {
-                    secrets.forgetAll()
-                    servers.clear()
-                }
+                forgetEach(io, secrets::forgetAll, servers::clear, wipeCache)
                 return@withLock null
             }
+            // Signed out, the phone holds no cache, whatever ended the session: a token that no
+            // longer opens did too.
+            if (token == null) forgetEach(io, wipeCache)
             this.credential = credential
             this.token = token
             mutableState.value = if (token == null) AccountState.SignedOut() else AccountState.SignedIn(user = null)
@@ -160,25 +160,24 @@ class Account(
         }
 
     /**
-     * Signs the user out: the server ends the session, and the phone forgets its token and the local
-     * cache. It forgets them even when no host answers, so that no one else works as this user on the
-     * phone; the session then ends on the server by itself. Returns whether the server answered.
+     * Signs the user out: the phone forgets its token and the local cache at once, then the server
+     * ends the session. The phone forgets first, so that no one else works as this user on it even
+     * when no host answers or the request is cut off, as when the app closes; the session then ends
+     * on the server by itself. Returns whether the server answered.
      */
     suspend fun signOut(connection: ServerApi): Boolean {
         val sent = Sent(credential, token)
         if (sent.token == null) return true
-        val answered =
-            try {
-                connection.call(sent.headers()) { it.signOut() }
-                true
-            } catch (error: ApiException) {
-                if (error.code == ApiException.DEVICE_NOT_PAIRED) lose(sent, AccountState.Unpaired(revoked = true))
-                true
-            } catch (ignored: IOException) {
-                false
-            }
         lose(sent, AccountState.SignedOut())
-        return answered
+        return try {
+            connection.call(sent.headers()) { it.signOut() }
+            true
+        } catch (error: ApiException) {
+            if (error.code == ApiException.DEVICE_NOT_PAIRED) lose(sent, AccountState.Unpaired(revoked = true))
+            true
+        } catch (ignored: IOException) {
+            false
+        }
     }
 
     /**
@@ -265,10 +264,7 @@ class Account(
                     AccountOutcome.Done
                 } else {
                     // Half kept would read as unpaired anyway: nothing of it stays.
-                    stored(io) {
-                        secrets.forgetAll()
-                        servers.clear()
-                    }
+                    forgetEach(io, secrets::forgetAll, servers::clear)
                     AccountOutcome.NotKept
                 }
             }
@@ -309,14 +305,10 @@ class Account(
             if (!stillSo) return@withLock
             if (then is AccountState.Unpaired) credential = null
             token = null
-            stored(io) {
-                if (then is AccountState.Unpaired) {
-                    secrets.forgetAll()
-                    servers.clear()
-                } else {
-                    secrets.forgetSession()
-                }
-                wipeCache()
+            if (then is AccountState.Unpaired) {
+                forgetEach(io, secrets::forgetAll, servers::clear, wipeCache)
+            } else {
+                forgetEach(io, secrets::forgetSession, wipeCache)
             }
             mutableState.value = then
         }
@@ -342,6 +334,17 @@ private suspend fun stored(
             false
         }
     }
+
+/**
+ * Runs each of [steps] on [io], the rest even when one fails, so that as much as can goes. What
+ * stays of a pairing is forgotten at the next start, which finds it incomplete.
+ */
+private suspend fun forgetEach(
+    io: CoroutineDispatcher,
+    vararg steps: () -> Unit,
+) {
+    for (step in steps) stored(io, step)
+}
 
 /** The credentials a request carried, to tell afterwards whether the phone still has them. */
 private class Sent(

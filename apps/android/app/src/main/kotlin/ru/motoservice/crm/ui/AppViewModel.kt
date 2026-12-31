@@ -46,12 +46,18 @@ sealed interface Screen {
     /** The phone is talking to the server a pairing QR code names: first contact, then pairing. */
     data object Pairing : Screen
 
-    /** The phone reached [server] and trusts it; its person names the phone before it pairs with [code]. */
+    /**
+     * The phone reached [server] and trusts it; its person names the phone before it pairs with
+     * [code]. While [working], it is pairing; [notice] says why the last try failed, when the code
+     * still holds and the person can try again with what they typed.
+     */
     data class DeviceName(
         val server: PairedServer,
         val meta: Meta,
         val code: String,
         val suggested: String,
+        val working: Boolean = false,
+        val notice: Notice? = null,
     ) : Screen
 
     data object CodeScanner : Screen
@@ -108,8 +114,9 @@ data class UiState(
 
 /**
  * The state once the phone's account is [account]. When the owner revoked the phone or the server
- * ended the session, Home shows and says so, whatever was open; an unpaired phone shows no server,
- * and a signed-in one no longer needs what Home said before.
+ * ended the session, Home shows and says so, whatever was open; scanning, which needs someone
+ * signed in, ends with any session. An unpaired phone shows no server, and a signed-in one no longer
+ * needs what Home said before.
  */
 fun UiState.withAccount(account: AccountState): UiState {
     val next =
@@ -118,7 +125,13 @@ fun UiState.withAccount(account: AccountState): UiState {
             is AccountState.SignedIn -> copy(account = account, notice = null)
             is AccountState.SignedOut -> copy(account = account)
         }
-    return accountNotice(account)?.let { next.copy(screen = Screen.Home, notice = it) } ?: next
+    val notice = accountNotice(account)
+    val scanning = next.screen is Screen.CodeScanner || next.screen is Screen.ScanResult
+    return when {
+        notice != null -> next.copy(screen = Screen.Home, notice = notice)
+        scanning && account !is AccountState.SignedIn -> next.copy(screen = Screen.Home)
+        else -> next
+    }
 }
 
 /**
@@ -175,8 +188,9 @@ class AppViewModel(
     fun scanCode() = mutableState.update { it.copy(screen = Screen.CodeScanner, notice = null) }
 
     /**
-     * Back to Home. Leaving while the phone talks to the server gives pairing up, unless the server
-     * has paired it already: the phone then keeps the pairing.
+     * Back to Home. Leaving while the phone talks to the server gives pairing up. Once the phone has
+     * the server's answer, it keeps the pairing all the same; cut off before, a credential the server
+     * issued is lost with the code, and the owner's list shows a phone that never connected.
      */
     fun goHome() {
         pairing?.cancel()
@@ -215,17 +229,27 @@ class AppViewModel(
             }
     }
 
-    /** The name the person gave the phone on [Screen.DeviceName]: the phone pairs with the owner's code. */
+    /**
+     * The name the person gave the phone on [Screen.DeviceName]: the phone pairs with the owner's
+     * code. Home shows once it has, or once only a new code can help; otherwise the screen stays, with
+     * what was typed, and says what happened.
+     */
     fun onDeviceName(name: String) {
         val naming = mutableState.value.screen as? Screen.DeviceName ?: return
-        if (name.isBlank()) return
-        mutableState.update { it.copy(screen = Screen.Pairing) }
+        if (name.isBlank() || naming.working) return
+        val working = naming.copy(working = true, notice = null)
+        mutableState.update { it.copy(screen = working) }
         pairing?.cancel()
         pairing =
             viewModelScope.launch {
                 val outcome = account.pair(ServerConnection(naming.server), naming.server, naming.code, name.trim())
                 if (outcome == AccountOutcome.Done) connect(naming.server, ServerStatus.Online(naming.meta))
-                show(pairingNotice(outcome))
+                if (outcome == AccountOutcome.Done || pairingNeedsNewCode(outcome)) {
+                    show(pairingNotice(outcome))
+                } else {
+                    // Unless the person left the screen meanwhile.
+                    mutableState.update { if (it.screen == working) it.copy(screen = naming.copy(notice = pairingNotice(outcome))) else it }
+                }
             }
     }
 

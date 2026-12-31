@@ -56,6 +56,14 @@ fun pairingNotice(outcome: AccountOutcome): Notice =
     }
 
 /**
+ * Whether pairing failed so that only a new code from the owner helps: the code was refused, or the
+ * server used it up for a pairing the phone couldn't keep. Home then shows, and says so.
+ */
+fun pairingNeedsNewCode(outcome: AccountOutcome): Boolean =
+    outcome == AccountOutcome.NotKept ||
+        (outcome is AccountOutcome.Refused && outcome.code in setOf(ApiException.INVALID_PAIRING_CODE, ApiException.WRONG_DEVICE_KIND))
+
+/**
  * What the sign-in form says once signing in ended: nothing once signed in, nor once the phone
  * turned out to be revoked, which Home says instead.
  */
