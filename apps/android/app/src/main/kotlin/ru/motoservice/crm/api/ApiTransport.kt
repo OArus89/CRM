@@ -202,5 +202,6 @@ class ApiException(
         const val INVALID_PAIRING_CODE = "INVALID_PAIRING_CODE"
         const val WRONG_DEVICE_KIND = "WRONG_DEVICE_KIND"
         const val RATE_LIMITED = "RATE_LIMITED"
+        const val SAFE_MODE = "SAFE_MODE"
     }
 }

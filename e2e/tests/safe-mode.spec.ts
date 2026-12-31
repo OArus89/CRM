@@ -1,0 +1,173 @@
+// Restoring with the setup code (architecture §15): on a server that found its database damaged,
+// which starts in safe mode, and in place of the setup, on a server that replaces another.
+import { fill, formatDateTime, formatFileSize, ru } from '@motoservice/i18n';
+import type { Page } from '@playwright/test';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { expect, NEW_PC, OWNER, setUp, test, TIME_ZONE } from '../fixtures.ts';
+import { heading, scrollsSideways } from '../helpers.ts';
+
+const text = ru.app.setup.restore;
+const DAMAGED = 'not a database any more';
+
+// A restore replaces the server's data and restarts it: each test has a server of its own. The
+// page shows times on the PC's clock, as the server has no workshop to give its own.
+test.use({ storageState: NEW_PC, signedIn: false, timezoneId: TIME_ZONE });
+
+/** A backup made now by the PC of PAGE, which has set up the server at BASE_URL. */
+async function backupOn(page: Page, baseURL: string) {
+  const made = await page.request.post(`${baseURL}/api/v1/backups`);
+  expect(made.status()).toBe(200);
+  return (await made.json()) as { name: string; createdAt: number; size: number };
+}
+
+/** How the page lists BACKUP, and when it says the backup was made. */
+function shown(backup: { createdAt: number; size: number }) {
+  const dateTime = formatDateTime(backup.createdAt, TIME_ZONE);
+  return {
+    dateTime,
+    option: fill(text.backupOption, { dateTime, size: formatFileSize(backup.size) }),
+  };
+}
+
+/** Asks, on the restore page, for the backup listed as OPTION, with CODE, for a PC named NAME. */
+async function restoreWith(page: Page, option: string, code: string, name: string) {
+  await page.getByLabel(text.backup).selectOption({ label: option });
+  await page.getByLabel(ru.app.setup.code.label).fill(code);
+  await page.getByLabel(ru.app.setup.workshop.device).fill(name);
+  await page.getByRole('button', { name: text.submit }).click();
+}
+
+/** Once the page opens again with the backup's data, signs in as its owner. */
+async function signInAsOwner(page: Page) {
+  await expect(heading(page, ru.app.auth.signIn.heading)).toBeVisible({ timeout: 90_000 });
+  await page.getByLabel(ru.app.auth.signIn.login).fill(OWNER.login);
+  await page.getByLabel(ru.app.auth.signIn.password).fill(OWNER.password);
+  await page.getByRole('button', { name: ru.app.auth.signIn.submit }).click();
+  await expect(heading(page, ru.app.sections.home)).toBeVisible();
+}
+
+/** The names of the devices the restored data pairs, as the owner of PAGE lists them. */
+async function deviceNames(page: Page, baseURL: string): Promise<string[]> {
+  const response = await page.request.get(`${baseURL}/api/v1/devices`);
+  expect(response.status()).toBe(200);
+  const { devices } = (await response.json()) as { devices: { name: string }[] };
+  return devices.map((device) => device.name).sort();
+}
+
+test('a server whose database is damaged starts in safe mode, and a backup brings its data back', async ({
+  page,
+  browser,
+  freshServer,
+}) => {
+  test.setTimeout(180_000);
+  const base = freshServer.baseURL;
+  await setUp(page, freshServer);
+  const backup = await backupOn(page, base);
+  const { dateTime, option } = shown(backup);
+
+  // The database, overwritten as a failing disk might leave it.
+  const code = await freshServer.restart(async () => {
+    const file = path.join(freshServer.dataDir, 'motoservice.db');
+    await writeFile(file, DAMAGED);
+    await rm(`${file}-wal`, { force: true });
+    await rm(`${file}-shm`, { force: true });
+  });
+
+  // The PC, paired and signed in before, finds the server in safe mode.
+  await page.goto(base);
+  await expect(heading(page, text.safeModeHeading)).toBeVisible();
+  await expect(page.getByText(text.safeModeIntro)).toBeVisible();
+  expect(await scrollsSideways(page)).toBe(false);
+  // So does any other, such as one the data never paired.
+  const other = await browser.newContext({ storageState: NEW_PC, ignoreHTTPSErrors: true });
+  const otherPage = await other.newPage();
+  await otherPage.goto(base);
+  await expect(heading(otherPage, text.safeModeHeading)).toBeVisible();
+  // The API says why, rather than answer from the empty database in place of the damaged one:
+  // a phone would read DEVICE_NOT_PAIRED as its pairing revoked.
+  const session = await page.request.get(`${base}/api/v1/auth/session`);
+  expect([
+    session.status(),
+    ((await session.json()) as { error: { code: string } }).error.code,
+  ]).toEqual([503, 'SAFE_MODE']);
+
+  // The code the setup spent is gone: safe mode made a new one.
+  await restoreWith(page, option, '0000-0000-0000', 'Office PC');
+  await expect(page.getByText(ru.app.setup.code.wrong)).toBeVisible();
+  await restoreWith(page, option, code, 'Office PC');
+  await expect(page.getByRole('status')).toHaveText(
+    fill(ru.app.backups.restore.restarting, { dateTime }),
+  );
+
+  await signInAsOwner(page);
+  // The page left open on the other PC opens again once the server is back, to the data that never
+  // paired that PC.
+  await expect(heading(otherPage, ru.app.auth.unpaired.heading)).toBeVisible({ timeout: 30_000 });
+  await other.close();
+  // The PC that restored is a device of the restored data; the one the setup paired still is.
+  expect(await deviceNames(page, base)).toEqual(['Front desk', 'Office PC']);
+  // The damaged database stays beside the backups.
+  const backupsDir = path.join(freshServer.dataDir, 'backups');
+  const replaced = (await readdir(backupsDir)).filter((name) => name.startsWith('replaced-'));
+  expect(replaced).toHaveLength(1);
+  expect(await readFile(path.join(backupsDir, replaced[0] ?? '', 'motoservice.db'), 'utf8')).toBe(
+    DAMAGED,
+  );
+});
+
+test('a server that replaces another restores its backup in place of the setup', async ({
+  page,
+  freshServer,
+}) => {
+  test.setTimeout(180_000);
+  const base = freshServer.baseURL;
+  await setUp(page, freshServer);
+  const backup = await backupOn(page, base);
+  const { dateTime, option } = shown(backup);
+
+  // A new machine, with the old one's backup copied into its empty data folder.
+  const code = await freshServer.restart(async () => {
+    const { dataDir } = freshServer;
+    const aside = await mkdtemp(path.join(os.tmpdir(), 'motoservice-e2e-backup-'));
+    await rename(path.join(dataDir, 'backups', backup.name), path.join(aside, backup.name));
+    for (const entry of await readdir(dataDir)) {
+      await rm(path.join(dataDir, entry), { recursive: true, force: true, maxRetries: 5 });
+    }
+    await mkdir(path.join(dataDir, 'backups'));
+    await rename(path.join(aside, backup.name), path.join(dataDir, 'backups', backup.name));
+    await rm(aside, { recursive: true, force: true });
+  });
+
+  await page.goto(base);
+  await expect(heading(page, ru.app.setup.heading)).toBeVisible();
+  await page.getByRole('button', { name: text.start }).click();
+  await expect(heading(page, text.heading)).toBeVisible();
+  // Back to the setup, and the setup's first step offers the restore again.
+  await page.getByRole('button', { name: text.back }).click();
+  await expect(heading(page, ru.app.setup.heading)).toBeVisible();
+  await page.getByRole('button', { name: text.start }).click();
+  await expect(page.getByLabel(text.backup)).toHaveValue(backup.name);
+  expect(await scrollsSideways(page)).toBe(false);
+
+  await restoreWith(page, option, code, 'New front desk');
+  await expect(page.getByRole('status')).toHaveText(
+    fill(ru.app.backups.restore.restarting, { dateTime }),
+  );
+
+  await signInAsOwner(page);
+  expect(await deviceNames(page, base)).toEqual(['Front desk', 'New front desk']);
+});
+
+test('the restore page says what to do when the server keeps no backup', async ({
+  page,
+  freshServer,
+}) => {
+  await page.goto(freshServer.baseURL);
+  await page.getByRole('button', { name: text.start }).click();
+
+  await expect(page.getByText(text.none)).toBeVisible();
+  await expect(page.getByRole('button', { name: text.refresh })).toBeVisible();
+  await expect(page.getByLabel(text.backup)).toHaveCount(0);
+});

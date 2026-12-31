@@ -7,6 +7,7 @@ import {
   PASSWORD_MIN_LENGTH,
 } from '@motoservice/domain';
 import { session } from './auth.ts';
+import { backup, backupParams, backupRestore } from './backups.ts';
 
 export const setupState = z
   .object({
@@ -14,6 +15,11 @@ export const setupState = z
       .boolean()
       .describe(
         'Whether the server still waits to be set up. Until it is, nobody can sign in, and the first PC sets it up with the setup code.',
+      ),
+    safeMode: z
+      .boolean()
+      .describe(
+        "Whether the server runs in safe mode: it found its database damaged as it started, so it serves none of the workshop's data and offers only to restore a backup (POST /setup/restore). It then waits to be set up as well, but refuses a setup.",
       ),
   })
   .meta({ id: 'SetupState' });
@@ -65,6 +71,37 @@ export const setupRequest = z
   })
   .meta({ id: 'SetupRequest' });
 
+export const setupBackups = z
+  .object({
+    backups: z
+      .array(backup)
+      .describe("The backups in the server's backups folder, the newest first"),
+    lastRestore: backupRestore
+      .nullable()
+      .describe('The latest restore, which the server carried out as it started; null if none'),
+  })
+  .meta({ id: 'SetupBackups' });
+
+export const setupRestoreRequest = z
+  .object({
+    code: setupRequest.shape.code,
+    backup: backupParams.shape.name,
+    device: z
+      .object({
+        name: z
+          .string()
+          .trim()
+          .min(1)
+          .max(DEVICE_NAME_MAX_LENGTH)
+          .describe(
+            'A name for the PC that asks for the restore: the restored data pairs it as a new device',
+          ),
+      })
+      // Named, since Device is the paired device a client lists (devices.ts).
+      .meta({ id: 'SetupRestoreDevice' }),
+  })
+  .meta({ id: 'SetupRestoreRequest' });
+
 export const setupResult = session
   .extend({
     recoveryCode: z
@@ -78,3 +115,5 @@ export const setupResult = session
 export type SetupState = z.infer<typeof setupState>;
 export type SetupRequest = z.infer<typeof setupRequest>;
 export type SetupResult = z.infer<typeof setupResult>;
+export type SetupBackups = z.infer<typeof setupBackups>;
+export type SetupRestoreRequest = z.infer<typeof setupRestoreRequest>;

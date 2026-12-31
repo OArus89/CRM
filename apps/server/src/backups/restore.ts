@@ -52,10 +52,22 @@ function placeOf(entry: (typeof BRING_IN)[number]): string {
 /** A file in backups/, by its name: never a path, nor a hidden file. */
 const backupName = z.string().regex(/^[\w-][\w.-]*$/);
 
+/** A PC that asked with the setup code (POST /setup/restore): the restored data pairs it. */
+const newDevice = z.object({
+  id: z.string().min(1),
+  kind: z.enum(['pc', 'phone']),
+  name: z.string().min(1),
+  credentialHash: z.string().min(1),
+  lastSeenAt: z.number().int().nullable(),
+  createdAt: z.number().int(),
+});
+
 const request = {
   backup: backupName,
   requestedAt: z.number().int(),
   requestedBy: z.object({ userId: z.string().min(1), deviceId: z.string().min(1) }).nullable(),
+  // A record from before there was any has none.
+  newDevice: newDevice.nullable().default(null),
 };
 
 /** The folder in backups/ that holds the backup, unpacked, checked and written to the disk. */
@@ -88,7 +100,10 @@ type RestoreState = z.output<typeof stateSchema>;
 type Requested = Extract<RestoreState, { phase: 'requested' }>;
 type Moving = Extract<RestoreState, { phase: 'moving' }>;
 
-/** A restore as it is asked for: the backup, by its name in backups/, when, and by whom. */
+/**
+ * A restore as it is asked for: the backup, by its name in backups/, when, and by whom: a signed-in
+ * user on a paired device, or a PC with the setup code, which the restored data pairs (NEW_DEVICE).
+ */
 export type RestoreRequest = Omit<Requested, 'phase' | 'unpacked'>;
 
 /** A restore whose files are in place, which the restored database is yet to finish. */
@@ -260,8 +275,16 @@ export async function resumeRestore(options: {
       await fail(dataDir, moving, clock());
       return { kind: 'failed' };
     }
-    const { backup, requestedAt, requestedBy, replaced } = moving;
-    state = { phase: 'restored', backup, requestedAt, requestedBy, replaced, restoredAt: clock() };
+    const { backup, requestedAt, requestedBy, newDevice, replaced } = moving;
+    state = {
+      phase: 'restored',
+      backup,
+      requestedAt,
+      requestedBy,
+      newDevice,
+      replaced,
+      restoredAt: clock(),
+    };
     await writeState(dataDir, state);
     // Its manifest is all that is left, which the next start removes otherwise.
     await rm(path.join(dataDir, BACKUPS_DIR, moving.unpacked), {
@@ -284,13 +307,21 @@ export async function readCarryOver(
   state: RestoredState,
   log: RestoreLog,
 ): Promise<CarryOver> {
-  const nothing: CarryOver = { revokedDevices: [], deactivatedUsers: [], requestingDevice: null };
+  // A PC that asked with the setup code is new to both databases: the restored one pairs it.
+  const nothing: CarryOver = {
+    revokedDevices: [],
+    deactivatedUsers: [],
+    requestingDevice: state.newDevice,
+  };
   const file = path.join(dataDir, BACKUPS_DIR, state.replaced, DATABASE_FILE);
   if (!(await exists(file))) return nothing;
   try {
     const db = openDatabase(file);
     try {
-      return carryOverOf(db, state.requestedBy?.deviceId ?? null);
+      const carryOver = carryOverOf(db, state.requestedBy?.deviceId ?? null);
+      return state.newDevice === null
+        ? carryOver
+        : { ...carryOver, requestingDevice: state.newDevice };
     } finally {
       closeDatabase(db);
     }
@@ -355,6 +386,25 @@ export async function forgetRestore(
 ): Promise<void> {
   await removeState(dataDir);
   await pruneReplaced(path.join(dataDir, BACKUPS_DIR), state.replaced, log);
+}
+
+/**
+ * Gives up the restore STATE, whose files are in place, when the server finds the restored database
+ * damaged as it starts (safe mode, architecture §15): says that it failed, and forgets it, so that
+ * another backup can be restored. What it replaced stays in backups/replaced-<time>/.
+ */
+export async function abandonRestore(
+  dataDir: string,
+  state: RestoredState,
+  now: number,
+): Promise<void> {
+  await writeResult(dataDir, {
+    at: now,
+    backup: state.backup,
+    outcome: 'failed',
+    reason: 'failed',
+  });
+  await removeState(dataDir);
 }
 
 /** What came of the latest restore; null if none, or if its record can't be read. */

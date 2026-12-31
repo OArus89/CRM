@@ -29,16 +29,56 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Whether the server still waits to be set up
-         * @description True until the server has a workshop and has heard from a device it paired since: the answer to a setup may never have reached its PC, which then sets the server up again.
+         * Whether the server still waits to be set up, or runs in safe mode
+         * @description needed is true until the server has a workshop and has heard from a device it paired since: the answer to a setup may never have reached its PC, which then sets the server up again. safeMode is true when the server found its database damaged as it started: it then serves none of the workshop's data, and every route but this one, GET /setup/backups, POST /setup/restore and GET /meta answers SAFE_MODE.
          */
         get: operations["getSetup"];
         put?: never;
         /**
          * Sets up a new server: its workshop, its owner, and the PC that sends this
-         * @description Takes the setup code that install.sh printed. The owner is signed in on this PC, which becomes the first paired device: a browser gets both credentials as cookies. A wrong code always gets INVALID_SETUP_CODE, and after too many an address gets RATE_LIMITED for a while. While another setup is being made, the answer is SETUP_IN_PROGRESS. Until a device reaches the server with its credential, a setup replaces the one before, as its answer may have been lost: the devices paired before are revoked. After that, the code is spent and the answer is ALREADY_SET_UP.
+         * @description Takes the setup code that install.sh printed. The owner is signed in on this PC, which becomes the first paired device: a browser gets both credentials as cookies. A wrong code always gets INVALID_SETUP_CODE, and after too many an address gets RATE_LIMITED for a while. While another setup is being made, the answer is SETUP_IN_PROGRESS. Until a device reaches the server with its credential, a setup replaces the one before, as its answer may have been lost: the devices paired before are revoked. After that, the code is spent and the answer is ALREADY_SET_UP. A server in safe mode answers SAFE_MODE: it only restores a backup (POST /setup/restore).
          */
         post: operations["setUp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/setup/backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The backups a server can restore in place of its setup, or in safe mode
+         * @description While the server waits for its setup or runs in safe mode (GET /setup): the backups in its backups folder, the newest first, and what came of the latest restore. Once it is set up, the answer is ALREADY_SET_UP, and GET /backups lists them to whoever may see them.
+         */
+        get: operations["listSetupBackups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/setup/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restores a backup in place of a setup, or in safe mode
+         * @description In place of a setup, restores a backup that GET /setup/backups lists: one of the server this one replaces, copied into its backups folder, or, in safe mode, one made before the database was damaged. It takes the setup code, as POST /setup does: INVALID_SETUP_CODE, RATE_LIMITED, and ALREADY_SET_UP once the server is set up. Then, as POST /backups/{name}/restore: BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_NO_SPACE, NOT_FOUND, and CONFLICT while a restore is under way. It answers, restarts and restores the backup. The PC that sends this becomes a device paired in the restored data: a browser gets its credential as a cookie, and signs in with an account of the backup.
+         */
+        post: operations["restoreAtSetup"];
         delete?: never;
         options?: never;
         head?: never;
@@ -320,6 +360,17 @@ export interface components {
             };
             device: components["schemas"]["SetupDeviceInput"];
         };
+        SetupRestoreDeviceInput: {
+            /** @description A name for the PC that asks for the restore: the restored data pairs it as a new device */
+            name: string;
+        };
+        SetupRestoreRequestInput: {
+            /** @description The setup code, such as 7KQ4-M2XD-9H3B, in any case and with or without its hyphens */
+            code: string;
+            /** @description The backup's name, as the list gives it */
+            backup: string;
+            device: components["schemas"]["SetupRestoreDeviceInput"];
+        };
         SessionWorkshop: {
             name: string;
             /** @description The IANA time zone, such as Europe/Moscow, in which a client shows the workshop's times */
@@ -445,7 +496,7 @@ export interface components {
         };
         Error: {
             error: {
-                /** @description A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, WRONG_PASSWORD, INTERNAL */
+                /** @description A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, SAFE_MODE, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, WRONG_PASSWORD, INTERNAL */
                 code: string;
                 /** @description An English description for developers. Clients never show it as UI text. */
                 message: string;
@@ -485,6 +536,14 @@ export interface components {
         SetupState: {
             /** @description Whether the server still waits to be set up. Until it is, nobody can sign in, and the first PC sets it up with the setup code. */
             needed: boolean;
+            /** @description Whether the server runs in safe mode: it found its database damaged as it started, so it serves none of the workshop's data and offers only to restore a backup (POST /setup/restore). It then waits to be set up as well, but refuses a setup. */
+            safeMode: boolean;
+        };
+        SetupBackups: {
+            /** @description The backups in the server's backups folder, the newest first */
+            backups: components["schemas"]["Backup"][];
+            /** @description The latest restore, which the server carried out as it started; null if none */
+            lastRestore: components["schemas"]["BackupRestore"] | null;
         };
         SetupResult: {
             user: {
@@ -589,6 +648,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SetupResult"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listSetupBackups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupBackups"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    restoreAtSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetupRestoreRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestoreStarted"];
                 };
             };
             /** @description Default Response */

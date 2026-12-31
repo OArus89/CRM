@@ -53,10 +53,16 @@ export interface RequestingDevice {
   readonly createdAt: number;
 }
 
-/** Who asks for a restore. */
-export interface RestoreRequest {
-  readonly requestedBy: { readonly userId: string; readonly deviceId: string };
-}
+/**
+ * Who asks for a restore: a signed-in user on a paired device, or, with the setup code, a PC of a
+ * server that waits for its setup or runs in safe mode, which the restored data pairs as NEW_DEVICE.
+ */
+export type RestoreRequest =
+  | {
+      readonly requestedBy: { readonly userId: string; readonly deviceId: string };
+      readonly newDevice: null;
+    }
+  | { readonly requestedBy: null; readonly newDevice: RequestingDevice };
 
 /** What came of asking for a restore. */
 export type RestoreRequestOutcome =
@@ -145,6 +151,11 @@ export type ApiOptions = {
   readonly pairing?: () => PairingInfo | undefined;
   /** The backups, once the server runs them; undefined before that. */
   readonly backups?: () => BackupService | undefined;
+  /**
+   * Whether the server runs in safe mode (architecture §15): it found the workshop's database
+   * damaged, so DATABASE is an empty one, and the API serves only what restores a backup.
+   */
+  readonly safeMode?: boolean;
 };
 
 /** What modules get: the options, with the defaults filled in. */
@@ -155,4 +166,5 @@ export type ApiContext = {
   readonly setupCode: SetupCode | undefined;
   readonly pairing: () => PairingInfo | undefined;
   readonly backups: () => BackupService | undefined;
+  readonly safeMode: boolean;
 };

@@ -3,13 +3,18 @@ import { RouterProvider } from '@tanstack/react-router';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ACCESS_KEY } from './api/auth.ts';
-import { endsSession, ServerResponseError } from './api/client.ts';
+import { endsSession, isRefusal, ServerResponseError } from './api/client.ts';
 import { createAppRouter } from './router.tsx';
 import './styles.css';
 
-/** A request refused for want of a session or a paired device: the sign-in gate asks again. */
+/**
+ * A request refused for want of a session or a paired device, or by a server in safe mode: the
+ * gate asks again where the browser stands.
+ */
 function askAccessAgain(error: Error) {
-  if (endsSession(error)) void queryClient.invalidateQueries({ queryKey: ACCESS_KEY });
+  if (endsSession(error) || isRefusal(error, 'SAFE_MODE')) {
+    void queryClient.invalidateQueries({ queryKey: ACCESS_KEY });
+  }
 }
 
 const queryClient: QueryClient = new QueryClient({

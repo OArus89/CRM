@@ -137,6 +137,11 @@ export type BackupsOptions = {
   readonly lastRestore?: RestoreResult | null;
   /** RESTART_FALLBACK_MS otherwise. */
   readonly restartFallbackMs?: number;
+  /**
+   * Whether the server runs in safe mode (architecture §15): DB is not the workshop's, so no backup
+   * is made, by the schedule or on demand; the backups are listed, downloaded and restored.
+   */
+  readonly safeMode?: boolean;
 };
 
 /**
@@ -301,6 +306,8 @@ export function startBackups(options: BackupsOptions): Backups {
       retry = { at: now, waitMs: retry.waitMs };
     }
     if (retry !== undefined && now < retry.at) return;
+    // Until the setup there is no workshop to back up, and a backup without one restores nothing.
+    if (!holdsWorkshop(options.db)) return;
     const newest = Math.max(...(await backupsUpTo(now)).values());
     const timeZone = workshopTimeZone(options.db);
     if (!dailyBackupDue(now, Number.isFinite(newest) ? newest : undefined, timeZone, hour)) return;
@@ -349,7 +356,7 @@ export function startBackups(options: BackupsOptions): Backups {
   exclusively(() => removeLeftovers(backupsDir)).catch(
     warn("What an interrupted backup left can't be removed"),
   );
-  schedule(options.firstCheckAfterMs);
+  if (options.safeMode !== true) schedule(options.firstCheckAfterMs);
 
   return {
     list: async () => {
@@ -371,7 +378,7 @@ export function startBackups(options: BackupsOptions): Backups {
     }),
     schedule: { dailyHour: hour, keptDaily: keep.daily, keptWeekly: keep.weekly },
     create: async (): Promise<BackupOutcome> => {
-      if (stopped) return { kind: 'stopped' };
+      if (stopped || options.safeMode === true) return { kind: 'stopped' };
       try {
         const file = await exclusively(() => {
           // Once a restore is asked for, even behind it in the queue: the server restarts, and makes
@@ -400,7 +407,12 @@ export function startBackups(options: BackupsOptions): Backups {
           try {
             await requestRestore(
               options.dataDir,
-              { backup: name, requestedAt: clock(), requestedBy: request.requestedBy },
+              {
+                backup: name,
+                requestedAt: clock(),
+                requestedBy: request.requestedBy,
+                newDevice: request.newDevice,
+              },
               { migrations: options.migrations, freeBytes, margin: FREE_SPACE_MARGIN },
             );
           } catch (error) {
@@ -449,6 +461,11 @@ async function fileSize(file: string): Promise<number | undefined> {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Whether DB holds a workshop, as it does once the server is set up. */
+function holdsWorkshop(db: Sqlite): boolean {
+  return db.prepare('SELECT 1 FROM workshops LIMIT 1').get() !== undefined;
 }
 
 /** The workshop's time zone, which counts its days; UTC until the setup names it. */

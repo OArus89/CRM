@@ -9,7 +9,7 @@ import {
   type Sqlite,
 } from '@motoservice/db';
 import { createHash } from 'node:crypto';
-import { rmSync, statSync, writeFileSync, type PathLike } from 'node:fs';
+import { existsSync, rmSync, statSync, writeFileSync, type PathLike } from 'node:fs';
 import type * as FsPromises from 'node:fs/promises';
 import { copyFile, link, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -21,6 +21,7 @@ import { DATABASE_FILE, openServiceDatabase } from '../database/open.ts';
 import { createBackup } from './create.ts';
 import { BackupError, BACKUPS_DIR, manifestSchema } from './manifest.ts';
 import {
+  abandonRestore,
   finishRestoreAtStart,
   forgetRestore,
   readCarryOver,
@@ -116,7 +117,12 @@ function backup(now = NOW) {
 function ask(name: string, into = dataDir, free = Number.POSITIVE_INFINITY) {
   return requestRestore(
     into,
-    { backup: name, requestedAt: NOW + 1, requestedBy: { userId: 'u1', deviceId: 'd1' } },
+    {
+      backup: name,
+      requestedAt: NOW + 1,
+      requestedBy: { userId: 'u1', deviceId: 'd1' },
+      newDevice: null,
+    },
     { migrations: MIGRATIONS, freeBytes: () => Promise.resolve(free), margin: MIB },
   );
 }
@@ -729,6 +735,7 @@ describe('restoring a backup', () => {
       backup: path.basename(file),
       requestedAt: NOW + 1,
       requestedBy: { userId: 'u1', deviceId: 'd1' },
+      newDevice: null,
       replaced: `replaced-${new Date(NOW + 1).toISOString().replaceAll(':', '-')}`,
       restoredAt: NOW + 2,
     });
@@ -769,6 +776,86 @@ describe('restoring a backup', () => {
     );
     await rm(path.join(replacedIn(restored), DATABASE_FILE));
     expect(await readCarryOver(dataDir, restored.state, log)).toEqual(nothing);
+  });
+
+  it('pairs the PC that asked with the setup code, even when the replaced database is damaged', async () => {
+    const { file } = await backup();
+    // The database the restore replaces revoked a device after the backup was made.
+    db.prepare(
+      'INSERT INTO devices (id, workshop_id, kind, name, credential_hash, revoked_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    ).run('d9', 'w1', 'phone', 'Lost phone', 'hash-d9', NOW + 1, NOW, NOW + 1);
+    closeDatabase(db);
+    const office = {
+      id: 'office',
+      kind: 'pc',
+      name: 'Office PC',
+      credentialHash: 'hash-office',
+      lastSeenAt: null,
+      createdAt: NOW + 1,
+    } as const;
+    await requestRestore(
+      dataDir,
+      { backup: path.basename(file), requestedAt: NOW + 1, requestedBy: null, newDevice: office },
+      {
+        migrations: MIGRATIONS,
+        freeBytes: () => Promise.resolve(Number.POSITIVE_INFINITY),
+        margin: MIB,
+      },
+    );
+
+    const restored = await resume();
+    if (restored.kind !== 'restored') throw new Error('Not restored');
+    const log = quietLog();
+
+    expect(restored.state).toMatchObject({ requestedBy: null, newDevice: office });
+    expect(await readCarryOver(dataDir, restored.state, log)).toEqual({
+      revokedDevices: [{ id: 'd9', revokedAt: NOW + 1 }],
+      deactivatedUsers: [],
+      requestingDevice: office,
+    });
+    // In safe mode the database it replaced is a damaged one.
+    await writeFile(path.join(replacedIn(restored), DATABASE_FILE), 'not a database');
+    expect(await readCarryOver(dataDir, restored.state, log)).toEqual({
+      revokedDevices: [],
+      deactivatedUsers: [],
+      requestingDevice: office,
+    });
+  });
+
+  it('reads a record from before a PC could ask with the setup code as asking for none', async () => {
+    const { file } = await backup();
+    closeDatabase(db);
+    await ask(path.basename(file));
+    const older = JSON.parse(await readFile(path.join(dataDir, RESTORE_FILE), 'utf8')) as Record<
+      string,
+      unknown
+    >;
+    delete older.newDevice;
+    await writeFile(path.join(dataDir, RESTORE_FILE), JSON.stringify(older));
+
+    const restored = await resume();
+
+    expect(restored).toMatchObject({ kind: 'restored', state: { newDevice: null } });
+  });
+
+  it('gives up a restore whose database is damaged, says it failed, and lets another be asked for', async () => {
+    const { file } = await backup();
+    closeDatabase(db);
+    const restored = await restore(file);
+    if (restored.kind !== 'restored') throw new Error('Not restored');
+
+    await abandonRestore(dataDir, restored.state, NOW + 3);
+
+    expect(await readRestoreResult(dataDir)).toEqual({
+      at: NOW + 3,
+      backup: path.basename(file),
+      outcome: 'failed',
+      reason: 'failed',
+    });
+    expect(await resume()).toEqual({ kind: 'none' });
+    // What it replaced stays.
+    expect(existsSync(replacedIn(restored))).toBe(true);
+    await expect(ask(path.basename(file))).resolves.toBeUndefined();
   });
 
   it('finishes the restore again when the update that carried it out is undone, and forgets it once current', async () => {

@@ -330,6 +330,53 @@ describe('startBackups', { timeout: 30_000 }, () => {
     expect(await namesInBackups()).toEqual([today]);
   });
 
+  it('makes no scheduled backup before the setup, which would restore nothing', async () => {
+    db.prepare('DELETE FROM workshops').run();
+    start({ firstCheckAfterMs: 0 });
+    await eventually(() => {
+      expect(clockReadings).toBeGreaterThan(0);
+    });
+
+    await backups?.stop();
+
+    // Nor did it start one: the folder comes with the first.
+    await expect(readdir(backupsDir)).rejects.toThrow(/ENOENT/);
+  });
+
+  it('in safe mode makes no backup, scheduled or on demand, but lists and restores the ones it keeps', async () => {
+    const name = await madeName(start().create());
+    await backups?.stop();
+    const restart = vi.fn<() => void>();
+    const safe = start({ firstCheckAfterMs: 0, safeMode: true, restart });
+    // A day later, when the schedule would make one.
+    now += 24 * 3_600_000;
+
+    expect(await safe.create()).toEqual({ kind: 'stopped' });
+    expect((await safe.list()).map((backup) => backup.name)).toEqual([name]);
+    expect(
+      await safe.requestRestore(name, {
+        requestedBy: null,
+        newDevice: {
+          id: 'office',
+          kind: 'pc',
+          name: 'Office PC',
+          credentialHash: 'hash-office',
+          lastSeenAt: null,
+          createdAt: now,
+        },
+      }),
+    ).toEqual({ kind: 'requested' });
+    await safe.stop();
+
+    expect((await namesInBackups()).filter((file) => backupTimeOf(file) !== undefined)).toEqual([
+      name,
+    ]);
+    expect(JSON.parse(await readFile(path.join(dataDir, RESTORE_FILE), 'utf8'))).toMatchObject({
+      requestedBy: null,
+      newDevice: { id: 'office', name: 'Office PC' },
+    });
+  });
+
   it('makes one on demand, checks it, and prunes the old ones after it', async () => {
     // A backup every day at 03:00 for the 20 days before.
     await mkdir(backupsDir);
@@ -646,7 +693,7 @@ describe('startBackups', { timeout: 30_000 }, () => {
   });
 
   describe('asking for a restore', () => {
-    const REQUEST = { requestedBy: { userId: 'u1', deviceId: 'd1' } };
+    const REQUEST = { requestedBy: { userId: 'u1', deviceId: 'd1' }, newDevice: null };
 
     it('unpacks and checks the backup, then records the request, and makes no more backups', async () => {
       const restart = vi.fn<() => void>();
@@ -664,6 +711,7 @@ describe('startBackups', { timeout: 30_000 }, () => {
         backup: name,
         requestedAt: record.requestedAt,
         requestedBy: { userId: 'u1', deviceId: 'd1' },
+        newDevice: null,
         unpacked: expect.stringMatching(/^\.unpack-/) as unknown,
       });
       expect(record.requestedAt).toBeGreaterThan(NOW);

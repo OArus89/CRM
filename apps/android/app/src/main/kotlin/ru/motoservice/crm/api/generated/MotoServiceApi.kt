@@ -24,10 +24,13 @@ class MotoServiceApi(
         )
 
     /**
-     * Whether the server still waits to be set up
+     * Whether the server still waits to be set up, or runs in safe mode
      *
-     * True until the server has a workshop and has heard from a device it paired since: the answer
-     * to a setup may never have reached its PC, which then sets the server up again.
+     * needed is true until the server has a workshop and has heard from a device it paired since:
+     * the answer to a setup may never have reached its PC, which then sets the server up again.
+     * safeMode is true when the server found its database damaged as it started: it then serves
+     * none of the workshop's data, and every route but this one, GET /setup/backups, POST
+     * /setup/restore and GET /meta answers SAFE_MODE.
      *
      * `GET /api/v1/setup`
      */
@@ -47,7 +50,8 @@ class MotoServiceApi(
      * While another setup is being made, the answer is SETUP_IN_PROGRESS. Until a device reaches
      * the server with its credential, a setup replaces the one before, as its answer may have been
      * lost: the devices paired before are revoked. After that, the code is spent and the answer is
-     * ALREADY_SET_UP.
+     * ALREADY_SET_UP. A server in safe mode answers SAFE_MODE: it only restores a backup (POST
+     * /setup/restore).
      *
      * `POST /api/v1/setup`
      */
@@ -57,6 +61,44 @@ class MotoServiceApi(
             path = listOf("api", "v1", "setup"),
             body = ApiBody(body, SetupRequestInput.serializer()),
             response = SetupResult.serializer(),
+        )
+
+    /**
+     * The backups a server can restore in place of its setup, or in safe mode
+     *
+     * While the server waits for its setup or runs in safe mode (GET /setup): the backups in its
+     * backups folder, the newest first, and what came of the latest restore. Once it is set up, the
+     * answer is ALREADY_SET_UP, and GET /backups lists them to whoever may see them.
+     *
+     * `GET /api/v1/setup/backups`
+     */
+    suspend fun listSetupBackups(): SetupBackups =
+        transport.call(
+            method = "GET",
+            path = listOf("api", "v1", "setup", "backups"),
+            response = SetupBackups.serializer(),
+        )
+
+    /**
+     * Restores a backup in place of a setup, or in safe mode
+     *
+     * In place of a setup, restores a backup that GET /setup/backups lists: one of the server this
+     * one replaces, copied into its backups folder, or, in safe mode, one made before the database
+     * was damaged. It takes the setup code, as POST /setup does: INVALID_SETUP_CODE, RATE_LIMITED,
+     * and ALREADY_SET_UP once the server is set up. Then, as POST /backups/{name}/restore:
+     * BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_NO_SPACE, NOT_FOUND, and CONFLICT while a restore
+     * is under way. It answers, restarts and restores the backup. The PC that sends this becomes a
+     * device paired in the restored data: a browser gets its credential as a cookie, and signs in
+     * with an account of the backup.
+     *
+     * `POST /api/v1/setup/restore`
+     */
+    suspend fun restoreAtSetup(body: SetupRestoreRequestInput): RestoreStarted =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "setup", "restore"),
+            body = ApiBody(body, SetupRestoreRequestInput.serializer()),
+            response = RestoreStarted.serializer(),
         )
 
     /**

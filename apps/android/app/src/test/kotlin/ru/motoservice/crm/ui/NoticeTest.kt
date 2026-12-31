@@ -36,6 +36,7 @@ class NoticeTest {
             signInNotice(AccountOutcome.Refused("RATE_LIMITED", retryAfterSeconds = 61)),
         )
         assertNull(signInNotice(AccountOutcome.Refused("DEVICE_NOT_PAIRED")))
+        assertEquals(Notice.Text(R.string.server_safe_mode), signInNotice(AccountOutcome.Refused("SAFE_MODE")))
         assertEquals(Notice.Text(R.string.sign_in_failed, "INTERNAL"), signInNotice(AccountOutcome.Refused("INTERNAL")))
         assertEquals(Notice.Text(R.string.sign_in_unreachable), signInNotice(AccountOutcome.Unreachable))
         assertEquals(Notice.Text(R.string.sign_in_not_kept), signInNotice(AccountOutcome.NotKept))

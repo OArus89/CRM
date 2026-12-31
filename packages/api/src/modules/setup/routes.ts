@@ -1,4 +1,13 @@
-import { errorResponse, setupRequest, setupResult, setupState } from '@motoservice/contracts';
+import {
+  errorResponse,
+  restoreStarted,
+  setupBackups,
+  setupRequest,
+  setupRestoreRequest,
+  setupResult,
+  setupState,
+} from '@motoservice/contracts';
+import { newId } from '@motoservice/db';
 import {
   canonicalTimeZone,
   isValidLogin,
@@ -15,8 +24,10 @@ import {
   SESSION_COOKIE,
   setCookie,
 } from '../../platform/auth/credentials.ts';
+import { hashToken, newToken } from '../../platform/auth/secrets.ts';
 import { addressKeyOf, GuessThrottle } from '../../platform/auth/throttle.ts';
 import { ApiError } from '../../platform/errors.ts';
+import { restoreOf, restoreRefusal } from '../backups/answers.ts';
 import { setUp, setupStage } from './set-up.ts';
 
 const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
@@ -25,16 +36,43 @@ function alreadySetUp(): ApiError {
   return new ApiError('ALREADY_SET_UP', 409, 'The server is set up already; sign in instead');
 }
 
+function stillStarting(): ApiError {
+  return new ApiError('INTERNAL', 503, 'The server is still starting');
+}
+
 /**
  * Setting up a new server with its one-time setup code (AUTH-005, architecture §6, First run).
- * There is no other way to create a workshop or its first owner: no self-registration.
+ * There is no other way to create a workshop or its first owner: no self-registration. In place of
+ * a setup, the code restores a backup, such as one of the server this one replaces; a server in
+ * safe mode, whose database is damaged, makes a new code for that alone (architecture §15).
  */
 export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
   app,
-  { db, clock, auth, setupCode },
+  { db, clock, auth, setupCode, backups, safeMode },
 ) => {
-  // Ten wrong codes a quarter of an hour from one address. A code has 60 random bits.
+  // Ten wrong codes a quarter of an hour from one address, setting up and restoring alike. A code
+  // has 60 random bits.
   const byAddress = new GuessThrottle(10, FIFTEEN_MINUTES_MS);
+  /** Lets CODE through when it is the setup code; turns it away, or a guess too many, otherwise. */
+  const checkCode = (
+    ip: string,
+    reply: { header(name: string, value: string): unknown },
+    code: string,
+    now: number,
+  ): void => {
+    const addressKey = [addressKeyOf(ip)];
+    const wait = byAddress.blockedFor(addressKey, now);
+    if (wait > 0) {
+      reply.header('retry-after', String(Math.ceil(wait / 1000)));
+      throw new ApiError('RATE_LIMITED', 429, 'Too many wrong setup codes; try again later');
+    }
+    // Counted as failed until it succeeds, so that attempts made at once count too.
+    const attempt = byAddress.begin(addressKey, now);
+    if (setupCode === undefined || !codeMatches(code, setupCode.code, SETUP_CODE_GROUPS)) {
+      throw new ApiError('INVALID_SETUP_CODE', 401, 'Wrong setup code');
+    }
+    attempt.succeeded();
+  };
   // One setup at a time. Of two sent at once, such as by a double click, the later would replace
   // the earlier, and the browser could keep one's cookies and show the other's recovery code.
   let settingUp = false;
@@ -42,16 +80,83 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
   app.route({
     method: 'GET',
     url: '/setup',
-    config: { access: { public: true } },
+    config: { access: { public: true }, servedInSafeMode: true },
     schema: {
       operationId: 'getSetup',
-      summary: 'Whether the server still waits to be set up',
+      summary: 'Whether the server still waits to be set up, or runs in safe mode',
       description:
-        'True until the server has a workshop and has heard from a device it paired since: the answer to a setup may never have reached its PC, which then sets the server up again.',
+        "needed is true until the server has a workshop and has heard from a device it paired since: the answer to a setup may never have reached its PC, which then sets the server up again. safeMode is true when the server found its database damaged as it started: it then serves none of the workshop's data, and every route but this one, GET /setup/backups, POST /setup/restore and GET /meta answers SAFE_MODE.",
       tags: ['setup'],
       response: { 200: setupState, default: errorResponse },
     },
-    handler: () => ({ needed: setupStage(db) !== 'done' }),
+    handler: () => ({ needed: setupStage(db) !== 'done', safeMode }),
+  });
+
+  app.route({
+    method: 'GET',
+    url: '/setup/backups',
+    config: { access: { public: true }, servedInSafeMode: true },
+    schema: {
+      operationId: 'listSetupBackups',
+      summary: 'The backups a server can restore in place of its setup, or in safe mode',
+      description:
+        'While the server waits for its setup or runs in safe mode (GET /setup): the backups in its backups folder, the newest first, and what came of the latest restore. Once it is set up, the answer is ALREADY_SET_UP, and GET /backups lists them to whoever may see them.',
+      tags: ['setup'],
+      response: { 200: setupBackups, default: errorResponse },
+    },
+    handler: async () => {
+      if (setupStage(db) === 'done') throw alreadySetUp();
+      const service = backups();
+      if (service === undefined) throw stillStarting();
+      const { lastRestore } = service.status();
+      return {
+        backups: [...(await service.list())],
+        lastRestore: lastRestore === null ? null : restoreOf(lastRestore),
+      };
+    },
+  });
+
+  app.route({
+    method: 'POST',
+    url: '/setup/restore',
+    // Public, as setting up is: the setup code stands in for a credential.
+    config: { access: { public: true }, servedInSafeMode: true },
+    schema: {
+      operationId: 'restoreAtSetup',
+      summary: 'Restores a backup in place of a setup, or in safe mode',
+      description:
+        'In place of a setup, restores a backup that GET /setup/backups lists: one of the server this one replaces, copied into its backups folder, or, in safe mode, one made before the database was damaged. It takes the setup code, as POST /setup does: INVALID_SETUP_CODE, RATE_LIMITED, and ALREADY_SET_UP once the server is set up. Then, as POST /backups/{name}/restore: BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_NO_SPACE, NOT_FOUND, and CONFLICT while a restore is under way. It answers, restarts and restores the backup. The PC that sends this becomes a device paired in the restored data: a browser gets its credential as a cookie, and signs in with an account of the backup.',
+      tags: ['setup'],
+      body: setupRestoreRequest,
+      response: { 202: restoreStarted, default: errorResponse },
+    },
+    handler: async (request, reply) => {
+      const now = clock();
+      if (setupStage(db) === 'done') throw alreadySetUp();
+      const { code, backup, device } = request.body;
+      checkCode(request.ip, reply, code, now);
+      const service = backups();
+      if (service === undefined) throw stillStarting();
+      const credential = newToken();
+      const outcome = await service.requestRestore(backup, {
+        requestedBy: null,
+        newDevice: {
+          id: newId(now),
+          kind: 'pc',
+          name: device.name,
+          credentialHash: hashToken(credential),
+          lastSeenAt: null,
+          createdAt: now,
+        },
+      });
+      if (outcome.kind !== 'requested') throw restoreRefusal(outcome, request.log);
+      // As for a restore a user asks for: the server restarts once the answer is out.
+      if (reply.raw.destroyed) service.restart();
+      else reply.raw.once('close', () => service.restart());
+      request.log.info(`The backup ${backup} is to be restored, as a PC asked with the setup code`);
+      setCookie(reply, DEVICE_COOKIE, credential, DEVICE_COOKIE_MAX_AGE_MS);
+      return reply.code(202).send({ restarting: true });
+    },
   });
 
   app.route({
@@ -63,7 +168,7 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
       operationId: 'setUp',
       summary: 'Sets up a new server: its workshop, its owner, and the PC that sends this',
       description:
-        'Takes the setup code that install.sh printed. The owner is signed in on this PC, which becomes the first paired device: a browser gets both credentials as cookies. A wrong code always gets INVALID_SETUP_CODE, and after too many an address gets RATE_LIMITED for a while. While another setup is being made, the answer is SETUP_IN_PROGRESS. Until a device reaches the server with its credential, a setup replaces the one before, as its answer may have been lost: the devices paired before are revoked. After that, the code is spent and the answer is ALREADY_SET_UP.',
+        'Takes the setup code that install.sh printed. The owner is signed in on this PC, which becomes the first paired device: a browser gets both credentials as cookies. A wrong code always gets INVALID_SETUP_CODE, and after too many an address gets RATE_LIMITED for a while. While another setup is being made, the answer is SETUP_IN_PROGRESS. Until a device reaches the server with its credential, a setup replaces the one before, as its answer may have been lost: the devices paired before are revoked. After that, the code is spent and the answer is ALREADY_SET_UP. A server in safe mode answers SAFE_MODE: it only restores a backup (POST /setup/restore).',
       tags: ['setup'],
       body: setupRequest,
       response: { 200: setupResult, default: errorResponse },
@@ -85,18 +190,7 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
       }
 
       // After the checks above, so that their answers can't tell whether the code was right.
-      const addressKey = [addressKeyOf(request.ip)];
-      const wait = byAddress.blockedFor(addressKey, now);
-      if (wait > 0) {
-        void reply.header('retry-after', String(Math.ceil(wait / 1000)));
-        throw new ApiError('RATE_LIMITED', 429, 'Too many wrong setup codes; try again later');
-      }
-      // Counted as failed until it succeeds, so that attempts made at once count too.
-      const attempt = byAddress.begin(addressKey, now);
-      if (setupCode === undefined || !codeMatches(code, setupCode.code, SETUP_CODE_GROUPS)) {
-        throw new ApiError('INVALID_SETUP_CODE', 401, 'Wrong setup code');
-      }
-      attempt.succeeded();
+      checkCode(request.ip, reply, code, now);
       if (settingUp) {
         throw new ApiError('SETUP_IN_PROGRESS', 409, 'Another setup is being made; try again soon');
       }

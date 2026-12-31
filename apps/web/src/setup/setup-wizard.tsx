@@ -62,13 +62,18 @@ class SupersededError extends Error {
  * SENT is the setup that went through, which the gate keeps (ON_SENT) until the PC's session
  * works: a retry then only asks for the session again, so that a lost answer to that request
  * never sends the setup again, and the fields stay as they were sent.
+ *
+ * Its first step offers, by ON_RESTORE, to restore a backup instead, as a server that replaces
+ * another does (architecture §15).
  */
 export function SetupWizard({
   sent,
   onSent,
+  onRestore,
 }: {
   readonly sent: SentSetup | null;
   readonly onSent: (setup: SentSetup | null) => void;
+  readonly onRestore: () => void;
 }) {
   const queryClient = useQueryClient();
   const [step, setStep] = useState(0);
@@ -339,6 +344,14 @@ export function SetupWizard({
           </div>
         </fieldset>
       </form>
+      {step === 0 && sent === null && (
+        <div className="space-y-3 border-t pt-4">
+          <p className="text-sm text-muted-foreground">{ru.app.setup.restore.offer}</p>
+          <Button variant="outline" disabled={settingUp.isPending} onClick={onRestore}>
+            {ru.app.setup.restore.start}
+          </Button>
+        </div>
+      )}
     </AuthPage>
   );
 }

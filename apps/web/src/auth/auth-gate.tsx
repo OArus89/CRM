@@ -12,6 +12,7 @@ import {
   type FinishedSetup,
   type SentSetup,
 } from '../setup/recovery-code-screen.tsx';
+import { RestoreAtSetup } from '../setup/restore-at-setup.tsx';
 import { SetupWizard } from '../setup/setup-wizard.tsx';
 import { PairForm } from './pair-form.tsx';
 import { AuthPage, ConnectionScreen, Splash } from './auth-page.tsx';
@@ -21,7 +22,8 @@ import { forgetUserData, refreshUserData, SignedInContext, type SignedIn } from 
 /**
  * What the browser shows by where it stands with the server (architecture §6, §10): the setup
  * wizard on a server that waits for its setup, a screen for a PC that isn't paired, the sign-in
- * screen, or, signed in, CHILDREN, the CRM.
+ * screen, or, signed in, CHILDREN, the CRM. A server in safe mode, which found its database
+ * damaged, gets the page that restores a backup in place of all of them (architecture §15).
  *
  * A session that ends while the CRM is open, such as after a time unused, asks to sign in again
  * over the page, which keeps what was typed in it. A PC whose pairing ends, such as when the owner
@@ -62,6 +64,7 @@ export function AuthGate({ children }: { readonly children: ReactNode }) {
   );
   const unreachable = access.error instanceof ServerUnreachableError;
 
+  if (answer?.kind === 'safe-mode') return <RestoreAtSetup safeMode />;
   if (finished !== null) {
     return <RecoveryCodeScreen setup={finished} onDone={() => setFinished(null)} />;
   }
@@ -101,7 +104,15 @@ function UnpairedGate({
 }) {
   const queryClient = useQueryClient();
   const setup = useQuery(setupQuery);
-  if (setup.data?.needed === true) return <SetupWizard sent={sent} onSent={onSent} />;
+  // In place of the setup, on a server that replaces another, until the PC goes back to it.
+  const [restoring, setRestoring] = useState(false);
+  if (setup.data?.safeMode === true) return <RestoreAtSetup safeMode />;
+  if (setup.data?.needed === true && restoring && sent === null) {
+    return <RestoreAtSetup safeMode={false} onBack={() => setRestoring(false)} />;
+  }
+  if (setup.data?.needed === true) {
+    return <SetupWizard sent={sent} onSent={onSent} onRestore={() => setRestoring(true)} />;
+  }
   if (setup.data !== undefined) {
     return (
       <AuthPage

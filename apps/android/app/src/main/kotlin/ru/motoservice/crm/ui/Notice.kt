@@ -77,6 +77,7 @@ fun signInNotice(outcome: AccountOutcome): Notice? =
                 ApiException.INVALID_CREDENTIALS -> Notice.Text(R.string.sign_in_wrong)
                 ApiException.RATE_LIMITED -> Notice.Wait(R.plurals.sign_in_rate_limited, minutesToWait(outcome.retryAfterSeconds))
                 ApiException.DEVICE_NOT_PAIRED -> null
+                ApiException.SAFE_MODE -> Notice.Text(R.string.server_safe_mode)
                 else -> Notice.Text(R.string.sign_in_failed, outcome.code)
             }
     }

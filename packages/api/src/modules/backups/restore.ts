@@ -67,9 +67,10 @@ export interface RestoredData {
 export function finishRestore(db: Sqlite, restore: RestoredData): void {
   const orm = ormOf(db);
   const now = restore.restoredAt;
+  // A PC that asked with the setup code has no user, but is the device that asked.
   const actor = {
     actorId: restore.requestedBy?.userId,
-    deviceId: restore.requestedBy?.deviceId,
+    deviceId: restore.requestedBy?.deviceId ?? restore.carryOver.requestingDevice?.id,
   };
   transaction(db, () => {
     // A backup made before the setup holds no workshop, and nothing to sign in to.
@@ -183,7 +184,8 @@ export function finishRestore(db: Sqlite, restore: RestoredData): void {
         workshopId: workshop.id,
         at: now,
         ...actor,
-        action: 'device.carried_over',
+        // One that asked with the setup code is new to the workshop: the restore pairs it.
+        action: restore.requestedBy === null ? 'device.paired' : 'device.carried_over',
         entityType: 'device',
         entityId: requesting.id,
       });
