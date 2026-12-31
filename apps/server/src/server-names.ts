@@ -50,7 +50,13 @@ export function serverNames(
 export function httpsUrls(names: ServerNames, port: number): string[] {
   const lan = lanHosts(names);
   const hosts = lan.length > 0 ? lan : [...names.ipAddresses, ...names.dnsNames];
-  return hosts.map((host) => `https://${urlHost(host)}:${port}/`);
+  return hosts.map((host) => siteUrl('https', host, port));
+}
+
+/** The URL of HOST's root, without the port when it is the scheme's own (443 or 80). */
+export function siteUrl(scheme: 'http' | 'https', host: string, port: number): string {
+  const ownPort = scheme === 'https' ? 443 : 80;
+  return `${scheme}://${urlHost(host)}${port === ownPort ? '' : `:${port}`}/`;
 }
 
 /**

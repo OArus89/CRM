@@ -12,7 +12,7 @@ import { readAppRelease } from './app-release.ts';
 import { createBootstrapApp } from './bootstrap.ts';
 import type { HostProfile } from './host/index.ts';
 import { pairingQrText } from './pairing-qr.ts';
-import { httpsUrls, pairingHosts, serverNames, urlHost } from './server-names.ts';
+import { httpsUrls, pairingHosts, serverNames, siteUrl } from './server-names.ts';
 import { loadTlsMaterial } from './tls-store.ts';
 import { registerWebUi } from './web-ui.ts';
 
@@ -136,7 +136,7 @@ export function pairingInfo(
   if (first === undefined) return { caFingerprint, bootstrapUrl: null, qrText: () => null };
   return {
     caFingerprint,
-    bootstrapUrl: `http://${urlHost(first)}:${bootstrapPort}/`,
+    bootstrapUrl: siteUrl('http', first, bootstrapPort),
     qrText: (code) =>
       pairingQrText({ hosts: [first, ...rest], httpsPort, bootstrapPort, caFingerprint, code }),
   };

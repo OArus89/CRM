@@ -137,7 +137,7 @@ An implementer starts by reading CLAUDE.md, its issue, the module doc, and the s
    - Signed manifests on the rolling `channel-canary` release, and prerelease publishing.
    - Update-path and rollback tests.
    - **Test server:**
-     - An agent runs `sudo ./install.sh` on `ladoga-staging` once: `--channel canary --listen 192.168.1.236`, ports 8443/8088. No feed token: the Releases are public.
+     - An agent runs `sudo ./install.sh` on `ladoga-staging` once: `--channel canary --listen 192.168.1.236`, ports 8443/8088, which became 443 and 80 (#70). No feed token: the Releases are public.
      - Privileged commands go through `scripts/dev/test-server-sudo.ps1`, which takes the sudo password from Windows Credential Manager (CLAUDE.md, Test server).
      - From then on the server follows canary by itself.
      - Agents never change anything on that host outside MotoService's own user, directories, unit and ports (release-process §3).

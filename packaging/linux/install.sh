@@ -16,6 +16,8 @@ readonly DATA_DIR=/var/lib/motoservice
 readonly CONFIG_DIR=/etc/motoservice
 readonly CONFIG_FILE=$CONFIG_DIR/config.json
 readonly UNIT_FILE=/etc/systemd/system/motoservice.service
+readonly DROP_IN_DIR=$UNIT_FILE.d
+readonly LOW_PORTS_FILE=$DROP_IN_DIR/low-ports.conf
 readonly UPGRADE_DIR=$INSTALL_DIR/.upgrade
 readonly SERVICE=motoservice
 readonly VERSION_PATTERN='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
@@ -43,6 +45,8 @@ Options:
   --listen ADDRESS         serve on this LAN address only; all for every interface (the default)
   --https-port PORT        port of the CRM and its API (default 8443)
   --bootstrap-port PORT    port of the certificate page for new PCs (default 8088)
+                           For either port, one below 1024, such as 443 and 80, gives the
+                           service the one capability it needs to listen there.
   --channel canary|stable  update channel (default stable)
   --feed-token-file FILE   token for the update feed; its public releases need none
   --open-firewall          open both ports in ufw or firewalld
@@ -263,6 +267,44 @@ swap_in_release() {
   systemctl daemon-reload
 }
 
+# A port below 1024 needs CAP_NET_BIND_SERVICE. While the settings name one, a drop-in grants the
+# service that capability and no other; it still runs as its own user, never as root (architecture
+# §6). Call it after each change to the settings: it reloads systemd, so the next start follows.
+grant_low_ports() {
+  local low
+  low=$(js '
+import fs from "node:fs";
+let config = {};
+try {
+  config = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+} catch {}
+console.log([config.httpsPort ?? 8443, config.bootstrapPort ?? 8088].some((port) => port < 1024));
+' "$CONFIG_FILE")
+  if [ "$low" = true ]; then
+    install -d -m 0755 -o root -g root "$DROP_IN_DIR"
+    printf '%s\n' \
+      '# install.sh writes this while a port of the service is below 1024, and removes it after.' \
+      '[Service]' \
+      'AmbientCapabilities=CAP_NET_BIND_SERVICE' \
+      'CapabilityBoundingSet=CAP_NET_BIND_SERVICE' | write_file "$LOW_PORTS_FILE" root:root 0644
+  else
+    rm -f "$LOW_PORTS_FILE"
+    # The folder goes too, unless it holds a drop-in of someone else's (systemctl edit).
+    if [ -d "$DROP_IN_DIR" ]; then
+      rmdir --ignore-fail-on-non-empty "$DROP_IN_DIR"
+    fi
+  fi
+  systemctl daemon-reload
+}
+
+# The URL of HOST's root, without the port when it is the scheme's own: site_url SCHEME HOST PORT
+site_url() {
+  case $1:$3 in
+    https:443 | http:80) echo "$1://$2" ;;
+    *) echo "$1://$2:$3" ;;
+  esac
+}
+
 # Ends the transaction; the rename makes that all or nothing.
 end_upgrade() {
   if [ -d "$UPGRADE_DIR" ]; then
@@ -275,9 +317,10 @@ keep_upgrade() {
   end_upgrade
 }
 
-# Puts back what the upgrade changed: the settings, the feed token, the launcher, its runtime and
-# the unit, and asks for the previous version again. Call it with the service stopped. What it has
-# put back leaves .upgrade/, so that running it again after a stop partway changes nothing twice.
+# Puts back what the upgrade changed: the settings, with the capability their ports need, the feed
+# token, the launcher, its runtime and the unit, and asks for the previous version again. Call it
+# with the service stopped. What it has put back leaves .upgrade/, so that running it again after
+# a stop partway changes nothing twice.
 put_back_upgrade() {
   local from name target
   if [ ! -d "$UPGRADE_DIR" ]; then
@@ -304,7 +347,7 @@ put_back_upgrade() {
       mv -T "$UPGRADE_DIR/$name" "$target"
     fi
   done
-  systemctl daemon-reload
+  grant_low_ports
   printf '{ "version": "%s" }\n' "$from" | write_data_file pending.json
   end_upgrade
 }
@@ -640,10 +683,10 @@ if [ "$listen" = all ]; then
 fi
 
 valid_port() {
-  [[ $1 =~ ^[0-9]{4,5}$ ]] && [ "$1" -ge 1024 ] && [ "$1" -le 65535 ]
+  [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && [ "$1" -le 65535 ]
 }
-valid_port "$https_port" || fail "the HTTPS port must be a number from 1024 to 65535, not $https_port"
-valid_port "$bootstrap_port" || fail "the bootstrap port must be a number from 1024 to 65535, not $bootstrap_port"
+valid_port "$https_port" || fail "the HTTPS port must be a number from 1 to 65535, not $https_port"
+valid_port "$bootstrap_port" || fail "the bootstrap port must be a number from 1 to 65535, not $bootstrap_port"
 [ "$https_port" != "$bootstrap_port" ] || fail "the HTTPS and bootstrap ports must differ"
 case $channel in
   canary | stable) ;;
@@ -739,6 +782,7 @@ else delete next.listen;
 console.log(JSON.stringify(next, null, 2));
 ' "$https_port" "$bootstrap_port" "$channel" "$listen")
 printf '%s\n' "$config" | write_file "$CONFIG_FILE" root:motoservice 0640
+grant_low_ports
 if [ -n "$feed_token_file" ]; then
   write_token <"$feed_token_file"
 fi
@@ -872,8 +916,8 @@ for host in "${hosts[@]}"; do
   case $host in
     *:*) host="[$host]" ;;
   esac
-  echo "  certificate page  http://$host:$bootstrap_port"
-  echo "  CRM               https://$host:$https_port"
+  echo "  certificate page  $(site_url http "$host" "$bootstrap_port")"
+  echo "  CRM               $(site_url https "$host" "$https_port")"
 done
 echo "Workshop certificate SHA-256: $fingerprint"
 # A server that is not set up yet keeps its one-time setup code in its data folder until the first
