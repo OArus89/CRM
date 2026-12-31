@@ -335,6 +335,34 @@ for (const { title, answer, message } of restarts) {
   });
 }
 
+test('a server that takes long to come back: the dialog says so, and opens the page again', async ({
+  page,
+}) => {
+  await page.clock.install();
+  await listWithOneBackup(page, () => RESTORED_BEFORE);
+  // A server that keeps a finished restore's record answers that one is under way, and then
+  // nothing changes: no newer restore, and the session goes on.
+  await page.route('**/api/v1/backups/*/restore', (route) =>
+    route.fulfill({ status: 409, json: { error: { code: 'CONFLICT', message: 'CONFLICT' } } }),
+  );
+  const dateTime = formatDateTime(BACKUP.createdAt, TIME_ZONE);
+  await page.goto('/settings/backups');
+  await confirmRestore(page, dateTime, 'any password');
+  const restarting = restartingDialog(page);
+  await expect(restarting.getByRole('status')).toHaveText(text.pending);
+  await expect(restarting.getByRole('button', { name: text.reload })).toBeHidden();
+
+  await page.clock.fastForward('05:00');
+  await expect(restarting.getByRole('alert')).toHaveText(text.slow);
+  const reloaded = page.waitForEvent('load');
+  await restarting.getByRole('button', { name: text.reload }).click();
+  await reloaded;
+  await expect(restarting).toBeHidden();
+  await expect(
+    page.getByRole('button', { name: fill(text.actionNamed, { dateTime }) }),
+  ).toBeVisible();
+});
+
 test('a user who may manage backups but not restore them gets no restore button', async ({
   page,
 }) => {

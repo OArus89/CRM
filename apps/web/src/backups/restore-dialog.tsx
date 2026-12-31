@@ -187,7 +187,16 @@ function Restarting({ message, since }: Restart) {
       <p role="status" className="text-sm text-muted-foreground">
         {message}
       </p>
-      {slow && <Alert variant="destructive">{text.slow}</Alert>}
+      {slow && (
+        // A way out: a server that never comes back, or one that keeps a finished restore's
+        // record and answers CONFLICT, which leaves nothing to wait for.
+        <>
+          <Alert variant="destructive">{text.slow}</Alert>
+          <div className="flex justify-end">
+            <Button onClick={() => window.location.reload()}>{text.reload}</Button>
+          </div>
+        </>
+      )}
     </div>
   );
 }
