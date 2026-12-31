@@ -164,6 +164,25 @@ describe('createBackup', () => {
     });
   });
 
+  it('gives the archive no name when its check fails, and leaves nothing', async () => {
+    let checked: string | undefined;
+    const creating = createBackup({
+      db,
+      dataDir,
+      appVersion: '0.1.0-test',
+      now: NOW,
+      check: async (archive) => {
+        checked = archive;
+        expect((await entriesOf(archive))[0]).toBe('manifest.json File');
+        throw new Error('refused');
+      },
+    });
+
+    await expect(creating).rejects.toThrow('refused');
+    expect(checked).toBeDefined();
+    expect(await readdir(path.join(dataDir, BACKUPS_DIR))).toEqual([]);
+  });
+
   it('leaves nothing behind but the archive, and never replaces a backup of the same name', async () => {
     const { file } = await backup();
 

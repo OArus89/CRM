@@ -1,9 +1,11 @@
 import type { Migration, Sqlite } from '@motoservice/db';
 import { wallClock } from '@motoservice/domain';
-import { readdir, rm } from 'node:fs/promises';
+import { mkdir, readdir, rm, stat, statfs } from 'node:fs/promises';
 import path from 'node:path';
+import { DATABASE_FILE } from '../database/open.ts';
 import { createBackup } from './create.ts';
-import { BACKUPS_DIR, BackupError, backupTimeOf } from './manifest.ts';
+import { BACKED_UP_FOLDERS, BACKUPS_DIR, BackupError, backupTimeOf } from './manifest.ts';
+import { folderSize } from './tree.ts';
 import { verifyBackup } from './verify.ts';
 
 /** The hour, on the workshop's clock, from which each day's backup is due: before it opens. */
@@ -16,6 +18,19 @@ export type Retention = { readonly daily: number; readonly weekly: number };
 
 /** What an interrupted backup or check leaves in backups/: its staging or scratch folder. */
 const LEFTOVER = /^\.(?:staging|unpack)-/;
+
+/**
+ * What a backup must leave free on the disk besides what it takes, at most twice the data, while
+ * it is made and checked: room for the database to grow and for an update to download.
+ */
+const FREE_SPACE_MARGIN = 512 * 1024 * 1024;
+
+/** After a scheduled backup fails, the wait before it is tried again: doubled each time, to a day. */
+const FIRST_RETRY_MS = 60 * 60 * 1000;
+const LAST_RETRY_MS = 24 * 60 * 60 * 1000;
+
+/** How far ahead of the clock a backup may be dated and still count, as a clock set back leaves it. */
+const CLOCK_SLACK_MS = 60 * 1000;
 
 /**
  * Whether the day's backup is due at NOW, given when the NEWEST backup was made: it is once the
@@ -103,14 +118,17 @@ export type BackupsOptions = {
   readonly dailyHour?: number;
   /** KEPT_BACKUPS otherwise. */
   readonly keep?: Retention;
+  /** The bytes free on the disk that holds DIR; what its file system says otherwise. */
+  readonly freeBytes?: (dir: string) => Promise<number>;
   readonly firstCheckAfterMs: number;
   readonly checkEveryMs: number;
 };
 
 export interface Backups {
   /**
-   * Makes a backup now, once whatever runs is done, and returns its file. It is checked first:
-   * one that fails its check is deleted, and the error says why. Then the old ones are pruned.
+   * Makes a backup now, once whatever runs is done, and returns its file. It gets its name only
+   * once it passes its check; one that fails leaves nothing, and the error says why. Then the old
+   * backups are pruned.
    */
   create(): Promise<string>;
   /** Stops the schedule: settles once a backup under way is done. Nothing starts after. */
@@ -120,15 +138,20 @@ export interface Backups {
 /**
  * Runs the backups of the data folder (architecture §15): first it removes what an interrupted
  * backup left, then it checks every CHECK_EVERY_MS whether the day's backup is due. Backups, the
- * removal and the pruning run one at a time, and never overlap.
+ * removal and the pruning run one at a time, and never overlap. After a scheduled backup fails,
+ * the next try waits an hour, then twice as long each time, up to a day; any backup that succeeds
+ * ends the wait.
  */
 export function startBackups(options: BackupsOptions): Backups {
   const clock = options.clock ?? Date.now;
   const backupsDir = path.join(options.dataDir, BACKUPS_DIR);
   const hour = options.dailyHour ?? DAILY_BACKUP_HOUR;
+  const freeBytes = options.freeBytes ?? freeBytesOnDisk;
   let queue: Promise<unknown> = Promise.resolve();
   let timer: NodeJS.Timeout | undefined;
   let stopped = false;
+  let retry: { readonly at: number; readonly waitMs: number } | undefined;
+  const warnedAhead = new Set<string>();
 
   const exclusively = <T>(job: () => Promise<T>): Promise<T> => {
     const result = queue.then(job);
@@ -136,32 +159,57 @@ export function startBackups(options: BackupsOptions): Backups {
     return result;
   };
   const warn = (what: string) => (error: unknown) => {
-    options.log.warn(`${what}: ${error instanceof Error ? error.message : String(error)}`);
+    options.log.warn(`${what}: ${messageOf(error)}`);
+  };
+
+  /** The backups, but any dated ahead of the clock, which must have been set back: left alone. */
+  const backupsUpTo = async (now: number): Promise<Map<string, number>> => {
+    const backups = await listBackups(backupsDir);
+    for (const [name, time] of backups) {
+      if (time <= now + CLOCK_SLACK_MS) continue;
+      backups.delete(name);
+      if (warnedAhead.has(name)) continue;
+      warnedAhead.add(name);
+      options.log.warn(
+        `The backup ${name} is dated ahead of the clock, which must have been set back since: it stays, and no longer counts toward the schedule or the pruning`,
+      );
+    }
+    return backups;
   };
 
   const make = async (): Promise<string> => {
-    const timeZone = workshopTimeZone(options.db);
+    await mkdir(backupsDir, { recursive: true });
+    const needed = 2 * (await dataSize(options.dataDir)) + FREE_SPACE_MARGIN;
+    const free = await freeBytes(backupsDir);
+    if (free < needed) {
+      throw new BackupError(
+        `There is too little free disk space for a backup: ${mebibytes(free)} free, ${mebibytes(needed)} needed`,
+      );
+    }
+    const now = clock();
     const { file } = await createBackup({
       db: options.db,
       dataDir: options.dataDir,
       appVersion: options.appVersion,
-      now: clock(),
+      now,
+      check: async (archive) => {
+        const check = await verifyBackup(archive, {
+          scratchDir: backupsDir,
+          migrations: options.migrations,
+        });
+        if (check.problems.length > 0) {
+          throw new BackupError(`The backup failed its check: ${check.problems.join('; ')}`);
+        }
+      },
     });
-    const { problems } = await verifyBackup(file, {
-      scratchDir: backupsDir,
-      migrations: options.migrations,
-    });
-    if (problems.length > 0) {
-      await rm(file, { force: true });
-      throw new BackupError(
-        `${path.basename(file)} failed its check, and is deleted: ${problems.join('; ')}`,
-      );
-    }
+    retry = undefined;
     options.log.info(`Made the backup ${path.basename(file)}`);
     // Only after a sound one, so that a failing disk never costs the backups that are good.
-    const kept = await listBackups(backupsDir);
-    const deleting = new Set(backupsToDelete([...kept.values()], timeZone, options.keep));
-    for (const [name, time] of kept) {
+    const backups = await backupsUpTo(now);
+    const deleting = new Set(
+      backupsToDelete([...backups.values()], workshopTimeZone(options.db), options.keep),
+    );
+    for (const [name, time] of backups) {
       if (!deleting.has(time)) continue;
       await rm(path.join(backupsDir, name), { force: true });
       options.log.info(`Deleted the old backup ${name}`);
@@ -169,20 +217,29 @@ export function startBackups(options: BackupsOptions): Backups {
     return file;
   };
 
+  const checkSchedule = async (): Promise<void> => {
+    if (stopped) return;
+    const now = clock();
+    if (retry !== undefined && now < retry.at) return;
+    const newest = Math.max(...(await backupsUpTo(now)).values());
+    const timeZone = workshopTimeZone(options.db);
+    if (!dailyBackupDue(now, Number.isFinite(newest) ? newest : undefined, timeZone, hour)) return;
+    try {
+      await make();
+    } catch (error) {
+      const waitMs =
+        retry === undefined ? FIRST_RETRY_MS : Math.min(2 * retry.waitMs, LAST_RETRY_MS);
+      retry = { at: clock() + waitMs, waitMs };
+      throw new Error(`${messageOf(error)}; it is tried again in ${waitMs / 3_600_000} h`, {
+        cause: error,
+      });
+    }
+  };
+
   const schedule = (delay: number): void => {
     if (stopped) return;
     timer = setTimeout(() => {
-      exclusively(async () => {
-        if (stopped) return;
-        const newest = Math.max(...(await listBackups(backupsDir)).values());
-        const due = dailyBackupDue(
-          clock(),
-          Number.isFinite(newest) ? newest : undefined,
-          workshopTimeZone(options.db),
-          hour,
-        );
-        if (due) await make();
-      })
+      exclusively(checkSchedule)
         .catch(warn("The day's backup failed"))
         .finally(() => schedule(options.checkEveryMs));
     }, delay);
@@ -205,11 +262,45 @@ export function startBackups(options: BackupsOptions): Backups {
   };
 }
 
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function mebibytes(bytes: number): string {
+  return `${Math.round(bytes / (1024 * 1024))} MiB`;
+}
+
 /** The workshop's time zone, which counts its days; UTC until the setup names it. */
 function workshopTimeZone(db: Sqlite): string {
   const row = db.prepare('SELECT timezone FROM workshops ORDER BY created_at LIMIT 1').get() as
     { timezone: string } | undefined;
   return row?.timezone ?? 'UTC';
+}
+
+/** What a backup holds before it is compressed: the database with its WAL, and the folders. */
+async function dataSize(dataDir: string): Promise<number> {
+  let total = 0;
+  for (const name of [DATABASE_FILE, `${DATABASE_FILE}-wal`]) {
+    total += await stat(path.join(dataDir, name)).then(
+      (stats) => stats.size,
+      (error: unknown) => {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0;
+        throw error;
+      },
+    );
+  }
+  for (const folder of BACKED_UP_FOLDERS) total += await folderSize(path.join(dataDir, folder));
+  return total;
+}
+
+async function freeBytesOnDisk(dir: string): Promise<number> {
+  try {
+    const { bavail, bsize } = await statfs(dir);
+    return bavail * bsize;
+  } catch {
+    // A file system that can't tell never stops a backup.
+    return Number.POSITIVE_INFINITY;
+  }
 }
 
 /** The backups in BACKUPS_DIR, by name, with the time each was made. */
@@ -224,8 +315,9 @@ async function listBackups(backupsDir: string): Promise<Map<string, number>> {
 
 async function removeLeftovers(backupsDir: string): Promise<void> {
   for (const name of await namesIn(backupsDir)) {
-    if (LEFTOVER.test(name))
+    if (LEFTOVER.test(name)) {
       await rm(path.join(backupsDir, name), { recursive: true, force: true });
+    }
   }
 }
 

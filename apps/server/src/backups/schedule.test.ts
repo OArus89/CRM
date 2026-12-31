@@ -65,6 +65,71 @@ describe('dailyBackupDue', () => {
   });
 });
 
+describe('dailyBackupDue at other hours and in other zones', () => {
+  it('takes the hour it is given, midnight being hour 0', () => {
+    // Made yesterday at 23:30 in UTC.
+    const yesterday = Date.UTC(2026, 11, 30, 23, 30);
+
+    expect(dailyBackupDue(Date.UTC(2026, 11, 31, 0, 0), yesterday, 'UTC', 0)).toBe(true);
+    expect(dailyBackupDue(Date.UTC(2026, 11, 31, 22, 59), yesterday, 'UTC', 23)).toBe(false);
+    expect(dailyBackupDue(Date.UTC(2026, 11, 31, 23, 0), yesterday, 'UTC', 23)).toBe(true);
+  });
+
+  it('is due once on the night the clocks go forward past 03:00, and once when they go back', () => {
+    // In Helsinki, 03:00 never comes on 2026-03-29: the clock goes from 02:59 to 04:00, at 01:00
+    // UTC. On 2026-10-25 it shows 03:00 to 03:59 twice, from 00:00 to 02:00 UTC.
+    const zone = 'Europe/Helsinki';
+    const before = Date.UTC(2026, 2, 28, 12);
+
+    expect(dailyBackupDue(Date.UTC(2026, 2, 29, 0, 59), before, zone, 3)).toBe(false);
+    expect(dailyBackupDue(Date.UTC(2026, 2, 29, 1, 0), before, zone, 3)).toBe(true);
+    const madeAt = Date.UTC(2026, 9, 25, 0, 10);
+    expect(dailyBackupDue(Date.UTC(2026, 9, 25, 1, 30), madeAt, zone, 3)).toBe(false);
+  });
+
+  it('counts the day far from UTC, ahead and behind', () => {
+    // 03:00 on 2027-01-01 in Kiritimati, UTC+14, is 13:00 on 2026-12-31 in UTC. In Pago Pago,
+    // UTC-11, 03:00 on 2026-12-31 is 14:00 in UTC.
+    const lastWeek = Date.UTC(2026, 11, 24);
+
+    expect(
+      dailyBackupDue(
+        Date.UTC(2026, 11, 31, 12, 59),
+        Date.UTC(2026, 11, 30, 13),
+        'Pacific/Kiritimati',
+        3,
+      ),
+    ).toBe(false);
+    expect(
+      dailyBackupDue(
+        Date.UTC(2026, 11, 31, 13, 0),
+        Date.UTC(2026, 11, 30, 13),
+        'Pacific/Kiritimati',
+        3,
+      ),
+    ).toBe(true);
+    expect(dailyBackupDue(Date.UTC(2026, 11, 31, 13, 59), lastWeek, 'Pacific/Pago_Pago', 3)).toBe(
+      true,
+    );
+    expect(
+      dailyBackupDue(
+        Date.UTC(2026, 11, 31, 13, 59),
+        Date.UTC(2026, 11, 30, 14),
+        'Pacific/Pago_Pago',
+        3,
+      ),
+    ).toBe(false);
+    expect(
+      dailyBackupDue(
+        Date.UTC(2026, 11, 31, 14, 0),
+        Date.UTC(2026, 11, 30, 14),
+        'Pacific/Pago_Pago',
+        3,
+      ),
+    ).toBe(true);
+  });
+});
+
 describe('isoWeek', () => {
   it('starts weeks on Monday and gives a week the year of its Thursday', () => {
     expect(isoWeek('2026-12-27')).toBe('2026-W52');
@@ -95,6 +160,26 @@ describe('backupsToDelete', () => {
       '2026-12-13',
       // The last 14 days, which hold the newest of weeks 51 to 53.
       ...Array.from({ length: 14 }, (_, index) => `2026-12-${String(index + 18)}`),
+    ]);
+  });
+
+  it('counts the weeks across a new year', () => {
+    // From 2026-12-14 to 2027-01-17, a backup every day: weeks 2026-W51 to 2027-W02. Week
+    // 2026-W53 runs from 2026-12-28 to 2027-01-03, and is one week.
+    const times = Array.from(
+      { length: 35 },
+      (_, index) => moscow('2026-12-14', 3) + index * 86_400_000,
+    );
+
+    const deleted = backupsToDelete(times, 'Europe/Moscow', { daily: 3, weekly: 4 });
+
+    expect(dates(times.filter((time) => !deleted.includes(time)))).toEqual([
+      '2026-12-27',
+      '2027-01-03',
+      '2027-01-10',
+      '2027-01-15',
+      '2027-01-16',
+      '2027-01-17',
     ]);
   });
 
@@ -138,6 +223,9 @@ describe('startBackups', () => {
   let db: Sqlite;
   let backups: Backups | undefined;
   const logged: string[] = [];
+  /** The clock: a second later at each reading, as two backups are always apart. */
+  let now = NOW;
+  let clockReadings = 0;
 
   beforeEach(async () => {
     dataDir = await mkdtemp(path.join(os.tmpdir(), 'motoservice-schedule-'));
@@ -148,6 +236,8 @@ describe('startBackups', () => {
       'INSERT INTO workshops (id, name, timezone, currency, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
     ).run('w1', 'Synthetic Workshop', 'Europe/Moscow', 'RUB', NOW, NOW);
     logged.length = 0;
+    now = NOW;
+    clockReadings = 0;
   });
 
   afterEach(async () => {
@@ -158,7 +248,6 @@ describe('startBackups', () => {
   });
 
   function start(options: Partial<BackupsOptions> = {}): Backups {
-    let now = NOW;
     backups = startBackups({
       db,
       dataDir,
@@ -168,8 +257,10 @@ describe('startBackups', () => {
         info: (message) => logged.push(message),
         warn: (message) => logged.push(`warn: ${message}`),
       },
-      // A second apart, as two backups always are.
-      clock: () => (now += 1000),
+      clock: () => {
+        clockReadings += 1;
+        return (now += 1000);
+      },
       firstCheckAfterMs: 3_600_000,
       checkEveryMs: 3_600_000,
       ...options,
@@ -209,8 +300,10 @@ describe('startBackups', () => {
     const today = backupFileName(moscow('2026-12-31', 3, 5));
     await writeFile(path.join(backupsDir, today), 'today’s backup');
     start({ firstCheckAfterMs: 0 });
-    // The check runs before anything queued after it.
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // The check reads the clock first; stopping then waits for the check to end.
+    await vi.waitFor(() => {
+      expect(clockReadings).toBeGreaterThan(0);
+    });
 
     await backups?.stop();
 
@@ -240,7 +333,7 @@ describe('startBackups', () => {
     expect(logged).toContainEqual(expect.stringMatching(/^Deleted the old backup motoservice-/));
   });
 
-  it('deletes a backup that fails its check, says why, and keeps the old ones', async () => {
+  it('names no backup that fails its check, says why, and keeps the old ones', async () => {
     await mkdir(backupsDir);
     const older = Array.from(
       { length: 20 },
@@ -252,9 +345,77 @@ describe('startBackups', () => {
 
     await expect(creating).rejects.toThrow(BackupError);
     await expect(creating).rejects.toThrow(
-      /failed its check, and is deleted: .*newer than this server's/,
+      /^The backup failed its check: .*newer than this server's/,
     );
     expect(await namesInBackups()).toEqual(older.map(backupFileName).sort());
+  });
+
+  it('makes none without room on the disk for it and its check', async () => {
+    const creating = start({ freeBytes: () => Promise.resolve(500 * 1024 * 1024) }).create();
+
+    await expect(creating).rejects.toThrow(BackupError);
+    await expect(creating).rejects.toThrow(
+      /^There is too little free disk space for a backup: 500 MiB free, 51\d MiB needed$/,
+    );
+    expect(await namesInBackups()).toEqual([]);
+  });
+
+  it('waits longer after each failed day’s backup, and goes back to the schedule once one is made', async () => {
+    let roomy = false;
+    let attempts = 0;
+    start({
+      firstCheckAfterMs: 0,
+      checkEveryMs: 5,
+      freeBytes: () => {
+        attempts += 1;
+        return Promise.resolve(roomy ? Number.POSITIVE_INFINITY : 0);
+      },
+    });
+    const failures = () =>
+      logged.filter((line) => line.startsWith("warn: The day's backup failed"));
+
+    // Many checks, one try: the next waits an hour.
+    await vi.waitFor(() => expect(clockReadings).toBeGreaterThan(20));
+    expect(attempts).toBe(1);
+    expect(failures()).toEqual([
+      expect.stringMatching(/too little free disk space.*; it is tried again in 1 h$/),
+    ]);
+    // An hour on, it tries again, then waits two.
+    now += 3_600_000;
+    await vi.waitFor(() => expect(attempts).toBe(2));
+    await vi.waitFor(() => expect(failures()).toHaveLength(2));
+    expect(failures()[1]).toMatch(/; it is tried again in 2 h$/);
+    // Two hours on, with room again, the backup is made.
+    roomy = true;
+    now += 2 * 3_600_000;
+    await vi.waitFor(() => {
+      expect(logged).toContainEqual(expect.stringMatching(/^Made the backup /));
+    });
+    expect(attempts).toBe(3);
+    // The next failure, a day on, waits an hour again.
+    roomy = false;
+    now += 86_400_000;
+    await vi.waitFor(() => expect(failures()).toHaveLength(3));
+    expect(failures()[2]).toMatch(/; it is tried again in 1 h$/);
+  });
+
+  it('makes the day’s backup in spite of one dated ahead of the clock, and leaves that one alone', async () => {
+    await mkdir(backupsDir);
+    const ahead = backupFileName(moscow('2027-01-01', 12));
+    await writeFile(path.join(backupsDir, ahead), 'made while the clock was a day ahead');
+    start({ firstCheckAfterMs: 0 });
+
+    await vi.waitFor(() => {
+      expect(logged).toContainEqual(expect.stringMatching(/^Made the backup /));
+    });
+
+    expect(
+      (await namesInBackups()).filter((name) => backupTimeOf(name) !== undefined),
+    ).toHaveLength(2);
+    expect(await namesInBackups()).toContain(ahead);
+    expect(
+      logged.filter((line) => line.includes(`The backup ${ahead} is dated ahead of the clock`)),
+    ).toHaveLength(1);
   });
 
   it('lets a backup under way finish when it stops, and starts none after', async () => {

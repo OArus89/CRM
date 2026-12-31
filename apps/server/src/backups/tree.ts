@@ -104,6 +104,28 @@ async function sha256Of(file: string): Promise<string> {
   return hash.digest('hex');
 }
 
+/** The bytes of the files under ROOT: none when it is missing. */
+export async function folderSize(root: string): Promise<number> {
+  let entries: Dirent[];
+  try {
+    entries = await readdir(root, { recursive: true, withFileTypes: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0;
+    throw error;
+  }
+  let total = 0;
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    try {
+      total += (await stat(path.join(entry.parentPath, entry.name))).size;
+    } catch (error) {
+      // Removed since the folder was read.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+  return total;
+}
+
 /**
  * Writes every file and folder under ROOT, and ROOT itself, through to the disk: tar writes
  * without syncing, and a rename onto a free name doesn't flush either.

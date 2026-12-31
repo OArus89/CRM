@@ -706,7 +706,11 @@ Everything else stays in the web UI on PCs.
   - Before every migration, which is mandatory and done by the server at start-up (§8).
   - On demand.
   - Backups run one at a time. At start-up the server first removes what an interrupted one left in `backups/` (`.staging-*`, `.unpack-*`).
-  - Each new backup is checked as soon as it is made. One that fails its check is deleted, the reason is logged, and the old backups stay. A server told to stop lets a backup under way finish, within its grace of 8 s.
+  - Each new backup is checked before it gets its name. One that fails its check leaves nothing, the reason is logged, and the old backups stay.
+  - A backup starts only with room on the disk for twice the data (the database, `tls/` and `attachments/`) and 512 MiB more: the archive and its check's unpacked copy at most, with room left for the database to grow and for an update to download.
+  - After a scheduled backup fails, the next try waits an hour, then twice as long each time, up to a day. Any backup that succeeds ends the wait, so a full disk or a damaged database is never retried every ten minutes.
+  - A backup dated more than a minute ahead of the clock, as one made before the clock was set back is, stays, but counts toward neither the schedule nor the pruning; it is logged once.
+  - A server told to stop lets a backup under way finish, within its grace of 8 s.
 - **Retention:**
   - By default, the newest backup of each of the last 14 days that have one, and of each of the last 8 ISO weeks that have one, counted on the workshop's clock. Counting only days and weeks that have a backup, a server that was off for long never loses all of its backups at once.
   - Old backups are deleted only after a new one passes its check, so a failing disk never costs the good ones. Only files named as backups (`motoservice-<UTC time>.tar.gz`) count; anything else in `backups/` stays.
