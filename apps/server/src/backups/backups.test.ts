@@ -627,7 +627,14 @@ describe('restoring a backup', () => {
       carryOver: {
         revokedDevices: [{ id: 'd9', revokedAt: NOW }],
         deactivatedUsers: ['u9'],
-        requestingDevice: expect.objectContaining({ id: 'd1', credentialHash: 'hash-d1' }),
+        requestingDevice: {
+          id: 'd1',
+          kind: 'pc',
+          name: 'Front desk',
+          credentialHash: 'hash-d1',
+          lastSeenAt: NOW - 1,
+          createdAt: NOW - 2,
+        },
       },
       restoredAt: NOW + 2,
     });

@@ -308,7 +308,7 @@ describe('POST /api/v1/backups/{name}/restore', () => {
         carryOver: {
           revokedDevices: [{ id: revoked.id, revokedAt: TEST_NOW - 5_000 }],
           deactivatedUsers: [gone],
-          requestingDevice: expect.objectContaining({ id: owner.deviceId, kind: 'pc' }),
+          requestingDevice: expect.objectContaining({ id: owner.deviceId, kind: 'pc' }) as unknown,
         },
       },
     ]);
