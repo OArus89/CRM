@@ -335,6 +335,52 @@ for (const { title, answer, message } of restarts) {
   });
 }
 
+test.describe('on the clock of the PC, which the safe-mode page shows', () => {
+  test.use({ timezoneId: TIME_ZONE });
+
+  test('back in safe mode, as a damaged restored database leaves it, the page opens on the safe-mode page', async ({
+    page,
+  }) => {
+    await listWithOneBackup(page, () => RESTORED_BEFORE);
+    await page.route('**/api/v1/backups/*/restore', (route) =>
+      route.fulfill({ status: 202, json: { restarting: true } }),
+    );
+    const dateTime = formatDateTime(BACKUP.createdAt, TIME_ZONE);
+    await page.goto('/settings/backups');
+    await confirmRestore(page, dateTime, 'any password');
+    await expect(restartingDialog(page).getByRole('status')).toHaveText(
+      fill(text.restarting, { dateTime }),
+    );
+
+    // Back in safe mode: every route under /api/ but meta and those that restore says SAFE_MODE.
+    await page.unroute('**/api/v1/backups');
+    await page.route('**/api/v1/**', (route) => {
+      const { pathname } = new URL(route.request().url());
+      if (pathname === '/api/v1/meta') return route.continue();
+      if (pathname === '/api/v1/setup') {
+        return route.fulfill({ json: { needed: true, safeMode: true } });
+      }
+      if (pathname === '/api/v1/setup/backups') {
+        return route.fulfill({ json: { backups: [BACKUP], lastRestore: FAILED_NOW } });
+      }
+      return route.fulfill({
+        status: 503,
+        json: { error: { code: 'SAFE_MODE', message: 'SAFE_MODE' } },
+      });
+    });
+
+    await expect(heading(page, ru.app.setup.restore.safeModeHeading)).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.getByRole('alert')).toHaveText(
+      fill(ru.app.setup.restore.lastFailed, {
+        backup: dateTime,
+        dateTime: formatDateTime(FAILED_NOW.at, TIME_ZONE),
+      }),
+    );
+  });
+});
+
 test('a server that takes long to come back: the dialog says so, and opens the page again', async ({
   page,
 }) => {

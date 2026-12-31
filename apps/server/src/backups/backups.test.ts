@@ -21,7 +21,7 @@ import { DATABASE_FILE, openServiceDatabase } from '../database/open.ts';
 import { createBackup } from './create.ts';
 import { BackupError, BACKUPS_DIR, manifestSchema } from './manifest.ts';
 import {
-  abandonRestore,
+  concludeRestoreAtStart,
   finishRestoreAtStart,
   forgetRestore,
   readCarryOver,
@@ -778,6 +778,34 @@ describe('restoring a backup', () => {
     expect(await readCarryOver(dataDir, restored.state, log)).toEqual(nothing);
   });
 
+  it('reads the replaced database without changing it, as a power loss left it, its WAL with it', async () => {
+    const { file } = await backup();
+    closeDatabase(db);
+    const restored = await restore(file);
+    if (restored.kind !== 'restored') throw new Error('Not restored');
+    // A device revoked only in the WAL, as the files are when the power goes.
+    const kept = path.join(replacedIn(restored), DATABASE_FILE);
+    const writer = openDatabase(kept);
+    writer
+      .prepare(
+        'INSERT INTO devices (id, workshop_id, kind, name, credential_hash, revoked_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run('d9', 'w1', 'phone', 'Lost phone', 'hash-d9', NOW + 1, NOW, NOW + 1);
+    const aside = await mkdtemp(path.join(os.tmpdir(), 'motoservice-kept-'));
+    await copyFile(kept, path.join(aside, 'db'));
+    await copyFile(`${kept}-wal`, path.join(aside, 'wal'));
+    writer.close();
+    await copyFile(path.join(aside, 'db'), kept);
+    await copyFile(path.join(aside, 'wal'), `${kept}-wal`);
+    await rm(aside, { recursive: true, force: true });
+    const before = [await readFile(kept), await readFile(`${kept}-wal`)];
+
+    const carryOver = await readCarryOver(dataDir, restored.state, quietLog());
+
+    expect(carryOver.revokedDevices).toEqual([{ id: 'd9', revokedAt: NOW + 1 }]);
+    expect([await readFile(kept), await readFile(`${kept}-wal`)]).toEqual(before);
+  });
+
   it('pairs the PC that asked with the setup code, even when the replaced database is damaged', async () => {
     const { file } = await backup();
     // The database the restore replaces revoked a device after the backup was made.
@@ -838,13 +866,29 @@ describe('restoring a backup', () => {
     expect(restored).toMatchObject({ kind: 'restored', state: { newDevice: null } });
   });
 
-  it('gives up a restore whose database is damaged, says it failed, and lets another be asked for', async () => {
+  it('gives up, in safe mode, a restore whose database is damaged, and lets another be asked for', async () => {
     const { file } = await backup();
     closeDatabase(db);
     const restored = await restore(file);
     if (restored.kind !== 'restored') throw new Error('Not restored');
+    // The database of safe mode: an empty one, which the restore must leave alone.
+    const empty = openDatabase(':memory:');
+    applyMigrations(empty, planMigrations(empty, MIGRATIONS), NOW);
 
-    await abandonRestore(dataDir, restored.state, NOW + 3);
+    const unfinished = await concludeRestoreAtStart({
+      dataDir,
+      database: empty,
+      state: restored.state,
+      version: 'A',
+      launcher: undefined,
+      safeMode: true,
+      log: quietLog(),
+      now: () => NOW + 3,
+    });
+
+    expect(unfinished).toBeUndefined();
+    expect(empty.prepare('SELECT COUNT(*) AS count FROM devices').get()).toEqual({ count: 0 });
+    empty.close();
 
     expect(await readRestoreResult(dataDir)).toEqual({
       at: NOW + 3,

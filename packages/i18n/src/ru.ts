@@ -377,11 +377,12 @@ export const ru = {
         backup: 'Резервная копия',
         /** A backup in the list: when it was made, and its size. */
         backupOption: '{dateTime}, {size}',
-        none: 'На сервере нет резервных копий. Скопируйте файл копии, например motoservice-2026-12-30T03-00-00.000Z.tar.gz, в папку /var/lib/motoservice/backups на сервере и обновите список.',
+        none: 'На сервере нет резервных копий. Скопируйте файл копии в папку /var/lib/motoservice/backups на сервере, не меняя его имени, и сделайте владельцем пользователя motoservice, например так: sudo install -o motoservice -g motoservice -m 600 motoservice-2026-12-30T03-00-00.000Z.tar.gz /var/lib/motoservice/backups/. Затем обновите список.',
         refresh: 'Обновить список',
         loadFailed: 'Не удалось загрузить список копий.',
         submit: 'Восстановить',
         submitting: 'Проверяем копию…',
+        inProgress: 'Сервер сейчас настраивают. Подождите немного и попробуйте снова.',
         back: 'Назад к настройке',
       },
       recovery: {

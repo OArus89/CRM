@@ -15,7 +15,7 @@ import {
   SETUP_CODE_GROUPS,
 } from '@motoservice/domain';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import type { ApiContext } from '../../options.ts';
+import type { ApiContext, RestoreRequestOutcome } from '../../options.ts';
 import { sessionOf } from '../../platform/auth/caller.ts';
 import { codeMatches } from '../../platform/auth/codes.ts';
 import {
@@ -76,6 +76,9 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
   // One setup at a time. Of two sent at once, such as by a double click, the later would replace
   // the earlier, and the browser could keep one's cookies and show the other's recovery code.
   let settingUp = false;
+  // Nor a setup and a restore in its place at once, nor a setup once a restore is taken: either
+  // would undo the other, the restore at the restart it asks for.
+  let restoring = false;
 
   app.route({
     method: 'GET',
@@ -125,7 +128,7 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
       operationId: 'restoreAtSetup',
       summary: 'Restores a backup in place of a setup, or in safe mode',
       description:
-        'In place of a setup, restores a backup that GET /setup/backups lists: one of the server this one replaces, copied into its backups folder, or, in safe mode, one made before the database was damaged. It takes the setup code, as POST /setup does: INVALID_SETUP_CODE, RATE_LIMITED, and ALREADY_SET_UP once the server is set up. Then, as POST /backups/{name}/restore: BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_NO_SPACE, NOT_FOUND, and CONFLICT while a restore is under way. It answers, restarts and restores the backup. The PC that sends this becomes a device paired in the restored data: a browser gets its credential as a cookie, and signs in with an account of the backup.',
+        'In place of a setup, restores a backup that GET /setup/backups lists: one of the server this one replaces, copied into its backups folder, or, in safe mode, one made before the database was damaged. It takes the setup code, as POST /setup does: INVALID_SETUP_CODE, RATE_LIMITED, ALREADY_SET_UP once the server is set up, and SETUP_IN_PROGRESS while a setup is being made. Then, as POST /backups/{name}/restore: BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_NO_SPACE, NOT_FOUND, and CONFLICT while a restore is under way. It answers, restarts and restores the backup. The PC that sends this becomes a device paired in the restored data: a browser gets its credential as a cookie, and signs in with an account of the backup.',
       tags: ['setup'],
       body: setupRestoreRequest,
       response: { 202: restoreStarted, default: errorResponse },
@@ -137,19 +140,32 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
       checkCode(request.ip, reply, code, now);
       const service = backups();
       if (service === undefined) throw stillStarting();
+      if (settingUp) throw new ApiError('SETUP_IN_PROGRESS', 409, 'A setup is being made');
+      if (restoring) throw new ApiError('CONFLICT', 409, 'A restore is under way');
+      restoring = true;
       const credential = newToken();
-      const outcome = await service.requestRestore(backup, {
-        requestedBy: null,
-        newDevice: {
-          id: newId(now),
-          kind: 'pc',
-          name: device.name,
-          credentialHash: hashToken(credential),
-          lastSeenAt: null,
-          createdAt: now,
-        },
-      });
-      if (outcome.kind !== 'requested') throw restoreRefusal(outcome, request.log);
+      let outcome: RestoreRequestOutcome;
+      try {
+        outcome = await service.requestRestore(backup, {
+          requestedBy: null,
+          newDevice: {
+            id: newId(now),
+            kind: 'pc',
+            name: device.name,
+            credentialHash: hashToken(credential),
+            lastSeenAt: null,
+            createdAt: now,
+          },
+        });
+      } catch (error) {
+        restoring = false;
+        throw error;
+      }
+      // Taken, the restore stays in the way of a setup, which its restart would replace.
+      if (outcome.kind !== 'requested') {
+        restoring = false;
+        throw restoreRefusal(outcome, request.log);
+      }
       // As for a restore a user asks for: the server restarts once the answer is out.
       if (reply.raw.destroyed) service.restart();
       else reply.raw.once('close', () => service.restart());
@@ -168,7 +184,7 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
       operationId: 'setUp',
       summary: 'Sets up a new server: its workshop, its owner, and the PC that sends this',
       description:
-        'Takes the setup code that install.sh printed. The owner is signed in on this PC, which becomes the first paired device: a browser gets both credentials as cookies. A wrong code always gets INVALID_SETUP_CODE, and after too many an address gets RATE_LIMITED for a while. While another setup is being made, the answer is SETUP_IN_PROGRESS. Until a device reaches the server with its credential, a setup replaces the one before, as its answer may have been lost: the devices paired before are revoked. After that, the code is spent and the answer is ALREADY_SET_UP. A server in safe mode answers SAFE_MODE: it only restores a backup (POST /setup/restore).',
+        'Takes the setup code that install.sh printed. The owner is signed in on this PC, which becomes the first paired device: a browser gets both credentials as cookies. A wrong code always gets INVALID_SETUP_CODE, and after too many an address gets RATE_LIMITED for a while. While another setup is being made, or a backup restored in place of one (POST /setup/restore), the answer is SETUP_IN_PROGRESS, as it is once such a restore is taken. Until a device reaches the server with its credential, a setup replaces the one before, as its answer may have been lost: the devices paired before are revoked. After that, the code is spent and the answer is ALREADY_SET_UP. A server in safe mode answers SAFE_MODE: it only restores a backup (POST /setup/restore).',
       tags: ['setup'],
       body: setupRequest,
       response: { 200: setupResult, default: errorResponse },
@@ -191,6 +207,13 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
 
       // After the checks above, so that their answers can't tell whether the code was right.
       checkCode(request.ip, reply, code, now);
+      if (restoring) {
+        throw new ApiError(
+          'SETUP_IN_PROGRESS',
+          409,
+          'A backup is being restored in place of a setup',
+        );
+      }
       if (settingUp) {
         throw new ApiError('SETUP_IN_PROGRESS', 409, 'Another setup is being made; try again soon');
       }

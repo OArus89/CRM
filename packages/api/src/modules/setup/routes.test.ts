@@ -9,7 +9,7 @@ import {
 import { ormOf, schema } from '@motoservice/db';
 import { canonicalCode, PERMISSIONS, PRESETS, RECOVERY_CODE_GROUPS } from '@motoservice/domain';
 import { asc, eq } from 'drizzle-orm';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   BackupService,
   RestoreRequest,
@@ -482,7 +482,10 @@ describe('restoring a backup in place of a setup', () => {
   };
 
   /** Backups as the setup routes see them: two kept, and what a request for a restore comes to. */
-  function stubBackups(outcome: RestoreRequestOutcome = { kind: 'requested' }) {
+  function stubBackups(
+    outcome: RestoreRequestOutcome = { kind: 'requested' },
+    checked: Promise<void> = Promise.resolve(),
+  ) {
     const requests: ({ name: string } & RestoreRequest)[] = [];
     let restarts = 0;
     const service: BackupService = {
@@ -491,9 +494,10 @@ describe('restoring a backup in place of a setup', () => {
       schedule: { dailyHour: 3, keptDaily: 14, keptWeekly: 8 },
       create: () => Promise.resolve({ kind: 'stopped' }),
       fileOf: () => Promise.resolve(undefined),
-      requestRestore: (name, request) => {
+      requestRestore: async (name, request) => {
         requests.push({ name, ...request });
-        return Promise.resolve(outcome);
+        await checked;
+        return outcome;
       },
       restart: () => {
         restarts += 1;
@@ -593,6 +597,49 @@ describe('restoring a backup in place of a setup', () => {
     expect(Number(right.headers['retry-after'])).toBeGreaterThan(0);
     expect(backups.requests).toEqual([]);
     expect(deviceCredential(wrong)).toBeUndefined();
+  });
+
+  it('restores or sets up, one at a time, and sets up no more once a restore is taken', async () => {
+    // The check of the backup takes a while, as a real one does.
+    let check!: () => void;
+    const backups = stubBackups(
+      { kind: 'requested' },
+      new Promise<void>((resolve) => (check = resolve)),
+    );
+    const api = await freshApi({ backups: () => backups.service });
+
+    const restoring = restore(api, restoreBody());
+    await vi.waitFor(() => expect(backups.requests).toHaveLength(1));
+    const meanwhile = await setUp(api, setupBody());
+    const again = await restore(api, restoreBody());
+    check();
+    const taken = await restoring;
+    const after = await setUp(api, setupBody());
+
+    expect([meanwhile.statusCode, errorCode(meanwhile)]).toEqual([409, 'SETUP_IN_PROGRESS']);
+    expect([again.statusCode, errorCode(again)]).toEqual([409, 'CONFLICT']);
+    expect(taken.statusCode).toBe(202);
+    expect([after.statusCode, errorCode(after)]).toEqual([409, 'SETUP_IN_PROGRESS']);
+    expect(backups.requests).toHaveLength(1);
+    expect(ormOf(api.db).select().from(schema.workshops).all()).toEqual([]);
+  });
+
+  it('turns a restore away while a setup is being made, and lets a setup go on after a refused one', async () => {
+    const backups = stubBackups({ kind: 'damaged' });
+    const api = await freshApi({ backups: () => backups.service });
+
+    const [setup, meanwhile] = await Promise.all([
+      setUp(api, setupBody()),
+      restore(api, restoreBody()),
+    ]);
+    const refused = await restore(api, restoreBody());
+
+    expect(setup.statusCode).toBe(200);
+    expect([meanwhile.statusCode, errorCode(meanwhile)]).toEqual([409, 'SETUP_IN_PROGRESS']);
+    expect([refused.statusCode, errorCode(refused)]).toEqual([422, 'BACKUP_DAMAGED']);
+    expect(backups.requests).toHaveLength(1);
+    // The setup is still unconfirmed, so another may replace it: the refused restore is no obstacle.
+    expect((await setUp(api, setupBody())).statusCode).toBe(200);
   });
 
   it('turns both away once the server is set up', async () => {

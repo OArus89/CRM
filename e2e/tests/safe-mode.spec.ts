@@ -160,6 +160,38 @@ test('a server that replaces another restores its backup in place of the setup',
   expect(await deviceNames(page, base)).toEqual(['Front desk', 'New front desk']);
 });
 
+test('the setup wizard says that the latest restore failed, as such a restore brings the PC back to it', async ({
+  page,
+  freshServer,
+}) => {
+  const failedAt = Date.UTC(2026, 11, 30, 9);
+  const backupCreatedAt = Date.UTC(2026, 11, 29, 3);
+  await page.route('**/api/v1/setup/backups', (route) =>
+    route.fulfill({
+      json: {
+        backups: [],
+        lastRestore: {
+          at: failedAt,
+          backupName: 'motoservice-2026-12-29T03-00-00.000Z.tar.gz',
+          backupCreatedAt,
+          outcome: 'failed',
+          reason: 'failed',
+        },
+      },
+    }),
+  );
+
+  await page.goto(freshServer.baseURL);
+
+  await expect(heading(page, ru.app.setup.heading)).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveText(
+    fill(text.lastFailed, {
+      backup: formatDateTime(backupCreatedAt, TIME_ZONE),
+      dateTime: formatDateTime(failedAt, TIME_ZONE),
+    }),
+  );
+});
+
 test('the restore page says what to do when the server keeps no backup', async ({
   page,
   freshServer,

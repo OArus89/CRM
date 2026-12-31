@@ -32,6 +32,22 @@ export function openDatabase(file: string): Sqlite {
 }
 
 /**
+ * Opens FILE only to read it, changing nothing in it: it keeps its journal mode, and a WAL beside
+ * it, which is read as part of it, stays as it is. Close it with `db.close()`, never closeDatabase,
+ * which folds the WAL in.
+ */
+export function openDatabaseToRead(file: string): Sqlite {
+  const db = new Database(file, { readonly: true, fileMustExist: true });
+  try {
+    db.pragma(`busy_timeout = ${BUSY_TIMEOUT_MS}`);
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+/**
  * Copies the database into `file` through SQLite's online backup API: a consistent copy, WAL
  * included, while the database stays open. The copy is a plain database file. It overwrites `file`.
  */

@@ -11,8 +11,7 @@ import {
   type Sqlite,
 } from '@motoservice/db';
 import {
-  abandonRestore,
-  finishRestoreAtStart,
+  concludeRestoreAtStart,
   forgetRestore,
   readRestoreResult,
   resumeRestore,
@@ -71,18 +70,14 @@ try {
 // A trial of an update keeps the record of the restore until it is current. A restored database
 // that is damaged leaves the restore failed, and another backup to restore.
 let unfinishedRestore: RestoredState | undefined;
-if (restore.kind === 'restored' && safeMode) {
-  await abandonRestore(profile.dataDir, restore.state, Date.now());
-  console.error(
-    `The restore of ${restore.state.backup} failed: the database it restored is damaged`,
-  );
-} else if (restore.kind === 'restored') {
-  unfinishedRestore = await finishRestoreAtStart({
+if (restore.kind === 'restored') {
+  unfinishedRestore = await concludeRestoreAtStart({
     dataDir: profile.dataDir,
     database,
     state: restore.state,
     version: SERVER_VERSION,
     launcher,
+    safeMode,
     log: startLog,
   });
 }

@@ -52,15 +52,26 @@ export class DatabaseDamagedError extends Error {
   }
 }
 
-/** ERROR as a DatabaseDamagedError when it is SQLite's own for a damaged file; as it is otherwise. */
-function damageOf(error: unknown): unknown {
+/**
+ * ERROR as a DatabaseDamagedError when it is SQLite's own for a damaged file, WHAT being the file;
+ * as it is otherwise.
+ */
+function damageOf(error: unknown, what = 'the database'): unknown {
   const code = (error as { code?: unknown } | null)?.code;
   if (typeof code !== 'string') return error;
   if (code !== 'SQLITE_NOTADB' && !code.startsWith('SQLITE_CORRUPT')) return error;
   const message = error instanceof Error ? error.message : String(error);
-  return new DatabaseDamagedError(`SQLite finds the database damaged: ${message}`, {
-    cause: error,
-  });
+  return new DatabaseDamagedError(`SQLite finds ${what} damaged: ${message}`, { cause: error });
+}
+
+/** Throws a DatabaseDamagedError when DB fails its integrity check. */
+function checkIntact(db: Sqlite): void {
+  const problems = integrityProblems(db);
+  if (problems.length > 0) {
+    throw new DatabaseDamagedError(
+      `The database fails its integrity check: ${problems.join('; ')}`,
+    );
+  }
 }
 
 /**
@@ -100,12 +111,13 @@ export async function openServiceDatabase(options: DatabaseOptions): Promise<Sql
       db = openDatabase(file);
       plan = planMigrations(db, migrations);
     }
-    if (plan.pending.length > 0) changes = await migrate(options, db, plan, changes);
-    const problems = integrityProblems(db);
-    if (problems.length > 0) {
-      throw new DatabaseDamagedError(
-        `The database fails its integrity check: ${problems.join('; ')}`,
-      );
+    // Checked before a migration too, so that a damaged database never gets a change: an update's
+    // trial that meets it fails with nothing to undo, and the current version, starting in its
+    // place, starts in safe mode (architecture §15).
+    checkIntact(db);
+    if (plan.pending.length > 0) {
+      changes = await migrate(options, db, plan, changes);
+      checkIntact(db);
     }
     await pruneCopies(dataDir, changes);
     return db;
@@ -389,7 +401,9 @@ async function makeCopy(db: Sqlite, dataDir: string, name: string): Promise<void
 
 /**
  * Copies NAME into the scratch file beside the database, and checks it there: it must be sound, and
- * hold no migration this server doesn't know. Returns the scratch file, through to the disk.
+ * hold no migration this server doesn't know. Returns the scratch file, through to the disk. A
+ * damaged copy is a DatabaseDamagedError, as the database would be: the database it would replace
+ * stays as it is, and the current version starts in safe mode (ADR 0002).
  */
 async function checkedCopy(options: DatabaseOptions, name: string): Promise<string> {
   const scratch = path.join(options.dataDir, SCRATCH_FILE);
@@ -399,13 +413,15 @@ async function checkedCopy(options: DatabaseOptions, name: string): Promise<stri
   try {
     check = openDatabase(scratch);
     const problems = integrityProblems(check);
-    if (problems.length > 0) throw new Error(`${name} is damaged: ${problems.join('; ')}`);
+    if (problems.length > 0) {
+      throw new DatabaseDamagedError(`${name} fails its integrity check: ${problems.join('; ')}`);
+    }
     planMigrations(check, options.migrations);
     closeDatabase(check);
   } catch (error) {
     if (check?.open) check.close();
     await removeDatabaseFiles(scratch);
-    throw error;
+    throw damageOf(error, name);
   }
   await syncToDisk(scratch);
   return scratch;

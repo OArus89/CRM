@@ -157,7 +157,8 @@ async function serverIsBack(since: number | null): Promise<boolean> {
     const { lastRestore } = await backupsList();
     return lastRestore !== null && lastRestore.at !== since;
   } catch (error) {
-    return endsSession(error);
+    // Back in safe mode, as the server is when the database it restored is damaged.
+    return endsSession(error) || isRefusal(error, 'SAFE_MODE');
   }
 }
 

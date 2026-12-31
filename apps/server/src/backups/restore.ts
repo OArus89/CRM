@@ -1,5 +1,11 @@
 import { carryOverOf, finishRestore, type CarryOver } from '@motoservice/api';
-import { closeDatabase, openDatabase, type Migration, type Sqlite } from '@motoservice/db';
+import {
+  closeDatabase,
+  openDatabase,
+  openDatabaseToRead,
+  type Migration,
+  type Sqlite,
+} from '@motoservice/db';
 import { access, mkdir, readdir, readFile, rename, rm, rmdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
@@ -316,14 +322,15 @@ export async function readCarryOver(
   const file = path.join(dataDir, BACKUPS_DIR, state.replaced, DATABASE_FILE);
   if (!(await exists(file))) return nothing;
   try {
-    const db = openDatabase(file);
+    // Read only, so that it stays as the restore set it aside, damaged or not, its WAL with it.
+    const db = openDatabaseToRead(file);
     try {
       const carryOver = carryOverOf(db, state.requestedBy?.deviceId ?? null);
       return state.newDevice === null
         ? carryOver
         : { ...carryOver, requestingDevice: state.newDevice };
     } finally {
-      closeDatabase(db);
+      db.close();
     }
   } catch (error) {
     log.warn(
@@ -389,15 +396,35 @@ export async function forgetRestore(
 }
 
 /**
+ * Concludes, as the server starts, the restore STATE that resumeRestore carried out: finishes it in
+ * the restored database (finishRestoreAtStart), or, in SAFE_MODE, which the restored database being
+ * damaged starts, gives it up. The DATABASE of safe mode is an empty one in memory: nothing of the
+ * restore goes into it.
+ */
+export async function concludeRestoreAtStart(options: {
+  readonly dataDir: string;
+  readonly database: Sqlite;
+  readonly state: RestoredState;
+  readonly version: string;
+  readonly launcher: DatabaseOptions['launcher'];
+  readonly safeMode: boolean;
+  readonly log: RestoreLog;
+  readonly now?: () => number;
+}): Promise<RestoredState | undefined> {
+  if (!options.safeMode) return finishRestoreAtStart(options);
+  await abandonRestore(options.dataDir, options.state, (options.now ?? Date.now)());
+  options.log.warn(
+    `The restore of ${options.state.backup} failed: the database it restored is damaged`,
+  );
+  return undefined;
+}
+
+/**
  * Gives up the restore STATE, whose files are in place, when the server finds the restored database
  * damaged as it starts (safe mode, architecture §15): says that it failed, and forgets it, so that
  * another backup can be restored. What it replaced stays in backups/replaced-<time>/.
  */
-export async function abandonRestore(
-  dataDir: string,
-  state: RestoredState,
-  now: number,
-): Promise<void> {
+async function abandonRestore(dataDir: string, state: RestoredState, now: number): Promise<void> {
   await writeResult(dataDir, {
     at: now,
     backup: state.backup,

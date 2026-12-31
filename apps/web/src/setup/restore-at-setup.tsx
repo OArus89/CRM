@@ -280,7 +280,7 @@ function RestoreForm({
 }
 
 /** The latest restore, which failed: only a failure matters on this page. */
-function LastRestoreFailed({
+export function LastRestoreFailed({
   restore,
   timeZone,
 }: {
@@ -328,6 +328,7 @@ function restoreFailure(error: Error): string | null {
   if (isRefusal(error, 'RATE_LIMITED')) {
     return plural(minutesToWait(error.retryAfterSeconds), ru.app.setup.rateLimited);
   }
+  if (isRefusal(error, 'SETUP_IN_PROGRESS')) return ru.app.setup.restore.inProgress;
   if (isRefusal(error, 'BACKUP_DAMAGED')) return text.damaged;
   if (isRefusal(error, 'BACKUP_BEFORE_SETUP')) return text.beforeSetup;
   if (isRefusal(error, 'BACKUP_NO_SPACE')) return text.noSpace;
