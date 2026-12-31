@@ -43,6 +43,13 @@ export const backupRestore = z
   .object({
     at: z.number().int().describe('When the restore finished or failed, in epoch milliseconds'),
     backupName: z.string().describe("The backup's name, as the list gave it"),
+    backupCreatedAt: z
+      .number()
+      .int()
+      .nullable()
+      .describe(
+        'When the backup was made, in epoch milliseconds, as its name says: the list may no longer hold it',
+      ),
     outcome: z
       .string()
       .describe(

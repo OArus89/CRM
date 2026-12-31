@@ -762,7 +762,10 @@ describe('startBackups', { timeout: 30_000 }, () => {
         reason: null,
       } as const;
 
-      expect(start({ lastRestore }).status().lastRestore).toEqual(lastRestore);
+      expect(start({ lastRestore }).status().lastRestore).toEqual({
+        ...lastRestore,
+        backupCreatedAt: Date.UTC(2026, 11, 30),
+      });
     });
   });
 });

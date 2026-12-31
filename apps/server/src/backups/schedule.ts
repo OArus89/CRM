@@ -165,6 +165,7 @@ export function startBackups(options: BackupsOptions): Backups {
   let lastFailure: { readonly at: number; readonly reason: BackupFailureReason } | null = null;
   // Once a restore is asked for, until the server restarts to carry it out: no backup starts.
   let restoring = false;
+  const lastRestore = options.lastRestore ?? null;
   const warnedAhead = new Set<string>();
 
   const exclusively = <T>(job: () => Promise<T>): Promise<T> => {
@@ -346,7 +347,10 @@ export function startBackups(options: BackupsOptions): Backups {
     status: () => ({
       lastFailure,
       retryAt: retry?.at ?? null,
-      lastRestore: options.lastRestore ?? null,
+      lastRestore:
+        lastRestore === null
+          ? null
+          : { ...lastRestore, backupCreatedAt: backupTimeOf(lastRestore.backup) ?? null },
     }),
     schedule: { dailyHour: hour, keptDaily: keep.daily, keptWeekly: keep.weekly },
     create: async (): Promise<BackupOutcome> => {

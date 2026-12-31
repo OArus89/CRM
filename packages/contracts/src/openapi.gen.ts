@@ -374,6 +374,8 @@ export interface components {
             at: number;
             /** @description The backup's name, as the list gave it */
             backupName: string;
+            /** @description When the backup was made, in epoch milliseconds, as its name says: the list may no longer hold it */
+            backupCreatedAt: number | null;
             /** @description restored or failed. A client treats an outcome it doesn't know like failed */
             outcome: string;
             /** @description Why it failed: check-failed when the backup failed its check, failed otherwise; null once restored. A client treats a reason it doesn't know like failed */

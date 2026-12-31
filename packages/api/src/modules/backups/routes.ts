@@ -214,6 +214,7 @@ function restoreOf(result: RestoreResult) {
   return {
     at: result.at,
     backupName: result.backup,
+    backupCreatedAt: result.backupCreatedAt,
     outcome: result.outcome,
     reason: result.reason,
   };

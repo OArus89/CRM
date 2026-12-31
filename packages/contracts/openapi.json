@@ -376,6 +376,13 @@
             "type": "string",
             "description": "The backup's name, as the list gave it"
           },
+          "backupCreatedAt": {
+            "nullable": true,
+            "description": "When the backup was made, in epoch milliseconds, as its name says: the list may no longer hold it",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
           "outcome": {
             "type": "string",
             "description": "restored or failed. A client treats an outcome it doesn't know like failed"
@@ -389,6 +396,7 @@
         "required": [
           "at",
           "backupName",
+          "backupCreatedAt",
           "outcome",
           "reason"
         ]

@@ -77,6 +77,8 @@ export type RestoreRequestOutcome =
 export interface RestoreResult {
   readonly at: number;
   readonly backup: string;
+  /** When the backup was made, as its name says; null for a name that says nothing. */
+  readonly backupCreatedAt: number | null;
   readonly outcome: 'restored' | 'failed';
   /** Why it failed: the backup failed its check, or anything else. Null once restored. */
   readonly reason: 'check-failed' | 'failed' | null;

@@ -47,7 +47,7 @@ test.describe('on a server of its own', () => {
     await setUp(page, freshServer);
     const made = await frontDesk.post(`${base}/api/v1/backups`);
     expect(made.status()).toBe(200);
-    const { name } = (await made.json()) as { name: string };
+    const { name, createdAt } = (await made.json()) as { name: string; createdAt: number };
 
     // Two PCs paired once the backup was made, which the restored data never knew.
     const office = await pairedPc(browser, frontDesk, base, 'Office');
@@ -85,6 +85,7 @@ test.describe('on a server of its own', () => {
       };
       expect(list.lastRestore).toMatchObject({
         backupName: name,
+        backupCreatedAt: createdAt,
         outcome: 'restored',
         reason: null,
       });

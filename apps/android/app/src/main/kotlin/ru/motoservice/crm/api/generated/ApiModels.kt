@@ -76,6 +76,11 @@ data class BackupRestore(
      */
     val backupName: String,
     /**
+     * When the backup was made, in epoch milliseconds, as its name says: the list may no longer
+     * hold it
+     */
+    val backupCreatedAt: Long?,
+    /**
      * restored or failed. A client treats an outcome it doesn't know like failed
      */
     val outcome: String,

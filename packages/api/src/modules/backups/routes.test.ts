@@ -37,6 +37,7 @@ const ARCHIVE = 'archive data';
 const LAST_RESTORE: RestoreResult = {
   at: TEST_NOW - 120_000,
   backup: OLDER.name,
+  backupCreatedAt: OLDER.createdAt,
   outcome: 'failed',
   reason: 'check-failed',
 };
@@ -140,6 +141,7 @@ describe('GET /api/v1/backups', () => {
       lastRestore: {
         at: TEST_NOW - 120_000,
         backupName: OLDER.name,
+        backupCreatedAt: OLDER.createdAt,
         outcome: 'failed',
         reason: 'check-failed',
       },
