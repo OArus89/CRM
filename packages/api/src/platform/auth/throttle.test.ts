@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GuessThrottle } from './throttle.ts';
+import { addressKeyOf, GuessThrottle } from './throttle.ts';
 
 const MINUTE = 60_000;
 
@@ -48,5 +48,45 @@ describe('GuessThrottle', () => {
 
     expect(throttle.blockedFor(['device-b'], 0)).toBe(0);
     expect(throttle.blockedFor(['device-b', 'address'], 0)).toBe(MINUTE);
+  });
+});
+
+describe('addressKeyOf', () => {
+  it('counts an IPv6 address by its /64, however it is written', () => {
+    const sameNetwork = [
+      '2001:db8:1:2::7',
+      '2001:0db8:0001:0002:a:b:c:d',
+      '2001:DB8:1:2:0:0:0:1',
+      '2001:db8:1:2::',
+      '2001:db8:1:2:a:b:192.0.2.1',
+    ];
+
+    expect(new Set(sameNetwork.map(addressKeyOf))).toEqual(new Set(['2001:db8:1:2::/64']));
+    expect(addressKeyOf('2001:db8:1:3::7')).toBe('2001:db8:1:3::/64');
+    expect(addressKeyOf('fe80::1%eth0')).toBe('fe80:0:0:0::/64');
+    expect(addressKeyOf('64:ff9b::192.0.2.1')).toBe('64:ff9b:0:0::/64');
+    expect(addressKeyOf('::1')).toBe('0:0:0:0::/64');
+  });
+
+  it('counts an IPv4-mapped address as its IPv4 address, and an IPv4 address as it is', () => {
+    expect(addressKeyOf('::ffff:192.168.1.5')).toBe('192.168.1.5');
+    expect(addressKeyOf('::FFFF:c0a8:105')).toBe('192.168.1.5');
+    expect(addressKeyOf('0:0:0:0:0:ffff:192.168.1.5')).toBe('192.168.1.5');
+    expect(addressKeyOf('192.168.1.5')).toBe('192.168.1.5');
+  });
+
+  it('leaves what is no address as it is', () => {
+    const notAddresses = [
+      '',
+      'localhost',
+      '1:2:3',
+      '1::2::3',
+      '1:2:3:4:5:6:7:8:9',
+      '1:2:3:4:5:6:7::8',
+    ];
+
+    for (const text of [...notAddresses, '::ffff:1.2.3.400', 'g::1', ':::']) {
+      expect(addressKeyOf(text)).toBe(text);
+    }
   });
 });

@@ -15,7 +15,7 @@ import {
   SESSION_COOKIE,
   setCookie,
 } from '../../platform/auth/credentials.ts';
-import { GuessThrottle } from '../../platform/auth/throttle.ts';
+import { addressKeyOf, GuessThrottle } from '../../platform/auth/throttle.ts';
 import { ApiError } from '../../platform/errors.ts';
 import { setUp, setupStage } from './set-up.ts';
 
@@ -85,7 +85,7 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
       }
 
       // After the checks above, so that their answers can't tell whether the code was right.
-      const addressKey = [request.ip];
+      const addressKey = [addressKeyOf(request.ip)];
       const wait = byAddress.blockedFor(addressKey, now);
       if (wait > 0) {
         void reply.header('retry-after', String(Math.ceil(wait / 1000)));

@@ -18,7 +18,7 @@ import {
   SESSION_COOKIE,
   setCookie,
 } from '../../platform/auth/credentials.ts';
-import { GuessThrottle } from '../../platform/auth/throttle.ts';
+import { addressKeyOf, GuessThrottle } from '../../platform/auth/throttle.ts';
 import { ApiError } from '../../platform/errors.ts';
 
 const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
@@ -52,7 +52,7 @@ export const authRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clock, 
         throw new ApiError('DEVICE_NOT_PAIRED', 401, 'Sign in on a paired device');
       }
       const deviceKey = [device.id];
-      const addressKey = [request.ip];
+      const addressKey = [addressKeyOf(request.ip)];
       const wait = Math.max(
         byDevice.blockedFor(deviceKey, now),
         byAddress.blockedFor(addressKey, now),
