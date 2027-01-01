@@ -15,7 +15,7 @@ import {
   isBackedUpFolder,
   isBackedUpPath,
   MANIFEST_ENTRY,
-  manifestSchema,
+  parseManifest,
   type BackupManifest,
 } from './manifest.ts';
 import { describeFolder } from './tree.ts';
@@ -60,9 +60,17 @@ export const MAX_PROBLEMS = 20;
 /** The most of a path a problem shows: a path in an archive can take a megabyte. */
 const MAX_SHOWN = 200;
 
+/** The most a problem takes: one can quote what a backup's database holds, such as its tables. */
+const MAX_PROBLEM_CHARACTERS = 500;
+
+/** TEXT, cut short after MAX characters. */
+function cut(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, max)}...`;
+}
+
 /** ENTRY as a problem shows it: cut short after MAX_SHOWN characters. */
 function shown(entry: string): string {
-  return entry.length <= MAX_SHOWN ? entry : `${entry.slice(0, MAX_SHOWN)}...`;
+  return cut(entry, MAX_SHOWN);
 }
 
 /** How unpackBackup and readManifest bound what they read. */
@@ -182,12 +190,7 @@ export async function readManifest(
         `its manifest takes ${first.value.size} bytes, more than a manifest may (${maxManifestBytes})`,
       );
     }
-    const text = await first.value.text();
-    try {
-      return manifestSchema.parse(JSON.parse(text));
-    } catch (error) {
-      throw new BackupError(`its manifest can't be read: ${String(error)}`);
-    }
+    return parseManifest(await first.value.text());
   } catch (error) {
     throw isUnreadable(error) ? new BackupError(`it can't be read: ${String(error)}`) : error;
   } finally {
@@ -205,28 +208,33 @@ function isUnreadable(error: unknown): boolean {
  * Checks an unpacked backup: its manifest; each file it lists, there with its size and SHA-256,
  * and nothing else; then its database, which must suit MIGRATIONS (none newer, none changed) and
  * pass `PRAGMA integrity_check` and `foreign_key_check`. Opening the database for the check turns
- * on WAL in the copy, as the server does with its own. It lists at most MAX_PROBLEMS problems, then
- * how many more it found.
+ * on WAL in the copy, as the server does with its own. It lists at most MAX_PROBLEMS problems, each
+ * cut short after MAX_PROBLEM_CHARACTERS, then how many more it found.
  */
 export async function checkUnpacked(
   unpacked: string,
   migrations: readonly Migration[],
 ): Promise<BackupCheck> {
-  let manifest: BackupManifest;
-  try {
-    const text = await readFile(path.join(unpacked, MANIFEST_ENTRY), 'utf8');
-    manifest = manifestSchema.parse(JSON.parse(text));
-  } catch (error) {
-    return { problems: [`its manifest is missing or can't be read: ${String(error)}`] };
-  }
-
   const problems: string[] = [];
   let more = 0;
   const note = (problem: string) => {
-    if (problems.length < MAX_PROBLEMS) problems.push(problem);
+    if (problems.length < MAX_PROBLEMS) problems.push(cut(problem, MAX_PROBLEM_CHARACTERS));
     else more += 1;
   };
   const reported = () => (more === 0 ? problems : [...problems, `and ${more} more`]);
+
+  let manifest: BackupManifest;
+  try {
+    manifest = parseManifest(await readFile(path.join(unpacked, MANIFEST_ENTRY), 'utf8'));
+  } catch (error) {
+    note(
+      error instanceof BackupError
+        ? error.message
+        : `its manifest is missing or can't be read: ${String(error)}`,
+    );
+    return { problems: reported() };
+  }
+
   let described: Awaited<ReturnType<typeof describeFolder>>;
   try {
     described = await describeFolder(unpacked, [MANIFEST_ENTRY]);
@@ -235,7 +243,8 @@ export async function checkUnpacked(
     // server's.
     const code = (error as NodeJS.ErrnoException).code;
     if (code !== 'EACCES' && code !== 'EPERM') throw error;
-    return { manifest, problems: [`its files can't be read: ${String(error)}`] };
+    note(`its files can't be read: ${String(error)}`);
+    return { manifest, problems: reported() };
   }
   const { files, others } = described;
   const found = new Map(files.map((entry) => [entry.path, entry]));

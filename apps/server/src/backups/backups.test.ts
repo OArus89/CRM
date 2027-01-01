@@ -19,7 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CHANGES_FILE, COPIES_DIR } from '../database/changes.ts';
 import { DATABASE_FILE, openServiceDatabase } from '../database/open.ts';
 import { createBackup } from './create.ts';
-import { BackupError, BACKUPS_DIR, manifestSchema } from './manifest.ts';
+import { BackupError, BACKUPS_DIR, manifestSchema, parseManifest } from './manifest.ts';
 import {
   concludeRestoreAtStart,
   finishRestoreAtStart,
@@ -495,6 +495,35 @@ describe('verifyBackup', () => {
     await expect(readFile(path.join(dataDir, 'escaped'))).rejects.toThrow(/ENOENT/);
   });
 
+  it('cuts short a problem that quotes its database, such as the name of a migration', async () => {
+    const { file } = await backup();
+    const tampered = await tamper(file, async (dir) => {
+      const databaseFile = path.join(dir, 'database.db');
+      const db = openDatabase(databaseFile);
+      try {
+        db.prepare('UPDATE schema_migrations SET tag = ? WHERE position = 1').run('x'.repeat(1000));
+      } finally {
+        closeDatabase(db);
+      }
+      // The manifest lists the database as it now is, so that the check gets as far as opening it.
+      const manifestFile = path.join(dir, 'manifest.json');
+      const manifest = manifestSchema.parse(JSON.parse(await readFile(manifestFile, 'utf8')));
+      const bytes = await readFile(databaseFile);
+      const sha256 = createHash('sha256').update(bytes).digest('hex');
+      const files = manifest.files.map((entry) =>
+        entry.path === 'database.db' ? { ...entry, size: bytes.length, sha256 } : entry,
+      );
+      await writeFile(manifestFile, JSON.stringify({ ...manifest, files }));
+    });
+
+    const { problems } = await check(tampered);
+
+    expect(problems).toEqual([
+      expect.stringMatching(/^its database can't be used: The database's migration 1 is x+\.\.\.$/),
+    ]);
+    expect(problems[0]).toHaveLength(503);
+  });
+
   it('lists at most its limit of problems, each path cut short, and counts the rest', async () => {
     const { file } = await backup();
     const long = `attachments/${'a'.repeat(300)}`;
@@ -560,7 +589,7 @@ describe('verifyBackup', () => {
     const { manifest, problems } = await check(tampered);
 
     expect(manifest).toBeUndefined();
-    expect(problems[0]).toMatch(/^its manifest is missing or can't be read: /);
+    expect(problems).toEqual([expect.stringMatching(/^its manifest can't be read: format: /)]);
   });
 });
 
@@ -1289,5 +1318,40 @@ describe('the manifest', () => {
     );
 
     expect(read).toEqual(manifest);
+  });
+
+  it('refuses, before it parses it, a manifest with more objects than one of its length can hold', () => {
+    const parse = vi.spyOn(JSON, 'parse');
+    try {
+      expect(() => parseManifest(`{"files":[${'{},'.repeat(999)}{}]}`)).toThrow(
+        /^its manifest holds 1002 objects and arrays, more than the 49 a manifest of 3011 characters can$/,
+      );
+      expect(parse).not.toHaveBeenCalled();
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it('names the first file its manifest lists wrongly, however many there are', () => {
+    const file = { path: 'install-id', size: 1, sha256: '0'.repeat(64) };
+    const manifest = {
+      format: 1,
+      appVersion: '1.0.0',
+      schemaVersion: 1,
+      createdAt: NOW,
+      files: Array.from({ length: 1000 }, () => file),
+    };
+
+    expect(() => parseManifest(JSON.stringify(manifest))).toThrow(
+      /^its manifest can't be read: files\.0\.path: not a path a backup holds$/,
+    );
+    // Nor does any path or version take more than its share.
+    const long = { ...file, path: `attachments/${'a'.repeat(1024)}` };
+    expect(() => parseManifest(JSON.stringify({ ...manifest, files: [long] }))).toThrow(
+      /^its manifest can't be read: files\.0\.path: /,
+    );
+    expect(() =>
+      parseManifest(JSON.stringify({ ...manifest, files: [], appVersion: 'v'.repeat(101) })),
+    ).toThrow(/^its manifest can't be read: appVersion: /);
   });
 });
