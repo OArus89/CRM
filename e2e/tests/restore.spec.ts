@@ -338,7 +338,7 @@ for (const { title, answer, message } of restarts) {
 test.describe('on the clock of the PC, which the safe-mode page shows', () => {
   test.use({ timezoneId: TIME_ZONE });
 
-  test('back in safe mode, as a damaged restored database leaves it, the page opens on the safe-mode page', async ({
+  test('back in safe mode, as a damaged restored database leaves it, the page opens on the safe-mode sign-in', async ({
     page,
   }) => {
     await listWithOneBackup(page, () => RESTORED_BEFORE);
@@ -352,7 +352,8 @@ test.describe('on the clock of the PC, which the safe-mode page shows', () => {
       fill(text.restarting, { dateTime }),
     );
 
-    // Back in safe mode: every route under /api/ but meta and those that restore says SAFE_MODE.
+    // Back in safe mode: every route under /api/ but meta and the setup's state says SAFE_MODE,
+    // as to the app.
     await page.unroute('**/api/v1/backups');
     await page.route('**/api/v1/**', (route) => {
       const { pathname } = new URL(route.request().url());
@@ -363,15 +364,32 @@ test.describe('on the clock of the PC, which the safe-mode page shows', () => {
       if (pathname === '/api/v1/setup/backups') {
         return route.fulfill({ json: { backups: [BACKUP], lastRestore: FAILED_NOW } });
       }
+      // The empty database's owner, who must choose a password, as on a new server.
+      if (pathname === '/api/v1/auth/sign-in') {
+        return route.fulfill({
+          json: {
+            user: { id: 'admin', login: 'admin', displayName: 'Admin' },
+            permissions: ['backups.restore'],
+            expiresAt: Date.now() + 3_600_000,
+            passwordChangeRequired: true,
+          },
+        });
+      }
       return route.fulfill({
         status: 503,
         json: { error: { code: 'SAFE_MODE', message: 'SAFE_MODE' } },
       });
     });
 
+    // Signing in as admin there leads to the restore page, which says how the restore failed.
     await expect(heading(page, ru.app.setup.restore.safeModeHeading)).toBeVisible({
       timeout: 10_000,
     });
+    await expect(page.getByText(ru.app.setup.restore.safeModeSignIn)).toBeVisible();
+    await page.getByLabel(ru.app.auth.signIn.login).fill('admin');
+    await page.getByLabel(ru.app.auth.signIn.password).fill('admin');
+    await page.getByRole('button', { name: ru.app.auth.signIn.submit }).click();
+    await expect(page.getByText(ru.app.setup.restore.safeModeKept)).toBeVisible();
     await expect(page.getByRole('alert')).toHaveText(
       fill(ru.app.setup.restore.lastFailed, {
         backup: dateTime,

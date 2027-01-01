@@ -7,6 +7,9 @@ import { heading, scrollsSideways } from '../helpers.ts';
 const CHROME_ON_WINDOWS =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36';
 
+/** What Firefox on Linux says of itself: the owner's PC, told apart from the new one by it. */
+const FIREFOX_ON_LINUX = 'Mozilla/5.0 (X11; Linux x86_64; rv:141.0) Gecko/20100101 Firefox/141.0';
+
 /**
  * A new PC: a browser of its own that has never reached the server, as wide as PAGE, and Chrome on
  * Windows by what it says.
@@ -70,8 +73,9 @@ function refuse(route: Route, status: number, code: string, headers: Record<stri
 }
 
 test.describe('on a server of its own', () => {
-  // Each test sets up its own server, so that the codes it asks for replace no other test's.
-  test.use({ storageState: NEW_PC, signedIn: false });
+  // Each test sets up its own server, so that the codes it asks for replace no other test's. The
+  // owner's PC, which setting up pairs, is named by what it says, apart from the new PC.
+  test.use({ storageState: NEW_PC, signedIn: false, userAgent: FIREFOX_ON_LINUX });
 
   test('a new PC pairs by signing in, and the owner revokes it, which signs it out', async ({
     page,

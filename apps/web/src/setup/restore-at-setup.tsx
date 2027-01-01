@@ -1,7 +1,6 @@
 // Types only from contracts: its zod schemas, which the page never needs, would load zod.
 import type { Backup, BackupRestore } from '@motoservice/contracts';
-import { canonicalCode, DEVICE_NAME_MAX_LENGTH, SETUP_CODE_GROUPS } from '@motoservice/domain';
-import { fill, formatDateTime, formatFileSize, plural, ru } from '@motoservice/i18n';
+import { fill, formatDateTime, formatFileSize, ru } from '@motoservice/i18n';
 import { Alert, Button, Field, Input, Radio, Select } from '@motoservice/ui';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
@@ -16,10 +15,8 @@ import {
   uploadBackupAtSetup,
 } from '../api/setup.ts';
 import { AuthPage } from '../auth/auth-page.tsx';
-import { minutesToWait } from '../auth/sign-in-form.tsx';
 import { Restarting } from '../backups/restarting.tsx';
 import { browserTimeZone } from './time-zones.ts';
-import { typedCode } from './typed-code.ts';
 
 /** How often a page in safe mode asks whether the server has left it, as another PC restored. */
 const SAFE_MODE_POLL_MS = 5_000;
@@ -34,10 +31,10 @@ interface Restart {
 const RESTORING_KEY = ['setup', 'restoring'] as const;
 
 /**
- * Restoring a backup with the setup code (architecture §15): on a server in SAFE_MODE, which found
- * its database damaged, or in place of the setup, on a server that replaces another, with ON_BACK
- * back to the setup. The server pairs this PC in the restored data, restarts, and the page opens
- * again once it is back, to sign in with an account of the backup's.
+ * Restoring a backup, signed in as the owner a new server makes (architecture §15): on a server in
+ * SAFE_MODE, which found its database damaged, or in place of the setup, on a server that replaces
+ * another, with ON_BACK back to the setup. The server pairs this PC in the restored data, restarts,
+ * and the page opens again once it is back, to sign in with an account of the backup's.
  */
 export function RestoreAtSetup({
   safeMode,
@@ -103,7 +100,6 @@ export function RestoreAtSetup({
               {list.data.backups.length === 0 && <p className="text-sm">{text.none}</p>}
               <RestoreForm
                 backups={list.data.backups}
-                safeMode={safeMode}
                 timeZone={timeZone}
                 onRestarting={(message) =>
                   // The latest restore as the list gave it when the server took this one.
@@ -138,8 +134,6 @@ export function RestoreAtSetup({
 }
 
 interface Mistakes {
-  readonly code?: string;
-  readonly deviceName?: string;
   readonly file?: string;
 }
 
@@ -151,10 +145,8 @@ type Step =
   | { readonly kind: 'sending'; readonly sent: number; readonly total: number }
   | { readonly kind: 'restoring' };
 
-/** A restore asked for with CODE, for this PC named DEVICE_NAME, of the backup FROM. */
+/** A restore asked for, of the backup FROM. */
 interface Asked {
-  readonly code: string;
-  readonly deviceName: string;
   readonly from:
     | { readonly kind: 'server'; readonly backup: Backup }
     | { readonly kind: 'file'; readonly file: File };
@@ -162,12 +154,10 @@ interface Asked {
 
 function RestoreForm({
   backups,
-  safeMode,
   timeZone,
   onRestarting,
 }: {
   readonly backups: readonly Backup[];
-  readonly safeMode: boolean;
   readonly timeZone: string;
   readonly onRestarting: (message: string) => void;
 }) {
@@ -184,8 +174,6 @@ function RestoreForm({
   const from: Source = kept.length === 0 ? 'file' : source;
   const [backupName, setBackupName] = useState(kept[0]?.name ?? '');
   const [file, setFile] = useState<File | null>(null);
-  const [code, setCode] = useState('');
-  const [deviceName, setDeviceName] = useState('');
   const [mistakes, setMistakes] = useState<Mistakes>({});
   // Counts the checks that found mistakes, each of which moves the focus to the first of them.
   const [checks, setChecks] = useState(0);
@@ -200,7 +188,7 @@ function RestoreForm({
       if (asked.from.kind === 'file') {
         const total = asked.from.file.size;
         setStep({ kind: 'sending', sent: 0, total });
-        ({ backup } = await uploadBackupAtSetup(asked.from.file, asked.code, (sent) => {
+        ({ backup } = await uploadBackupAtSetup(asked.from.file, (sent) => {
           setStep({ kind: 'sending', sent, total });
         }));
         // On the server now: should the restore be refused, it is there to choose, not to send again.
@@ -213,11 +201,8 @@ function RestoreForm({
         backup = asked.from.backup;
       }
       setStep({ kind: 'restoring' });
-      await restoreAtSetup({
-        code: asked.code,
-        backup: backup.name,
-        device: { name: asked.deviceName },
-      });
+      // The server names this PC in the restored data by its browser and system.
+      await restoreAtSetup({ backup: backup.name });
       return backup;
     },
     onSuccess: (backup) => {
@@ -229,10 +214,6 @@ function RestoreForm({
       if (isRefusal(error, 'CONFLICT')) onRestarting(ru.app.backups.restore.pending);
       // Gone since the list showed it: the list says what is there now.
       if (isRefusal(error, 'NOT_FOUND')) void queryClient.invalidateQueries(setupBackupsQuery);
-      if (isRefusal(error, 'INVALID_SETUP_CODE')) {
-        setMistakes({ code: ru.app.setup.code.wrong });
-        setChecks((count) => count + 1);
-      }
       // Set up meanwhile, or no longer in the mode this page was for: the gate asks again.
       if (isRefusal(error, 'ALREADY_SET_UP') || isRefusal(error, 'SAFE_MODE')) {
         void queryClient.invalidateQueries(setupQuery);
@@ -260,10 +241,6 @@ function RestoreForm({
         event.preventDefault();
         const found: Mistakes = {
           ...(from === 'file' && file === null && { file: text.fileRequired }),
-          ...(canonicalCode(code, SETUP_CODE_GROUPS) === undefined && {
-            code: ru.app.setup.code.incomplete,
-          }),
-          ...(deviceName.trim() === '' && { deviceName: ru.app.form.required }),
         };
         setMistakes(found);
         if (Object.keys(found).length > 0) {
@@ -272,9 +249,9 @@ function RestoreForm({
         }
         if (restoring.isPending) return;
         if (from === 'file') {
-          if (file !== null) restoring.mutate({ code, deviceName, from: { kind: 'file', file } });
+          if (file !== null) restoring.mutate({ from: { kind: 'file', file } });
         } else if (chosen !== undefined) {
-          restoring.mutate({ code, deviceName, from: { kind: 'server', backup: chosen } });
+          restoring.mutate({ from: { kind: 'server', backup: chosen } });
         }
       }}
     >
@@ -348,46 +325,6 @@ function RestoreForm({
             )}
           </Field>
         )}
-        <Field
-          label={ru.app.setup.code.label}
-          hint={safeMode ? text.safeModeCodeHint : ru.app.setup.code.hint}
-          error={mistakes.code}
-        >
-          {(control) => (
-            <Input
-              {...control}
-              name="code"
-              value={code}
-              onChange={(event) => {
-                setCode(typedCode(event.target.value, SETUP_CODE_GROUPS));
-                setMistakes((before) => ({ ...before, code: undefined }));
-              }}
-              autoComplete="off"
-              autoCapitalize="characters"
-              spellCheck={false}
-              className="font-mono text-lg tracking-widest"
-            />
-          )}
-        </Field>
-        <Field
-          label={ru.app.setup.workshop.device}
-          hint={ru.app.setup.workshop.deviceHint}
-          error={mistakes.deviceName}
-        >
-          {(control) => (
-            <Input
-              {...control}
-              name="deviceName"
-              value={deviceName}
-              onChange={(event) => {
-                setDeviceName(event.target.value);
-                setMistakes((before) => ({ ...before, deviceName: undefined }));
-              }}
-              autoComplete="off"
-              maxLength={DEVICE_NAME_MAX_LENGTH}
-            />
-          )}
-        </Field>
         {restoring.isPending && step?.kind === 'sending' && (
           <Sending sent={step.sent} total={step.total} />
         )}
@@ -475,16 +412,12 @@ async function serverIsBack(since: number | null): Promise<boolean> {
 
 /**
  * Why the server took no backup file in, or that the connection broke, so that it took none.
- * Nothing for a wrong code, which shows at its field, nor for what makes the gate ask again.
+ * Nothing for what makes the gate ask again.
  */
 function uploadFailure(error: Error): string | null {
   const text = ru.app.setup.restore;
   if (error instanceof ServerUnreachableError) return text.fileUnreachable;
-  if (isRefusal(error, 'INVALID_SETUP_CODE')) return null;
   if (isRefusal(error, 'ALREADY_SET_UP') || isRefusal(error, 'SAFE_MODE')) return null;
-  if (isRefusal(error, 'RATE_LIMITED')) {
-    return plural(minutesToWait(error.retryAfterSeconds), ru.app.setup.rateLimited);
-  }
   if (isRefusal(error, 'BACKUP_DAMAGED')) return text.fileDamaged;
   if (isRefusal(error, 'BACKUP_BEFORE_SETUP')) return ru.app.backups.restore.beforeSetup;
   if (isRefusal(error, 'BACKUP_TOO_NEW')) return ru.app.backups.restore.tooNew;
@@ -500,16 +433,12 @@ function uploadFailure(error: Error): string | null {
 
 /**
  * Why the server took no restore, or that it didn't answer, so it may have taken one. Nothing for
- * a wrong code, which shows at its field, nor for what makes the gate ask again.
+ * what makes the gate ask again.
  */
 function restoreFailure(error: Error): string | null {
   const text = ru.app.backups.restore;
   if (error instanceof ServerUnreachableError) return text.unreachable;
-  if (isRefusal(error, 'INVALID_SETUP_CODE')) return null;
   if (isRefusal(error, 'ALREADY_SET_UP') || isRefusal(error, 'SAFE_MODE')) return null;
-  if (isRefusal(error, 'RATE_LIMITED')) {
-    return plural(minutesToWait(error.retryAfterSeconds), ru.app.setup.rateLimited);
-  }
   if (isRefusal(error, 'SETUP_IN_PROGRESS')) return ru.app.setup.restore.inProgress;
   if (isRefusal(error, 'BACKUP_DAMAGED')) return text.damaged;
   if (isRefusal(error, 'BACKUP_BEFORE_SETUP')) return text.beforeSetup;

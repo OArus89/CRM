@@ -479,6 +479,31 @@ request.on("error", () => {});
 ' "$1" "$2" || true
 }
 
+# Where the server on HOST and PORT stands with its setup (architecture §6, First run, and §15):
+# needed, safe-mode or done, or nothing while it doesn't answer: setup_state HOST PORT
+setup_state() {
+  read_data_file tls/ca/ca.crt 2>/dev/null | js '
+import https from "node:https";
+import { text } from "node:stream/consumers";
+const [host, port] = process.argv.slice(1);
+const ca = await text(process.stdin);
+if (ca === "") process.exit(0);
+const request = https.get({ host, port: Number(port), path: "/api/v1/setup", ca, timeout: 3000 }, (response) => {
+  let body = "";
+  response.setEncoding("utf8");
+  response.on("data", (chunk) => (body += chunk));
+  response.on("end", () => {
+    try {
+      const state = JSON.parse(body);
+      console.log(state.safeMode === true ? "safe-mode" : state.needed === true ? "needed" : "done");
+    } catch {}
+  });
+});
+request.on("timeout", () => request.destroy());
+request.on("error", () => {});
+' "$1" "$2" || true
+}
+
 # Restarts the service and waits until the launcher has made VERSION current and it answers on
 # HOST and PORT: start_and_wait VERSION HOST PORT. Sets outcome to ready, rolled-back (VERSION
 # failed, and the launcher went back to $current), crashed (systemd had to start the launcher
@@ -920,11 +945,16 @@ for host in "${hosts[@]}"; do
   echo "  CRM               $(site_url https "$host" "$https_port")"
 done
 echo "Workshop certificate SHA-256: $fingerprint"
-# A server that is not set up yet keeps its one-time setup code in its data folder until the first
-# PC sets it up (architecture §6, First run).
-setup_code=$(read_data_file setup-code 2>/dev/null) || setup_code=
-if [[ $setup_code =~ ^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$ ]]; then
-  echo "Setup code: $setup_code"
-  echo "  On the first PC, open the CRM and set up the workshop with it."
-fi
+# A new server sets itself up with the owner admin, whose password is admin, until that owner
+# chooses another (architecture §6, First run); safe mode offers a restore to that owner (§15).
+case $(setup_state "$probe_host" "$https_port") in
+  needed)
+    echo "First sign-in: login admin, password admin."
+    echo "  On the first PC, open the CRM and sign in with them: it then asks for a new password."
+    ;;
+  safe-mode)
+    echo "Safe mode: the database is damaged."
+    echo "  On a PC, open the CRM, sign in as admin with the password admin, and restore a backup."
+    ;;
+esac
 echo "Log: journalctl -u motoservice"

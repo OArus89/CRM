@@ -138,7 +138,7 @@ data class ApiError(
     data class Error(
         /**
          * A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED,
-         * DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, INVALID_PAIRING_CODE,
+         * DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, PASSWORD_CHANGE_REQUIRED, INVALID_PAIRING_CODE,
          * WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, SAFE_MODE, NOT_FOUND,
          * CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED,
          * BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_EXISTS, WRONG_PASSWORD,
@@ -331,6 +331,12 @@ data class Session(
      * When the session ends at the latest, in epoch milliseconds. It also ends after a time unused.
      */
     val expiresAt: Long,
+    /**
+     * Whether the user must choose a new password before anything else: the owner a new server
+     * makes with the default password, until they finish the setup (POST /setup/finish). Until then
+     * every other route answers PASSWORD_CHANGE_REQUIRED. Older servers send none.
+     */
+    val passwordChangeRequired: Boolean? = null,
 ) {
     @Serializable
     data class User(
@@ -373,9 +379,47 @@ data class SetupDeviceInput(
 )
 
 @Serializable
+data class SetupFinishRequestInput(
+    val workshop: Workshop,
+    /**
+     * The owner who finishes the setup: the new password, in place of the default one, and the name
+     * and login they keep
+     */
+    val owner: Owner,
+) {
+    @Serializable
+    data class Workshop(
+        val name: String,
+        /**
+         * An IANA time zone, such as Europe/Moscow: the workshop shows its times in it
+         */
+        val timezone: String,
+    )
+
+    /**
+     * The owner who finishes the setup: the new password, in place of the default one, and the name
+     * and login they keep
+     */
+    @Serializable
+    data class Owner(
+        /**
+         * How the CRM names the owner
+         */
+        val displayName: String,
+        /**
+         * Letters of any script, digits, and . _ - @. The server keeps it in lowercase, and signing
+         * in ignores case.
+         */
+        val login: String,
+        val password: String,
+    )
+}
+
+@Serializable
 data class SetupRequestInput(
     /**
-     * The setup code, such as 7KQ4-M2XD-9H3B, in any case and with or without its hyphens
+     * The setup code, such as 7KQ4-M2XD-9H3B. Servers no longer make one: this request is always
+     * refused.
      */
     val code: String,
     val workshop: Workshop,
@@ -409,7 +453,9 @@ data class SetupRequestInput(
 @Serializable
 data class SetupRestoreDeviceInput(
     /**
-     * A name for the PC that asks for the restore: the restored data pairs it as a new device
+     * A name for the PC that asks for the restore: the restored data pairs it as a new device.
+     * Without a device, the server names the PC from its browser and system, such as Chrome ·
+     * Windows.
      */
     val name: String,
 )
@@ -417,14 +463,14 @@ data class SetupRestoreDeviceInput(
 @Serializable
 data class SetupRestoreRequestInput(
     /**
-     * The setup code, such as 7KQ4-M2XD-9H3B, in any case and with or without its hyphens
+     * The setup code, which servers no longer make: ignored, if sent
      */
-    val code: String,
+    val code: String? = null,
     /**
      * The backup's name, as the list gives it
      */
     val backup: String,
-    val device: SetupRestoreDeviceInput,
+    val device: SetupRestoreDeviceInput? = null,
 )
 
 @Serializable
@@ -444,8 +490,14 @@ data class SetupResult(
      */
     val expiresAt: Long,
     /**
-     * The owner's recovery code, such as 7KQ4-M2XD-9H3B-0PWE-5RNA: shown this once and never again,
-     * for the owner to keep in case the password is lost. The server keeps only its hash.
+     * Whether the user must choose a new password before anything else: the owner a new server
+     * makes with the default password, until they finish the setup (POST /setup/finish). Until then
+     * every other route answers PASSWORD_CHANGE_REQUIRED. Older servers send none.
+     */
+    val passwordChangeRequired: Boolean? = null,
+    /**
+     * The owner's recovery code, such as 7KQ4-M2XD-9H3B-0PWE-5RNA. Servers no longer set up with
+     * POST /setup, so no answer carries one.
      */
     val recoveryCode: String,
 ) {
@@ -463,14 +515,16 @@ data class SetupResult(
 @Serializable
 data class SetupState(
     /**
-     * Whether the server still waits to be set up. Until it is, nobody can sign in, and the first
-     * PC sets it up with the setup code.
+     * Whether the server still waits for its owner to finish the setup. A new server sets itself up
+     * at its first start, with the owner admin, whose password is admin. Until that owner chooses
+     * another (POST /setup/finish), signing in as admin / admin is how to reach it.
      */
     val needed: Boolean,
     /**
      * Whether the server runs in safe mode: it found its database damaged as it started, so it
-     * serves none of the workshop's data and offers only to restore a backup (POST /setup/restore).
-     * It then waits to be set up as well, but refuses a setup.
+     * serves none of the workshop's data and offers only to restore a backup (POST /setup/restore),
+     * which a PC signed in as admin / admin asks for. It then waits to be set up as well, but
+     * refuses to finish a setup.
      */
     val safeMode: Boolean,
 )
@@ -500,6 +554,12 @@ data class SignInResult(
      * When the session ends at the latest, in epoch milliseconds. It also ends after a time unused.
      */
     val expiresAt: Long,
+    /**
+     * Whether the user must choose a new password before anything else: the owner a new server
+     * makes with the default password, until they finish the setup (POST /setup/finish). Until then
+     * every other route answers PASSWORD_CHANGE_REQUIRED. Older servers send none.
+     */
+    val passwordChangeRequired: Boolean? = null,
     /**
      * The session token, for a client that sends its device credential in the X-Motoservice-Device
      * header, as the app does; it sends the token back in X-Motoservice-Session. A browser gets it

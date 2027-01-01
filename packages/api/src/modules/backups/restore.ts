@@ -93,7 +93,8 @@ export interface RestoredData {
  */
 export function finishRestore(db: Sqlite, restore: RestoredData): void {
   const now = restore.restoredAt;
-  // A PC that asked with the setup code has no user, but is the device that asked.
+  // The owner a new server made, who asked in place of the setup or in safe mode, is no user of the
+  // restored data; the PC they asked from is its device.
   const actor = {
     actorId: restore.requestedBy?.userId,
     deviceId: restore.requestedBy?.deviceId ?? restore.carryOver.requestingDevice?.id,
@@ -107,7 +108,8 @@ export function finishRestore(db: Sqlite, restore: RestoredData): void {
       at: now,
       actor,
       device: requesting,
-      // One that asked with the setup code is new to the workshop: the restore pairs it.
+      // One that asked in place of the setup or in safe mode is new to the workshop: the restore
+      // pairs it.
       action: restore.requestedBy === null ? 'device.paired' : 'device.carried_over',
     });
   });

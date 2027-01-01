@@ -27,7 +27,7 @@ describe('replaceFileDurably', () => {
 
   // Windows, where only development runs, has no such modes.
   it.skipIf(process.platform === 'win32')('gives a new file the mode asked for', async () => {
-    const file = path.join(dir, 'setup-code');
+    const file = path.join(dir, 'feed-token');
 
     await replaceFileDurably(file, 'secret\n', 0o600);
 

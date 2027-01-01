@@ -11,7 +11,7 @@ import {
   DATABASE_ENTRY,
   type BackupManifest,
 } from './manifest.ts';
-import { holdsWorkshop } from './restore.ts';
+import { madeAfterSetup } from './restore.ts';
 import { mebibytes, sha256Of } from './tree.ts';
 import { checkUnpacked, readManifest, unpackBackup, verifyBackup } from './verify.ts';
 
@@ -191,10 +191,10 @@ export async function adopt(
     try {
       const check = await checkUnpacked(unpacked, options.migrations);
       if (check.problems.length > 0) throw new ReceiveRefusal('damaged', check.problems.join('; '));
-      if (!holdsWorkshop(path.join(unpacked, DATABASE_ENTRY))) {
+      if (!madeAfterSetup(path.join(unpacked, DATABASE_ENTRY))) {
         throw new ReceiveRefusal(
           'before-setup',
-          'it was made before the setup, so it holds no workshop',
+          'it was made before the setup was done, so it holds nothing of the workshop',
         );
       }
     } finally {

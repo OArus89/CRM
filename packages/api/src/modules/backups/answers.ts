@@ -15,7 +15,8 @@ export function restoreOf(result: RestoreResult) {
 
 /**
  * Why a restore asked for (BackupService.requestRestore) was turned away, as the API answers it,
- * whether a signed-in user asked or a PC with the setup code. What failed on the server goes to LOG.
+ * whether a user asked from the backups screen or the owner a new server made, in place of the setup
+ * or in safe mode. What failed on the server goes to LOG.
  */
 export function restoreRefusal(
   outcome: Exclude<RestoreRequestOutcome, { kind: 'requested' }>,

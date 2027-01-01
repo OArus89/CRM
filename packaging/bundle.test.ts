@@ -16,11 +16,13 @@ const VERSION = '9.8.7-canary.6';
 
 /**
  * Migrations for the tests, in place of the committed ones: what a version finds, and an update.
- * A server reads `workshops` as it starts, to learn whether it is set up.
+ * A server reads `workshops` as it starts: one that finds none makes its default owner there
+ * (architecture §6, First run), which these tables couldn't hold, so they hold a workshop.
  */
 const BEFORE = {
   '0000_notes': [
     'CREATE TABLE workshops (id TEXT PRIMARY KEY) STRICT;',
+    "INSERT INTO workshops (id) VALUES ('the workshop');",
     'CREATE TABLE notes (id TEXT PRIMARY KEY) STRICT;',
     "INSERT INTO notes (id) VALUES ('written before the update');",
   ].join('\n--> statement-breakpoint\n'),

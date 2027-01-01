@@ -2,12 +2,15 @@
 import { request, test as base, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
 /** The exit code that asks to be started again, as for a restore (apps/server/src/launcher-link.ts). */
 const RESTART_EXIT_CODE = 75;
+
+/** The owner a new server makes, whose password must be changed first (architecture §6). */
+export const ADMIN = { login: 'admin', password: 'admin' } as const;
 
 /** The owner the setup project creates on the shared server (tests/global.setup.ts). */
 export const OWNER = {
@@ -28,17 +31,13 @@ export const NEW_PC = { cookies: [], origins: [] };
 /** Below Tailwind's lg breakpoint, the menu is behind a button. */
 export const narrow = (page: Page): boolean => (page.viewportSize()?.width ?? 0) < 1024;
 
-/** A server of a test's own, which no one has set up: its address, and its setup code. */
+/** A server of a test's own, whose owner has not finished its setup: its address. */
 export interface FreshServer {
   readonly baseURL: string;
-  readonly code: string;
   /** Its data folder. */
   readonly dataDir: string;
-  /**
-   * Stops the server, makes CHANGE to its data folder while it is stopped, and starts it again:
-   * the setup code it then has, as a server that is not set up, or is in safe mode, makes one.
-   */
-  restart(change?: () => Promise<void>): Promise<string>;
+  /** Stops the server, makes CHANGE to its data folder while it is stopped, and starts it again. */
+  restart(change?: () => Promise<void>): Promise<void>;
 }
 
 export const test = base.extend<{ signedIn: boolean; freshServer: FreshServer }>({
@@ -90,14 +89,10 @@ export const test = base.extend<{ signedIn: boolean; freshServer: FreshServer }>
     };
     launch();
     const baseURL = `https://127.0.0.1:${httpsPort}`;
-    // Written before the server listens (architecture §6, First run), and gone once it is set up.
-    const setupCode = async () =>
-      (await readFile(path.join(dataDir, 'setup-code'), 'utf8').catch(() => '')).trim();
     try {
       await serving(baseURL, () => server?.exitCode !== null);
       await use({
         baseURL,
-        code: await setupCode(),
         dataDir,
         restart: async (change) => {
           stopping = true;
@@ -107,7 +102,6 @@ export const test = base.extend<{ signedIn: boolean; freshServer: FreshServer }>
           stopping = false;
           launch();
           await serving(baseURL, () => server?.exitCode !== null);
-          return setupCode();
         },
       });
     } finally {
@@ -119,17 +113,22 @@ export const test = base.extend<{ signedIn: boolean; freshServer: FreshServer }>
   },
 });
 
-/** Sets SERVER up through the API, as its first PC: PAGE is then signed in on it as the owner. */
+/**
+ * Finishes the setup of SERVER through the API, as its first PC does: signed in as admin, which
+ * pairs it, the owner chooses OWNER's name, login and password. PAGE is then signed in as OWNER.
+ */
 export async function setUp(page: Page, server: FreshServer): Promise<void> {
-  const response = await page.request.post(`${server.baseURL}/api/v1/setup`, {
+  const signedIn = await page.request.post(`${server.baseURL}/api/v1/auth/sign-in`, {
+    data: ADMIN,
+  });
+  if (signedIn.status() !== 200) throw new Error(`Signing in failed: ${signedIn.status()}`);
+  const finished = await page.request.post(`${server.baseURL}/api/v1/setup/finish`, {
     data: {
-      code: server.code,
       workshop: { name: 'E2E workshop', timezone: TIME_ZONE },
       owner: OWNER,
-      device: { name: 'Front desk' },
     },
   });
-  if (response.status() !== 200) throw new Error(`Setting up failed: ${response.status()}`);
+  if (finished.status() !== 200) throw new Error(`Setting up failed: ${finished.status()}`);
 }
 
 /** Waits until the server at BASE_URL answers, unless it has STOPPED. */

@@ -3,17 +3,6 @@ import type { Sqlite } from '@motoservice/db';
 import type { Readable } from 'node:stream';
 import type { AuthSettings } from './platform/auth/caller.ts';
 
-/**
- * The code that sets up a new server (architecture §6, First run). The server makes it at start-up
- * and keeps it in a file, so that it outlives restarts, until the setup is done.
- */
-export interface SetupCode {
-  /** As the server made it, such as 7KQ4-M2XD-9H3B. */
-  readonly code: string;
-  /** Called once the setup is done, when a device first reaches the server: forgets the code. */
-  spend(): Promise<void>;
-}
-
 /** How a new device finds and trusts this server (architecture §7.3, §7.4). */
 export interface PairingInfo {
   /** The SHA-256 of the workshop CA certificate, as the bootstrap page shows it. */
@@ -58,8 +47,9 @@ export interface PairedDevice {
 }
 
 /**
- * Who asks for a restore: a signed-in user on a paired device, or, with the setup code, a PC of a
- * server that waits for its setup or runs in safe mode, which the restored data pairs as NEW_DEVICE.
+ * Who asks for a restore: a signed-in user on a paired device, or the owner a server made, signed
+ * in as admin on a PC of a server that waits for its setup or runs in safe mode, which the restored
+ * data pairs as NEW_DEVICE, since it knows neither that owner nor that PC.
  */
 export type RestoreRequest =
   | {
@@ -173,8 +163,6 @@ export type ApiOptions = {
   } | null;
   /** The workshop's database, opened and migrated. */
   readonly database: Sqlite;
-  /** The setup code, until the setup is done (setupStage); without it, nothing can set it up. */
-  readonly setupCode?: SetupCode;
   /** How long sessions last; the defaults otherwise. */
   readonly auth?: Partial<AuthSettings>;
   /** The server's clock, which sets every timestamp (architecture §9); tests replace it. */
@@ -198,7 +186,6 @@ export type ApiContext = {
   readonly db: Sqlite;
   readonly clock: () => number;
   readonly auth: AuthSettings;
-  readonly setupCode: SetupCode | undefined;
   readonly pairing: () => PairingInfo | undefined;
   readonly backups: () => BackupService | undefined;
   readonly safeMode: boolean;

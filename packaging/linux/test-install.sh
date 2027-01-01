@@ -1,6 +1,6 @@
 #!/bin/bash
 # CI only: installs two releases on this machine's systemd and checks the image install on a
-# machine without libatomic1, the first start and setting up with the code it printed, an upgrade,
+# machine without libatomic1, the first start and finishing the setup as it says, an upgrade,
 # refusing a feed token where unpublished builds kept it, refusing an older release, a repair,
 # changed network settings, undoing a release whose launcher fails or whose unit systemd rejects,
 # recovering what an install that died left aside, the rollback of a release that never gets
@@ -24,6 +24,7 @@ readonly CA=/var/lib/motoservice/tls/ca/ca.crt
 readonly DATABASE=/var/lib/motoservice/motoservice.db
 readonly DROP_IN=/etc/systemd/system/motoservice.service.d
 readonly LOW_PORTS=$DROP_IN/low-ports.conf
+# Where servers before #93 kept their setup code.
 readonly SETUP_CODE=/var/lib/motoservice/setup-code
 
 work=$(mktemp -d)
@@ -45,24 +46,32 @@ served() {
   curl -fsS --max-time 5 --cacert "$CA" https://localhost:8443/api/v1/meta | jq -r .serverVersion
 }
 
-# Whether the server still waits to be set up.
+# Whether the server still waits for its owner to finish the setup.
 setup_needed() {
   curl -fsS --max-time 5 --cacert "$CA" https://localhost:8443/api/v1/setup | jq -r .needed
 }
 
-# set_up CODE: sets the server up with CODE, as the first PC would, and prints the HTTP status.
-# The cookies it gets are in $work/cookies.
-set_up() {
-  local body
+# post PATH BODY: posts BODY to the API as the first PC would, with the cookies in $work/cookies,
+# which keeps those it gets, and prints the HTTP status.
+post() {
+  curl -sS --max-time 30 --cacert "$CA" -o /dev/null -w '%{http_code}' \
+    -b "$work/cookies" -c "$work/cookies" \
+    -H 'content-type: application/json' --data "$2" "https://localhost:8443$1"
+}
+
+# sign_in LOGIN PASSWORD: signs in as the first PC would, and prints the HTTP status.
+sign_in() {
   # shellcheck disable=SC2016
-  body=$(jq -n --arg code "$1" '{
-    code: $code,
+  post /api/v1/auth/sign-in "$(jq -n --arg login "$1" --arg password "$2" \
+    '{ login: $login, password: $password }')"
+}
+
+# finish_setup: the owner, signed in as admin, chooses a password, and prints the HTTP status.
+finish_setup() {
+  post /api/v1/setup/finish "$(jq -n '{
     workshop: { name: "CI workshop", timezone: "Europe/Moscow" },
-    owner: { displayName: "CI owner", login: "owner", password: "ci-password-2026" },
-    device: { name: "CI" }
-  }')
-  curl -sS --max-time 30 --cacert "$CA" -o /dev/null -w '%{http_code}' -c "$work/cookies" \
-    -H 'content-type: application/json' --data "$body" https://localhost:8443/api/v1/setup
+    owner: { displayName: "CI owner", login: "owner", password: "ci-password-2026" }
+  }')"
 }
 
 # signed_in JAR: the HTTP status of asking for the session with the cookies in JAR.
@@ -73,18 +82,6 @@ signed_in() {
 
 exists() {
   if [ -e "$1" ]; then echo yes; else echo no; fi
-}
-
-# gone FILE: whether FILE is gone within five seconds.
-gone() {
-  for _ in $(seq 50); do
-    if [ ! -e "$1" ]; then
-      echo yes
-      return
-    fi
-    sleep 0.1
-  done
-  echo no
 }
 
 wait_served() {
@@ -209,24 +206,22 @@ expect "the service runs as motoservice" \
 expect "the server made its database" "$(stat -c '%U:%G %a' "$DATABASE")" "motoservice:motoservice 640"
 systemd-analyze security motoservice --no-pager | tail -n 1
 
-echo "--- Setting up with the code install.sh printed"
-code=$(sed -n 's/^Setup code: //p' <<<"$first_start")
-[[ $code =~ ^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$ ]] ||
-  fail "install.sh printed no setup code"
-expect "the code is the service's, readable by it alone" "$(stat -c '%U:%G %a' "$SETUP_CODE")" \
-  "motoservice:motoservice 600"
-expect "the file holds the code printed" "$(cat "$SETUP_CODE")" "$code"
-expect "the server waits to be set up" "$(setup_needed)" true
-expect "a wrong code is refused" "$(set_up 0000-0000-0000)" 401
-expect "the code sets the server up" "$(set_up "$code")" 200
-cp "$work/cookies" "$work/cookies-lost"
-# Until the PC uses what it got, as the answer may never have reached it.
-expect "the code stays" "$(exists "$SETUP_CODE")" yes
-expect "and sets the server up again" "$(set_up "$code")" 200
-expect "which revokes what the first setup gave" "$(signed_in "$work/cookies-lost")" 401
+echo "--- Finishing the setup as admin, as install.sh said"
+grep -qx 'First sign-in: login admin, password admin.' <<<"$first_start" ||
+  fail "install.sh printed no first sign-in"
+expect "the server keeps no setup code" "$(exists "$SETUP_CODE")" no
+expect "the server waits for its setup" "$(setup_needed)" true
+: >"$work/cookies"
+expect "a wrong password is refused" "$(sign_in admin wrong)" 401
+expect "admin / admin signs in, which pairs the PC" "$(sign_in admin admin)" 200
+expect "and reaches nothing but the setup" "$(curl -sS --max-time 5 --cacert "$CA" \
+  -o /dev/null -w '%{http_code}' -b "$work/cookies" https://localhost:8443/api/v1/devices)" 403
+expect "the owner chooses a password" "$(finish_setup)" 200
+expect "the server is set up" "$(setup_needed)" false
 expect "the PC is signed in" "$(signed_in "$work/cookies")" 200
-expect "so the code's file is gone" "$(gone "$SETUP_CODE")" yes
-expect "and the code works no more" "$(set_up "$code")" 409
+expect "admin / admin signs in no more" "$(sign_in admin admin)" 401
+expect "the owner's password does" "$(sign_in owner ci-password-2026)" 200
+expect "and finishing the setup again is refused" "$(finish_setup)" 409
 
 refused "--no-start on an installed server" "MotoService is already installed here" \
   "$work/second/install.sh" --no-start
@@ -241,7 +236,8 @@ fi
 echo "$upgrade"
 expect "the API serves $v2" "$(served)" "$v2"
 expect "the server is still set up" "$(setup_needed)" false
-expect "so install.sh printed no setup code" "$(grep -c '^Setup code:' <<<"$upgrade" || true)" 0
+expect "so install.sh printed no first sign-in" \
+  "$(grep -c '^First sign-in:' <<<"$upgrade" || true)" 0
 expect "the feed token is the service's, readable by it alone" "$(stat -c '%U:%G %a' "$TOKEN")" \
   "motoservice:motoservice 600"
 expect "$v2 is current, after $v1" "$(jq -c '[.current, .previous]' "$STATE")" "[\"$v2\",\"$v1\"]"

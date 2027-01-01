@@ -49,6 +49,12 @@ export interface Caller {
   readonly session: { readonly id: string; readonly expiresAt: number };
   readonly user: { readonly id: string; readonly login: string; readonly displayName: string };
   readonly permissions: ReadonlySet<PermissionCode>;
+  /**
+   * Whether the user must choose a new password before anything else (users.must_change_password):
+   * the owner a new server makes, until they finish the setup. The route guard then lets them
+   * reach only what finishing it, or restoring a backup in its place, needs.
+   */
+  readonly mustChangePassword: boolean;
 }
 
 /**
@@ -67,6 +73,7 @@ export function sessionOf(db: Sqlite, caller: Caller): Session {
     workshop,
     permissions: [...caller.permissions].sort(),
     expiresAt: caller.session.expiresAt,
+    passwordChangeRequired: caller.mustChangePassword,
   };
 }
 
@@ -140,6 +147,7 @@ export function authenticate(
       session: { id: session.id, expiresAt: session.expiresAt },
       user: { id: user.id, login: user.login, displayName: user.displayName },
       permissions: permissionsOf(db, session.workshopId, user.id),
+      mustChangePassword: user.mustChangePassword,
     },
   };
 }
@@ -350,6 +358,7 @@ export async function signIn(
         session: { id: session.id, expiresAt: session.expiresAt },
         user: { id: user.id, login: user.login, displayName: user.displayName },
         permissions: permissionsOf(db, workshopId, user.id),
+        mustChangePassword: user.mustChangePassword,
       },
     };
   });

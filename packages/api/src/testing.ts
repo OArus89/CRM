@@ -14,12 +14,18 @@ import {
 } from '@motoservice/db';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { registerApi } from './app.ts';
-import type { BackupService, PairingInfo, SetupCode } from './options.ts';
+import { createDefaultSetup } from './modules/setup/set-up.ts';
+import type { BackupService, PairingInfo } from './options.ts';
 import type { RouteRecord } from './platform/access.ts';
 import { DEFAULT_AUTH_SETTINGS, type AuthSettings } from './platform/auth/caller.ts';
 import { DEVICE_HEADER, SESSION_HEADER } from './platform/auth/credentials.ts';
 import { hashPassword, hashToken, newToken } from './platform/auth/secrets.ts';
-import { normalizeLogin, type PermissionCode, type Preset } from '@motoservice/domain';
+import {
+  DEFAULT_OWNER,
+  normalizeLogin,
+  type PermissionCode,
+  type Preset,
+} from '@motoservice/domain';
 
 export const TEST_SERVER_VERSION = '1.4.0-canary.7';
 export const TEST_APP = {
@@ -33,9 +39,6 @@ export const TEST_NOW = Date.UTC(2026, 11, 30, 12);
 
 /** The password of every test user unless a test gives another. Synthetic, like all test data. */
 export const TEST_PASSWORD = 'correct horse battery staple';
-
-/** The setup code of a test server that is not set up yet. */
-export const TEST_SETUP_CODE = '7KQ4-M2XD-9H3B';
 
 /** A database in memory with every committed migration applied. */
 export function migratedDatabase(): Sqlite {
@@ -256,24 +259,22 @@ export async function buildTestApi(
   return { app, routes, db, workshopId, clock };
 }
 
-/** A test API for a server that is not set up yet, and how often its setup code was spent. */
+/** A test API for a new server, which waits for its owner to finish the setup. */
 export interface FreshTestApi {
   readonly app: FastifyInstance;
   readonly routes: readonly RouteRecord[];
   readonly db: Sqlite;
   readonly clock: TestClock;
-  readonly spent: () => number;
 }
 
 /**
- * A ready API instance for a server that is not set up yet: its database holds no workshop, and
- * SETUP_CODE sets it up, unless it is null. SPEND stands in for removing the code's file. In SAFE_MODE
- * it is a server that found its database damaged, as its empty one stands in for it.
+ * A ready API instance for a new server, which set itself up at its first start as the server
+ * does (architecture §6, First run): its database holds the workshop and the owner admin, whose
+ * password is admin and must be changed. In SAFE_MODE it is a server that found its database
+ * damaged, as its empty one, set up the same way, stands in for it.
  */
 export async function buildFreshTestApi(
   options: {
-    readonly setupCode?: string | null;
-    readonly spend?: () => Promise<void>;
     /** The backups; none unless given. */
     readonly backups?: () => BackupService | undefined;
     readonly safeMode?: boolean;
@@ -281,31 +282,47 @@ export async function buildFreshTestApi(
 ): Promise<FreshTestApi> {
   const db = migratedDatabase();
   const clock: TestClock = { now: TEST_NOW };
-  let spent = 0;
-  const code = options.setupCode === undefined ? TEST_SETUP_CODE : options.setupCode;
-  const setupCode: SetupCode | undefined =
-    code === null
-      ? undefined
-      : {
-          code,
-          spend: () => {
-            spent += 1;
-            return options.spend?.() ?? Promise.resolve();
-          },
-        };
+  await createDefaultSetup(db, TEST_NOW);
   const app = Fastify();
   const routes = await registerApi(app, {
     serverVersion: TEST_SERVER_VERSION,
     latestApp: TEST_APP,
     database: db,
-    setupCode,
     clock: () => clock.now,
     backups: options.backups,
     safeMode: options.safeMode,
   });
   app.addHook('onClose', () => db.close());
   await app.ready();
-  return { app, routes, db, clock, spent: () => spent };
+  return { app, routes, db, clock };
+}
+
+/**
+ * Signs in as the owner a new server made, with the default password, in a browser that isn't
+ * paired yet, which that pairs: the Cookie header its next requests carry.
+ */
+export async function signedInAsDefaultOwner(
+  api: { readonly app: FastifyInstance },
+  headers: Record<string, string> = {},
+): Promise<string> {
+  const response = await api.app.inject({
+    method: 'POST',
+    url: '/api/v1/auth/sign-in',
+    headers,
+    payload: DEFAULT_OWNER,
+  });
+  if (response.statusCode !== 200) {
+    throw new Error(`Signing in as the default owner failed: ${response.statusCode}`);
+  }
+  return cookieHeaderOf(response);
+}
+
+/** The cookies RESPONSE sets, as the Cookie header a browser sends back. */
+export function cookieHeaderOf(response: { readonly headers: Record<string, unknown> }): string {
+  const headers = response.headers['set-cookie'];
+  return (Array.isArray(headers) ? headers.map(String) : [])
+    .map((header) => header.split(';')[0])
+    .join('; ');
 }
 
 /** A user who holds PRESETS, signed in on a new device: the headers their requests carry. */

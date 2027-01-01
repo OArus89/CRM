@@ -24,13 +24,13 @@ class MotoServiceApi(
         )
 
     /**
-     * Whether the server still waits to be set up, or runs in safe mode
+     * Whether the server still waits for its setup, or runs in safe mode
      *
-     * needed is true until the server has a workshop and has heard from a device it paired since:
-     * the answer to a setup may never have reached its PC, which then sets the server up again.
-     * safeMode is true when the server found its database damaged as it started: it then serves
-     * none of the workshop's data, and every route but this one, GET /setup/backups, POST
-     * /setup/backups, POST /setup/restore and GET /meta answers SAFE_MODE.
+     * needed is true until someone has chosen a password: a new server holds only the owner admin,
+     * whose password is admin, until that owner finishes the setup (POST /setup/finish). safeMode
+     * is true when the server found its database damaged as it started: it then serves none of the
+     * workshop's data, and every route answers SAFE_MODE but this one, GET /meta and GET
+     * /setup/backups, and, to a browser, signing in as admin and what restores a backup.
      *
      * `GET /api/v1/setup`
      */
@@ -42,17 +42,11 @@ class MotoServiceApi(
         )
 
     /**
-     * Sets up a new server: its workshop, its owner, and the PC that sends this
+     * Set up a new server with a setup code; now always refused
      *
-     * Takes the setup code that install.sh printed. The owner is signed in on this PC, which
-     * becomes the first paired device: a browser gets both credentials as cookies. A wrong code
-     * always gets INVALID_SETUP_CODE, and after too many an address gets RATE_LIMITED for a while.
-     * While another setup is being made, or a backup restored in place of one (POST
-     * /setup/restore), the answer is SETUP_IN_PROGRESS, as it is once such a restore is taken.
-     * Until a device reaches the server with its credential, a setup replaces the one before, as
-     * its answer may have been lost: the devices paired before are revoked. After that, the code is
-     * spent and the answer is ALREADY_SET_UP. A server in safe mode answers SAFE_MODE: it only
-     * restores a backup (POST /setup/restore).
+     * Servers no longer make a setup code: a new server sets itself up at its first start, with the
+     * owner admin, whose password is admin, and that owner finishes the setup with POST
+     * /setup/finish. So this answers ALREADY_SET_UP to every request its schema accepts.
      *
      * `POST /api/v1/setup`
      */
@@ -62,6 +56,27 @@ class MotoServiceApi(
             path = listOf("api", "v1", "setup"),
             body = ApiBody(body, SetupRequestInput.serializer()),
             response = SetupResult.serializer(),
+        )
+
+    /**
+     * Finishes the setup: the owner chooses a password, and names the workshop
+     *
+     * For the owner a new server made, signed in as admin with the password admin: the new
+     * password, in place of that one, and the workshop's name and time zone, the owner's name and
+     * the login they keep. The owner stays signed in on this PC, and their other sessions end,
+     * since the default password opened them. Once someone has chosen a password, the answer is
+     * ALREADY_SET_UP. A login another user has gets CONFLICT. While a backup is being restored in
+     * place of the setup (POST /setup/restore), or another request finishes it, the answer is
+     * SETUP_IN_PROGRESS. A server in safe mode answers SAFE_MODE: it only restores a backup.
+     *
+     * `POST /api/v1/setup/finish`
+     */
+    suspend fun finishSetup(body: SetupFinishRequestInput): Session =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "setup", "finish"),
+            body = ApiBody(body, SetupFinishRequestInput.serializer()),
+            response = Session.serializer(),
         )
 
     /**
@@ -83,15 +98,14 @@ class MotoServiceApi(
     /**
      * Restores a backup in place of a setup, or in safe mode
      *
-     * In place of a setup, restores a backup that GET /setup/backups lists: one of the server this
-     * one replaces, copied into its backups folder, or, in safe mode, one made before the database
-     * was damaged. It takes the setup code, as POST /setup does: INVALID_SETUP_CODE, RATE_LIMITED,
-     * ALREADY_SET_UP once the server is set up, and SETUP_IN_PROGRESS while a setup is being made
-     * or another restore checked. Then, as POST /backups/{name}/restore: BACKUP_DAMAGED,
-     * BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_NO_SPACE, NOT_FOUND, and CONFLICT while a restore
-     * is under way. It answers, restarts and restores the backup. The PC that sends this becomes a
-     * device paired in the restored data: a browser gets its credential as a cookie, and signs in
-     * with an account of the backup.
+     * In place of finishing the setup, the owner signed in as admin restores a backup that GET
+     * /setup/backups lists: one of the server this one replaces, copied into its backups folder,
+     * or, in safe mode, one made before the database was damaged. ALREADY_SET_UP once the server is
+     * set up, and SETUP_IN_PROGRESS while the setup is being finished or another restore checked.
+     * Then, as POST /backups/{name}/restore: BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW,
+     * BACKUP_NO_SPACE, NOT_FOUND, and CONFLICT while a restore is under way. It answers, restarts
+     * and restores the backup. The PC that sends this becomes a device paired in the restored data:
+     * a browser gets its credential as a cookie, and signs in with an account of the backup.
      *
      * `POST /api/v1/setup/restore`
      */

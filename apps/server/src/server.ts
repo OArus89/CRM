@@ -1,9 +1,4 @@
-import {
-  registerApi,
-  type BackupService,
-  type PairingInfo,
-  type SetupCode,
-} from '@motoservice/api';
+import { registerApi, setupStage, type BackupService, type PairingInfo } from '@motoservice/api';
 import Fastify, {
   type FastifyBaseLogger,
   type FastifyInstance,
@@ -25,8 +20,6 @@ export type StartOptions = {
   readonly profile: HostProfile;
   /** The workshop's database, opened and migrated (database/open.ts). The caller closes it. */
   readonly database: Sqlite;
-  /** The setup code, while the server is not set up (setup-code.ts). */
-  readonly setupCode?: SetupCode;
   readonly serverVersion: string;
   readonly logger: FastifyServerOptions['logger'];
   /** The backups, once they run (backups/schedule.ts); undefined before that. */
@@ -72,7 +65,6 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     serverVersion: options.serverVersion,
     latestApp: appRelease,
     database: options.database,
-    setupCode: options.setupCode,
     pairing: () => pairing,
     backups: options.backups,
     safeMode: options.safeMode,
@@ -106,15 +98,14 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
       },
       'MotoService is running',
     );
-    // Until the owner decides how a production image's owner gets the code (architecture §19,
-    // O14), it is in the journal too, and in a file that install.sh prints.
-    if (options.setupCode !== undefined && options.safeMode === true) {
+    // How to reach a server that waits for its owner (architecture §6, First run, and §15).
+    if (options.safeMode === true) {
       api.log.warn(
-        `Safe mode: the database is damaged. On a PC, open the CRM and restore a backup with the setup code ${options.setupCode.code}`,
+        'Safe mode: the database is damaged. On a PC, open the CRM, sign in as admin with the password admin, and restore a backup',
       );
-    } else if (options.setupCode !== undefined) {
+    } else if (setupStage(options.database) === 'needed') {
       api.log.info(
-        `The setup is not done. On the first PC, open the CRM and set up the workshop with the setup code ${options.setupCode.code}`,
+        'The setup is not done. On a PC, open the CRM and sign in as admin with the password admin: it then asks for a new password',
       );
     }
 

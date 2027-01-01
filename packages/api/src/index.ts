@@ -8,7 +8,7 @@ export {
   type RestoredData,
   type WentBack,
 } from './modules/backups/restore.ts';
-export { setupStage } from './modules/setup/set-up.ts';
+export { createDefaultSetup, isSetUp, setupStage } from './modules/setup/set-up.ts';
 export type {
   ApiOptions,
   BackupOutcome,
@@ -20,9 +20,7 @@ export type {
   RestoreRequest,
   RestoreRequestOutcome,
   RestoreResult,
-  SetupCode,
 } from './options.ts';
-export { isSetupCode, newSetupCode } from './platform/auth/codes.ts';
 export { enforceRouteAccess, isRouteAccess } from './platform/access.ts';
 export type { PermissionCode, RouteAccess, RouteRecord } from './platform/access.ts';
 export { ApiError } from './platform/errors.ts';

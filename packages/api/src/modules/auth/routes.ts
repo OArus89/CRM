@@ -35,7 +35,8 @@ export const authRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clock, 
     method: 'POST',
     url: '/auth/sign-in',
     // Public, since no one is signed in yet; the handler requires the app's phone to be paired.
-    config: { access: { public: true } },
+    // In safe mode, a browser signs in as the owner the empty database holds, to restore a backup.
+    config: { access: { public: true }, servedInSafeMode: 'browsers' },
     schema: {
       operationId: 'signIn',
       summary: 'Signs a user in, and pairs a browser that is not paired yet as a PC',
@@ -100,7 +101,11 @@ export const authRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clock, 
   app.route({
     method: 'POST',
     url: '/auth/sign-out',
-    config: { access: { signedIn: true } },
+    config: {
+      access: { signedIn: true },
+      servedInSafeMode: 'browsers',
+      servedBeforePasswordChange: true,
+    },
     schema: {
       operationId: 'signOut',
       summary: 'Ends the session',
@@ -117,7 +122,11 @@ export const authRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clock, 
   app.route({
     method: 'GET',
     url: '/auth/session',
-    config: { access: { signedIn: true } },
+    config: {
+      access: { signedIn: true },
+      servedInSafeMode: 'browsers',
+      servedBeforePasswordChange: true,
+    },
     schema: {
       operationId: 'getSession',
       summary: 'Who is signed in, and what they may do',

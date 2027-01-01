@@ -88,6 +88,10 @@ beforeEach(async () => {
   db.prepare(
     'INSERT INTO workshops (id, name, timezone, currency, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
   ).run('w1', 'Synthetic Workshop', 'Europe/Moscow', 'RUB', NOW, NOW);
+  // Its owner, who chose a password: the setup is done (isSetUp).
+  db.prepare(
+    "INSERT INTO users (id, workshop_id, login, display_name, password_hash, created_at, updated_at) VALUES ('u1', 'w1', 'owner', 'Synthetic Owner', 'not a real hash', ?, ?)",
+  ).run(NOW, NOW);
   await mkdir(path.join(dataDir, 'tls', 'ca'), { recursive: true });
   await writeFile(path.join(dataDir, 'tls', 'ca', 'ca.key'), 'not a real key\n', { mode: 0o600 });
   await writeFile(path.join(dataDir, 'tls', 'server.crt'), 'not a real certificate\n');
@@ -729,7 +733,7 @@ describe('restoring a backup', { timeout: 30_000 }, () => {
   });
 
   it('refuses a backup made before the setup, which would wipe the workshop', async () => {
-    db.prepare('DELETE FROM workshops').run();
+    db.prepare('UPDATE users SET must_change_password = 1').run();
     const { file } = await backup();
 
     await expect(ask(path.basename(file))).rejects.toMatchObject({
@@ -981,7 +985,7 @@ describe('restoring a backup', { timeout: 30_000 }, () => {
     expect([await readFile(kept), await readFile(`${kept}-wal`)]).toEqual(before);
   });
 
-  it('pairs the PC that asked with the setup code, even when the replaced database is damaged', async () => {
+  it('pairs the PC that asked in place of a setup, even when the replaced database is damaged', async () => {
     const { file } = await backup();
     // The database the restore replaces revoked a device after the backup was made.
     db.prepare(
@@ -1025,7 +1029,7 @@ describe('restoring a backup', { timeout: 30_000 }, () => {
     });
   });
 
-  it('reads a record from before a PC could ask with the setup code as asking for none', async () => {
+  it('reads a record from before a PC could ask in place of a setup as asking for none', async () => {
     const { file } = await backup();
     closeDatabase(db);
     await ask(path.basename(file));
