@@ -36,6 +36,28 @@ test('the server serves the web client, which shows the server status on its abo
   expect(errors).toEqual([]);
 });
 
+test('the about page links to the licence texts of the libraries in the web client', async ({
+  page,
+  request,
+}) => {
+  await page.goto('/settings/about');
+  const link = page.getByRole('link', { name: ru.app.licences.thirdParty });
+  const href = await link.getAttribute('href');
+
+  expect(href).not.toBeNull();
+  const response = await request.get(href ?? '');
+  expect(response.status()).toBe(200);
+  expect(response.headers()['content-type']).toMatch(/^text\/plain/);
+  const notices = await response.text();
+  expect(notices).toMatch(/^MotoService CRM: the third-party software in the web client, /);
+  // A library bundled as a module, and Tailwind, whose CSS is copied in without being one.
+  expect(notices).toMatch(/\nreact \S+ \(MIT\)\n\n--- LICENSE\n\n/);
+  expect(notices).toMatch(/\ntailwindcss \S+ \(MIT\)\n\n--- LICENSE\n\n/);
+  // The bundler's runtime and Vite's preload polyfill, which the build writes in.
+  expect(notices).toMatch(/\nrolldown \S+ \(MIT\)\n\n--- LICENSE\n\n/);
+  expect(notices).toMatch(/\nvite \S+ \(MIT\)\n\n--- LICENSE\.md\n\n/);
+});
+
 test('a client-side route loads the app, and an unknown one shows the not-found page', async ({
   page,
 }) => {

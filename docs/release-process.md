@@ -216,6 +216,7 @@ Run against the canary test server and phones. CI can't cover real phones, real 
    - The app offers its update and installs it from the server, and the web UI reloads.
    - A phone that hasn't updated keeps working until it does.
 7. **Address change:** after the server's address changes, the app finds it again (DNS-SD) or re-pairs by QR.
+8. **Licence notices:** the release carries the licence texts of the third-party code it bundles. The bundle has `server/THIRD-PARTY-NOTICES.txt`, and the web client's Settings → О программе opens its own. The build fails on a package without a licence text (`packaging/notices.ts`).
 
 Record the result on the release issue.
 
