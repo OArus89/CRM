@@ -39,9 +39,12 @@ import java.io.File
 import java.io.IOException
 
 sealed interface Screen {
+    /** A screen that opens with nothing passed to it: [AppViewModel.open] opens it. */
+    sealed interface Plain : Screen
+
     data object Home : Screen
 
-    data object PairingScanner : Screen
+    data object PairingScanner : Plain
 
     /** The phone is making first contact with the server a pairing QR code names. */
     data object Pairing : Screen
@@ -60,7 +63,10 @@ sealed interface Screen {
         val notice: Notice? = null,
     ) : Screen
 
-    data object CodeScanner : Screen
+    data object CodeScanner : Plain
+
+    /** The app's version and the licences of its libraries (#44). */
+    data object About : Plain
 
     data class ScanResult(
         val code: ScannedCode,
@@ -183,9 +189,8 @@ class AppViewModel(
         }
     }
 
-    fun startPairing() = mutableState.update { it.copy(screen = Screen.PairingScanner, notice = null) }
-
-    fun scanCode() = mutableState.update { it.copy(screen = Screen.CodeScanner, notice = null) }
+    /** Opens a scanner, or About. What Home last said goes, since the person has moved on. */
+    fun open(screen: Screen.Plain) = mutableState.update { it.copy(screen = screen, notice = null) }
 
     /**
      * Back to Home. Leaving while the phone talks to the server gives pairing up. Once the phone has

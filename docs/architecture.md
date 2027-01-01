@@ -665,6 +665,13 @@ Everything else stays in the web UI on PCs.
 **Look and language**
 - **Strings:** Russian, in `res/values/strings.xml`, the only locale. Android Lint `HardcodedText` is an error.
 - **Theme:** dark graphite/black with red accents. Touch targets are sized for gloved hands.
+- **«О программе»,** from Home: the app's version, and the licence texts of the libraries it is built with, which their licences ask to go along with it (#44). `apps/android/buildSrc` writes them into the APK's assets as `THIRD-PARTY-NOTICES.txt`, from:
+  - each library's POM, or its parent's, for its licences;
+  - its own licence and notice files;
+  - Google's notices for the code its libraries bundle;
+  - the texts `apps/android/licences/` supplies.
+
+  The build fails on a licence it doesn't know, and on a library under MIT or BSD without its own copy of the text.
 
 **Platform:** minimum Android 8.0, API 26 (O10). The app ships as **one universal APK**, decided in Phase 0. Per-ABI splits would save a few megabytes, which matter little on the workshop LAN. But the server would have to pick an APK for each phone, and the compatibility test runs the stable APK on an x86_64 emulator.
 
@@ -824,6 +831,7 @@ docs/                 English documentation: spec, architecture, ADRs, module do
 | `./gradlew test` (in `apps/android`; `gradlew.bat` on Windows) | Android unit tests |
 | `./gradlew connectedCheck` | instrumented tests on a running emulator or device |
 | `./gradlew assembleDebug` | a debug APK |
+| `./gradlew :buildSrc:test` | the build logic's tests: the app's licence notices |
 
 ## 17. Deviations from the spec
 

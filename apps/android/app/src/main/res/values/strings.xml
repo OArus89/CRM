@@ -10,6 +10,10 @@
     <string name="home_pair_hint">Попросите владельца открыть на компьютере «Настройки» → «Устройства» → «Подключить телефон» и отсканируйте QR-код с экрана.</string>
     <string name="home_pair_button">Сканировать QR-код подключения</string>
     <string name="home_version">Версия %1$s</string>
+    <string name="about_title">О программе</string>
+    <string name="about_licences">Лицензии стороннего программного обеспечения</string>
+    <string name="about_licences_hint">Библиотеки, из которых собрано приложение, и тексты их лицензий.</string>
+    <string name="about_licences_unavailable">Не удалось открыть тексты лицензий.</string>
     <string name="home_server">Сервер мастерской: %1$s</string>
     <string name="home_server_checking">Проверяем связь с сервером…</string>
     <string name="home_server_online">Сервер на связи, версия %1$s</string>
