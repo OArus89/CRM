@@ -19,7 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CHANGES_FILE, COPIES_DIR } from '../database/changes.ts';
 import { DATABASE_FILE, openServiceDatabase } from '../database/open.ts';
 import { createBackup } from './create.ts';
-import { BackupError, BACKUPS_DIR, manifestSchema } from './manifest.ts';
+import { BackupError, BACKUPS_DIR, manifestSchema, parseManifest } from './manifest.ts';
 import {
   concludeRestoreAtStart,
   finishRestoreAtStart,
@@ -35,7 +35,7 @@ import {
   resumeRestore,
   type ResumedRestore,
 } from './restore.ts';
-import { readManifest, verifyBackup } from './verify.ts';
+import { MAX_PROBLEMS, readManifest, unpackBackup, verifyBackup } from './verify.ts';
 
 /**
  * Failures to inject: how many renames onto a path fail, as a removed drive would make them fail,
@@ -193,6 +193,29 @@ function keepsPermissionBits(dir: string): boolean {
   const kept = (statSync(probe).mode & 0o777) === 0o600;
   rmSync(probe);
   return kept;
+}
+
+/**
+ * The backup FILE, unpacked, changed by CHANGE, and packed again with the entries it then has, and
+ * the EXTRA ones that CHANGE gives: a file a second time, or a folder with what it holds.
+ */
+async function repacked(
+  file: string,
+  change: (dir: string) => Promise<readonly string[]>,
+): Promise<string> {
+  const dir = await mkdtemp(path.join(dataDir, 'tamper-'));
+  await tar.x({ file, cwd: dir });
+  const extra = await change(dir);
+  const entries = (await readdir(dir, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile())
+    .map((entry) =>
+      path.relative(dir, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'),
+    )
+    .filter((entry) => !extra.some((folder) => entry.startsWith(`${folder}/`)))
+    .sort((a, b) => (a === 'manifest.json' ? -1 : b === 'manifest.json' ? 1 : a.localeCompare(b)));
+  const out = path.join(dataDir, 'repacked.tar.gz');
+  await tar.c({ file: out, cwd: dir, gzip: true, portable: true }, [...entries, ...extra]);
+  return out;
 }
 
 /** The backup FILE, unpacked, changed by CHANGE, and packed again with the entries it then has. */
@@ -357,6 +380,64 @@ describe('readManifest', () => {
   it('throws what goes wrong on the server, such as a missing file, as it is', async () => {
     await expect(readManifest(path.join(dataDir, 'missing.tar.gz'))).rejects.toThrow(/ENOENT/);
   });
+
+  it(
+    'unpacks, given the manifest, only the files it lists, each once and at its size, and the folders that hold them',
+    { timeout: 30_000 },
+    async () => {
+      const { file, manifest } = await backup();
+      const unlisted = await repacked(file, async (dir) => {
+        await writeFile(path.join(dir, 'tls', 'stuffing.bin'), 'not listed');
+        return [];
+      });
+      const unlistedFile = await readFile(unlisted);
+      const twice = await repacked(file, () => Promise.resolve(['database.db']));
+      const twiceFile = await readFile(twice);
+      const resized = await repacked(file, (dir) =>
+        writeFile(path.join(dir, 'tls', 'server.crt'), 'another certificate\n').then(() => []),
+      );
+      const resizedFile = await readFile(resized);
+      const folders = await repacked(file, async (dir) => {
+        for (let n = 0; n < 50; n += 1) {
+          await mkdir(path.join(dir, 'attachments', 'flood', String(n)), { recursive: true });
+        }
+        return ['attachments/flood'];
+      });
+      const foldersFile = await readFile(folders);
+      const into = await mkdtemp(path.join(dataDir, 'into-'));
+      const unpack = async (bytes: Buffer) => {
+        const archive = path.join(dataDir, 'archive.tar.gz');
+        await writeFile(archive, bytes);
+        return unpackBackup(archive, into, { manifest });
+      };
+
+      await expect(unpack(unlistedFile)).rejects.toThrow(
+        "it holds tls/stuffing.bin, which its manifest doesn't list",
+      );
+      await expect(unpack(twiceFile)).rejects.toThrow('it holds database.db more than once');
+      await expect(unpack(resizedFile)).rejects.toThrow(
+        /^it holds tls\/server\.crt at \d+ bytes, where its manifest lists \d+$/,
+      );
+      await expect(unpack(foldersFile)).rejects.toThrow(
+        /^it holds the folder attachments\/flood\/?, which holds nothing its manifest lists$/,
+      );
+      expect(await readdir(into)).toEqual([]);
+      // Without the manifest, the check after unpacking finds what is wrong.
+      const kept = path.join(dataDir, 'unlisted.tar.gz');
+      await writeFile(kept, unlistedFile);
+      const { problems } = await check(kept);
+      expect(problems).toEqual(['tls/stuffing.bin is not in its manifest']);
+    },
+  );
+
+  it('refuses a manifest larger than a manifest may be, before it reads it, and so does unpacking', async () => {
+    const { file } = await backup();
+    const tooLarge = /^its manifest takes \d+ bytes, more than a manifest may \(100\)$/;
+
+    await expect(readManifest(file, { maxManifestBytes: 100 })).rejects.toThrow(tooLarge);
+    await expect(unpackBackup(file, dataDir, { maxManifestBytes: 100 })).rejects.toThrow(tooLarge);
+    expect(await readdir(dataDir)).not.toContainEqual(expect.stringMatching(/^\.unpack-/));
+  });
 });
 
 describe('verifyBackup', () => {
@@ -386,27 +467,88 @@ describe('verifyBackup', () => {
     ]);
   });
 
-  it('refuses links and paths outside, and extracts none of them', async () => {
+  it('refuses links and paths outside, extracts none of them, and names the first', async () => {
     const evil = path.join(dataDir, 'evil.tar.gz');
-    // preservePaths, so that /rooted stays rooted in the archive.
-    await tar.c({ file: evil, gzip: true, preservePaths: true }, [
-      new tar.WriteEntry({ path: 'manifest.json', mode: 0o644 }, '{}'),
+    const long = `junk/${'x'.repeat(300)}`;
+    // Each as the first, with those after it. preservePaths, so that /rooted stays rooted.
+    const entries = () => [
       new tar.WriteEntry({ path: 'tls/ca', type: 'SymbolicLink', linkpath: '/etc' }),
       new tar.WriteEntry({ path: 'attachments/hard', type: 'Link', linkpath: 'manifest.json' }),
       new tar.WriteEntry({ path: '../escaped', mode: 0o644 }, 'outside'),
       new tar.WriteEntry({ path: '/rooted', mode: 0o644 }, 'rooted'),
       new tar.WriteEntry({ path: 'install-id', mode: 0o644 }, 'not a backup file'),
-    ]);
+      // Only its start: an archive can name an entry with a megabyte.
+      new tar.WriteEntry({ path: long, mode: 0o644 }, 'long'),
+    ];
+    const named = ['tls/ca', 'attachments/hard', '../escaped', '/rooted', 'install-id'];
+    for (const [first, name] of [...named, `${long.slice(0, 200)}...`].entries()) {
+      await tar.c({ file: evil, gzip: true, preservePaths: true }, [
+        new tar.WriteEntry({ path: 'manifest.json', mode: 0o644 }, '{}'),
+        ...entries().slice(first),
+      ]);
 
-    const { problems } = await check(evil);
+      const { problems } = await check(evil);
 
-    expect(problems).toHaveLength(1);
-    expect(problems[0]).toMatch(/^it holds what no backup holds: /);
-    for (const entry of ['tls/ca', 'attachments/hard', '../escaped', 'rooted', 'install-id']) {
-      expect(problems[0]).toContain(entry);
+      expect(problems).toEqual([`it holds what no backup holds: ${name}`]);
     }
     // Where ../escaped would have gone from the scratch folder.
     await expect(readFile(path.join(dataDir, 'escaped'))).rejects.toThrow(/ENOENT/);
+  });
+
+  it('cuts short a problem that quotes its database, such as the name of a migration', async () => {
+    const { file } = await backup();
+    const tampered = await tamper(file, async (dir) => {
+      const databaseFile = path.join(dir, 'database.db');
+      const db = openDatabase(databaseFile);
+      try {
+        db.prepare('UPDATE schema_migrations SET tag = ? WHERE position = 1').run('x'.repeat(1000));
+      } finally {
+        closeDatabase(db);
+      }
+      // The manifest lists the database as it now is, so that the check gets as far as opening it.
+      const manifestFile = path.join(dir, 'manifest.json');
+      const manifest = manifestSchema.parse(JSON.parse(await readFile(manifestFile, 'utf8')));
+      const bytes = await readFile(databaseFile);
+      const sha256 = createHash('sha256').update(bytes).digest('hex');
+      const files = manifest.files.map((entry) =>
+        entry.path === 'database.db' ? { ...entry, size: bytes.length, sha256 } : entry,
+      );
+      await writeFile(manifestFile, JSON.stringify({ ...manifest, files }));
+    });
+
+    const { problems } = await check(tampered);
+
+    expect(problems).toEqual([
+      expect.stringMatching(/^its database can't be used: The database's migration 1 is x+\.\.\.$/),
+    ]);
+    expect(problems[0]).toHaveLength(503);
+  });
+
+  it('lists at most its limit of problems, each path cut short, and counts the rest', async () => {
+    const { file } = await backup();
+    const long = `attachments/${'a'.repeat(300)}`;
+    const missing = [
+      long,
+      ...Array.from({ length: MAX_PROBLEMS + 4 }, (_, i) => `attachments/gone-${i}`),
+    ];
+    const tampered = await tamper(file, async (dir) => {
+      const manifest = manifestSchema.parse(
+        JSON.parse(await readFile(path.join(dir, 'manifest.json'), 'utf8')),
+      );
+      const files = missing.map((entry) => ({ path: entry, size: 1, sha256: '0'.repeat(64) }));
+      await writeFile(
+        path.join(dir, 'manifest.json'),
+        JSON.stringify({ ...manifest, files: [...files, ...manifest.files] }),
+      );
+    });
+
+    const { problems } = await check(tampered);
+
+    expect(problems).toEqual([
+      `${long.slice(0, 200)}... is missing`,
+      ...missing.slice(1, MAX_PROBLEMS).map((entry) => `${entry} is missing`),
+      'and 5 more',
+    ]);
   });
 
   it('refuses a database newer than the server, as a newer version left it', async () => {
@@ -447,7 +589,7 @@ describe('verifyBackup', () => {
     const { manifest, problems } = await check(tampered);
 
     expect(manifest).toBeUndefined();
-    expect(problems[0]).toMatch(/^its manifest is missing or can't be read: /);
+    expect(problems).toEqual([expect.stringMatching(/^its manifest can't be read: format: /)]);
   });
 });
 
@@ -520,6 +662,35 @@ describe('restoring a backup', () => {
     }
   });
 
+  it('refuses a backup a newer server made as it is asked for, before it unpacks it', async () => {
+    const { file } = await backup();
+    const newer = await tamper(file, async (dir) => {
+      const manifest = path.join(dir, 'manifest.json');
+      const parsed = JSON.parse(await readFile(manifest, 'utf8')) as { schemaVersion: number };
+      await writeFile(
+        manifest,
+        JSON.stringify({ ...parsed, schemaVersion: MIGRATIONS.length + 1 }),
+      );
+    });
+    await copyFile(newer, path.join(dataDir, BACKUPS_DIR, 'newer.tar.gz'));
+    const before = await readdir(dataDir);
+
+    const refusal = await ask('newer.tar.gz').then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+    expect(refusal).toBeInstanceOf(RestoreRefusal);
+    expect(refusal).toMatchObject({
+      reason: 'too-new',
+      message: expect.stringMatching(
+        /^it was made by MotoService .+: update the server first$/,
+      ) as unknown,
+    });
+    expect((await readdir(dataDir)).sort()).toEqual(before.sort());
+    expect(await besideBackups()).toEqual([]);
+  });
+
   it('refuses a backup that fails its check as it is asked for, and leaves nothing', async () => {
     const { file } = await backup();
     const tampered = await tamper(file, (dir) =>
@@ -536,7 +707,9 @@ describe('restoring a backup', () => {
     expect(refusal).toBeInstanceOf(RestoreRefusal);
     expect(refusal).toMatchObject({
       reason: 'damaged',
-      message: expect.stringMatching(/tls\/server\.crt is not as it was saved/) as unknown,
+      message: expect.stringMatching(
+        /^it holds tls\/server\.crt at \d+ bytes, where its manifest lists \d+$/,
+      ) as unknown,
     });
     expect((await readdir(dataDir)).sort()).toEqual(before.sort());
     expect(await besideBackups()).toEqual([]);
@@ -1145,5 +1318,61 @@ describe('the manifest', () => {
     );
 
     expect(read).toEqual(manifest);
+  });
+
+  it('refuses, before it parses it, a manifest with more objects or commas than one of its length can hold', () => {
+    const parse = vi.spyOn(JSON, 'parse');
+    try {
+      expect(() => parseManifest(`{"files":[${'{},'.repeat(999)}{}]}`)).toThrow(
+        /^its manifest holds 1002 objects and arrays, more than the 96 a manifest of 3011 characters can$/,
+      );
+      expect(() => parseManifest(`{"files":[${'0,'.repeat(999)}0]}`)).toThrow(
+        /^its manifest holds 999 commas, more than the 129 a manifest of 2011 characters can$/,
+      );
+      expect(parse).not.toHaveBeenCalled();
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it('counts no brace or comma a string holds, such as the name of a file', () => {
+    // JSON.stringify writes its quotes as \", which the count must skip as well.
+    const file = {
+      path: `attachments/say "${'[{,'.repeat(50)}".jpg`,
+      size: 1,
+      sha256: '0'.repeat(64),
+    };
+    const manifest = {
+      format: 1,
+      appVersion: '1.0.0',
+      schemaVersion: 1,
+      createdAt: NOW,
+      files: [file],
+    };
+
+    expect(parseManifest(JSON.stringify(manifest))).toEqual(manifest);
+  });
+
+  it('names the first file its manifest lists wrongly, however many there are', () => {
+    const file = { path: 'install-id', size: 1, sha256: '0'.repeat(64) };
+    const manifest = {
+      format: 1,
+      appVersion: '1.0.0',
+      schemaVersion: 1,
+      createdAt: NOW,
+      files: Array.from({ length: 1000 }, () => file),
+    };
+
+    expect(() => parseManifest(JSON.stringify(manifest))).toThrow(
+      /^its manifest can't be read: files\.0\.path: not a path a backup holds$/,
+    );
+    // Nor does any path or version take more than its share.
+    const long = { ...file, path: `attachments/${'a'.repeat(1024)}` };
+    expect(() => parseManifest(JSON.stringify({ ...manifest, files: [long] }))).toThrow(
+      /^its manifest can't be read: files\.0\.path: /,
+    );
+    expect(() =>
+      parseManifest(JSON.stringify({ ...manifest, files: [], appVersion: 'v'.repeat(101) })),
+    ).toThrow(/^its manifest can't be read: appVersion: /);
   });
 });

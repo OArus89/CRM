@@ -141,7 +141,8 @@ data class ApiError(
          * DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, INVALID_PAIRING_CODE,
          * WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, SAFE_MODE, NOT_FOUND,
          * CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED,
-         * BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, WRONG_PASSWORD, INTERNAL
+         * BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_EXISTS, WRONG_PASSWORD,
+         * INTERNAL
          */
         val code: String,
         /**
@@ -510,3 +511,12 @@ data class SignInResult(
         val displayName: String,
     )
 }
+
+@Serializable
+data class UploadedBackup(
+    /**
+     * The backup the server took in, which GET /setup/backups now lists, under the name the server
+     * that made it gave it
+     */
+    val backup: Backup,
+)

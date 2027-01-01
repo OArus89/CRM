@@ -1,17 +1,23 @@
 import {
   errorResponse,
   session,
+  SETUP_CODE_HEADER,
   setupBackups,
   setupResult,
   setupState,
+  uploadedBackup,
   type Backup,
 } from '@motoservice/contracts';
 import { ormOf, schema } from '@motoservice/db';
 import { canonicalCode, PERMISSIONS, PRESETS, RECOVERY_CODE_GROUPS } from '@motoservice/domain';
 import { asc, eq } from 'drizzle-orm';
+import { connect } from 'node:net';
+import type { AddressInfo } from 'node:net';
+import { Readable } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   BackupService,
+  ReceiveOutcome,
   RestoreRequest,
   RestoreRequestOutcome,
   RestoreResult,
@@ -481,12 +487,25 @@ describe('restoring a backup in place of a setup', () => {
     reason: 'failed',
   };
 
-  /** Backups as the setup routes see them: two kept, and what a request for a restore comes to. */
+  /** What a PC uploads, and the backup the server finds it to be. */
+  const ARCHIVE = Buffer.from('the bytes of a backup');
+  const UPLOADED: Backup = {
+    name: 'motoservice-2026-12-20T00-00-00.000Z.tar.gz',
+    createdAt: Date.UTC(2026, 11, 20),
+    size: ARCHIVE.length,
+  };
+
+  /**
+   * Backups as the setup routes see them: two kept, what a request for a restore comes to, and what
+   * an upload does.
+   */
   function stubBackups(
     outcome: RestoreRequestOutcome = { kind: 'requested' },
     checked: Promise<void> = Promise.resolve(),
+    received: ReceiveOutcome = { kind: 'received', backup: UPLOADED },
   ) {
     const requests: ({ name: string } & RestoreRequest)[] = [];
+    const uploads: { bytes: Buffer; size: number }[] = [];
     let restarts = 0;
     const service: BackupService = {
       list: () => Promise.resolve([NEWEST, OLDER]),
@@ -499,11 +518,94 @@ describe('restoring a backup in place of a setup', () => {
         await checked;
         return outcome;
       },
+      receive: async (source, size) => {
+        const chunks: Buffer[] = [];
+        for await (const chunk of source) chunks.push(chunk as Buffer);
+        uploads.push({ bytes: Buffer.concat(chunks), size });
+        return received;
+      },
       restart: () => {
         restarts += 1;
       },
     };
-    return { service, requests, restarts: () => restarts };
+    return { service, requests, uploads, restarts: () => restarts };
+  }
+
+  /**
+   * Uploads SIZE bytes to the server on PORT as a browser does, which sends the whole file before
+   * it reads the answer, and gives the answer's first line: undefined when that takes over 10 s.
+   */
+  function sentWhole(port: number, size: number): Promise<string | undefined> {
+    return new Promise((resolve) => {
+      const socket = connect(port, '127.0.0.1');
+      const chunk = Buffer.alloc(256 * 1024, 7);
+      let timer: NodeJS.Timeout | undefined = undefined;
+      const done = (line: string | undefined) => {
+        clearTimeout(timer);
+        socket.destroy();
+        resolve(line);
+      };
+      timer = setTimeout(() => {
+        done(undefined);
+      }, 10_000);
+      socket.on('error', () => {
+        done(undefined);
+      });
+      // Only once the last of the file is out of the PC's hands.
+      const readAnswer = () => {
+        let answer = '';
+        socket.on('data', (data: Buffer) => {
+          answer += data.toString('latin1');
+          const end = answer.indexOf('\r\n');
+          if (end >= 0) done(answer.slice(0, end));
+        });
+      };
+      socket.on('connect', () => {
+        socket.write(
+          [
+            'POST /api/v1/setup/backups HTTP/1.1',
+            'Host: 127.0.0.1',
+            'Content-Type: application/gzip',
+            `Content-Length: ${size}`,
+            `${SETUP_CODE_HEADER}: ${TEST_SETUP_CODE}`,
+            '',
+            '',
+          ].join('\r\n'),
+        );
+        let sent = 0;
+        const send = () => {
+          while (sent < size) {
+            sent += chunk.length;
+            const last = sent >= size;
+            const flowing = socket.write(chunk, last ? readAnswer : undefined);
+            if (!flowing && !last) {
+              socket.once('drain', send);
+              return;
+            }
+          }
+        };
+        send();
+      });
+    });
+  }
+
+  /** Uploads FILE, as the restore page sends it, with CODE in its header unless it is null. */
+  function upload(
+    api: FreshTestApi,
+    code: string | null = TEST_SETUP_CODE,
+    file: Buffer | Readable = ARCHIVE,
+    remoteAddress = '192.168.1.50',
+  ) {
+    return api.app.inject({
+      method: 'POST',
+      url: '/api/v1/setup/backups',
+      headers: {
+        'content-type': 'application/gzip',
+        ...(code !== null && { [SETUP_CODE_HEADER]: code }),
+      },
+      payload: file,
+      remoteAddress,
+    });
   }
 
   function restoreBody(code = TEST_SETUP_CODE, backup = NEWEST.name) {
@@ -665,14 +767,119 @@ describe('restoring a backup in place of a setup', () => {
 
     const listed = await api.app.inject({ method: 'GET', url: '/api/v1/setup/backups' });
     const restored = await restore(api, restoreBody());
+    const uploaded = await upload(api);
 
-    expect([listed.statusCode, restored.statusCode]).toEqual([503, 503]);
+    expect([listed.statusCode, restored.statusCode, uploaded.statusCode]).toEqual([503, 503, 503]);
+  });
+
+  it('takes in a backup a PC uploads with the setup code, in any case, and answers with it', async () => {
+    const backups = stubBackups();
+    const api = await freshApi({ backups: () => backups.service });
+
+    const response = await upload(api, TEST_SETUP_CODE.toLowerCase());
+
+    expect(response.statusCode).toBe(201);
+    expect(uploadedBackup.parse(response.json())).toEqual({ backup: UPLOADED });
+    expect(backups.uploads).toEqual([{ bytes: ARCHIVE, size: ARCHIVE.length }]);
+    expect(deviceCredential(response)).toBeUndefined();
+  });
+
+  it('turns away a wrong code before it reads the file, and counts the code with the others', async () => {
+    const backups = stubBackups();
+    const api = await freshApi({ backups: () => backups.service });
+    for (let attempt = 0; attempt < 9; attempt += 1) {
+      expect((await restore(api, restoreBody(WRONG_CODE))).statusCode).toBe(401);
+    }
+
+    const wrong = await upload(api, WRONG_CODE);
+    const right = await upload(api);
+
+    expect([wrong.statusCode, errorCode(wrong)]).toEqual([401, 'INVALID_SETUP_CODE']);
+    expect([right.statusCode, errorCode(right)]).toEqual([429, 'RATE_LIMITED']);
+    expect(backups.uploads).toEqual([]);
+  });
+
+  it('turns an upload away once the server is set up', async () => {
+    const backups = stubBackups();
+    const api = await freshApi({ backups: () => backups.service });
+    await sessionWith(api, await setUp(api, setupBody()));
+
+    const response = await upload(api);
+
+    expect([response.statusCode, errorCode(response)]).toEqual([409, 'ALREADY_SET_UP']);
+    expect(backups.uploads).toEqual([]);
+  });
+
+  it.each([
+    [{ kind: 'damaged' }, 422, 'BACKUP_DAMAGED'],
+    [{ kind: 'before-setup' }, 422, 'BACKUP_BEFORE_SETUP'],
+    [{ kind: 'too-new' }, 422, 'BACKUP_TOO_NEW'],
+    [{ kind: 'no-space' }, 507, 'BACKUP_NO_SPACE'],
+    [{ kind: 'exists' }, 409, 'BACKUP_EXISTS'],
+    [{ kind: 'incomplete' }, 400, 'BAD_REQUEST'],
+    [{ kind: 'pending' }, 409, 'CONFLICT'],
+    [{ kind: 'stopped' }, 503, 'INTERNAL'],
+    [{ kind: 'failed', error: new Error('The disk failed') }, 500, 'INTERNAL'],
+  ] satisfies [ReceiveOutcome, number, string][])(
+    'says why it takes an upload not in: %o',
+    async (received, status, code) => {
+      const backups = stubBackups(undefined, undefined, received);
+      const api = await freshApi({ backups: () => backups.service });
+
+      const response = await upload(api);
+
+      expect([response.statusCode, errorCode(response)]).toEqual([status, code]);
+    },
+  );
+
+  // Longer than the 10 s the client waits for an answer, so that a missing one fails as such.
+  it(
+    'reads the rest of a file it turns away part way, so that a browser, which sends all of it before it reads the answer, gets the answer',
+    { timeout: 20_000 },
+    async () => {
+      const backups = stubBackups();
+      // Reads a little, then turns it away, as when the disk fills.
+      backups.service.receive = async (source) => {
+        const chunks = source.iterator({ destroyOnReturn: false });
+        await chunks.next();
+        await chunks.return?.();
+        return { kind: 'no-space' };
+      };
+      const api = await freshApi({ backups: () => backups.service });
+      await api.app.listen({ port: 0, host: '127.0.0.1' });
+      const { port } = api.app.server.address() as AddressInfo;
+
+      const answer = await sentWhole(port, 16 * 1024 * 1024);
+
+      expect(answer).toMatch(/^HTTP\/1\.1 507 /);
+    },
+  );
+
+  it('takes a gzip file with its size, and the code in its header alone', async () => {
+    const backups = stubBackups();
+    const api = await freshApi({ backups: () => backups.service });
+
+    const noCode = await upload(api, null);
+    // A stream, which the injector sends without a Content-Length, as chunks.
+    const noSize = await upload(api, TEST_SETUP_CODE, Readable.from([ARCHIVE]));
+    const otherType = await api.app.inject({
+      method: 'POST',
+      url: '/api/v1/setup/backups',
+      headers: { 'content-type': 'application/octet-stream', [SETUP_CODE_HEADER]: TEST_SETUP_CODE },
+      payload: ARCHIVE,
+    });
+
+    expect([noCode.statusCode, errorCode(noCode)]).toEqual([400, 'VALIDATION_FAILED']);
+    expect([noSize.statusCode, errorCode(noSize)]).toEqual([411, 'BAD_REQUEST']);
+    expect([otherType.statusCode, errorCode(otherType)]).toEqual([415, 'BAD_REQUEST']);
+    expect(backups.uploads).toEqual([]);
   });
 
   it.each([
     [{ kind: 'not-found' }, 404, 'NOT_FOUND'],
     [{ kind: 'damaged' }, 422, 'BACKUP_DAMAGED'],
     [{ kind: 'before-setup' }, 422, 'BACKUP_BEFORE_SETUP'],
+    [{ kind: 'too-new' }, 422, 'BACKUP_TOO_NEW'],
     [{ kind: 'no-space' }, 507, 'BACKUP_NO_SPACE'],
     [{ kind: 'pending' }, 409, 'CONFLICT'],
     [{ kind: 'stopped' }, 503, 'INTERNAL'],

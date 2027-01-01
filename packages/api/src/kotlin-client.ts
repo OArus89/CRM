@@ -6,7 +6,8 @@
  *
  * It covers the OpenAPI that the routes' zod schemas produce, and throws on anything else rather
  * than guess: extend it when a route needs more. Request and response bodies are named object
- * schemas, which can gain properties later; a bare list or value can't.
+ * schemas, which can gain properties later; a bare list or value can't. An operation that takes a
+ * file rather than JSON, such as a backup upload, is the web client's alone, and is left out.
  *
  * Forward compatibility (an older app keeps working with a newer server):
  * - Enums become plain strings, so a value added later doesn't fail decoding.
@@ -292,7 +293,9 @@ function apiFile(document: OpenApiDocument): string {
   for (const [path, operations] of Object.entries(document.paths ?? {})) {
     for (const method of METHODS) {
       const operation = operations[method];
-      if (operation !== undefined) functions.push(apiFunction(method, path, operation));
+      if (operation !== undefined && !takesFile(operation)) {
+        functions.push(apiFunction(method, path, operation));
+      }
     }
   }
   const title = document.info?.title ?? 'The API';
@@ -312,6 +315,15 @@ function apiFile(document: OpenApiDocument): string {
     '}',
     '',
   ].join('\n');
+}
+
+/**
+ * Whether OPERATION takes a file in place of a JSON body, such as a backup upload, which only the
+ * web client sends: the app's client leaves it out.
+ */
+function takesFile(operation: Operation): boolean {
+  const content = operation.requestBody?.content;
+  return content !== undefined && content['application/json'] === undefined;
 }
 
 function apiFunction(method: string, path: string, operation: Operation): string {

@@ -13,6 +13,13 @@ export function Select({ className, ...props }: ComponentProps<'select'>) {
   return <select className={cn('h-11', CONTROL, className)} {...props} />;
 }
 
+/** One choice of several: give each of a group the same name, and a label around it. */
+export function Radio({ className, ...props }: Omit<ComponentProps<'input'>, 'type'>) {
+  return (
+    <input type="radio" className={cn('size-5 shrink-0 accent-primary', className)} {...props} />
+  );
+}
+
 export function Checkbox({ className, ...props }: Omit<ComponentProps<'input'>, 'type'>) {
   return (
     <input type="checkbox" className={cn('size-5 shrink-0 accent-primary', className)} {...props} />

@@ -7,6 +7,7 @@ export type {
   BackupService,
   CarryOver,
   PairingInfo,
+  ReceiveOutcome,
   RestoreRequest,
   RestoreRequestOutcome,
   RestoreResult,

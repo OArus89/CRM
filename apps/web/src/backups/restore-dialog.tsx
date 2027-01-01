@@ -177,6 +177,7 @@ function restoreFailure(error: Error): string | null {
   if (isRefusal(error, 'FORBIDDEN')) return text.forbidden;
   if (isRefusal(error, 'BACKUP_DAMAGED')) return text.damaged;
   if (isRefusal(error, 'BACKUP_BEFORE_SETUP')) return text.beforeSetup;
+  if (isRefusal(error, 'BACKUP_TOO_NEW')) return text.tooNew;
   if (isRefusal(error, 'BACKUP_NO_SPACE')) return text.noSpace;
   if (isRefusal(error, 'NOT_FOUND')) return text.notFound;
   if (error instanceof ServerResponseError && error.status === 503) return text.unavailable;

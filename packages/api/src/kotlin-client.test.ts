@@ -284,6 +284,32 @@ describe('kotlinClient api', () => {
     expect(text).toContain('            query = listOf("expand" to expand?.toString(), "q" to q),');
   });
 
+  it('leaves out an operation that takes a file, which only the web client sends', () => {
+    const text = api(
+      {
+        '/api/v1/uploads': {
+          post: {
+            operationId: 'uploadThing',
+            parameters: [
+              { name: 'x-key', in: 'header', required: true, schema: { type: 'string' } },
+            ],
+            requestBody: {
+              required: true,
+              content: { 'application/gzip': { schema: { type: 'string', format: 'binary' } } },
+            },
+            responses: { '201': OK['200'] },
+          },
+        },
+        '/api/v1/things': { get: { operationId: 'listThings', responses: OK } },
+      },
+      THING,
+    );
+
+    expect(text).toContain('suspend fun listThings(');
+    expect(text).not.toContain('uploadThing');
+    expect(text).not.toContain('ApiBody');
+  });
+
   it('sends without decoding when the response has no body', () => {
     const text = api({
       '/api/v1/things/{id}': {

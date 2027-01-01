@@ -30,7 +30,7 @@ class MotoServiceApi(
      * the answer to a setup may never have reached its PC, which then sets the server up again.
      * safeMode is true when the server found its database damaged as it started: it then serves
      * none of the workshop's data, and every route but this one, GET /setup/backups, POST
-     * /setup/restore and GET /meta answers SAFE_MODE.
+     * /setup/backups, POST /setup/restore and GET /meta answers SAFE_MODE.
      *
      * `GET /api/v1/setup`
      */
@@ -88,10 +88,10 @@ class MotoServiceApi(
      * was damaged. It takes the setup code, as POST /setup does: INVALID_SETUP_CODE, RATE_LIMITED,
      * ALREADY_SET_UP once the server is set up, and SETUP_IN_PROGRESS while a setup is being made
      * or another restore checked. Then, as POST /backups/{name}/restore: BACKUP_DAMAGED,
-     * BACKUP_BEFORE_SETUP, BACKUP_NO_SPACE, NOT_FOUND, and CONFLICT while a restore is under way.
-     * It answers, restarts and restores the backup. The PC that sends this becomes a device paired
-     * in the restored data: a browser gets its credential as a cookie, and signs in with an account
-     * of the backup.
+     * BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_NO_SPACE, NOT_FOUND, and CONFLICT while a restore
+     * is under way. It answers, restarts and restores the backup. The PC that sends this becomes a
+     * device paired in the restored data: a browser gets its credential as a cookie, and signs in
+     * with an account of the backup.
      *
      * `POST /api/v1/setup/restore`
      */
@@ -277,11 +277,13 @@ class MotoServiceApi(
      * Replaces all of the workshop's data with the backup's. The caller confirms with their own
      * password: WRONG_PASSWORD otherwise, and RATE_LIMITED after too many. The server unpacks and
      * checks the backup first, which can take minutes for a large one: BACKUP_DAMAGED when it fails
-     * its check, BACKUP_BEFORE_SETUP for one made before the setup, which holds no workshop, and
-     * BACKUP_NO_SPACE when the disk has too little room to unpack it. Then it answers, restarts,
-     * and restores the backup before it serves again: whatever changed since the backup was made is
-     * lost, everyone signs in again, devices revoked and users deactivated since lose their access
-     * again, and the device that asked stays paired. GET /backups then says what came of it.
+     * its check, BACKUP_BEFORE_SETUP for one made before the setup, which holds no workshop,
+     * BACKUP_TOO_NEW for one a newer version of the server made, whose database this one can't
+     * open, and BACKUP_NO_SPACE when the disk has too little room to unpack it. Then it answers,
+     * restarts, and restores the backup before it serves again: whatever changed since the backup
+     * was made is lost, everyone signs in again, devices revoked and users deactivated since lose
+     * their access again, and the device that asked stays paired. GET /backups then says what came
+     * of it.
      *
      * `POST /api/v1/backups/{name}/restore`
      */

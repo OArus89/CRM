@@ -75,6 +75,7 @@ const backups: BackupService = {
     await restoreGate?.();
     return restoreOutcome;
   },
+  receive: () => Promise.resolve({ kind: 'stopped' }),
   restart: () => {
     restarts += 1;
   },
@@ -403,6 +404,7 @@ describe('POST /api/v1/backups/{name}/restore', () => {
     [{ kind: 'not-found' }, 404, 'NOT_FOUND'],
     [{ kind: 'damaged' }, 422, 'BACKUP_DAMAGED'],
     [{ kind: 'before-setup' }, 422, 'BACKUP_BEFORE_SETUP'],
+    [{ kind: 'too-new' }, 422, 'BACKUP_TOO_NEW'],
     [{ kind: 'no-space' }, 507, 'BACKUP_NO_SPACE'],
     [{ kind: 'pending' }, 409, 'CONFLICT'],
     [{ kind: 'stopped' }, 503, 'INTERNAL'],
