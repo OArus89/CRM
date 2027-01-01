@@ -244,6 +244,7 @@ Scanned workshop labels encode `MS1:<type>:<id>`, never a URL or an IP address. 
   - Caddy trusts the workshop CA written into that file: a reinstall that makes a new CA needs the new one there too.
   - The server sees every visitor through that domain at Caddy's address, so they share every limit kept per address: signing in, pairing and the app download.
   - Since #92 anyone on the internet can try passwords there, from a browser that isn't paired: 20 failures per 15 minutes, shared by every such visitor through the domain, in a count apart from the paired devices', which those failures never lock out.
+  - Since #93 a database that starts empty holds the owner `admin` / `admin`, and that domain reaches it too. This happens after a reinstall that drops the data (which needs the owner's OK), and in safe mode. After a reinstall, finish the setup at once, from the LAN.
   - The Android app can't use that domain: it pins the workshop CA, and the domain presents a public certificate.
 - **Never touch anything else outside MotoService's own user, directories, unit and ports.** Ladoga's services, containers, nginx and firewall rules are off limits. Change that Caddyfile only when the owner asks.
   - **Never stop `ladoga-caddy-1` or give MotoService port 80 or 8080:** that container is the only way from Ladoga's domain to the CRM.
