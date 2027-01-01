@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Authentication, Caller } from './auth/caller.ts';
-import { DEVICE_HEADER } from './auth/credentials.ts';
+import { DEVICE_HEADER, SESSION_HEADER } from './auth/credentials.ts';
 import { ApiError } from './errors.ts';
 import { isPermissionCode, type PermissionCode } from '@motoservice/domain';
 
@@ -169,7 +169,9 @@ export function safeModeGate(app: FastifyInstance): void {
       url === undefined ||
       !url.startsWith('/api/') ||
       served === true ||
-      (served === 'browsers' && request.headers[DEVICE_HEADER] === undefined)
+      (served === 'browsers' &&
+        request.headers[DEVICE_HEADER] === undefined &&
+        request.headers[SESSION_HEADER] === undefined)
     ) {
       done();
       return;

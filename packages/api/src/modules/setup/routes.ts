@@ -153,12 +153,15 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
   app.route({
     method: 'GET',
     url: '/setup/backups',
-    config: RESTORING_AT_SETUP,
+    // Public, as the setup's state is. Anyone may sign in as admin meanwhile, so a session would
+    // guard nothing; and a page that asked for a restore waits on this list with the device cookie
+    // the restore gave it, which the server doesn't know should the restore fail (architecture §15).
+    config: { access: { public: true }, servedInSafeMode: true },
     schema: {
       operationId: 'listSetupBackups',
       summary: 'The backups a server can restore in place of its setup, or in safe mode',
       description:
-        'While the server waits for its setup or runs in safe mode (GET /setup), to the owner signed in as admin: the backups in its backups folder, the newest first, and what came of the latest restore. Once it is set up, the answer is ALREADY_SET_UP, and GET /backups lists them to whoever may see them.',
+        'While the server waits for its setup or runs in safe mode (GET /setup): the backups in its backups folder, the newest first, and what came of the latest restore. Once it is set up, the answer is ALREADY_SET_UP, and GET /backups lists them to whoever may see them.',
       tags: ['setup'],
       response: { 200: setupBackups, default: errorResponse },
     },
@@ -289,7 +292,7 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
       operationId: 'setUp',
       summary: 'Set up a new server with a setup code; now always refused',
       description:
-        'Servers no longer make a setup code: a new server sets itself up at its first start, with the owner admin, whose password is admin, and that owner finishes the setup with POST /setup/finish. So this answers ALREADY_SET_UP, whatever it is sent.',
+        'Servers no longer make a setup code: a new server sets itself up at its first start, with the owner admin, whose password is admin, and that owner finishes the setup with POST /setup/finish. So this answers ALREADY_SET_UP to every request its schema accepts.',
       deprecated: true,
       tags: ['setup'],
       body: setupRequest,

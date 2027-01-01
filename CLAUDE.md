@@ -110,7 +110,7 @@ These apply to every module. Breaking one is a bug even if the UI appears to wor
   - Composite foreign keys `(workshop_id, id)` block references across workshops.
   - A `workshop_id` sent by a client is never trusted.
 - **Authorization is enforced in the server, never only in a client.**
-  - Every API route declares `requires: [<permission codes>]`, or `public: true` for the setup's state, pairing, sign-in, meta and the app download, or `signedIn: true` for what any signed-in user may do, such as signing out. A route-walk test fails on any route without one.
+  - Every API route declares `requires: [<permission codes>]`, or `public: true` for the setup's state and its list of backups, pairing, sign-in, meta and the app download, or `signedIn: true` for what any signed-in user may do, such as signing out. A route-walk test fails on any route without one.
   - The permission catalog and the role presets are code, in `packages/domain/src/permissions.ts`. A route may require only codes of the catalog.
   - Finance and cost fields are removed from responses on the server when the caller lacks the permission.
   - There is no RLS (SQLite). DB constraints and triggers enforce what they can.

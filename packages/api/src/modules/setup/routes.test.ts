@@ -215,7 +215,7 @@ describe('POST /api/v1/setup/finish', () => {
     expect(everything(api)).not.toContain(PASSWORD);
   });
 
-  it('ends the sessions the default password opened elsewhere', async () => {
+  it('revokes the other browsers the default password paired, and ends their sessions', async () => {
     const api = await freshApi();
     const here = await signedInAsDefaultOwner(api);
     const elsewhere = await signedInAsDefaultOwner(api);
@@ -223,8 +223,21 @@ describe('POST /api/v1/setup/finish', () => {
     expect((await finish(api, here)).statusCode).toBe(200);
 
     expect((await sessionOf(api, here)).statusCode).toBe(200);
-    const ended = await sessionOf(api, elsewhere);
-    expect([ended.statusCode, errorCode(ended)]).toEqual([401, 'UNAUTHENTICATED']);
+    const revoked = await sessionOf(api, elsewhere);
+    expect([revoked.statusCode, errorCode(revoked)]).toEqual([401, 'DEVICE_NOT_PAIRED']);
+    const devices = ormOf(api.db).select().from(schema.devices).all();
+    expect(devices.map((device) => device.revokedAt === null).sort()).toEqual([false, true]);
+    const gone = devices.find((device) => device.revokedAt !== null);
+    expect(gone).toMatchObject({ revokedAt: TEST_NOW, version: 2 });
+    expect(
+      ormOf(api.db)
+        .select({ action: schema.auditLog.action, entityId: schema.auditLog.entityId })
+        .from(schema.auditLog)
+        .where(eq(schema.auditLog.action, 'device.revoked'))
+        .all(),
+    ).toEqual([{ action: 'device.revoked', entityId: gone?.id }]);
+    const sessions = ormOf(api.db).select().from(schema.sessions).all();
+    expect(sessions.filter((row) => row.endedAt === null)).toHaveLength(1);
   });
 
   it('is refused once the setup is finished, and to a user who need not change the password', async () => {
@@ -504,12 +517,15 @@ describe('restoring a backup in place of a setup', () => {
       ?.slice(DEVICE_COOKIE.length + 1);
   }
 
-  it('lists the backups the server keeps, and the latest restore, to the owner signed in as admin', async () => {
+  it('lists the backups the server keeps, and the latest restore, to anyone', async () => {
     const backups = stubBackups();
     const api = await freshApi({ backups: () => backups.service });
     const cookie = await signedInAsDefaultOwner(api);
 
     const response = await listed(api, cookie);
+    // Such as a page that asked for a restore, with the device cookie the restore gave it, which
+    // this server doesn't know once the restore failed.
+    const unknownDevice = await listed(api, `${DEVICE_COOKIE}=a-credential-of-the-backup`);
     const unpaired = await api.app.inject({ method: 'GET', url: '/api/v1/setup/backups' });
 
     expect(response.statusCode).toBe(200);
@@ -523,7 +539,8 @@ describe('restoring a backup in place of a setup', () => {
         reason: 'failed',
       },
     });
-    expect([unpaired.statusCode, errorCode(unpaired)]).toEqual([401, 'DEVICE_NOT_PAIRED']);
+    expect(unknownDevice.json()).toEqual(response.json());
+    expect(unpaired.json()).toEqual(response.json());
   });
 
   it('restores a backup, and the PC becomes a device of the restored data', async () => {

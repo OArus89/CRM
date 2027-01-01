@@ -32,14 +32,17 @@ afterAll(() => api.app.close());
 const cookie = await signedInAsDefaultOwner(api);
 
 /** What safe mode serves to everyone: meta, and whether the server waits for its setup. */
-const SERVED_TO_ALL = new Set(['GET /api/v1/meta', 'GET /api/v1/setup']);
+const SERVED_TO_ALL = new Set([
+  'GET /api/v1/meta',
+  'GET /api/v1/setup',
+  'GET /api/v1/setup/backups',
+]);
 
 /** What it serves to a browser alone: signing in, and what restores a backup. */
 const SERVED_TO_BROWSERS = new Set([
   'POST /api/v1/auth/sign-in',
   'GET /api/v1/auth/session',
   'POST /api/v1/auth/sign-out',
-  'GET /api/v1/setup/backups',
   'POST /api/v1/setup/restore',
   'POST /api/v1/setup/backups',
 ]);
@@ -109,19 +112,31 @@ describe('safe mode', () => {
   });
 
   // The app's credentials are in headers: a phone would read an answer from the empty database,
-  // such as DEVICE_NOT_PAIRED, as its pairing revoked.
-  it.each([...SERVED_TO_BROWSERS])('answers SAFE_MODE to the app for %s', async (label) => {
-    const [method = '', url = ''] = label.split(' ');
-    const response = await api.app.inject({
-      method: method as 'GET',
-      url,
-      headers: { 'x-motoservice-device': 'credential', 'x-motoservice-session': 'token' },
-      ...(method !== 'GET' && { payload: {} }),
-    });
+  // such as DEVICE_NOT_PAIRED, as its pairing revoked. Either header makes a request the app's.
+  const APP_HEADERS = {
+    both: { 'x-motoservice-device': 'credential', 'x-motoservice-session': 'token' },
+    device: { 'x-motoservice-device': 'credential' },
+    session: { 'x-motoservice-session': 'token' },
+  };
+  it.each(
+    [...SERVED_TO_BROWSERS].flatMap((label) =>
+      Object.entries(APP_HEADERS).map(([sent, headers]) => ({ label, sent, headers })),
+    ),
+  )(
+    'answers SAFE_MODE to the app for $label, with the $sent header',
+    async ({ label, headers }) => {
+      const [method = '', url = ''] = label.split(' ');
+      const response = await api.app.inject({
+        method: method as 'GET',
+        url,
+        headers,
+        ...(method !== 'GET' && { payload: {} }),
+      });
 
-    expect(response.statusCode).toBe(503);
-    expect(errorResponse.parse(response.json()).error.code).toBe('SAFE_MODE');
-  });
+      expect(response.statusCode).toBe(503);
+      expect(errorResponse.parse(response.json()).error.code).toBe('SAFE_MODE');
+    },
+  );
 
   it.each(ASKED_IN_ORDER)('serves %s', async (label) => {
     const [method = '', url = ''] = label.split(' ');

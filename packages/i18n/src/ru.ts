@@ -277,8 +277,7 @@ export const ru = {
         failed: 'Не удалось выйти: нет связи с сервером. Попробуйте снова.',
       },
     },
-    /** The first run: setting up the workshop and its owner (AUTH-005, architecture §6). */
-    /** Finishing the setup: the owner a new server made chooses a password (architecture §6). */
+    /** Finishing the setup: the owner a new server made chooses a password (AUTH-005, architecture §6). */
     setup: {
       heading: 'Настройка MotoService',
       intro:

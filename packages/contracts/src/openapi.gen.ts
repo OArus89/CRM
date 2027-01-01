@@ -37,7 +37,7 @@ export interface paths {
         /**
          * Set up a new server with a setup code; now always refused
          * @deprecated
-         * @description Servers no longer make a setup code: a new server sets itself up at its first start, with the owner admin, whose password is admin, and that owner finishes the setup with POST /setup/finish. So this answers ALREADY_SET_UP, whatever it is sent.
+         * @description Servers no longer make a setup code: a new server sets itself up at its first start, with the owner admin, whose password is admin, and that owner finishes the setup with POST /setup/finish. So this answers ALREADY_SET_UP to every request its schema accepts.
          */
         post: operations["setUp"];
         delete?: never;
@@ -75,7 +75,7 @@ export interface paths {
         };
         /**
          * The backups a server can restore in place of its setup, or in safe mode
-         * @description While the server waits for its setup or runs in safe mode (GET /setup), to the owner signed in as admin: the backups in its backups folder, the newest first, and what came of the latest restore. Once it is set up, the answer is ALREADY_SET_UP, and GET /backups lists them to whoever may see them.
+         * @description While the server waits for its setup or runs in safe mode (GET /setup): the backups in its backups folder, the newest first, and what came of the latest restore. Once it is set up, the answer is ALREADY_SET_UP, and GET /backups lists them to whoever may see them.
          */
         get: operations["listSetupBackups"];
         put?: never;

@@ -4,7 +4,7 @@ import { and, eq, isNull, ne, sql } from 'drizzle-orm';
 import type { Caller } from '../../platform/auth/caller.ts';
 import { hashPassword } from '../../platform/auth/secrets.ts';
 
-const { permissionSets, sessions, userPermissionSets, users, workshops } = schema;
+const { devices, permissionSets, sessions, userPermissionSets, users, workshops } = schema;
 
 /**
  * What a new server calls its workshop and its owner until the owner finishes the setup, which
@@ -199,6 +199,32 @@ export async function finishSetup(
         ),
       )
       .run();
+    // Every other device: a browser that signed in as admin meanwhile, whoever knew the default
+    // password. Revoked, it pairs again as it signs in, as any new browser does, and its failed
+    // sign-ins count apart from the workshop's devices (architecture §10). No phone can be paired
+    // before the setup, as the owner can ask for no pairing code, so none has codes to end.
+    const otherDevices = and(
+      eq(devices.workshopId, caller.workshopId),
+      ne(devices.id, caller.device.id),
+      isNull(devices.revokedAt),
+    );
+    const revoked = orm.select({ id: devices.id }).from(devices).where(otherDevices).all();
+    orm
+      .update(devices)
+      .set({ revokedAt: now, version: sql`${devices.version} + 1`, updatedAt: now })
+      .where(otherDevices)
+      .run();
+    orm
+      .update(sessions)
+      .set({ endedAt: now })
+      .where(
+        and(
+          eq(sessions.workshopId, caller.workshopId),
+          ne(sessions.deviceId, caller.device.id),
+          isNull(sessions.endedAt),
+        ),
+      )
+      .run();
     const audited = {
       workshopId: caller.workshopId,
       at: now,
@@ -217,6 +243,9 @@ export async function finishSetup(
       entityType: 'user',
       entityId: owner.id,
     });
+    for (const { id } of revoked) {
+      recordAudit(db, { ...audited, action: 'device.revoked', entityType: 'device', entityId: id });
+    }
     return {
       kind: 'finished',
       caller: {
