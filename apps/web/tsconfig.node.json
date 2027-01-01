@@ -7,6 +7,6 @@
     "tsBuildInfoFile": "node_modules/.tsc/node/.tsbuildinfo",
     "types": ["node"]
   },
-  "include": ["vite.config.ts"],
+  "include": ["vite.config.ts", "third-party-notices.ts", "third-party-notices.test.ts"],
   "references": [{ "path": "../../packaging" }]
 }

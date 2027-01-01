@@ -100,5 +100,5 @@ export async function bundleLauncher(outfile: string): Promise<void> {
   });
   // It ships no licence texts, so it may hold no third-party code. Nor does esbuild write any of its
   // helpers into code like the launcher's, which has no CommonJS to load.
-  await ownCodeOnly('The launcher', filesOfMetafile(Object.keys(result.metafile.inputs), ROOT));
+  ownCodeOnly('The launcher', filesOfMetafile(Object.keys(result.metafile.inputs), ROOT));
 }

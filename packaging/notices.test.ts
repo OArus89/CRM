@@ -305,24 +305,20 @@ describe('font licences', () => {
 });
 
 describe('ownCodeOnly', () => {
-  it('passes our own code, and fails on any package', async () => {
-    const files = await tree({
-      'apps/launcher/src/main.ts': '',
-      'node_modules/lambda/package.json': manifest({
-        name: 'lambda',
-        version: '1.0.0',
-        license: 'MIT',
-      }),
-      'node_modules/lambda/LICENSE': 'Lambda',
-      'node_modules/lambda/index.js': '',
-    });
+  it('passes our own code, and fails on any package, with a licence text or without', () => {
+    const main = path.join(dir, 'apps', 'launcher', 'src', 'main.ts');
+    const inPackage = (...folders: string[]) =>
+      path.join(dir, 'node_modules', ...folders, 'index.js');
 
-    await expect(
-      ownCodeOnly('The launcher', [files['apps/launcher/src/main.ts']!]),
-    ).resolves.toBeUndefined();
-    await expect(ownCodeOnly('The launcher', Object.values(files))).rejects.toThrow(
-      "The launcher bundles lambda, whose licence texts it doesn't ship",
-    );
+    expect(() => ownCodeOnly('The launcher', [main])).not.toThrow();
+    expect(() =>
+      ownCodeOnly('The launcher', [
+        main,
+        inPackage('lambda'),
+        inPackage('@scope', 'mu'),
+        inPackage('lambda'),
+      ]),
+    ).toThrow('The launcher bundles @scope/mu, lambda, and may bundle no third-party code');
   });
 });
 
@@ -354,22 +350,26 @@ describe('filesOfModuleIds', () => {
   ] as const;
 
   it('drops queries, and maps virtual modules to their packages', () => {
+    const react = path.join(dir, 'web', 'node_modules', 'react', 'index.js');
+    const styles = path.join(dir, 'web', 'src', 'styles.css');
+
     expect(
       filesOfModuleIds(
         [
-          'D:/web/node_modules/react/index.js?commonjs-es-import',
-          'D:/web/src/styles.css',
+          `${react}?commonjs-es-import`,
+          styles,
           '\0rolldown/runtime.js',
           '\0vite/modulepreload-polyfill.js',
         ],
         virtual,
       ),
-    ).toEqual([
-      'D:/web/node_modules/react/index.js',
-      'D:/web/src/styles.css',
-      '/store/rolldown/package.json',
-      '/store/vite/package.json',
-    ]);
+    ).toEqual([react, styles, '/store/rolldown/package.json', '/store/vite/package.json']);
+  });
+
+  it('fails on a module that is no file, with no NUL to mark it virtual', () => {
+    expect(() => filesOfModuleIds(['virtual:thing'], virtual)).toThrow(
+      "a module of no file, whose code the notices can't place",
+    );
   });
 
   it('fails on a virtual module of no known package', () => {
@@ -389,9 +389,15 @@ describe('cssImportsOf', () => {
         "@import './local.css';",
         "@plugin '@tailwindcss/typography';",
         "@import url('https://fonts.example.com/inter.css');",
-        // Read for reference only: nothing of it is copied in.
-        "@reference 'not-copied';",
+        // @apply can copy what it defines.
+        "@reference 'ref-utilities';",
       ].join('\n'),
+      'apps/web/node_modules/ref-utilities/package.json': manifest({
+        name: 'ref-utilities',
+        version: '1.0.0',
+        style: 'utilities.css',
+      }),
+      'apps/web/node_modules/ref-utilities/utilities.css': '',
       'apps/web/src/local.css':
         '@import url("tw-animate-css");\n@import url(./more.css) layer(base);',
       'apps/web/src/more.css': "@import 'plain-css/theme.css' supports(display: grid);",
@@ -464,8 +470,38 @@ describe('cssImportsOf', () => {
         await manifestIn('node_modules', 'animate-base'),
         await manifestIn('apps', 'web', 'node_modules', 'plain-css'),
         await manifestIn('apps', 'web', 'node_modules', 'index-only'),
+        await manifestIn('apps', 'web', 'node_modules', 'ref-utilities'),
         await manifestIn('packages', 'ui', 'node_modules', 'lean-font'),
       ].sort(),
+    );
+  });
+
+  it('looks for a file beside first, as Tailwind and Vite do: NAME, NAME.css, then NAME/index.css', async () => {
+    const files = await tree({
+      'src/styles.css': [
+        "@import './fonts';",
+        "@import './theme';",
+        // Beside it, though a package has the name too.
+        "@import 'shared.css';",
+        "@import '//cdn.example.com/x.css';",
+      ].join('\n'),
+      'src/fonts.css': "@import 'font-a';",
+      'src/theme/index.css': "@import 'font-b';",
+      'src/shared.css': "@import 'font-c';",
+      'node_modules/shared.css/package.json': manifest({ name: 'shared.css', version: '1.0.0' }),
+      'node_modules/shared.css/index.css': '',
+      ...Object.fromEntries(
+        ['font-a', 'font-b', 'font-c'].flatMap((name) => [
+          [`node_modules/${name}/package.json`, manifest({ name, version: '1.0.0' })],
+          [`node_modules/${name}/index.css`, ''],
+        ]),
+      ),
+    });
+    const manifestOf = async (name: string) =>
+      path.join(await realpath(path.join(dir, 'node_modules', name)), 'package.json');
+
+    expect(await cssImportsOf([files['src/styles.css']!])).toEqual(
+      [await manifestOf('font-a'), await manifestOf('font-b'), await manifestOf('font-c')].sort(),
     );
   });
 
@@ -490,14 +526,28 @@ describe('cssImportsOf', () => {
   });
 
   it.each([
-    ["@config '../tailwind.config.js';", 'a JavaScript config'],
-    ["@import '/src/theme.css';", 'a path from the root'],
-    ['@import theme.css;', 'no string or URL'],
-  ])('fails on %s, which it can’t follow (%s)', async (rule) => {
-    const files = await tree({ 'src/styles.css': rule });
+    ["@config '../tailwind.config.js';", 'a JavaScript config can bring plugins in unseen'],
+    ["@plugin './my-plugin.js';", 'a plugin of our own can bring packages in unseen'],
+    ["@plugin '@motoservice/tw-plugin';", 'a plugin of our own can bring packages in unseen'],
+    ["@import '/src/theme.css';", 'take a file in by a path relative to this one'],
+    ["@import './missing';", 'no such file'],
+    ['@import theme.css;', 'it names nothing they can read'],
+  ])('fails on %s, which it can’t follow: %s', async (rule, reason) => {
+    const files = await tree({
+      'src/styles.css': rule,
+      // A package of the workspace, linked in as pnpm links it.
+      'packages/tw-plugin/package.json': manifest({ name: '@motoservice/tw-plugin' }),
+      'packages/tw-plugin/index.js': '',
+    });
+    await mkdir(path.join(dir, 'node_modules', '@motoservice'), { recursive: true });
+    await symlink(
+      path.join(dir, 'packages', 'tw-plugin'),
+      path.join(dir, 'node_modules', '@motoservice', 'tw-plugin'),
+      'junction',
+    );
 
     await expect(cssImportsOf([files['src/styles.css']!])).rejects.toThrow(
-      "which the notices can't follow",
+      `which the notices can't follow: ${reason}`,
     );
   });
 });

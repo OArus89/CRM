@@ -101,12 +101,19 @@ export function noticesText(what: string, packages: readonly BundledPackage[]): 
   return `${[heading, ...sections].join(rule)}\n`;
 }
 
-/** Fails if FILES, the files a bundler took in for WHAT, hold any third-party code. */
-export async function ownCodeOnly(what: string, files: Iterable<string>): Promise<void> {
-  const packages = await bundledPackages(files);
-  if (packages.length > 0) {
+/**
+ * Fails if FILES, the files a bundler took in for WHAT, hold any third-party code, whatever its
+ * licence: WHAT ships no licence texts.
+ */
+export function ownCodeOnly(what: string, files: Iterable<string>): void {
+  const names = new Set<string>();
+  for (const file of files) {
+    const root = packageRootOf(file);
+    if (root !== undefined) names.add(packageNameOf(root));
+  }
+  if (names.size > 0) {
     throw new Error(
-      `${what} bundles ${packages.map((pkg) => pkg.name).join(', ')}, whose licence texts it doesn't ship`,
+      `${what} bundles ${[...names].sort().join(', ')}, and may bundle no third-party code: it ships no licence texts`,
     );
   }
 }
@@ -131,14 +138,22 @@ export function filesOfMetafile(inputs: Iterable<string>, root: string): string[
  * The files of the module IDS that Vite's bundler reports: a file's path, with a query after it
  * for some, or a virtual module's name, which starts with a NUL. VIRTUAL names the package of each
  * kind of virtual module, by the start of its name, as a file in that package. Fails on any other
- * virtual module, whose code the notices can't place.
+ * virtual module, and on an ID that is neither, whose code the notices can't place.
  */
 export function filesOfModuleIds(
   ids: Iterable<string>,
   virtual: readonly (readonly [prefix: string, file: string])[],
 ): string[] {
   return [...ids].map((id) => {
-    if (!id.startsWith('\0')) return id.replace(/\?.*$/s, '');
+    if (!id.startsWith('\0')) {
+      const file = id.replace(/\?.*$/s, '');
+      if (!path.isAbsolute(file)) {
+        throw new Error(
+          `The bundle holds ${JSON.stringify(id)}, a module of no file, whose code the notices can't place`,
+        );
+      }
+      return file;
+    }
     const source = virtual.find(([prefix]) => id.startsWith(prefix));
     if (source === undefined) {
       throw new Error(
@@ -150,54 +165,89 @@ export function filesOfModuleIds(
 }
 
 /**
- * What the CSS files among FILES take in with @import and @plugin, which the bundler never sees as
- * modules: Tailwind and Vite copy an imported file, or what a plugin makes, into the CSS. Gives the
- * package.json of each third-party package so taken in. Follows the CSS files imported, ours and
- * the packages', relative and by package. A package is found as Node finds one, in the
- * node_modules folders above the file that imports it, and its CSS as Tailwind finds it; a package
- * of the workspace is ours. Fails on an import it can't follow, rather than miss what it brings in,
- * and on @config, whose JavaScript can bring in plugins unseen.
+ * What the CSS files among FILES take in, which the bundler never sees as modules: Tailwind and
+ * Vite copy what @import names into the CSS, @reference lets @apply copy from it, and @plugin runs a
+ * package that writes CSS. Gives the package.json of each third-party package so taken in.
+ *
+ * Follows the CSS files taken in, ours and the packages', as Tailwind and Vite find them: a name
+ * is first a file beside the one that takes it in (NAME, NAME.css or NAME/index.css), then a
+ * package, in the node_modules folders above that file, whose CSS its package.json names. A
+ * package of the workspace is ours. Fails on what it can't follow, rather than miss what it brings
+ * in: a file or package it can't find, a path from the root, @config, and a plugin of our own,
+ * whose JavaScript can bring packages in unseen.
  */
 export async function cssImportsOf(files: Iterable<string>): Promise<string[]> {
   const queue = [...files].filter((file) => /\.css$/i.test(file));
   const seen = new Set(queue);
   const packages = new Set<string>();
   const follow = (file: string): void => {
-    if (!/\.css$/i.test(file) || seen.has(file)) return;
+    if (seen.has(file)) return;
     seen.add(file);
     queue.push(file);
   };
   for (let file = queue.shift(); file !== undefined; file = queue.shift()) {
     const css = (await readFile(file, 'utf8')).replace(/\/\*[\s\S]*?\*\//g, '');
     for (const [rule, name = '', rest = ''] of css.matchAll(CSS_AT_RULE)) {
-      const specifier = CSS_SPECIFIER.exec(rest)
-        ?.slice(1)
-        .find((part) => part !== undefined);
-      if (name === 'config' || specifier === undefined || specifier.startsWith('/')) {
+      const refuse = (why: string): never => {
         throw new Error(
-          `${file} has ${JSON.stringify(rule.trim())}, which the notices can't follow: take CSS in by a relative path or a package's name, and plugins with @plugin`,
+          `${file} has ${JSON.stringify(rule.trim())}, which the notices can't follow: ${why}`,
         );
-      }
+      };
+      const specifier =
+        CSS_SPECIFIER.exec(rest)
+          ?.slice(1)
+          .find((part) => part !== undefined) ?? refuse('it names nothing they can read');
       // A URL, which the browser fetches, and no copy is made of.
-      if (/^[a-z][a-z\d+.-]*:/i.test(specifier)) continue;
-      if (specifier.startsWith('.')) {
-        if (name === 'import') follow(path.resolve(path.dirname(file), specifier));
+      if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(specifier)) continue;
+      if (name === 'config') refuse('a JavaScript config can bring plugins in unseen: use @plugin');
+      if (specifier.startsWith('/')) refuse('take a file in by a path relative to this one');
+      const relative = specifier.startsWith('.');
+      if (name === 'plugin') {
+        const found = relative ? undefined : await packageOf(specifier, file);
+        // Ours, by a path or from the workspace, is refused.
+        const plugin =
+          found?.thirdParty === true
+            ? found
+            : refuse('a plugin of our own can bring packages in unseen');
+        packages.add(path.join(plugin.dir, 'package.json'));
         continue;
       }
+      const beside = await cssFileAt(path.resolve(path.dirname(file), specifier));
+      if (beside !== undefined) {
+        follow(beside);
+        continue;
+      }
+      if (relative) refuse('no such file');
       const found = await packageOf(specifier, file);
       if (found.thirdParty) packages.add(path.join(found.dir, 'package.json'));
-      if (name === 'import') follow(await styleOf(found.dir, found.subpath, file));
+      follow(await styleOf(found.dir, found.subpath, file));
     }
   }
   return [...packages].sort();
 }
 
-/** An at-rule that takes a file in: its name, then the rest of it. */
-const CSS_AT_RULE = /@(import|plugin|config)\b([^;{}]*)/g;
+/** An at-rule that takes something in: its name, then the rest of it. */
+const CSS_AT_RULE = /@(import|reference|plugin|config)\b([^;{}]*)/g;
 
 /** What an at-rule takes in: a string, or a URL, quoted or not. */
 const CSS_SPECIFIER =
   /^\s*(?:url\(\s*(?:"([^"]+)"|'([^']+)'|([^"'()\s]+))\s*\)|"([^"]+)"|'([^']+)')/;
+
+/** The file that FILE names in CSS, as Tailwind and Vite look for it: FILE, FILE.css or FILE/index.css. */
+async function cssFileAt(file: string): Promise<string | undefined> {
+  for (const candidate of [file, `${file}.css`, path.join(file, 'index.css')]) {
+    if (await isFile(candidate)) return candidate;
+  }
+  return undefined;
+}
+
+async function isFile(file: string): Promise<boolean> {
+  try {
+    return (await stat(file)).isFile();
+  } catch {
+    return false;
+  }
+}
 
 /**
  * The package that SPECIFIER, imported by FILE, names: its folder, whether it is third-party, and
@@ -279,6 +329,12 @@ function packageRootOf(file: string): string | undefined {
   if (at < 0) return undefined;
   const end = at + (parts[at + 1]?.startsWith('@') === true ? 3 : 2);
   return parts.length < end ? undefined : parts.slice(0, end).join(path.sep);
+}
+
+/** The name of the package in ROOT (packageRootOf), as its folders give it. */
+function packageNameOf(root: string): string {
+  const parts = root.split(path.sep);
+  return parts.slice(parts.lastIndexOf('node_modules') + 1).join('/');
 }
 
 async function manifestOf(root: string): Promise<Omit<BundledPackage, 'texts'>> {
