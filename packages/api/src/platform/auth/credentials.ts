@@ -19,15 +19,18 @@ export const DEVICE_COOKIE_MAX_AGE_MS = 400 * 24 * 60 * 60 * 1000;
 export interface Credentials {
   readonly device: string | undefined;
   readonly session: string | undefined;
-  /** Whether they came in headers, from the app, rather than in cookies, from a browser. */
+  /**
+   * Whether they came in headers, from the app, rather than in cookies, from a browser: either of
+   * the app's headers marks a request as the app's, though it lacks the other.
+   */
   readonly inHeaders: boolean;
 }
 
-/** The credentials a request carries. A header wins over a cookie. */
+/** The credentials a request carries. Headers win over cookies. */
 export function credentialsOf(request: FastifyRequest): Credentials {
   const deviceHeader = header(request, DEVICE_HEADER);
   const sessionHeader = header(request, SESSION_HEADER);
-  if (deviceHeader !== undefined) {
+  if (deviceHeader !== undefined || sessionHeader !== undefined) {
     return { device: deviceHeader, session: sessionHeader, inHeaders: true };
   }
   const cookies = parseCookies(header(request, 'cookie'));

@@ -243,6 +243,7 @@ Scanned workshop labels encode `MS1:<type>:<id>`, never a URL or an IP address. 
   - Any Ladoga CI run, on any branch, checks the site's version out at that path again. Caddy keeps routing to the CRM until its container restarts, which Ladoga's next deploy or a reboot does: then the site is back.
   - Caddy trusts the workshop CA written into that file: a reinstall that makes a new CA needs the new one there too.
   - The server sees every visitor through that domain at Caddy's address, so they share every limit kept per address: signing in, pairing and the app download.
+  - Since #92 anyone on the internet can try passwords there, from a browser that isn't paired: 20 failures per 15 minutes, shared by every such visitor through the domain, in a count apart from the paired devices', which those failures never lock out.
   - The Android app can't use that domain: it pins the workshop CA, and the domain presents a public certificate.
 - **Never touch anything else outside MotoService's own user, directories, unit and ports.** Ladoga's services, containers, nginx and firewall rules are off limits. Change that Caddyfile only when the owner asks.
   - **Never stop `ladoga-caddy-1` or give MotoService port 80 or 8080:** that container is the only way from Ladoga's domain to the CRM.

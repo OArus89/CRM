@@ -263,12 +263,13 @@ export async function signIn(
   );
 
   return transaction(db, (): SignIn => {
-    // Read again: the user may have been deactivated while scrypt ran.
+    // Read again: the user may have been deactivated, or their password changed, while scrypt ran.
     const user =
       found === undefined
         ? undefined
         : orm.select().from(users).where(eq(users.id, found.id)).get();
-    if (workshopId === undefined || !matches || user?.status !== 'active') {
+    const changed = user !== undefined && user.passwordHash !== found?.passwordHash;
+    if (workshopId === undefined || !matches || user?.status !== 'active' || changed) {
       // Before the setup, there is no workshop whose log could keep it.
       if (workshopId !== undefined) {
         recordAudit(db, {
@@ -327,8 +328,11 @@ export async function signIn(
       });
     }
     orm.insert(sessions).values(session).run();
-    // Its credential reached the server, as on any signed-in request.
-    orm.update(devices).set({ lastSeenAt: now }).where(eq(devices.id, device.id)).run();
+    // Its credential reached the server, as on any signed-in request. A PC paired just now is seen
+    // as of its pairing.
+    if (place.kind === 'paired') {
+      orm.update(devices).set({ lastSeenAt: now }).where(eq(devices.id, device.id)).run();
+    }
     recordAudit(db, {
       ...audited,
       actorId: user.id,
@@ -353,8 +357,8 @@ export async function signIn(
 
 /**
  * Pairs a browser as a PC, as its user signs in (architecture §7.3): a device with a new
- * credential, of which it keeps the hash, seen now, since the credential reaches the server with
- * this sign-in. Inside the sign-in's transaction.
+ * credential, of which it keeps the hash, seen now, since its user signed in on it, though its
+ * credential only leaves with the sign-in's answer. Inside the sign-in's transaction.
  */
 function pairPc(
   db: Sqlite,

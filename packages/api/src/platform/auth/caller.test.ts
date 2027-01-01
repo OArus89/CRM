@@ -222,8 +222,8 @@ describe('signIn', () => {
   });
 
   it('refuses a wrong password, an unknown login and a deactivated user alike, and logs each', async () => {
-    const { db, workshopId, device } = await world();
-    await addUser(db, workshopId, { login: 'gone', status: 'deactivated' });
+    const { db, workshopId, device, userId } = await world();
+    const goneId = await addUser(db, workshopId, { login: 'gone', status: 'deactivated' });
     const deviceRow = paired(db, device);
     const sessionsBefore = ormOf(db).select().from(schema.sessions).all().length;
 
@@ -240,11 +240,14 @@ describe('signIn', () => {
     expect(ormOf(db).select().from(schema.sessions).all()).toHaveLength(sessionsBefore);
     expect(auditActions(db)).toEqual(Array(3).fill('auth.sign_in_refused'));
     const entries = ormOf(db).select().from(schema.auditLog).all();
-    // Nobody is the actor: whoever typed the password is unknown. The account tried is the entity.
-    expect(entries.map((entry) => [entry.actorId, entry.entityType])).toEqual([
-      [null, 'user'],
-      [null, 'device'],
-      [null, 'user'],
+    // Nobody is the actor: whoever typed the password is unknown. The account tried is the entity,
+    // or the device, when no account has that login.
+    expect(
+      entries.map((entry) => [entry.actorId, entry.deviceId, entry.entityType, entry.entityId]),
+    ).toEqual([
+      [null, deviceRow.id, 'user', userId],
+      [null, deviceRow.id, 'device', deviceRow.id],
+      [null, deviceRow.id, 'user', goneId],
     ]);
     const logged = JSON.stringify(ormOf(db).select().from(schema.auditLog).all());
     expect(logged).not.toContain('wrong');
@@ -269,6 +272,27 @@ describe('signIn', () => {
       .run();
 
     expect(await pending).toEqual({ kind: 'refused' });
+  });
+
+  it('refuses a password changed while it was being checked', async () => {
+    const { db, device, userId } = await world();
+    const deviceRow = paired(db, device);
+
+    const pending = signIn(
+      db,
+      { kind: 'paired', device: deviceRow },
+      { login: 'ivan', password: TEST_PASSWORD },
+      TEST_NOW,
+      SETTINGS,
+    );
+    ormOf(db)
+      .update(schema.users)
+      .set({ passwordHash: 'another hash' })
+      .where(eq(schema.users.id, userId))
+      .run();
+
+    expect(await pending).toEqual({ kind: 'refused' });
+    expect(auditActions(db)).toEqual(['auth.sign_in_refused']);
   });
 });
 
@@ -296,7 +320,7 @@ describe('signIn in a browser that is not paired', () => {
       workshopId,
       kind: 'pc',
       name: 'Chrome · Windows',
-      // Its credential reached the server with the sign-in.
+      // Its user signed in on it.
       lastSeenAt: TEST_NOW,
       createdAt: TEST_NOW,
       revokedAt: null,
@@ -338,6 +362,23 @@ describe('signIn in a browser that is not paired', () => {
       ['auth.sign_in_refused', null, 'workshop', workshopId],
     ]);
     expect(JSON.stringify(entries)).not.toContain('nobody');
+  });
+
+  it('refuses every sign-in on a server of more than one workshop, which it could not choose from', async () => {
+    const { db } = await world();
+    addWorkshop(db, 'Another workshop');
+    const before = ormOf(db).select().from(schema.devices).all().length;
+
+    const result = await signIn(
+      db,
+      NEW_PC,
+      { login: 'ivan', password: TEST_PASSWORD },
+      TEST_NOW,
+      SETTINGS,
+    );
+
+    expect(result).toEqual({ kind: 'refused' });
+    expect(ormOf(db).select().from(schema.devices).all()).toHaveLength(before);
   });
 
   it('refuses every sign-in before the setup, when there is no workshop to sign in to', async () => {

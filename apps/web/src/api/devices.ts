@@ -1,4 +1,4 @@
-import type { Device, PairRequest } from '@motoservice/contracts';
+import type { Device } from '@motoservice/contracts';
 import { queryOptions } from '@tanstack/react-query';
 import { api, call } from './client.ts';
 
@@ -10,14 +10,12 @@ export const devicesQuery = queryOptions({
   queryFn: async ({ signal }) => (await call(() => api.GET('/api/v1/devices', { signal }))).devices,
 });
 
-/** POST /api/v1/devices/pairing-codes: a one-time code for a new PC or phone. */
-export function createPairingCode(kind: 'pc' | 'phone') {
-  return call(() => api.POST('/api/v1/devices/pairing-codes', { body: { kind } }));
-}
-
-/** POST /api/v1/devices/pair, for this PC: the server sets its device cookie. */
-export function pairThisPc(body: Omit<PairRequest, 'kind'>) {
-  return call(() => api.POST('/api/v1/devices/pair', { body: { ...body, kind: 'pc' } }));
+/**
+ * POST /api/v1/devices/pairing-codes: a one-time code for a new phone, which its QR code carries.
+ * A PC pairs by signing in (architecture §7.3).
+ */
+export function createPhonePairingCode() {
+  return call(() => api.POST('/api/v1/devices/pairing-codes', { body: { kind: 'phone' } }));
 }
 
 /** POST /api/v1/devices/{deviceId}/revoke, as of the version the page showed. */

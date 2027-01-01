@@ -40,7 +40,7 @@ export const authRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clock, 
       operationId: 'signIn',
       summary: 'Signs a user in, and pairs a browser that is not paired yet as a PC',
       description:
-        "A browser that carries no credential of a paired device, or that of a revoked one, becomes a paired PC as its user signs in: it gets its new device credential as a cookie, with the session's, and the owner sees it among the devices under a name made of its browser and system, such as Chrome · Windows. The app's phone must be paired already (POST /devices/pair): a request with credentials in headers and no paired device gets DEVICE_NOT_PAIRED. A wrong password, an unknown login and a deactivated user get the same INVALID_CREDENTIALS. After too many failures, a device or an address gets RATE_LIMITED for a while. A sign-in on a paired device ends the session whose token the request carries, if any.",
+        "A browser that carries no credential of a paired device, or that of a revoked one, becomes a paired PC as its user signs in: it gets its new device credential as a cookie, with the session's, and the owner sees it among the devices under a name made of its browser and system, such as Chrome · Windows. The app's phone must be paired already (POST /devices/pair): a request with credentials in headers and no paired device gets DEVICE_NOT_PAIRED. A wrong password, an unknown login and a deactivated user get the same INVALID_CREDENTIALS. After too many failures, a device or an address gets RATE_LIMITED for a while; the failures of browsers that are not paired count apart from those of paired devices at the same address. A sign-in on a paired device ends the session whose token the request carries, if any.",
       tags: ['auth'],
       body: signInRequest,
       response: { 200: signInResult, default: errorResponse },
@@ -53,9 +53,13 @@ export const authRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clock, 
       if (device === undefined && credentials.inHeaders) {
         throw new ApiError('DEVICE_NOT_PAIRED', 401, 'Pair the phone before signing in');
       }
-      // A browser that isn't paired has only its address to be counted by.
+      // A browser that isn't paired has only its address to be counted by, apart from the paired
+      // devices there: anyone may try from it, and their failures never lock the workshop's own
+      // devices out, as they would behind a proxy, where everyone shares its address.
       const deviceKey = device === undefined ? [] : [device.id];
-      const addressKey = [addressKeyOf(request.ip)];
+      const addressKey = [
+        device === undefined ? `unpaired ${addressKeyOf(request.ip)}` : addressKeyOf(request.ip),
+      ];
       const wait = Math.max(
         byDevice.blockedFor(deviceKey, now),
         byAddress.blockedFor(addressKey, now),

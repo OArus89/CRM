@@ -11,7 +11,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The server release and the Android app versions it supports */
+        /** The server release, the Android app versions it supports, and its CA */
         get: operations["getMeta"];
         put?: never;
         post?: never;
@@ -100,7 +100,7 @@ export interface paths {
         put?: never;
         /**
          * Signs a user in, and pairs a browser that is not paired yet as a PC
-         * @description A browser that carries no credential of a paired device, or that of a revoked one, becomes a paired PC as its user signs in: it gets its new device credential as a cookie, with the session's, and the owner sees it among the devices under a name made of its browser and system, such as Chrome · Windows. The app's phone must be paired already (POST /devices/pair): a request with credentials in headers and no paired device gets DEVICE_NOT_PAIRED. A wrong password, an unknown login and a deactivated user get the same INVALID_CREDENTIALS. After too many failures, a device or an address gets RATE_LIMITED for a while. A sign-in on a paired device ends the session whose token the request carries, if any.
+         * @description A browser that carries no credential of a paired device, or that of a revoked one, becomes a paired PC as its user signs in: it gets its new device credential as a cookie, with the session's, and the owner sees it among the devices under a name made of its browser and system, such as Chrome · Windows. The app's phone must be paired already (POST /devices/pair): a request with credentials in headers and no paired device gets DEVICE_NOT_PAIRED. A wrong password, an unknown login and a deactivated user get the same INVALID_CREDENTIALS. After too many failures, a device or an address gets RATE_LIMITED for a while; the failures of browsers that are not paired count apart from those of paired devices at the same address. A sign-in on a paired device ends the session whose token the request carries, if any.
          */
         post: operations["signIn"];
         delete?: never;
@@ -522,6 +522,8 @@ export interface components {
             latestAppVersionName?: string;
             /** @description The SHA-256 of that APK as 64 lowercase hex digits, to check a download over plain HTTP against this trusted answer; absent when it has none */
             latestAppSha256?: string;
+            /** @description The SHA-256 of the workshop CA certificate, as colon-separated hex pairs, as the bootstrap page shows it: a new PC's user checks the certificate that page offers over plain HTTP against this trusted answer before installing it. Absent until the server listens. */
+            caFingerprint?: string;
         };
         ScanMatch: {
             /** @description The kind of record, such as work_order, vehicle, product or storage_location */

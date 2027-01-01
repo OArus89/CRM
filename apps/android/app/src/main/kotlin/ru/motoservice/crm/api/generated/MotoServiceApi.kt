@@ -12,7 +12,7 @@ class MotoServiceApi(
     private val transport: ApiTransport,
 ) {
     /**
-     * The server release and the Android app versions it supports
+     * The server release, the Android app versions it supports, and its CA
      *
      * `GET /api/v1/meta`
      */
@@ -113,7 +113,9 @@ class MotoServiceApi(
      * /devices/pair): a request with credentials in headers and no paired device gets
      * DEVICE_NOT_PAIRED. A wrong password, an unknown login and a deactivated user get the same
      * INVALID_CREDENTIALS. After too many failures, a device or an address gets RATE_LIMITED for a
-     * while. A sign-in on a paired device ends the session whose token the request carries, if any.
+     * while; the failures of browsers that are not paired count apart from those of paired devices
+     * at the same address. A sign-in on a paired device ends the session whose token the request
+     * carries, if any.
      *
      * `POST /api/v1/auth/sign-in`
      */

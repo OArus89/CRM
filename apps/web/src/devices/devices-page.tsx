@@ -4,7 +4,7 @@ import { Alert, Button, cn } from '@motoservice/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Monitor, Smartphone } from 'lucide-react';
 import { useState } from 'react';
-import { createPairingCode, DEVICES_KEY, devicesQuery } from '../api/devices.ts';
+import { createPhonePairingCode, DEVICES_KEY, devicesQuery } from '../api/devices.ts';
 import { useSignedIn } from '../auth/signed-in.ts';
 import { workshopTimeZone } from '../setup/time-zones.ts';
 import { PhonePairingDialog } from './phone-pairing-dialog.tsx';
@@ -38,12 +38,12 @@ function Devices({ timeZone }: { readonly timeZone: string }) {
   const [pairing, setPairing] = useState(false);
   const [revoking, setRevoking] = useState<Device | null>(null);
   const [conflict, setConflict] = useState(false);
-  const code = useMutation({ mutationFn: createPairingCode });
+  const code = useMutation({ mutationFn: createPhonePairingCode });
   const refresh = () => void queryClient.invalidateQueries({ queryKey: DEVICES_KEY });
 
   const startPairing = () => {
     setPairing(true);
-    code.mutate('phone');
+    code.mutate();
   };
 
   return (
@@ -72,7 +72,7 @@ function Devices({ timeZone }: { readonly timeZone: string }) {
         error={code.error}
         pending={code.isPending}
         timeZone={timeZone}
-        onNewCode={() => code.mutate('phone')}
+        onNewCode={() => code.mutate()}
         onClose={() => {
           setPairing(false);
           code.reset();

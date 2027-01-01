@@ -8,7 +8,8 @@ export const ru = {
       'Этот компьютер ещё не доверяет серверу мастерской. Скачайте сертификат мастерской и установите его, затем откройте MotoService по защищённому адресу.',
     downloadCa: 'Скачать сертификат мастерской',
     fingerprintLabel: 'Отпечаток сертификата (SHA-256)',
-    fingerprintHint: 'Он должен совпадать с отпечатком на экране владельца.',
+    fingerprintHint:
+      'Сверьте его с отпечатком в MotoService на уже подключённом компьютере, в разделе «Настройки» → «О программе»: эта страница открыта без защиты, и отпечаток на ней могли подменить.',
     addressesHeading: 'Адреса MotoService',
     phoneHeading: 'Телефон',
     appIntro:
@@ -229,6 +230,7 @@ export const ru = {
       apiVersion: 'Версия API',
       appVersion: 'Приложение для телефонов',
       appChecksum: 'Контрольная сумма приложения (SHA-256)',
+      caFingerprint: 'Отпечаток сертификата мастерской (SHA-256)',
       unavailable: 'Не удалось получить данные сервера.',
     },
     /** Settings → About: the licences of the software the web client is made of (#44). */

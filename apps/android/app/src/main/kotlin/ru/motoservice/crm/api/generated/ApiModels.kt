@@ -179,6 +179,12 @@ data class Meta(
      * against this trusted answer; absent when it has none
      */
     val latestAppSha256: String? = null,
+    /**
+     * The SHA-256 of the workshop CA certificate, as colon-separated hex pairs, as the bootstrap
+     * page shows it: a new PC's user checks the certificate that page offers over plain HTTP
+     * against this trusted answer before installing it. Absent until the server listens.
+     */
+    val caFingerprint: String? = null,
 )
 
 @Serializable

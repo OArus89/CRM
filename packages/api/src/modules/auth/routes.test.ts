@@ -171,16 +171,45 @@ describe('POST /api/v1/auth/sign-in', { timeout: 30_000 }, () => {
   });
 
   it('stops browsers that are not paired by their address, after twenty failures', async () => {
+    const failures = [];
     for (let i = 0; i < 20; i += 1) {
-      await signIn({}, { login: 'petr', password: `guess-${i}` }, '192.168.1.90');
+      failures.push(await signIn({}, { login: 'petr', password: `guess-${i}` }, '192.168.1.90'));
     }
 
     const blocked = await signIn({}, { login: 'petr', password: TEST_PASSWORD }, '192.168.1.90');
     const elsewhere = await signIn({}, { login: 'petr', password: TEST_PASSWORD }, '192.168.1.91');
 
+    expect(failures.map((response) => response.statusCode)).toEqual(Array(20).fill(401));
     expect(blocked.statusCode).toBe(429);
     expect(errorCode(blocked)).toBe('RATE_LIMITED');
     expect(elsewhere.statusCode).toBe(200);
+  });
+
+  it('never lets those failures lock out the paired devices at that address, as behind a proxy', async () => {
+    const device = addDevice(db, workshopId);
+    for (let i = 0; i < 20; i += 1) {
+      await signIn({}, { login: 'petr', password: `guess-${i}` }, '192.168.1.92');
+    }
+
+    const paired = await signIn(
+      credentialHeaders(device),
+      { login: 'petr', password: TEST_PASSWORD },
+      '192.168.1.92',
+    );
+
+    expect(paired.statusCode).toBe(200);
+  });
+
+  it("takes the app's session header alone for the app's, which must be paired", async () => {
+    const before = devicesCount();
+
+    const response = await signIn(
+      { 'x-motoservice-session': 'a token' },
+      { login: 'petr', password: TEST_PASSWORD },
+    );
+
+    expect([response.statusCode, errorCode(response)]).toEqual([401, 'DEVICE_NOT_PAIRED']);
+    expect(devicesCount()).toBe(before);
   });
 
   it('answers a wrong password and an unknown login alike', async () => {
