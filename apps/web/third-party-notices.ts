@@ -33,10 +33,13 @@ export function thirdPartyNotices(): Plugin {
   // The styles that Vite made of the chunks' CSS, as each chunk named them when it was rendered,
   // those of a chunk it later deleted included.
   const styles = new Set<string>();
-  // What the build made from files the notices place: the chunks, from their modules; the styles
-  // of the chunks, from their CSS modules and what those take in; and the assets made from a file,
-  // such as a font it copied. An asset of no file, which another plugin made, is left out, and
-  // fails the build if it holds code.
+  // The chunks rendered from modules, by the name they had then: a chunk that a plugin adds ready
+  // made, such as a legacy plugin's polyfills, has none, and counts as placed by nothing.
+  const rendered = new Set<string>();
+  // What the build made from files the notices place: the chunks rendered from modules; the
+  // styles of the chunks, from their CSS modules and what those take in; and the assets made from a
+  // file, such as a font it copied. A chunk or an asset that another plugin made of no file is
+  // left out, and fails the build if it holds code.
   let listed = new Set<string>();
   // Where the build wrote its output, once it has.
   let written: string | undefined;
@@ -77,8 +80,10 @@ export function thirdPartyNotices(): Plugin {
     renderStart() {
       modules.clear();
       styles.clear();
+      rendered.clear();
     },
     renderChunk(_code, chunk) {
+      rendered.add(chunk.fileName);
       for (const id of chunk.moduleIds) modules.add(id);
       for (const file of chunk.viteMetadata?.importedCss ?? []) styles.add(file);
       return null;
@@ -101,7 +106,11 @@ export function thirdPartyNotices(): Plugin {
       });
       listed = new Set([
         ...outputs
-          .filter((output) => output.type === 'chunk' || output.originalFileNames.length > 0)
+          .filter((output) =>
+            output.type === 'chunk'
+              ? rendered.has(output.preliminaryFileName)
+              : output.originalFileNames.length > 0,
+          )
           .map((output) => output.fileName),
         ...styles,
       ]);

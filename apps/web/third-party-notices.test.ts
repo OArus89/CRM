@@ -188,6 +188,25 @@ describe('thirdPartyNotices', { timeout: 30_000 }, () => {
     await expect(buildClient(styles)).rejects.toThrow('The web client ships assets/extra.css');
   });
 
+  it('fails on a chunk that another plugin adds ready made, such as polyfills', async () => {
+    await project(CLIENT);
+    const polyfills: Plugin = {
+      name: 'test:polyfills',
+      generateBundle() {
+        this.emitFile({
+          type: 'prebuilt-chunk',
+          fileName: 'assets/polyfills.js',
+          code: 'globalThis.polyfilled = true;\n',
+          exports: [],
+        });
+      },
+    };
+
+    await expect(buildClient(polyfills)).rejects.toThrow(
+      'The web client ships assets/polyfills.js',
+    );
+  });
+
   it('fails on a script copied from public/', async () => {
     await project({ ...CLIENT, 'public/extra.js': 'console.log(1);\n' });
 
