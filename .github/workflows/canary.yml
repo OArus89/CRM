@@ -150,14 +150,27 @@ jobs:
         working-directory: apps/android
         env:
           VERSION: ${{ steps.version.outputs.version }}
+        # Unsigned: Gradle, its plugins and the daemons they leave running never see the release key.
+        run: ./gradlew assembleRelease -PappVersion="$VERSION"
+      - name: Sign the app
+        env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
-          MOTOSERVICE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-        # Signed with the release key (release-process §4), whose keystore exists only during this step.
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        # With the release key (release-process §4), by apksigner alone: the keystore exists only
+        # during this step, and no process that outlives it ever holds the key. The APK is signed in
+        # place, so output-metadata.json still names it.
         run: |
-          export MOTOSERVICE_KEYSTORE_FILE=$RUNNER_TEMP/release.p12
-          trap 'rm -f "$MOTOSERVICE_KEYSTORE_FILE"' EXIT
-          base64 -d <<<"$KEYSTORE" >"$MOTOSERVICE_KEYSTORE_FILE"
-          ./gradlew assembleRelease -PappVersion="$VERSION"
+          build_tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          apk=$(ls apps/android/app/build/outputs/apk/release/*.apk)
+          keystore=$RUNNER_TEMP/release.p12
+          trap 'rm -f "$keystore"' EXIT
+          base64 -d <<<"$KEYSTORE" >"$keystore"
+          unset KEYSTORE
+          # apksigner keeps the alignment it finds: 4 bytes, and 16 KB pages for native libraries.
+          "$build_tools/zipalign" -c -P 16 4 "$apk"
+          "$build_tools/apksigner" sign --ks "$keystore" --ks-type PKCS12 --ks-key-alias motoservice \
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD --v4-signing-enabled false \
+            "$apk"
       - name: The app's signing key
         # A phone installs an update only if it is signed with the key of the app it has. So a release
         # never ships an APK with another signer than the certificate in packaging/app-signing.json.

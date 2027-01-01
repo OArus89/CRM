@@ -36,7 +36,7 @@ Key points:
 - **Android** (`apps/android`): the Gradle wrapper, with JDK 21 and the Android SDK. On the development PC they are in `D:\tools`, so in Git Bash prefix the commands with `JAVA_HOME=/d/tools/jdk-21 ANDROID_HOME=D:/tools/android-sdk`.
   - What CI runs: `./gradlew lint testDebugUnitTest assembleDebug ktlintCheck detekt`.
   - One test class: `./gradlew testDebugUnitTest --tests '*AppVersionTest'`. `./gradlew ktlintFormat` fixes formatting.
-  - A release build is signed only in `canary.yml`, with the key in the secrets `ANDROID_KEYSTORE` and `ANDROID_KEYSTORE_PASSWORD`, which it passes to Gradle as `MOTOSERVICE_KEYSTORE_FILE` and `MOTOSERVICE_KEYSTORE_PASSWORD`. Elsewhere `assembleRelease` makes an unsigned APK, which `pnpm bundle` refuses.
+  - `assembleRelease` makes an unsigned APK, which `pnpm bundle` refuses. Only `canary.yml` signs it, with `apksigner` and the key in the secrets `ANDROID_KEYSTORE` and `ANDROID_KEYSTORE_PASSWORD`: Gradle never sees the key.
   - Instrumented tests, on a running emulator or a connected phone: `./gradlew connectedDebugAndroidTest`. CI runs them on API 26 and 35 (the `android-device` job).
   - `test-fixtures/` holds what the server's and the app's tests share: the pairing QR format and barcode images. After a change to the format: `UPDATE_FIXTURES=1 pnpm --filter @motoservice/server test barcode`.
   - Kotlin has no string-literal lint like the web's, so `pnpm lint`'s Cyrillic check is what keeps UI text in `strings.xml`.
