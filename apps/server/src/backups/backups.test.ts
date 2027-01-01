@@ -35,7 +35,7 @@ import {
   resumeRestore,
   type ResumedRestore,
 } from './restore.ts';
-import { readManifest, unpackBackup, verifyBackup } from './verify.ts';
+import { MAX_PROBLEMS, readManifest, unpackBackup, verifyBackup } from './verify.ts';
 
 /**
  * Failures to inject: how many renames onto a path fail, as a removed drive would make them fail,
@@ -467,27 +467,59 @@ describe('verifyBackup', () => {
     ]);
   });
 
-  it('refuses links and paths outside, and extracts none of them', async () => {
+  it('refuses links and paths outside, extracts none of them, and names the first', async () => {
     const evil = path.join(dataDir, 'evil.tar.gz');
-    // preservePaths, so that /rooted stays rooted in the archive.
-    await tar.c({ file: evil, gzip: true, preservePaths: true }, [
-      new tar.WriteEntry({ path: 'manifest.json', mode: 0o644 }, '{}'),
+    const long = `junk/${'x'.repeat(300)}`;
+    // Each as the first, with those after it. preservePaths, so that /rooted stays rooted.
+    const entries = () => [
       new tar.WriteEntry({ path: 'tls/ca', type: 'SymbolicLink', linkpath: '/etc' }),
       new tar.WriteEntry({ path: 'attachments/hard', type: 'Link', linkpath: 'manifest.json' }),
       new tar.WriteEntry({ path: '../escaped', mode: 0o644 }, 'outside'),
       new tar.WriteEntry({ path: '/rooted', mode: 0o644 }, 'rooted'),
       new tar.WriteEntry({ path: 'install-id', mode: 0o644 }, 'not a backup file'),
-    ]);
+      // Only its start: an archive can name an entry with a megabyte.
+      new tar.WriteEntry({ path: long, mode: 0o644 }, 'long'),
+    ];
+    const named = ['tls/ca', 'attachments/hard', '../escaped', '/rooted', 'install-id'];
+    for (const [first, name] of [...named, `${long.slice(0, 200)}...`].entries()) {
+      await tar.c({ file: evil, gzip: true, preservePaths: true }, [
+        new tar.WriteEntry({ path: 'manifest.json', mode: 0o644 }, '{}'),
+        ...entries().slice(first),
+      ]);
 
-    const { problems } = await check(evil);
+      const { problems } = await check(evil);
 
-    expect(problems).toHaveLength(1);
-    expect(problems[0]).toMatch(/^it holds what no backup holds: /);
-    for (const entry of ['tls/ca', 'attachments/hard', '../escaped', 'rooted', 'install-id']) {
-      expect(problems[0]).toContain(entry);
+      expect(problems).toEqual([`it holds what no backup holds: ${name}`]);
     }
     // Where ../escaped would have gone from the scratch folder.
     await expect(readFile(path.join(dataDir, 'escaped'))).rejects.toThrow(/ENOENT/);
+  });
+
+  it('lists at most its limit of problems, each path cut short, and counts the rest', async () => {
+    const { file } = await backup();
+    const long = `attachments/${'a'.repeat(300)}`;
+    const missing = [
+      long,
+      ...Array.from({ length: MAX_PROBLEMS + 4 }, (_, i) => `attachments/gone-${i}`),
+    ];
+    const tampered = await tamper(file, async (dir) => {
+      const manifest = manifestSchema.parse(
+        JSON.parse(await readFile(path.join(dir, 'manifest.json'), 'utf8')),
+      );
+      const files = missing.map((entry) => ({ path: entry, size: 1, sha256: '0'.repeat(64) }));
+      await writeFile(
+        path.join(dir, 'manifest.json'),
+        JSON.stringify({ ...manifest, files: [...files, ...manifest.files] }),
+      );
+    });
+
+    const { problems } = await check(tampered);
+
+    expect(problems).toEqual([
+      `${long.slice(0, 200)}... is missing`,
+      ...missing.slice(1, MAX_PROBLEMS).map((entry) => `${entry} is missing`),
+      'and 5 more',
+    ]);
   });
 
   it('refuses a database newer than the server, as a newer version left it', async () => {

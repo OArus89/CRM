@@ -54,6 +54,17 @@ export async function verifyBackup(
 /** The most a manifest may take: one that lists half a million files takes about 64 MiB. */
 export const MAX_MANIFEST_BYTES = 64 * 1024 * 1024;
 
+/** The most problems a check lists: it counts the rest, so that what it reports stays short. */
+export const MAX_PROBLEMS = 20;
+
+/** The most of a path a problem shows: a path in an archive can take a megabyte. */
+const MAX_SHOWN = 200;
+
+/** ENTRY as a problem shows it: cut short after MAX_SHOWN characters. */
+function shown(entry: string): string {
+  return entry.length <= MAX_SHOWN ? entry : `${entry.slice(0, MAX_SHOWN)}...`;
+}
+
 /** How unpackBackup and readManifest bound what they read. */
 export interface UnpackLimits {
   /**
@@ -68,8 +79,9 @@ export interface UnpackLimits {
 /**
  * Unpacks the backup FILE into a new folder in INTO_DIR, and returns that folder. Only the
  * manifest, the database and the files and folders under a backup's folders come out: any other
- * entry, such as a link or a path outside, makes it throw a BackupError, and nothing stays. So
- * do an archive that can't be read, such as one cut short, and one that holds more than LIMITS.
+ * entry, such as a link or a path outside, makes it throw a BackupError that names the first, and
+ * nothing stays. So do an archive that can't be read, such as one cut short, and one that holds
+ * more than LIMITS.
  */
 export async function unpackBackup(
   file: string,
@@ -84,54 +96,50 @@ export async function unpackBackup(
   const folders = listed === undefined ? undefined : foldersOf(listed.keys());
   const unpacked = await mkdtemp(path.join(intoDir, '.unpack-'));
   try {
-    const refused: string[] = [];
     const seen = new Set<string>();
-    // Once set, nothing more comes out.
-    let unlisted: string | undefined;
+    // Why the first entry refused was: once set, nothing more comes out.
+    let refusal: string | undefined;
     await tar.x({
       file,
       cwd: unpacked,
       strict: true,
       filter: (entry, { type, size }) => {
-        if (unlisted !== undefined) return false;
+        if (refusal !== undefined) return false;
         if (type === 'File' && entry === MANIFEST_ENTRY) {
           if (size <= maxManifestBytes) return true;
-          unlisted = `its manifest takes ${size} bytes, more than a manifest may (${maxManifestBytes})`;
+          refusal = `its manifest takes ${size} bytes, more than a manifest may (${maxManifestBytes})`;
           return false;
         }
         const allowed =
           type === 'File' ? isBackedUpPath(entry) : type === 'Directory' && isBackedUpFolder(entry);
         if (!allowed) {
-          refused.push(entry);
+          refusal = `it holds what no backup holds: ${shown(entry)}`;
           return false;
         }
         if (listed === undefined || folders === undefined) return true;
         if (type === 'Directory') {
           if (folders.has(entry.replace(/\/$/, ''))) return true;
-          unlisted = `it holds the folder ${entry}, which holds nothing its manifest lists`;
+          refusal = `it holds the folder ${shown(entry)}, which holds nothing its manifest lists`;
           return false;
         }
         const listedSize = listed.get(entry);
         if (listedSize === undefined) {
-          unlisted = `it holds ${entry}, which its manifest doesn't list`;
+          refusal = `it holds ${shown(entry)}, which its manifest doesn't list`;
           return false;
         }
         if (seen.has(entry)) {
-          unlisted = `it holds ${entry} more than once`;
+          refusal = `it holds ${shown(entry)} more than once`;
           return false;
         }
         seen.add(entry);
         if (listedSize !== size) {
-          unlisted = `it holds ${entry} at ${size} bytes, where its manifest lists ${listedSize}`;
+          refusal = `it holds ${shown(entry)} at ${size} bytes, where its manifest lists ${listedSize}`;
           return false;
         }
         return true;
       },
     });
-    if (unlisted !== undefined) throw new BackupError(unlisted);
-    if (refused.length > 0) {
-      throw new BackupError(`it holds what no backup holds: ${refused.join(', ')}`);
-    }
+    if (refusal !== undefined) throw new BackupError(refusal);
     return unpacked;
   } catch (error) {
     await rm(unpacked, { recursive: true, force: true });
@@ -197,7 +205,8 @@ function isUnreadable(error: unknown): boolean {
  * Checks an unpacked backup: its manifest; each file it lists, there with its size and SHA-256,
  * and nothing else; then its database, which must suit MIGRATIONS (none newer, none changed) and
  * pass `PRAGMA integrity_check` and `foreign_key_check`. Opening the database for the check turns
- * on WAL in the copy, as the server does with its own.
+ * on WAL in the copy, as the server does with its own. It lists at most MAX_PROBLEMS problems, then
+ * how many more it found.
  */
 export async function checkUnpacked(
   unpacked: string,
@@ -212,6 +221,12 @@ export async function checkUnpacked(
   }
 
   const problems: string[] = [];
+  let more = 0;
+  const note = (problem: string) => {
+    if (problems.length < MAX_PROBLEMS) problems.push(problem);
+    else more += 1;
+  };
+  const reported = () => (more === 0 ? problems : [...problems, `and ${more} more`]);
   let described: Awaited<ReturnType<typeof describeFolder>>;
   try {
     described = await describeFolder(unpacked, [MANIFEST_ENTRY]);
@@ -227,36 +242,33 @@ export async function checkUnpacked(
   for (const expected of manifest.files) {
     const actual = found.get(expected.path);
     if (actual === undefined) {
-      problems.push(`${expected.path} is missing`);
+      note(`${shown(expected.path)} is missing`);
     } else if (actual.size !== expected.size || actual.sha256 !== expected.sha256) {
-      problems.push(`${expected.path} is not as it was saved`);
+      note(`${shown(expected.path)} is not as it was saved`);
     }
     found.delete(expected.path);
   }
-  for (const extra of [...found.keys(), ...others])
-    problems.push(`${extra} is not in its manifest`);
+  for (const extra of [...found.keys(), ...others]) note(`${shown(extra)} is not in its manifest`);
   if (!manifest.files.some((entry) => entry.path === DATABASE_ENTRY)) {
-    problems.push('it holds no database');
+    note('it holds no database');
   }
-  if (problems.length > 0) return { manifest, problems };
+  if (problems.length > 0) return { manifest, problems: reported() };
 
   try {
     const db = openDatabase(path.join(unpacked, DATABASE_ENTRY));
     try {
       const plan = planMigrations(db, migrations);
       if (plan.schemaVersion !== manifest.schemaVersion) {
-        problems.push(
+        note(
           `its database has schema version ${plan.schemaVersion}, not ${manifest.schemaVersion} as its manifest says`,
         );
       }
-      problems.push(...integrityProblems(db));
+      for (const problem of integrityProblems(db)) note(problem);
     } finally {
       closeDatabase(db);
     }
   } catch (error) {
-    problems.push(
-      `its database can't be used: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    note(`its database can't be used: ${error instanceof Error ? error.message : String(error)}`);
   }
-  return { manifest, problems };
+  return { manifest, problems: reported() };
 }
