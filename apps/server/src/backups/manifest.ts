@@ -81,27 +81,33 @@ const manifestTopSchema = manifestSchema.extend({
   files: z.custom<unknown[]>((value) => Array.isArray(value), 'not a list'),
 });
 
-/** The fewest characters a file takes in a manifest: its SHA-256 alone takes 64. */
-const MIN_FILE_CHARACTERS = 64;
+/**
+ * The fewest characters a manifest takes for each object or array, and for each comma, with room
+ * to spare: each file takes about 100, for one object, three commas and its SHA-256 of 64.
+ */
+const CHARACTERS_PER_OBJECT = 32;
+const CHARACTERS_PER_COMMA = 16;
 
 /**
  * The manifest TEXT holds, or a BackupError that says briefly what is wrong with it. JSON.parse
- * builds all the objects of a text at once: the 22 million empty ones that 64 MiB can hold take
- * about 1.4 GB. So a text with more objects and arrays than a manifest of its length can hold, one
- * for each file besides its own two, is refused before it is parsed. Its files are checked one by
- * one, and the first that is wrong is named, rather than each.
+ * builds all of a text at once, a value for each element: the 22 million empty objects that 64 MiB
+ * can hold take about 1.4 GB. So a text with more objects, arrays or commas than a manifest of its
+ * length can hold is refused before it is parsed. Its files are checked one by one, and the first
+ * that is wrong is named, rather than each.
  */
 export function parseManifest(text: string): BackupManifest {
-  let nested = 0;
-  for (let index = 0; index < text.length; index += 1) {
-    const code = text.charCodeAt(index);
-    // { and [, counted in strings too: no backup's paths hold many.
-    if (code === 0x7b || code === 0x5b) nested += 1;
-  }
-  const most = Math.floor(text.length / MIN_FILE_CHARACTERS) + 2;
-  if (nested > most) {
+  const { nested, commas } = structureOf(text);
+  const mostNested = Math.floor(text.length / CHARACTERS_PER_OBJECT) + 2;
+  if (nested > mostNested) {
     throw new BackupError(
-      `its manifest holds ${nested} objects and arrays, more than the ${most} a manifest of ${text.length} characters can`,
+      `its manifest holds ${nested} objects and arrays, more than the ${mostNested} a manifest of ${text.length} characters can`,
+    );
+  }
+  // Its own fields take four.
+  const mostCommas = Math.floor(text.length / CHARACTERS_PER_COMMA) + 4;
+  if (commas > mostCommas) {
+    throw new BackupError(
+      `its manifest holds ${commas} commas, more than the ${mostCommas} a manifest of ${text.length} characters can`,
     );
   }
   let value: unknown;
@@ -124,6 +130,34 @@ export function parseManifest(text: string): BackupManifest {
     files.push(file.data);
   }
   return { ...top.data, files };
+}
+
+const QUOTE = 0x22;
+const BACKSLASH = 0x5c;
+const COMMA = 0x2c;
+const OPEN_BRACE = 0x7b;
+const OPEN_BRACKET = 0x5b;
+
+/** How many objects and arrays, and how many commas, the JSON TEXT holds outside its strings. */
+function structureOf(text: string): { readonly nested: number; readonly commas: number } {
+  let nested = 0;
+  let commas = 0;
+  let inString = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (inString) {
+      // What a backslash escapes, such as a quote, is part of the string.
+      if (code === BACKSLASH) index += 1;
+      else if (code === QUOTE) inString = false;
+    } else if (code === QUOTE) {
+      inString = true;
+    } else if (code === OPEN_BRACE || code === OPEN_BRACKET) {
+      nested += 1;
+    } else if (code === COMMA) {
+      commas += 1;
+    }
+  }
+  return { nested, commas };
 }
 
 /** The first issue zod found, and where, after AT: zod finds every one, which can be millions. */

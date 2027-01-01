@@ -1320,16 +1320,37 @@ describe('the manifest', () => {
     expect(read).toEqual(manifest);
   });
 
-  it('refuses, before it parses it, a manifest with more objects than one of its length can hold', () => {
+  it('refuses, before it parses it, a manifest with more objects or commas than one of its length can hold', () => {
     const parse = vi.spyOn(JSON, 'parse');
     try {
       expect(() => parseManifest(`{"files":[${'{},'.repeat(999)}{}]}`)).toThrow(
-        /^its manifest holds 1002 objects and arrays, more than the 49 a manifest of 3011 characters can$/,
+        /^its manifest holds 1002 objects and arrays, more than the 96 a manifest of 3011 characters can$/,
+      );
+      expect(() => parseManifest(`{"files":[${'0,'.repeat(999)}0]}`)).toThrow(
+        /^its manifest holds 999 commas, more than the 129 a manifest of 2011 characters can$/,
       );
       expect(parse).not.toHaveBeenCalled();
     } finally {
       parse.mockRestore();
     }
+  });
+
+  it('counts no brace or comma a string holds, such as the name of a file', () => {
+    // JSON.stringify writes its quotes as \", which the count must skip as well.
+    const file = {
+      path: `attachments/say "${'[{,'.repeat(50)}".jpg`,
+      size: 1,
+      sha256: '0'.repeat(64),
+    };
+    const manifest = {
+      format: 1,
+      appVersion: '1.0.0',
+      schemaVersion: 1,
+      createdAt: NOW,
+      files: [file],
+    };
+
+    expect(parseManifest(JSON.stringify(manifest))).toEqual(manifest);
   });
 
   it('names the first file its manifest lists wrongly, however many there are', () => {
