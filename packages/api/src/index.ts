@@ -1,17 +1,25 @@
 export { registerApi, SERVER_VERSION_HEADER } from './app.ts';
-export { carryOverOf, finishRestore, type RestoredData } from './modules/backups/restore.ts';
+export {
+  carryOverOf,
+  carryOverOfGoingBack,
+  finishGoingBack,
+  finishRestore,
+  type GoingBackCarryOver,
+  type RestoredData,
+  type WentBack,
+} from './modules/backups/restore.ts';
 export { setupStage } from './modules/setup/set-up.ts';
 export type {
   ApiOptions,
   BackupOutcome,
   BackupService,
   CarryOver,
+  PairedDevice,
   PairingInfo,
   ReceiveOutcome,
   RestoreRequest,
   RestoreRequestOutcome,
   RestoreResult,
-  RequestingDevice,
   SetupCode,
 } from './options.ts';
 export { isSetupCode, newSetupCode } from './platform/auth/codes.ts';

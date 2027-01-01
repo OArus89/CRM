@@ -18,6 +18,7 @@ import {
   type RestoredState,
 } from './backups/restore.ts';
 import { startBackups, type Backups } from './backups/schedule.ts';
+import { finishGoingBackAtStart } from './database/going-back.ts';
 import { keepChangesOnceCurrent, openServiceDatabase, startsInSafeMode } from './database/open.ts';
 import { currentHostProfile } from './host/index.ts';
 import { readLauncherState, readPending } from './launcher-files.ts';
@@ -78,6 +79,17 @@ if (restore.kind === 'restored') {
     version: SERVER_VERSION,
     launcher,
     safeMode,
+    log: startLog,
+  });
+}
+// Before anything is served, as after a restore: after going back by hand, everyone signs in
+// again, and what was taken away since the copy put back was made stays taken away (ADR 0002).
+// After a restore's conclusion, should both meet: the database going back replaced is the newest.
+if (!safeMode) {
+  await finishGoingBackAtStart({
+    dataDir: profile.dataDir,
+    database,
+    version: SERVER_VERSION,
     log: startLog,
   });
 }

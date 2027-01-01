@@ -62,13 +62,22 @@ export async function backupDatabase(db: Sqlite, file: string): Promise<void> {
  */
 export function closeDatabase(db: Sqlite): void {
   try {
-    const [result] = db.pragma('wal_checkpoint(TRUNCATE)') as CheckpointResult[];
-    if (result !== undefined && result.busy !== 0) {
+    if (!foldInWal(db)) {
       throw new Error(`Another connection holds ${db.name}, so its WAL can't be folded in`);
     }
   } finally {
     db.close();
   }
+}
+
+/**
+ * Folds the WAL into the database file, which SQLite syncs as it does. NORMAL sync leaves a commit
+ * to the next checkpoint, and until then a power loss can take it back: once folded in, it stays.
+ * Says whether it got through: another connection that reads the database can keep it from that.
+ */
+export function foldInWal(db: Sqlite): boolean {
+  const [result] = db.pragma('wal_checkpoint(TRUNCATE)') as CheckpointResult[];
+  return result === undefined || result.busy === 0;
 }
 
 interface CheckpointResult {

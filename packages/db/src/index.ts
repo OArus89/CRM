@@ -9,6 +9,7 @@ export {
 export {
   backupDatabase,
   closeDatabase,
+  foldInWal,
   integrityProblems,
   openDatabaseToRead,
   openDatabase,
