@@ -815,13 +815,17 @@ describe('startUpdater', () => {
       checkEveryMs: 10,
     });
 
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    const checks = () =>
+      requests.filter(({ path: url }) => url === '/repos/test/releases/tags/channel-canary');
+    // However slow the machine, the second check comes 10 ms after the first has ended: waited
+    // for, rather than for a fixed time, which a slow first check may use up (#96).
+    const deadline = Date.now() + 10_000;
+    while (checks().length < 2 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
     await updater.stop();
 
-    const checks = requests.filter(
-      ({ path: url }) => url === '/repos/test/releases/tags/channel-canary',
-    );
-    expect(checks.length).toBeGreaterThan(1);
+    expect(checks().length).toBeGreaterThan(1);
     expect(run.logs).toEqual([]);
   });
 
