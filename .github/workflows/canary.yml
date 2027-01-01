@@ -150,8 +150,11 @@ jobs:
         working-directory: apps/android
         env:
           VERSION: ${{ steps.version.outputs.version }}
-        # Unsigned: Gradle, its plugins and the daemons they leave running never see the release key.
-        run: ./gradlew assembleRelease -PappVersion="$VERSION"
+        # Unsigned, so Gradle and its plugins never see the release key. No daemon, and the Kotlin
+        # compiler inside Gradle's process, so no build process is still alive when the key appears.
+        run: |
+          ./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process assembleRelease \
+            -PappVersion="$VERSION"
       - name: Sign the app
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
@@ -166,11 +169,12 @@ jobs:
           trap 'rm -f "$keystore"' EXIT
           base64 -d <<<"$KEYSTORE" >"$keystore"
           unset KEYSTORE
-          # apksigner keeps the alignment it finds: 4 bytes, and 16 KB pages for native libraries.
-          "$build_tools/zipalign" -c -P 16 4 "$apk"
+          # apksigner aligns as it signs: 4 bytes, and 16 KB pages for native libraries.
           "$build_tools/apksigner" sign --ks "$keystore" --ks-type PKCS12 --ks-key-alias motoservice \
-            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD --v4-signing-enabled false \
-            "$apk"
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD --lib-page-alignment 16384 \
+            --v4-signing-enabled false "$apk"
+          # The APK that ships.
+          "$build_tools/zipalign" -c -P 16 4 "$apk"
       - name: The app's signing key
         # A phone installs an update only if it is signed with the key of the app it has. So a release
         # never ships an APK with another signer than the certificate in packaging/app-signing.json.
