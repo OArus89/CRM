@@ -18,6 +18,7 @@ import {
   SESSION_COOKIE,
   setCookie,
 } from '../../platform/auth/credentials.ts';
+import { deviceNameOf } from '../../platform/auth/device-name.ts';
 import { addressKeyOf, GuessThrottle } from '../../platform/auth/throttle.ts';
 import { ApiError } from '../../platform/errors.ts';
 
@@ -33,13 +34,13 @@ export const authRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clock, 
   app.route({
     method: 'POST',
     url: '/auth/sign-in',
-    // Public, since no one is signed in yet; the handler requires a paired device itself.
+    // Public, since no one is signed in yet; the handler requires the app's phone to be paired.
     config: { access: { public: true } },
     schema: {
       operationId: 'signIn',
-      summary: 'Signs a user in on a paired device',
+      summary: 'Signs a user in, and pairs a browser that is not paired yet as a PC',
       description:
-        'A wrong password, an unknown login and a deactivated user get the same INVALID_CREDENTIALS. After too many failures, a device or an address gets RATE_LIMITED for a while. A sign-in ends the session whose token the request carries, if any.',
+        "A browser that carries no credential of a paired device, or that of a revoked one, becomes a paired PC as its user signs in: it gets its new device credential as a cookie, with the session's, and the owner sees it among the devices under a name made of its browser and system, such as Chrome · Windows. The app's phone must be paired already (POST /devices/pair): a request with credentials in headers and no paired device gets DEVICE_NOT_PAIRED. A wrong password, an unknown login and a deactivated user get the same INVALID_CREDENTIALS. After too many failures, a device or an address gets RATE_LIMITED for a while. A sign-in on a paired device ends the session whose token the request carries, if any.",
       tags: ['auth'],
       body: signInRequest,
       response: { 200: signInResult, default: errorResponse },
@@ -48,10 +49,12 @@ export const authRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clock, 
       const now = clock();
       const credentials = credentialsOf(request);
       const device = pairedDevice(db, credentials.device);
-      if (device === undefined) {
-        throw new ApiError('DEVICE_NOT_PAIRED', 401, 'Sign in on a paired device');
+      // A browser pairs by signing in (architecture §7.3); the app's phone, with the owner's code.
+      if (device === undefined && credentials.inHeaders) {
+        throw new ApiError('DEVICE_NOT_PAIRED', 401, 'Pair the phone before signing in');
       }
-      const deviceKey = [device.id];
+      // A browser that isn't paired has only its address to be counted by.
+      const deviceKey = device === undefined ? [] : [device.id];
       const addressKey = [addressKeyOf(request.ip)];
       const wait = Math.max(
         byDevice.blockedFor(deviceKey, now),
@@ -63,16 +66,28 @@ export const authRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clock, 
       }
       // Counted as failed until it succeeds, so that attempts made at once count too.
       const attempts = [byDevice.begin(deviceKey, now), byAddress.begin(addressKey, now)];
-      const result = await signIn(db, device, request.body, now, auth, credentials.session);
+      const place =
+        device === undefined
+          ? { kind: 'new-pc' as const, name: deviceNameOf(request.headers['user-agent']) }
+          : { kind: 'paired' as const, device };
+      const result = await signIn(db, place, request.body, now, auth, credentials.session);
       if (result.kind === 'refused') {
         throw new ApiError('INVALID_CREDENTIALS', 401, 'Wrong login or password');
       }
       for (const attempt of attempts) attempt.succeeded();
       if (credentials.inHeaders) return { ...sessionOf(db, result.caller), token: result.token };
       setCookie(reply, SESSION_COOKIE, result.token, result.caller.session.expiresAt - now);
-      // A browser keeps a cookie at most 400 days, so each sign-in starts the device's anew.
-      if (credentials.device !== undefined) {
-        setCookie(reply, DEVICE_COOKIE, credentials.device, DEVICE_COOKIE_MAX_AGE_MS);
+      // The credential of the PC the sign-in paired; or the paired one's again, since a browser
+      // keeps a cookie at most 400 days, so that each sign-in starts it anew.
+      const deviceCredential = result.deviceCredential ?? credentials.device;
+      if (deviceCredential !== undefined) {
+        setCookie(reply, DEVICE_COOKIE, deviceCredential, DEVICE_COOKIE_MAX_AGE_MS);
+      }
+      if (result.deviceCredential !== undefined) {
+        request.log.info(
+          { deviceId: result.caller.device.id, kind: 'pc' },
+          'A device is paired, as its user signed in',
+        );
       }
       return sessionOf(db, result.caller);
     },

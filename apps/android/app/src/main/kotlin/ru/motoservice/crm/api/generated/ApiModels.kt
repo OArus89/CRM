@@ -184,9 +184,9 @@ data class Meta(
 @Serializable
 data class PairRequestInput(
     /**
-     * What this device is: pc for a browser, which gets its credential as a cookie, or phone for
-     * the app, which gets it in the answer. A code for the other kind gets WRONG_DEVICE_KIND and
-     * still works on the right device.
+     * What this device is: phone for the app, which gets its credential in the answer, or pc for a
+     * browser, which gets it as a cookie, though a browser now pairs by signing in instead. A code
+     * for the other kind gets WRONG_DEVICE_KIND and still works on the right device.
      */
     val kind: String,
     /**

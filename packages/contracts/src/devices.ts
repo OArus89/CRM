@@ -1,7 +1,10 @@
 import { DEVICE_NAME_MAX_LENGTH } from '@motoservice/domain';
 import { z } from 'zod';
 
-/** What can be paired: a PC, with a browser, or a phone, with the app (architecture §7.3, §7.4). */
+/**
+ * What can be paired: a PC, with a browser, which pairs by signing in, or a phone, with the app,
+ * which pairs with the owner's QR code (architecture §7.3, §7.4).
+ */
 export const DEVICE_KINDS = ['pc', 'phone'] as const;
 
 export const pairingCodeRequest = z
@@ -42,7 +45,7 @@ export const pairRequest = z
     kind: z
       .enum(DEVICE_KINDS)
       .describe(
-        'What this device is: pc for a browser, which gets its credential as a cookie, or phone for the app, which gets it in the answer. A code for the other kind gets WRONG_DEVICE_KIND and still works on the right device.',
+        'What this device is: phone for the app, which gets its credential in the answer, or pc for a browser, which gets it as a cookie, though a browser now pairs by signing in instead. A code for the other kind gets WRONG_DEVICE_KIND and still works on the right device.',
       ),
     code: z
       .string()

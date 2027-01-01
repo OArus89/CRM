@@ -14,15 +14,14 @@ import {
 } from '../setup/recovery-code-screen.tsx';
 import { RestoreAtSetup } from '../setup/restore-at-setup.tsx';
 import { SetupWizard } from '../setup/setup-wizard.tsx';
-import { PairForm } from './pair-form.tsx';
 import { AuthPage, ConnectionScreen, Splash } from './auth-page.tsx';
 import { SignInForm } from './sign-in-form.tsx';
 import { forgetUserData, refreshUserData, SignedInContext, type SignedIn } from './signed-in.ts';
 
 /**
  * What the browser shows by where it stands with the server (architecture §6, §10): the setup
- * wizard on a server that waits for its setup, a screen for a PC that isn't paired, the sign-in
- * screen, or, signed in, CHILDREN, the CRM. A server in safe mode, which found its database
+ * wizard on a server that waits for its setup, the sign-in screen, which also pairs a PC that
+ * isn't paired yet (§7.3), or, signed in, CHILDREN, the CRM. A server in safe mode, which found its database
  * damaged, gets the page that restores a backup in place of all of them (architecture §15).
  *
  * A session that ends while the CRM is open, such as after a time unused, asks to sign in again
@@ -92,7 +91,10 @@ export function AuthGate({ children }: { readonly children: ReactNode }) {
   return access.isError ? <ConnectionScreen error={access.error} /> : <Splash />;
 }
 
-/** A PC that isn't paired: the setup wizard, if the server waits for its setup. */
+/**
+ * A PC that isn't paired: the setup wizard, if the server waits for its setup, or else the sign-in
+ * screen, since signing in pairs it (architecture §7.3).
+ */
 function UnpairedGate({
   unreachable,
   sent,
@@ -116,13 +118,12 @@ function UnpairedGate({
   if (setup.data !== undefined) {
     return (
       <AuthPage
-        title={ru.app.auth.unpaired.heading}
+        title={ru.app.auth.signIn.heading}
         unreachable={unreachable || setup.error instanceof ServerUnreachableError}
       >
-        <p>{ru.app.auth.unpaired.body}</p>
-        <p className="text-muted-foreground">{ru.app.auth.unpaired.howTo}</p>
-        {/* Paired, the PC has no session yet: the sign-in screen comes next. */}
-        <PairForm onPaired={() => void setAccess(queryClient, { kind: 'signed-out' })} />
+        <SignInForm
+          onSignedIn={(session) => void setAccess(queryClient, { kind: 'signed-in', session })}
+        />
       </AuthPage>
     );
   }

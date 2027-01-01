@@ -38,9 +38,9 @@ export const devicesRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, cloc
     config: { access: { requires: ['devices.manage'] } },
     schema: {
       operationId: 'createPairingCode',
-      summary: 'A one-time code that pairs a new PC or phone',
+      summary: 'A one-time code that pairs a new phone, or a PC',
       description:
-        "The code works once, for a device of its kind, for ten minutes. A new code replaces the caller's unused one for the same kind. A PC types it in; a phone scans it in qrText.",
+        "The code works once, for a device of its kind, for ten minutes. A new code replaces the caller's unused one for the same kind. A phone scans it in qrText. A PC needs none, since signing in on it pairs it (POST /auth/sign-in); a code for a PC still works when typed in (POST /devices/pair), for the clients made before that.",
       tags: ['devices'],
       body: pairingCodeRequest,
       response: { 200: pairingCode, default: errorResponse },
@@ -70,7 +70,7 @@ export const devicesRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, cloc
       operationId: 'pairDevice',
       summary: 'Pairs this device with a one-time pairing code',
       description:
-        'A PC gets its device credential as a cookie; a phone gets it in the answer, to send in the X-Motoservice-Device header. A wrong, used or expired code, or one whose user is deactivated or may no longer pair devices, always gets INVALID_PAIRING_CODE, and after too many an address gets RATE_LIMITED for a while. Then the user signs in.',
+        'A phone gets its device credential in the answer, to send in the X-Motoservice-Device header; a PC gets it as a cookie, though a browser needs no code, since signing in pairs it (POST /auth/sign-in). A wrong, used or expired code, or one whose user is deactivated or may no longer pair devices, always gets INVALID_PAIRING_CODE, and after too many an address gets RATE_LIMITED for a while. Then the user signs in.',
       tags: ['devices'],
       body: pairRequest,
       response: { 200: pairResult, default: errorResponse },

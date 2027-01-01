@@ -17,13 +17,24 @@ async function signInWith(page: Page, password: string) {
 test.describe('a PC that is not paired', () => {
   test.use({ storageState: NEW_PC, signedIn: false });
 
-  test('says so, and who can pair it, on a server that is set up', async ({ page }) => {
+  test('signs in with a login and password, which pairs it, and opens the page asked for', async ({
+    page,
+  }) => {
     await page.goto('/work-orders');
 
-    await expect(heading(page, ru.app.auth.unpaired.heading)).toBeVisible();
-    await expect(page.getByText(ru.app.auth.unpaired.howTo)).toBeVisible();
+    await expect(heading(page, ru.app.auth.signIn.heading)).toBeVisible();
     await expect(page.getByRole('navigation')).toHaveCount(0);
     expect(await scrollsSideways(page)).toBe(false);
+
+    await signInWith(page, OWNER.password);
+
+    await expect(heading(page, ru.app.sections.workOrders)).toBeVisible();
+    // Paired, the PC keeps its device cookie for the next sign-in.
+    const cookies = await page.context().cookies();
+    expect(cookies.map(({ name }) => name).sort()).toEqual([
+      'motoservice_device',
+      'motoservice_session',
+    ]);
   });
 });
 
@@ -185,14 +196,10 @@ test.describe('signed in', () => {
 
     await scan(page, 'MS1:wo:0194b3a0');
 
-    await expect(heading(page, ru.app.auth.unpaired.heading)).toBeVisible();
-    await expect(page.getByText(OWNER.displayName)).toHaveCount(0);
-
-    // Paired again, the PC has no session: the sign-in screen, not the last user's page.
-    refusal.code = 'UNAUTHENTICATED';
-    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    // Signing in pairs it again: the sign-in screen, not the last user's page.
     await expect(heading(page, ru.app.auth.signIn.heading)).toBeVisible();
     await expect(page.getByText(OWNER.displayName)).toHaveCount(0);
+    await expect(page.getByLabel(ru.app.auth.signIn.login)).toHaveValue('');
   });
 
   test('a session that ends asks to sign in again over the page, which keeps what was typed', async ({

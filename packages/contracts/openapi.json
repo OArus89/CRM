@@ -66,7 +66,7 @@
               "pc",
               "phone"
             ],
-            "description": "What this device is: pc for a browser, which gets its credential as a cookie, or phone for the app, which gets it in the answer. A code for the other kind gets WRONG_DEVICE_KIND and still works on the right device."
+            "description": "What this device is: phone for the app, which gets its credential in the answer, or pc for a browser, which gets it as a cookie, though a browser now pairs by signing in instead. A code for the other kind gets WRONG_DEVICE_KIND and still works on the right device."
           },
           "code": {
             "type": "string",
@@ -1110,11 +1110,11 @@
     "/api/v1/auth/sign-in": {
       "post": {
         "operationId": "signIn",
-        "summary": "Signs a user in on a paired device",
+        "summary": "Signs a user in, and pairs a browser that is not paired yet as a PC",
         "tags": [
           "auth"
         ],
-        "description": "A wrong password, an unknown login and a deactivated user get the same INVALID_CREDENTIALS. After too many failures, a device or an address gets RATE_LIMITED for a while. A sign-in ends the session whose token the request carries, if any.",
+        "description": "A browser that carries no credential of a paired device, or that of a revoked one, becomes a paired PC as its user signs in: it gets its new device credential as a cookie, with the session's, and the owner sees it among the devices under a name made of its browser and system, such as Chrome · Windows. The app's phone must be paired already (POST /devices/pair): a request with credentials in headers and no paired device gets DEVICE_NOT_PAIRED. A wrong password, an unknown login and a deactivated user get the same INVALID_CREDENTIALS. After too many failures, a device or an address gets RATE_LIMITED for a while. A sign-in on a paired device ends the session whose token the request carries, if any.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1249,11 +1249,11 @@
     "/api/v1/devices/pairing-codes": {
       "post": {
         "operationId": "createPairingCode",
-        "summary": "A one-time code that pairs a new PC or phone",
+        "summary": "A one-time code that pairs a new phone, or a PC",
         "tags": [
           "devices"
         ],
-        "description": "The code works once, for a device of its kind, for ten minutes. A new code replaces the caller's unused one for the same kind. A PC types it in; a phone scans it in qrText.",
+        "description": "The code works once, for a device of its kind, for ten minutes. A new code replaces the caller's unused one for the same kind. A phone scans it in qrText. A PC needs none, since signing in on it pairs it (POST /auth/sign-in); a code for a PC still works when typed in (POST /devices/pair), for the clients made before that.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1295,7 +1295,7 @@
         "tags": [
           "devices"
         ],
-        "description": "A PC gets its device credential as a cookie; a phone gets it in the answer, to send in the X-Motoservice-Device header. A wrong, used or expired code, or one whose user is deactivated or may no longer pair devices, always gets INVALID_PAIRING_CODE, and after too many an address gets RATE_LIMITED for a while. Then the user signs in.",
+        "description": "A phone gets its device credential in the answer, to send in the X-Motoservice-Device header; a PC gets it as a cookie, though a browser needs no code, since signing in pairs it (POST /auth/sign-in). A wrong, used or expired code, or one whose user is deactivated or may no longer pair devices, always gets INVALID_PAIRING_CODE, and after too many an address gets RATE_LIMITED for a while. Then the user signs in.",
         "requestBody": {
           "required": true,
           "content": {

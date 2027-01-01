@@ -201,7 +201,7 @@ describe('signIn', () => {
 
     const result = await signIn(
       db,
-      deviceRow,
+      { kind: 'paired', device: deviceRow },
       { login: ' IVAN ', password: TEST_PASSWORD },
       TEST_NOW,
       SETTINGS,
@@ -232,7 +232,9 @@ describe('signIn', () => {
       { login: 'nobody', password: TEST_PASSWORD },
       { login: 'gone', password: TEST_PASSWORD },
     ]) {
-      expect(await signIn(db, deviceRow, attempt, TEST_NOW, SETTINGS)).toEqual({ kind: 'refused' });
+      expect(
+        await signIn(db, { kind: 'paired', device: deviceRow }, attempt, TEST_NOW, SETTINGS),
+      ).toEqual({ kind: 'refused' });
     }
 
     expect(ormOf(db).select().from(schema.sessions).all()).toHaveLength(sessionsBefore);
@@ -255,7 +257,7 @@ describe('signIn', () => {
 
     const pending = signIn(
       db,
-      deviceRow,
+      { kind: 'paired', device: deviceRow },
       { login: 'ivan', password: TEST_PASSWORD },
       TEST_NOW,
       SETTINGS,
@@ -267,6 +269,91 @@ describe('signIn', () => {
       .run();
 
     expect(await pending).toEqual({ kind: 'refused' });
+  });
+});
+
+describe('signIn in a browser that is not paired', () => {
+  const NEW_PC = { kind: 'new-pc', name: 'Chrome · Windows' } as const;
+
+  it('pairs it as a PC, with a credential of its own, and opens a session on it', async () => {
+    const { db, workshopId, userId } = await world();
+    const before = ormOf(db).select().from(schema.devices).all().length;
+
+    const result = await signIn(
+      db,
+      NEW_PC,
+      { login: 'ivan', password: TEST_PASSWORD },
+      TEST_NOW,
+      SETTINGS,
+    );
+
+    if (result.kind !== 'signed-in' || result.deviceCredential === undefined) {
+      throw new Error('No PC paired');
+    }
+    const device = paired(db, { id: result.caller.device.id, credential: result.deviceCredential });
+    expect(device).toMatchObject({
+      id: result.caller.device.id,
+      workshopId,
+      kind: 'pc',
+      name: 'Chrome · Windows',
+      // Its credential reached the server with the sign-in.
+      lastSeenAt: TEST_NOW,
+      createdAt: TEST_NOW,
+      revokedAt: null,
+    });
+    expect(ormOf(db).select().from(schema.devices).all()).toHaveLength(before + 1);
+    expect(result.caller).toMatchObject({ workshopId, user: { id: userId } });
+    expect(
+      authenticate(
+        db,
+        { device: result.deviceCredential, session: result.token, inHeaders: false },
+        TEST_NOW,
+        SETTINGS,
+      ).kind,
+    ).toBe('signed-in');
+    const entries = ormOf(db).select().from(schema.auditLog).all();
+    expect(entries.map((entry) => [entry.action, entry.actorId, entry.deviceId])).toEqual([
+      ['device.paired', userId, device.id],
+      ['auth.signed_in', userId, device.id],
+    ]);
+  });
+
+  it('pairs nothing when the sign-in is refused, and logs it against the workshop or the account', async () => {
+    const { db, workshopId, userId } = await world();
+    const before = ormOf(db).select().from(schema.devices).all().length;
+
+    for (const attempt of [
+      { login: 'ivan', password: 'wrong' },
+      { login: 'nobody', password: TEST_PASSWORD },
+    ]) {
+      expect(await signIn(db, NEW_PC, attempt, TEST_NOW, SETTINGS)).toEqual({ kind: 'refused' });
+    }
+
+    expect(ormOf(db).select().from(schema.devices).all()).toHaveLength(before);
+    const entries = ormOf(db).select().from(schema.auditLog).all();
+    expect(
+      entries.map((entry) => [entry.action, entry.deviceId, entry.entityType, entry.entityId]),
+    ).toEqual([
+      ['auth.sign_in_refused', null, 'user', userId],
+      ['auth.sign_in_refused', null, 'workshop', workshopId],
+    ]);
+    expect(JSON.stringify(entries)).not.toContain('nobody');
+  });
+
+  it('refuses every sign-in before the setup, when there is no workshop to sign in to', async () => {
+    const db = migratedDatabase();
+
+    const result = await signIn(
+      db,
+      NEW_PC,
+      { login: 'ivan', password: TEST_PASSWORD },
+      TEST_NOW,
+      SETTINGS,
+    );
+
+    expect(result).toEqual({ kind: 'refused' });
+    expect(ormOf(db).select().from(schema.devices).all()).toHaveLength(0);
+    expect(auditActions(db)).toEqual([]);
   });
 });
 

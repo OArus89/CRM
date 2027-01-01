@@ -1,4 +1,4 @@
-import { errorResponse, session, signInResult } from '@motoservice/contracts';
+import { deviceList, errorResponse, session, signInResult } from '@motoservice/contracts';
 import { ormOf, schema } from '@motoservice/db';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
@@ -40,6 +40,15 @@ const cookieHeader = (device: TestDevice) => ({
 /** The session token in a sign-in's Set-Cookie. */
 const sessionCookie = (response: { headers: Record<string, unknown> }) =>
   /^motoservice_session=([\w-]+)/.exec(String(response.headers['set-cookie']))?.[1] ?? '';
+
+/** The device credential in a sign-in's Set-Cookie. */
+const deviceCookie = (response: { headers: Record<string, unknown> }) =>
+  /motoservice_device=([\w-]+)/.exec(String(response.headers['set-cookie']))?.[1] ?? '';
+
+const CHROME_ON_WINDOWS =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36';
+
+const devicesCount = () => ormOf(db).select().from(schema.devices).all().length;
 
 // Each sign-in hashes a password, slow on purpose, and the tests of the attempt limits sign in over
 // twenty times: alongside the rest of the workspace's tests, the default 5 s is too little.
@@ -96,11 +105,82 @@ describe('POST /api/v1/auth/sign-in', { timeout: 30_000 }, () => {
     expect(check.statusCode).toBe(200);
   });
 
-  it('needs a paired device', async () => {
-    const response = await signIn({}, { login: 'petr', password: TEST_PASSWORD });
+  it('pairs a browser that is not paired as a PC, named by its browser and system', async () => {
+    const response = await signIn(
+      { 'user-agent': CHROME_ON_WINDOWS },
+      { login: 'petr', password: TEST_PASSWORD },
+    );
+
+    expect(response.statusCode).toBe(200);
+    expect(signInResult.parse(response.json()).token).toBeUndefined();
+    expect(response.headers['set-cookie']).toEqual([
+      expect.stringMatching(
+        /^motoservice_session=[\w-]{43}; Path=\/; Max-Age=2592000; HttpOnly; Secure; SameSite=Strict$/,
+      ),
+      expect.stringMatching(
+        /^motoservice_device=[\w-]{43}; Path=\/; Max-Age=34560000; HttpOnly; Secure; SameSite=Strict$/,
+      ),
+    ]);
+    const cookie = `motoservice_device=${deviceCookie(response)}; motoservice_session=${sessionCookie(response)}`;
+    const check = await app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/session',
+      headers: { cookie },
+    });
+    expect(check.statusCode).toBe(200);
+    const owner = await signedInAs(api, { login: 'lister', presets: ['owner'] });
+    const listed = await app.inject({ method: 'GET', url: '/api/v1/devices', headers: owner });
+    expect(deviceList.parse(listed.json()).devices).toContainEqual(
+      expect.objectContaining({ kind: 'pc', name: 'Chrome · Windows', revokedAt: null }),
+    );
+  });
+
+  it('pairs again a browser whose device was revoked, with a new credential', async () => {
+    const device = addDevice(db, workshopId, { revokedAt: api.clock.now });
+
+    const response = await signIn(cookieHeader(device), { login: 'petr', password: TEST_PASSWORD });
+
+    expect(response.statusCode).toBe(200);
+    expect(deviceCookie(response)).not.toBe('');
+    expect(deviceCookie(response)).not.toBe(device.credential);
+  });
+
+  it('pairs nothing when the password is wrong', async () => {
+    const before = devicesCount();
+
+    const response = await signIn({}, { login: 'petr', password: 'wrong' });
+
+    expect(response.statusCode).toBe(401);
+    expect(errorCode(response)).toBe('INVALID_CREDENTIALS');
+    expect(response.headers['set-cookie']).toBeUndefined();
+    expect(devicesCount()).toBe(before);
+  });
+
+  it("needs the app's phone to be paired with the owner's code", async () => {
+    const revoked = addDevice(db, workshopId, { kind: 'phone', revokedAt: api.clock.now });
+    const before = devicesCount();
+
+    const response = await signIn(credentialHeaders(revoked), {
+      login: 'petr',
+      password: TEST_PASSWORD,
+    });
 
     expect(response.statusCode).toBe(401);
     expect(errorCode(response)).toBe('DEVICE_NOT_PAIRED');
+    expect(devicesCount()).toBe(before);
+  });
+
+  it('stops browsers that are not paired by their address, after twenty failures', async () => {
+    for (let i = 0; i < 20; i += 1) {
+      await signIn({}, { login: 'petr', password: `guess-${i}` }, '192.168.1.90');
+    }
+
+    const blocked = await signIn({}, { login: 'petr', password: TEST_PASSWORD }, '192.168.1.90');
+    const elsewhere = await signIn({}, { login: 'petr', password: TEST_PASSWORD }, '192.168.1.91');
+
+    expect(blocked.statusCode).toBe(429);
+    expect(errorCode(blocked)).toBe('RATE_LIMITED');
+    expect(elsewhere.statusCode).toBe(200);
   });
 
   it('answers a wrong password and an unknown login alike', async () => {

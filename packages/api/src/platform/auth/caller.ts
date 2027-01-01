@@ -196,22 +196,49 @@ export function prepareSignIn(): void {
   unknownUserHash.catch(() => undefined);
 }
 
+/**
+ * Where a sign-in happens: on a paired device, or in a browser that isn't paired yet, which the
+ * sign-in pairs as a PC named NAME (architecture §7.3).
+ */
+export type SignInPlace =
+  | { readonly kind: 'paired'; readonly device: Device }
+  | { readonly kind: 'new-pc'; readonly name: string };
+
 export type SignIn =
-  | { readonly kind: 'signed-in'; readonly token: string; readonly caller: Caller }
+  | {
+      readonly kind: 'signed-in';
+      readonly token: string;
+      readonly caller: Caller;
+      /** The credential of the PC the sign-in paired, if it paired one. */
+      readonly deviceCredential?: string;
+    }
   | { readonly kind: 'refused' };
 
 /**
- * Signs a user in on DEVICE (AUTH-001): checks the password, then opens a session. A wrong
+ * The workshop a browser that isn't paired signs in to: the server's only one (CLAUDE.md, one
+ * install serves one workshop). Undefined before the setup, or should there ever be more.
+ */
+function onlyWorkshop(db: Sqlite): string | undefined {
+  const all = ormOf(db).select({ id: workshops.id }).from(workshops).limit(2).all();
+  return all.length === 1 ? all[0]?.id : undefined;
+}
+
+/**
+ * Signs a user in at PLACE (AUTH-001): checks the password, then opens a session. A wrong
  * password, an unknown login and a deactivated user are refused alike. Both outcomes go into the
  * audit log, never with the password or the login that was tried: a refusal names the account
- * tried, if it exists, and otherwise the device.
+ * tried, if it exists, and otherwise the device, or, in a browser that isn't paired, the workshop.
  *
- * A sign-in that succeeds ends the session REPLACING, the token the request carried, if it is
- * still live on the device: a browser keeps one session cookie, which the new session overwrites.
+ * In a browser that isn't paired, a sign-in that succeeds pairs it first, as a PC with a new
+ * credential, in the same transaction as the session (architecture §7.3).
+ *
+ * On a paired device, a sign-in that succeeds ends the session REPLACING, the token the request
+ * carried, if it is still live on the device: a browser keeps one session cookie, which the new
+ * session overwrites.
  */
 export async function signIn(
   db: Sqlite,
-  device: Device,
+  place: SignInPlace,
   attempt: { readonly login: string; readonly password: string },
   now: number,
   settings: AuthSettings,
@@ -219,18 +246,21 @@ export async function signIn(
 ): Promise<SignIn> {
   const orm = ormOf(db);
   const login = normalizeLogin(attempt.login);
-  const found = orm
-    .select()
-    .from(users)
-    .where(and(eq(users.workshopId, device.workshopId), eq(users.login, login)))
-    .get();
+  const workshopId = place.kind === 'paired' ? place.device.workshopId : onlyWorkshop(db);
+  const found =
+    workshopId === undefined
+      ? undefined
+      : orm
+          .select()
+          .from(users)
+          .where(and(eq(users.workshopId, workshopId), eq(users.login, login)))
+          .get();
   unknownUserHash ??= hashPassword(newToken());
   // scrypt runs before the transaction: nothing is awaited inside one (CLAUDE.md).
   const matches = await verifyPassword(
     attempt.password,
     found?.passwordHash ?? (await unknownUserHash),
   );
-  const audited = { workshopId: device.workshopId, at: now, deviceId: device.id };
 
   return transaction(db, (): SignIn => {
     // Read again: the user may have been deactivated while scrypt ran.
@@ -238,20 +268,33 @@ export async function signIn(
       found === undefined
         ? undefined
         : orm.select().from(users).where(eq(users.id, found.id)).get();
-    if (!matches || user?.status !== 'active') {
-      recordAudit(db, {
-        ...audited,
-        action: 'auth.sign_in_refused',
-        ...(user === undefined
-          ? { entityType: 'device', entityId: device.id }
-          : { entityType: 'user', entityId: user.id }),
-      });
+    if (workshopId === undefined || !matches || user?.status !== 'active') {
+      // Before the setup, there is no workshop whose log could keep it.
+      if (workshopId !== undefined) {
+        recordAudit(db, {
+          workshopId,
+          at: now,
+          deviceId: place.kind === 'paired' ? place.device.id : undefined,
+          action: 'auth.sign_in_refused',
+          ...(user !== undefined
+            ? { entityType: 'user', entityId: user.id }
+            : place.kind === 'paired'
+              ? { entityType: 'device', entityId: place.device.id }
+              : { entityType: 'workshop', entityId: workshopId }),
+        });
+      }
       return { kind: 'refused' };
     }
+    const paired =
+      place.kind === 'paired'
+        ? { device: place.device, credential: undefined }
+        : pairPc(db, { workshopId, name: place.name, actorId: user.id }, now);
+    const { device } = paired;
+    const audited = { workshopId, at: now, deviceId: device.id };
     const token = newToken();
     const session = {
       id: newId(now),
-      workshopId: device.workshopId,
+      workshopId,
       userId: user.id,
       deviceId: device.id,
       tokenHash: hashToken(token),
@@ -260,7 +303,7 @@ export async function signIn(
       expiresAt: now + settings.sessionMaxMs,
     };
     const replaced =
-      replacing === undefined
+      replacing === undefined || place.kind === 'new-pc'
         ? undefined
         : orm
             .select({ id: sessions.id })
@@ -296,15 +339,53 @@ export async function signIn(
     return {
       kind: 'signed-in',
       token,
+      ...(paired.credential === undefined ? {} : { deviceCredential: paired.credential }),
       caller: {
-        workshopId: device.workshopId,
+        workshopId,
         device: { id: device.id, kind: device.kind },
         session: { id: session.id, expiresAt: session.expiresAt },
         user: { id: user.id, login: user.login, displayName: user.displayName },
-        permissions: permissionsOf(db, device.workshopId, user.id),
+        permissions: permissionsOf(db, workshopId, user.id),
       },
     };
   });
+}
+
+/**
+ * Pairs a browser as a PC, as its user signs in (architecture §7.3): a device with a new
+ * credential, of which it keeps the hash, seen now, since the credential reaches the server with
+ * this sign-in. Inside the sign-in's transaction.
+ */
+function pairPc(
+  db: Sqlite,
+  pc: { readonly workshopId: string; readonly name: string; readonly actorId: string },
+  now: number,
+): { readonly device: Device; readonly credential: string } {
+  const credential = newToken();
+  const device = ormOf(db)
+    .insert(devices)
+    .values({
+      id: newId(now),
+      workshopId: pc.workshopId,
+      kind: 'pc',
+      name: pc.name,
+      credentialHash: hashToken(credential),
+      lastSeenAt: now,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .returning()
+    .get();
+  recordAudit(db, {
+    workshopId: pc.workshopId,
+    at: now,
+    actorId: pc.actorId,
+    deviceId: device.id,
+    action: 'device.paired',
+    entityType: 'device',
+    entityId: device.id,
+  });
+  return { device, credential };
 }
 
 /** Ends the caller's session: signing out. */
