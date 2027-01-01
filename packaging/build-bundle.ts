@@ -34,8 +34,8 @@ await bundleServer(bundleDir, version, PLATFORM);
 await bundleLauncher(path.join(launcherDir, 'launcher.mjs'));
 await cp(webDir, path.join(bundleDir, 'web'), { recursive: true });
 // The app of the same release (architecture §13), from the output directory of the Android release
-// build. The canary pipeline passes it once it builds the signed release APK (release-process §5);
-// until then, and in any bundle without it, the server offers no app, and meta says so.
+// build, once the canary pipeline has signed it (release-process §5). In a bundle without it the
+// server offers no app, and meta says so.
 const apkDir = process.env.MOTOSERVICE_APK_DIR;
 if (apkDir) {
   const app = await addApp(path.resolve(apkDir), path.join(bundleDir, 'app'), version);

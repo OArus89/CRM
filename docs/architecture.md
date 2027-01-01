@@ -535,7 +535,8 @@ Spec §2 and §12 assume a hosted backend with RLS. In this edition:
   - The repository is public, history included: the source, the docs and the test-server notes (the host alias, its LAN address and the sudo user's name, though no password).
   - So it must never hold secrets. CI's `secrets` job scans the whole history with gitleaks, and GitHub's push protection refuses known kinds of tokens. A scan of the history on 2026-12-30 found no keys or tokens.
   - **APK signing key:**
-    - It is generated once and stored as a GitHub Actions secret, plus an offline backup held by the owner.
+    - It was generated once, on 2027-01-01, and is stored as GitHub Actions secrets (`ANDROID_KEYSTORE`, `ANDROID_KEYSTORE_PASSWORD`); release-process §4 lists its copies. Only `canary.yml`, and later `promote.yml`, sign with it, with `apksigner` after the build, so Gradle never sees it. Every other build of the app is a debug build, or an unsigned release build.
+    - Its certificate's SHA-256 is in `packaging/app-signing.json`, and a release refuses an APK with any other signer.
     - If it is lost, every phone must uninstall and reinstall the app.
 
 ## 11. Backend structure

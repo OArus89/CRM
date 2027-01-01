@@ -140,10 +140,63 @@ jobs:
           else
             node packaging/next-version.ts | tee -a "$GITHUB_OUTPUT"
           fi
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      # Also verifies the Gradle wrapper's checksum.
+      - uses: gradle/actions/setup-gradle@v5
+      - name: App
+        working-directory: apps/android
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        # Unsigned, so Gradle and its plugins never see the release key. No daemon, and the Kotlin
+        # compiler inside Gradle's process, so no build process is still alive when the key appears.
+        run: |
+          ./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process assembleRelease \
+            -PappVersion="$VERSION"
+      - name: Sign the app
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        # With the release key (release-process §4), by apksigner alone: the keystore exists only
+        # during this step, and no process that outlives it ever holds the key. The APK is signed in
+        # place, so output-metadata.json still names it.
+        run: |
+          build_tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          apk=$(ls apps/android/app/build/outputs/apk/release/*.apk)
+          keystore=$RUNNER_TEMP/release.p12
+          trap 'rm -f "$keystore"' EXIT
+          base64 -d <<<"$KEYSTORE" >"$keystore"
+          unset KEYSTORE
+          # apksigner aligns as it signs: 4 bytes, and 16 KB pages for native libraries.
+          "$build_tools/apksigner" sign --ks "$keystore" --ks-type PKCS12 --ks-key-alias motoservice \
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD --lib-page-alignment 16384 \
+            --v4-signing-enabled false "$apk"
+          # The APK that ships.
+          "$build_tools/zipalign" -c -P 16 4 "$apk"
+      - name: The app's signing key
+        # A phone installs an update only if it is signed with the key of the app it has. So a release
+        # never ships an APK with another signer than the certificate in packaging/app-signing.json.
+        run: |
+          apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          apk=$(ls apps/android/app/build/outputs/apk/release/*.apk)
+          "$apksigner" verify --print-certs "$apk" | tee "$RUNNER_TEMP/signers"
+          expected=$(jq -r .certificateSha256 packaging/app-signing.json)
+          signers=$(grep -c '^Signer #[0-9]* certificate SHA-256 digest: ' "$RUNNER_TEMP/signers" || true)
+          actual=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/signers")
+          if [ "$signers" != 1 ] || [ "$actual" != "$expected" ]; then
+            echo "::error::$apk must have one signer, with the certificate $expected"
+            exit 1
+          fi
       - name: Build
         env:
           MOTOSERVICE_VERSION: ${{ steps.version.outputs.version }}
-        run: pnpm package:linux
+          MOTOSERVICE_APK_DIR: apps/android/app/build/outputs/apk/release
+        # The APK is also a release asset, as the bundle holds it (release-process §4).
+        run: |
+          pnpm package:linux
+          cp dist/bundle/app/motoservice.apk "dist/motoservice-app-$MOTOSERVICE_VERSION.apk"
       - name: The release to update from
         id: old
         env:
@@ -200,17 +253,18 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           tarball=dist/motoservice-$VERSION-linux-x64.tar.gz
+          apk=dist/motoservice-app-$VERSION.apk
           create() {
-            gh release create "v$VERSION" "$tarball" "$tarball.sha256" --repo "$GITHUB_REPOSITORY" \
-              --target "$SHA" --prerelease --title "$VERSION" --generate-notes
+            gh release create "v$VERSION" "$tarball" "$tarball.sha256" "$apk" \
+              --repo "$GITHUB_REPOSITORY" --target "$SHA" --prerelease --title "$VERSION" --generate-notes
           }
           state=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft \
             --jq 'if .isDraft then "draft" else "published" end' 2>/dev/null || echo none)
           case $state in
             published)
               # Left by a run that stopped partway: it gets this build, then the manifest names it.
-              gh release upload "v$VERSION" "$tarball" "$tarball.sha256" --repo "$GITHUB_REPOSITORY" \
-                --clobber
+              gh release upload "v$VERSION" "$tarball" "$tarball.sha256" "$apk" \
+                --repo "$GITHUB_REPOSITORY" --clobber
               ;;
             draft)
               # gh release create uploads to a draft and publishes it last. A run that stopped
