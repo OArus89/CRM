@@ -197,7 +197,9 @@ async function forgetUndoing(dataDir: string): Promise<void> {
   );
 }
 
-describe('openServiceDatabase', () => {
+// Each test copies and migrates real databases, several times over: a slow Windows runner takes
+// more than the default five seconds for some (#90).
+describe('openServiceDatabase', { timeout: 30_000 }, () => {
   it('migrates a new database after copying it, and keeps the change of the current version', async () => {
     const dataDir = temporaryDirectory();
 
@@ -683,7 +685,7 @@ describe('openServiceDatabase', () => {
   });
 });
 
-describe('finishing going back by hand', () => {
+describe('finishing going back by hand', { timeout: 30_000 }, () => {
   // The real schema, as an older version knows it, and a newer version with one migration more.
   const OLDER = '2.0.0';
   const NEWER = '2.1.0';
