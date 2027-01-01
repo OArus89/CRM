@@ -27,10 +27,16 @@ export function thirdPartyNotices(): Plugin {
   ] as const;
   let root = '';
   let outDir = '';
-  // What the build made from files the notices place: the chunks, from their modules; and the
-  // assets made from a file, such as a font it copied, or the styles of a chunk, whose CSS modules
-  // and what they take in the notices place too. An asset of no file, which another plugin made,
-  // is left out, and fails the build if it holds code.
+  // The modules of every chunk, as it was rendered. Vite deletes some chunks before this plugin's
+  // generateBundle, such as one that held only CSS, whose modules the notices place all the same.
+  const modules = new Set<string>();
+  // The styles that Vite made of the chunks' CSS, as each chunk named them when it was rendered,
+  // those of a chunk it later deleted included.
+  const styles = new Set<string>();
+  // What the build made from files the notices place: the chunks, from their modules; the styles
+  // of the chunks, from their CSS modules and what those take in; and the assets made from a file,
+  // such as a font it copied. An asset of no file, which another plugin made, is left out, and
+  // fails the build if it holds code.
   let listed = new Set<string>();
   // Where the build wrote its output, once it has.
   let written: string | undefined;
@@ -58,13 +64,28 @@ export function thirdPartyNotices(): Plugin {
     configResolved(config) {
       root = config.root;
       outDir = path.resolve(config.root, config.build.outDir);
+      // Written in place of the code of its module, which then leaves the bundle, any constant of
+      // a package, such as an icon's path, would ship unseen. Rolldown's default, 'smart', writes in
+      // only constants too small to hold anyone's work.
+      const inline = config.build.rolldownOptions.optimization?.inlineConst;
+      if (inline === true || (typeof inline === 'object' && inline.mode === 'all')) {
+        throw new Error(
+          "build.rolldownOptions.optimization.inlineConst writes any constant in place of its module, whose package the notices then can't see: leave it to Rolldown's default",
+        );
+      }
+    },
+    renderStart() {
+      modules.clear();
+      styles.clear();
+    },
+    renderChunk(_code, chunk) {
+      for (const id of chunk.moduleIds) modules.add(id);
+      for (const file of chunk.viteMetadata?.importedCss ?? []) styles.add(file);
+      return null;
     },
     async generateBundle(_options, bundle) {
       const outputs = Object.values(bundle);
-      const modules = filesOfModuleIds(
-        outputs.flatMap((output) => (output.type === 'chunk' ? output.moduleIds : [])),
-        virtual,
-      );
+      const files = filesOfModuleIds(modules, virtual);
       // The files an asset was copied from, which the bundler names relative to the root.
       const copied = outputs.flatMap((output) =>
         output.type === 'asset'
@@ -72,21 +93,18 @@ export function thirdPartyNotices(): Plugin {
           : [],
       );
       // What the CSS takes in, such as Tailwind's own styles, which the bundler never sees.
-      const packages = await bundledPackages([
-        ...modules,
-        ...(await cssImportsOf(modules)),
-        ...copied,
-      ]);
+      const packages = await bundledPackages([...files, ...(await cssImportsOf(files)), ...copied]);
       this.emitFile({
         type: 'asset',
         fileName: NOTICES_FILE,
         source: noticesText('the web client', packages),
       });
-      listed = new Set(
-        outputs
+      listed = new Set([
+        ...outputs
           .filter((output) => output.type === 'chunk' || output.originalFileNames.length > 0)
           .map((output) => output.fileName),
-      );
+        ...styles,
+      ]);
     },
     writeBundle(options) {
       written = options.dir ?? outDir;

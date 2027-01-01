@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { build, type Plugin } from 'vite';
+import { build, type BuildEnvironmentOptions, type Plugin } from 'vite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { thirdPartyNotices } from './third-party-notices.ts';
 
@@ -71,12 +71,16 @@ const CLIENT: Files = {
 };
 
 function buildClient(...plugins: Plugin[]) {
+  return buildWith({}, ...plugins);
+}
+
+function buildWith(options: BuildEnvironmentOptions, ...plugins: Plugin[]) {
   return build({
     root,
     configFile: false,
     logLevel: 'silent',
     plugins: [thirdPartyNotices(), ...plugins],
-    build: { outDir: 'dist', emptyOutDir: true },
+    build: { outDir: 'dist', emptyOutDir: true, ...options },
   });
 }
 
@@ -92,6 +96,50 @@ describe('thirdPartyNotices', { timeout: 30_000 }, () => {
     }
     const assets = await readdir(path.join(root, 'dist', 'assets'));
     expect(assets.filter((file) => file.endsWith('.woff2'))).toHaveLength(1);
+  });
+
+  it('lists the packages of styles that chunks loaded later share, though no module names them', async () => {
+    await project({
+      ...CLIENT,
+      'main.js':
+        "import('./first.js').then((m) => m.first());\nimport('./second.js').then((m) => m.second());\n",
+      'first.js':
+        "import { shared } from './shared.js';\nexport const first = () => shared('first');\n",
+      'second.js':
+        "import { shared } from './shared.js';\nexport const second = () => shared('second');\n",
+      'shared.js':
+        "import './shared.css';\nexport const shared = (text) => console.log(text, document.title);\n",
+      'shared.css': "@import 'zeta';\n.shared { color: green; }\n",
+      ...packageFiles('zeta', { 'index.css': '.zeta { color: gray; }\n' }, { style: 'index.css' }),
+    });
+
+    await buildClient();
+
+    const notices = await readFile(path.join(root, 'dist', 'THIRD-PARTY-NOTICES.txt'), 'utf8');
+    expect(notices).toContain('zeta 1.0.0 (MIT)');
+  });
+
+  it('fails on a package without a licence text in CSS that a chunk loaded later holds alone', async () => {
+    await project({
+      ...CLIENT,
+      'main.js': "import('./later.css');\nconsole.log(document.title);\n",
+      'later.css': "@import 'nolic';\n.later { color: red; }\n",
+      ...packageFiles(
+        'nolic',
+        { 'index.css': '.nolic { color: blue; }\n' },
+        { licence: false, style: 'index.css' },
+      ),
+    });
+
+    await expect(buildClient()).rejects.toThrow('No licence text for nolic@1.0.0');
+  });
+
+  it('refuses to write any constant in place of its module, which would leave the bundle unseen', async () => {
+    await project(CLIENT);
+
+    await expect(
+      buildWith({ rolldownOptions: { optimization: { inlineConst: { mode: 'all' } } } }),
+    ).rejects.toThrow('build.rolldownOptions.optimization.inlineConst writes any constant');
   });
 
   it('fails on a package without a licence text', async () => {

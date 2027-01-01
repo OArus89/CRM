@@ -505,6 +505,33 @@ describe('cssImportsOf', () => {
     );
   });
 
+  it('counts a plugin that a package’s CSS names by a path as that package’s, and finds a package’s folder as any other', async () => {
+    const files = await tree({
+      'src/styles.css': "@import 'plug-pkg';\n@import 'theme-pkg/themes/dark';",
+      'node_modules/plug-pkg/package.json': manifest({
+        name: 'plug-pkg',
+        version: '1.0.0',
+        style: 'index.css',
+      }),
+      'node_modules/plug-pkg/index.css': "@plugin './plugin.js';",
+      'node_modules/plug-pkg/plugin.js': '',
+      'node_modules/theme-pkg/package.json': manifest({ name: 'theme-pkg', version: '1.0.0' }),
+      'node_modules/theme-pkg/themes/dark/index.css': "@import 'deep-pkg';",
+      'node_modules/deep-pkg/package.json': manifest({ name: 'deep-pkg', version: '1.0.0' }),
+      'node_modules/deep-pkg/index.css': '',
+    });
+    const manifestOf = async (name: string) =>
+      path.join(await realpath(path.join(dir, 'node_modules', name)), 'package.json');
+
+    expect(await cssImportsOf([files['src/styles.css']!])).toEqual(
+      [
+        await manifestOf('deep-pkg'),
+        await manifestOf('plug-pkg'),
+        await manifestOf('theme-pkg'),
+      ].sort(),
+    );
+  });
+
   it('fails on an import that no node_modules folder holds', async () => {
     const files = await tree({ 'src/styles.css': "@import 'missing-package';" });
 

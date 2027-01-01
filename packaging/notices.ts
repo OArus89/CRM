@@ -203,6 +203,12 @@ export async function cssImportsOf(files: Iterable<string>): Promise<string[]> {
       if (specifier.startsWith('/')) refuse('take a file in by a path relative to this one');
       const relative = specifier.startsWith('.');
       if (name === 'plugin') {
+        // A plugin that a package's own CSS names by a path is that package's code.
+        const owner = relative ? packageRootOf(file) : undefined;
+        if (owner !== undefined) {
+          packages.add(path.join(owner, 'package.json'));
+          continue;
+        }
         const found = relative ? undefined : await packageOf(specifier, file);
         // Ours, by a path or from the workspace, is refused.
         const plugin =
@@ -277,8 +283,9 @@ async function packageOf(
 
 /**
  * The CSS file that SUBPATH of the package in DIR names, as Tailwind finds it: by the `style`
- * condition of its exports, or the file itself; or, for the package itself, its `style` field,
- * or index.css. Fails, naming IMPORTER, when there is none.
+ * condition of its exports, or a string one; else, for the package itself, its `style` field or
+ * index.css, and for a subpath, the file it names as any other (cssFileAt). Fails, naming
+ * IMPORTER, when there is none.
  */
 async function styleOf(dir: string, subpath: string, importer: string): Promise<string> {
   const manifest = JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8')) as {
@@ -294,13 +301,15 @@ async function styleOf(dir: string, subpath: string, importer: string): Promise<
     typeof exported === 'object' && exported !== null && 'style' in exported
       ? exported.style
       : undefined,
-    ...(subpath === '' ? [manifest.style, 'index.css'] : [subpath, `${subpath}.css`]),
+    ...(subpath === '' ? [manifest.style, 'index.css'] : []),
   ];
   for (const candidate of candidates) {
     if (typeof candidate !== 'string') continue;
     const css = path.join(dir, candidate);
-    if (/\.css$/i.test(css) && existsSync(css)) return css;
+    if (/\.css$/i.test(css) && (await isFile(css))) return css;
   }
+  const file = subpath === '' ? undefined : await cssFileAt(path.join(dir, subpath));
+  if (file !== undefined) return file;
   throw new Error(
     `${importer} imports ${subpath === '' ? 'the package' : subpath} in ${dir}, whose CSS the notices can't find`,
   );
