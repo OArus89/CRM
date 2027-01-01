@@ -181,7 +181,7 @@ jobs:
         run: |
           apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
           apk=$(ls apps/android/app/build/outputs/apk/release/*.apk)
-          echo "apksigner $("$apksigner" version)"
+          echo "$apksigner $("$apksigner" version)"
           "$apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/signers"
           expected=$(jq -r .certificateSha256 packaging/app-signing.json)
           # Every certificate apksigner reports must be that one, however its version labels the
