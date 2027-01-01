@@ -401,7 +401,7 @@ export interface components {
             device: components["schemas"]["SetupDeviceInput"];
         };
         SetupRestoreDeviceInput: {
-            /** @description A name for the PC that asks for the restore: the restored data pairs it as a new device */
+            /** @description A name for the PC that asks for the restore: the restored data pairs it as a new device. Without a device, the server names the PC from its browser and system, such as Chrome · Windows. */
             name: string;
         };
         SetupRestoreRequestInput: {
@@ -409,7 +409,6 @@ export interface components {
             code?: string;
             /** @description The backup's name, as the list gives it */
             backup: string;
-            /** @description The PC's name in the restored data. Without one, the server names it from its browser and system, such as Chrome · Windows. */
             device?: components["schemas"]["SetupRestoreDeviceInput"];
         };
         SessionWorkshop: {

@@ -42,7 +42,8 @@ export async function registerOpenApi(app: FastifyInstance): Promise<void> {
     transform: withFileBodies(createJsonSchemaTransform({ zodToJsonConfig })),
     // The type provider emits a request ("…Input") and a response variant of every named schema;
     // keep only the ones a route refers to.
-    transformObject: (document) => withoutUnusedSchemas(transformComponents(document)),
+    transformObject: (document) =>
+      withoutUnusedSchemas(withPlainReferences(transformComponents(document))),
   });
 }
 
@@ -73,6 +74,29 @@ const SCHEMA_REF = '#/components/schemas/';
 
 /** The parts of an OpenAPI 3 document this file touches. */
 type OpenApi3 = { paths?: unknown; components?: { schemas?: Record<string, unknown> } };
+
+/**
+ * zod makes an optional reference to a named schema `{ allOf: [{ $ref }] }`, so that the
+ * reference could carry a description or `nullable` beside it, which OpenAPI 3.0 ignores beside a
+ * `$ref`. Without any, the wrapper says no more than the reference does, so it becomes the plain
+ * reference again: oasdiff compares schemas as they are written, and would read the wrapping of a
+ * reference that became optional as a change to what the request must hold.
+ */
+export function withPlainReferences<T>(node: T): T {
+  if (Array.isArray(node)) return node.map(withPlainReferences) as T;
+  if (typeof node !== 'object' || node === null) return node;
+  const object = Object.fromEntries(
+    Object.entries(node).map(([key, value]) => [key, withPlainReferences(value)]),
+  ) as Record<string, unknown>;
+  const { allOf, ...rest } = object;
+  if (!Array.isArray(allOf) || allOf.length !== 1 || Object.keys(rest).length > 0) {
+    return object as T;
+  }
+  const [only] = allOf as unknown[];
+  const isReference =
+    typeof only === 'object' && only !== null && Object.keys(only).join() === '$ref';
+  return (isReference ? only : object) as T;
+}
 
 function withoutUnusedSchemas(document: Document): Document {
   const openApi = document as OpenApi3;

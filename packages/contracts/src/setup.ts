@@ -112,15 +112,14 @@ export const setupRestoreRequest = z
           .min(1)
           .max(DEVICE_NAME_MAX_LENGTH)
           .describe(
-            'A name for the PC that asks for the restore: the restored data pairs it as a new device',
+            'A name for the PC that asks for the restore: the restored data pairs it as a new device. Without a device, the server names the PC from its browser and system, such as Chrome · Windows.',
           ),
       })
-      // Named, since Device is the paired device a client lists (devices.ts).
+      // Named, since Device is the paired device a client lists (devices.ts). Described at its
+      // name alone: a description here would wrap the reference in allOf, which oasdiff reads as
+      // a change to the request.
       .meta({ id: 'SetupRestoreDevice' })
-      .optional()
-      .describe(
-        "The PC's name in the restored data. Without one, the server names it from its browser and system, such as Chrome · Windows.",
-      ),
+      .optional(),
   })
   .meta({ id: 'SetupRestoreRequest' });
 

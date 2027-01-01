@@ -453,7 +453,9 @@ data class SetupRequestInput(
 @Serializable
 data class SetupRestoreDeviceInput(
     /**
-     * A name for the PC that asks for the restore: the restored data pairs it as a new device
+     * A name for the PC that asks for the restore: the restored data pairs it as a new device.
+     * Without a device, the server names the PC from its browser and system, such as Chrome ·
+     * Windows.
      */
     val name: String,
 )
@@ -468,10 +470,6 @@ data class SetupRestoreRequestInput(
      * The backup's name, as the list gives it
      */
     val backup: String,
-    /**
-     * The PC's name in the restored data. Without one, the server names it from its browser and
-     * system, such as Chrome · Windows.
-     */
     val device: SetupRestoreDeviceInput? = null,
 )
 

@@ -260,7 +260,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 64,
-            "description": "A name for the PC that asks for the restore: the restored data pairs it as a new device"
+            "description": "A name for the PC that asks for the restore: the restored data pairs it as a new device. Without a device, the server names the PC from its browser and system, such as Chrome · Windows."
           }
         },
         "required": [
@@ -283,12 +283,7 @@
             "description": "The backup's name, as the list gives it"
           },
           "device": {
-            "description": "The PC's name in the restored data. Without one, the server names it from its browser and system, such as Chrome · Windows.",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/SetupRestoreDeviceInput"
-              }
-            ]
+            "$ref": "#/components/schemas/SetupRestoreDeviceInput"
           }
         },
         "required": [
