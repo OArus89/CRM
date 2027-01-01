@@ -67,16 +67,6 @@ try {
   safeMode = true;
   database = emptyDatabase(migrations);
 }
-// Before anything is served, as after a restore: after going back by hand, everyone signs in
-// again, and what was taken away since the copy put back was made stays taken away (ADR 0002).
-if (!safeMode) {
-  await finishGoingBackAtStart({
-    dataDir: profile.dataDir,
-    database,
-    version: SERVER_VERSION,
-    log: startLog,
-  });
-}
 // Before anything is served: the backup's sessions end, and what was revoked since stays revoked.
 // A trial of an update keeps the record of the restore until it is current. A restored database
 // that is damaged leaves the restore failed, and another backup to restore.
@@ -89,6 +79,17 @@ if (restore.kind === 'restored') {
     version: SERVER_VERSION,
     launcher,
     safeMode,
+    log: startLog,
+  });
+}
+// Before anything is served, as after a restore: after going back by hand, everyone signs in
+// again, and what was taken away since the copy put back was made stays taken away (ADR 0002).
+// After a restore's conclusion, should both meet: the database going back replaced is the newest.
+if (!safeMode) {
+  await finishGoingBackAtStart({
+    dataDir: profile.dataDir,
+    database,
+    version: SERVER_VERSION,
     log: startLog,
   });
 }

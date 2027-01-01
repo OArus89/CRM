@@ -41,11 +41,14 @@ export type BackupOutcome =
 export interface CarryOver {
   readonly revokedDevices: readonly { readonly id: string; readonly revokedAt: number }[];
   readonly deactivatedUsers: readonly string[];
-  readonly requestingDevice: RequestingDevice | null;
+  readonly requestingDevice: PairedDevice | null;
 }
 
-/** The device that asks for a restore, as the restored database needs it to keep it paired. */
-export interface RequestingDevice {
+/**
+ * A paired device, as a database put in place of another needs it to keep it paired: the device
+ * that asks for a restore, or one paired since the copy that going back by hand puts back was made.
+ */
+export interface PairedDevice {
   readonly id: string;
   readonly kind: 'pc' | 'phone';
   readonly name: string;
@@ -63,7 +66,7 @@ export type RestoreRequest =
       readonly requestedBy: { readonly userId: string; readonly deviceId: string };
       readonly newDevice: null;
     }
-  | { readonly requestedBy: null; readonly newDevice: RequestingDevice };
+  | { readonly requestedBy: null; readonly newDevice: PairedDevice };
 
 /** What came of asking for a restore. */
 export type RestoreRequestOutcome =

@@ -105,17 +105,23 @@ describe('finishGoingBack', () => {
   const WENT_BACK_AT = TEST_NOW + 120_000;
   const REPLACED = 'backups/database/20261230T120200000Z-1.4.0-restore-a1b2c3.db';
 
-  it('signs everyone out, expires the pairing codes, and takes away again what the database it replaced took away, once', async () => {
+  it('signs everyone out, expires the pairing codes, takes away again what the database it replaced took away, and keeps the devices it paired, once', async () => {
     openSession(db, { workshopId, userId: owner, deviceId: frontDesk });
     addPairingCode(frontDesk, WENT_BACK_AT + 600_000, null);
     const phone = addDevice(db, workshopId, { kind: 'phone' }).id;
     const mechanic = await addUser(db, workshopId, { login: 'mechanic', presets: ['mechanic'] });
+    let reads = 0;
     const wentBack = {
       replaced: REPLACED,
       at: WENT_BACK_AT,
-      carryOver: {
-        revokedDevices: [{ id: phone, revokedAt: TEST_NOW + 1_000 }],
-        deactivatedUsers: [mechanic],
+      carryOver: () => {
+        reads += 1;
+        return {
+          revokedDevices: [{ id: phone, revokedAt: TEST_NOW + 1_000 }],
+          deactivatedUsers: [mechanic],
+          // The front desk, which the copy knows too, and the office PC, paired since.
+          pairedDevices: [{ ...OFFICE, id: frontDesk, credentialHash: 'hash-front-desk' }, OFFICE],
+        };
       },
     };
 
@@ -137,10 +143,36 @@ describe('finishGoingBack', () => {
     expect(db.prepare('SELECT status FROM users WHERE id = ?').get(mechanic)).toEqual({
       status: 'deactivated',
     });
+    expect(
+      db
+        .prepare(
+          'SELECT id, workshop_id, kind, name, credential_hash, last_seen_at, revoked_at, created_at, updated_at FROM devices WHERE id IN (?, ?) ORDER BY created_at',
+        )
+        .all(frontDesk, OFFICE.id),
+    ).toEqual([
+      expect.objectContaining({ id: frontDesk, name: 'Test pc', revoked_at: null }),
+      {
+        id: OFFICE.id,
+        workshop_id: workshopId,
+        kind: 'pc',
+        name: 'Office',
+        credential_hash: 'hash-office',
+        last_seen_at: TEST_NOW + 30_000,
+        revoked_at: null,
+        created_at: TEST_NOW + 10_000,
+        updated_at: WENT_BACK_AT,
+      },
+    ]);
     // The server's own work: no user or device asked for it.
     expect(auditRows()).toEqual([
       expect.objectContaining({ action: 'device.revoked', actor_id: null, device_id: null }),
       expect.objectContaining({ action: 'user.deactivated', actor_id: null, device_id: null }),
+      expect.objectContaining({
+        action: 'device.carried_over',
+        actor_id: null,
+        device_id: null,
+        entity_id: OFFICE.id,
+      }),
       {
         at: WENT_BACK_AT,
         action: 'database.went_back',
@@ -151,6 +183,8 @@ describe('finishGoingBack', () => {
         changes: null,
       },
     ]);
+    // Finished, it needs the database it replaced no more.
+    expect(reads).toBe(1);
   });
 });
 

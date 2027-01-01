@@ -780,11 +780,14 @@ describe('finishing going back by hand', () => {
       { action: 'database.went_back', entity_id: copy },
     ]);
     expect(warnings).toEqual([]);
+    // In the database file, where a power loss can't take it back.
+    expect(statSync(path.join(dataDir, `${DATABASE_FILE}-wal`)).size).toBe(0);
 
     // Signed in since, then a start that stops before it is ready: the launcher starts the older
-    // version again, which finds going back finished.
+    // version again, which finds going back finished, and never reads the copy again.
     openSession(db, { workshopId, userId: owner, deviceId: office, at: TEST_NOW + 1 });
     closeDatabase(db);
+    writeFileSync(path.join(dataDir, copy), 'not a database');
     const again = await startReal(dataDir, OLDER, {
       current: NEWER,
       pending: OLDER,
@@ -799,6 +802,36 @@ describe('finishing going back by hand', () => {
       entries: 3,
     });
     expect(warnings).toEqual([]);
+  });
+
+  it('keeps the devices paired since the copy was made, so that the workshop never goes without one', async () => {
+    const dataDir = temporaryDirectory();
+    const { workshopId, office } = await updated(dataDir);
+    // On the newer version, a new PC takes the office PC's place.
+    const newer = await startReal(dataDir, NEWER, { current: NEWER });
+    const replacement = addDevice(newer, workshopId).id;
+    newer.prepare('UPDATE devices SET revoked_at = ? WHERE id = ?').run(REVOKED_AT, office);
+    const paired = newer
+      .prepare(
+        'SELECT id, kind, name, credential_hash, last_seen_at, revoked_at, created_at FROM devices WHERE id = ?',
+      )
+      .get(replacement);
+    closeDatabase(newer);
+
+    const db = await startReal(dataDir, OLDER, { current: NEWER, pending: OLDER, downgrade: true });
+    await finish(dataDir, db, OLDER);
+
+    // Its credential works as before: whoever signs in on it can pair the others again.
+    expect(
+      db
+        .prepare(
+          'SELECT id, kind, name, credential_hash, last_seen_at, revoked_at, created_at FROM devices WHERE id = ?',
+        )
+        .get(replacement),
+    ).toEqual(paired);
+    expect(db.prepare('SELECT revoked_at FROM devices WHERE id = ?').get(office)).toEqual({
+      revoked_at: REVOKED_AT,
+    });
   });
 
   it('leaves the trial of an update alone: its migration is no going back', async () => {

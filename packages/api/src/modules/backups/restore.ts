@@ -1,4 +1,5 @@
 import {
+  foldInWal,
   ormOf,
   recordAudit,
   schema,
@@ -6,10 +7,20 @@ import {
   type AuditEntry,
   type Sqlite,
 } from '@motoservice/db';
-import { and, asc, eq, gt, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
-import type { CarryOver } from '../../options.ts';
+import { and, asc, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import type { CarryOver, PairedDevice } from '../../options.ts';
 
 const { auditLog, devices, pairingCodes, sessions, users, workshops } = schema;
+
+/** What a database put in place of another takes of a device to keep it paired (PairedDevice). */
+const PAIRED_DEVICE = {
+  id: devices.id,
+  kind: devices.kind,
+  name: devices.name,
+  credentialHash: devices.credentialHash,
+  lastSeenAt: devices.lastSeenAt,
+  createdAt: devices.createdAt,
+};
 
 /**
  * What this database, which a restore replaced, knows that the restored one must keep (CarryOver):
@@ -22,35 +33,46 @@ export function carryOverOf(db: Sqlite, requestingDeviceId: string | null): Carr
     requestingDeviceId === null
       ? undefined
       : orm
-          .select({
-            id: devices.id,
-            kind: devices.kind,
-            name: devices.name,
-            credentialHash: devices.credentialHash,
-            lastSeenAt: devices.lastSeenAt,
-            createdAt: devices.createdAt,
-          })
+          .select(PAIRED_DEVICE)
           .from(devices)
           .where(and(eq(devices.id, requestingDeviceId), isNull(devices.revokedAt)))
           .get();
   return {
-    requestingDevice:
-      requesting === undefined
-        ? null
-        : { ...requesting, kind: requesting.kind === 'phone' ? 'phone' : 'pc' },
+    requestingDevice: requesting === undefined ? null : asPaired(requesting),
     revokedDevices: orm
       .select({ id: devices.id, revokedAt: devices.revokedAt })
       .from(devices)
       .where(isNotNull(devices.revokedAt))
       .all()
       .flatMap(({ id, revokedAt }) => (revokedAt === null ? [] : [{ id, revokedAt }])),
+    // Any status but active takes access away, one a newer version added too: going back reads a
+    // newer version's database.
     deactivatedUsers: orm
       .select({ id: users.id })
       .from(users)
-      .where(eq(users.status, 'deactivated'))
+      .where(ne(users.status, 'active'))
       .all()
       .map(({ id }) => id),
   };
+}
+
+/**
+ * What this database, which going back by hand replaced, knows that the copy put back must keep
+ * (GoingBackCarryOver).
+ */
+export function carryOverOfGoingBack(db: Sqlite): GoingBackCarryOver {
+  const { revokedDevices, deactivatedUsers } = carryOverOf(db, null);
+  const pairedDevices = ormOf(db)
+    .select(PAIRED_DEVICE)
+    .from(devices)
+    .where(isNull(devices.revokedAt))
+    .all()
+    .map(asPaired);
+  return { revokedDevices, deactivatedUsers, pairedDevices };
+}
+
+function asPaired(device: Omit<PairedDevice, 'kind'> & { readonly kind: string }): PairedDevice {
+  return { ...device, kind: device.kind === 'phone' ? 'phone' : 'pc' };
 }
 
 /** A restore the server carried out as it started, as finishRestore needs it. */
@@ -70,7 +92,6 @@ export interface RestoredData {
  * running it again changes nothing.
  */
 export function finishRestore(db: Sqlite, restore: RestoredData): void {
-  const orm = ormOf(db);
   const now = restore.restoredAt;
   // A PC that asked with the setup code has no user, but is the device that asked.
   const actor = {
@@ -79,41 +100,27 @@ export function finishRestore(db: Sqlite, restore: RestoredData): void {
   };
   const marker = { action: 'backup.restored', entityType: 'backup', entityId: restore.backup };
   resetAccess(db, { at: now, carryOver: restore.carryOver, actor, marker }, (workshopId) => {
-    // Unknown to the backup, as one paired since it was made: paired again, as it was.
     const requesting = restore.carryOver.requestingDevice;
-    const known =
-      requesting !== null &&
-      orm
-        .select({ id: devices.id })
-        .from(devices)
-        .where(
-          or(eq(devices.id, requesting.id), eq(devices.credentialHash, requesting.credentialHash)),
-        )
-        .get() !== undefined;
-    if (requesting === null || known) return;
-    orm
-      .insert(devices)
-      .values({
-        id: requesting.id,
-        workshopId,
-        kind: requesting.kind,
-        name: requesting.name,
-        credentialHash: requesting.credentialHash,
-        lastSeenAt: requesting.lastSeenAt,
-        createdAt: requesting.createdAt,
-        updatedAt: now,
-      })
-      .run();
-    recordAudit(db, {
+    if (requesting === null) return;
+    keepPaired(db, {
       workshopId,
       at: now,
-      ...actor,
+      actor,
+      device: requesting,
       // One that asked with the setup code is new to the workshop: the restore pairs it.
       action: restore.requestedBy === null ? 'device.paired' : 'device.carried_over',
-      entityType: 'device',
-      entityId: requesting.id,
     });
   });
+}
+
+/**
+ * What the database that going back by hand replaced knows and the copy put back may not: what a
+ * restore carries over (CarryOver), and the devices paired in it and not revoked, which had access
+ * until it went back. They stay paired: a copy from before they were paired, whose own devices have
+ * all been revoked since, would otherwise leave no device to sign in on.
+ */
+export interface GoingBackCarryOver extends Pick<CarryOver, 'revokedDevices' | 'deactivatedUsers'> {
+  readonly pairedDevices: readonly PairedDevice[];
 }
 
 /** Going back by hand (ADR 0002), as finishGoingBack needs it. */
@@ -122,8 +129,8 @@ export interface WentBack {
   readonly replaced: string;
   /** When it went back. */
   readonly at: number;
-  /** What the database it replaced had taken away. No device asked for it. */
-  readonly carryOver: Pick<CarryOver, 'revokedDevices' | 'deactivatedUsers'>;
+  /** Reads what the database it replaced passes on, while going back is unfinished. */
+  readonly carryOver: () => GoingBackCarryOver;
 }
 
 /**
@@ -133,11 +140,21 @@ export interface WentBack {
  * is done: running it again changes nothing.
  */
 export function finishGoingBack(db: Sqlite, wentBack: WentBack): void {
-  resetAccess(db, {
-    at: wentBack.at,
-    carryOver: wentBack.carryOver,
-    actor: {},
-    marker: { action: 'database.went_back', entityType: 'database', entityId: wentBack.replaced },
+  const now = wentBack.at;
+  const marker = {
+    action: 'database.went_back',
+    entityType: 'database',
+    entityId: wentBack.replaced,
+  };
+  // Once it is finished, the database it replaced needs no reading, which goes before the
+  // transaction, as all file IO does.
+  if (finished(db, marker, now)) return;
+  const carryOver = wentBack.carryOver();
+  // No device asked for it.
+  resetAccess(db, { at: now, carryOver, actor: {}, marker }, (workshopId) => {
+    for (const device of carryOver.pairedDevices) {
+      keepPaired(db, { workshopId, at: now, actor: {}, device, action: 'device.carried_over' });
+    }
   });
 }
 
@@ -168,26 +185,15 @@ function resetAccess(
   const orm = ormOf(db);
   const now = reset.at;
   const actor = reset.actor;
-  transaction(db, () => {
+  const changed = transaction(db, (): boolean => {
     // A database from before the setup holds no workshop, and nothing to sign in to.
     const workshop = orm
       .select({ id: workshops.id })
       .from(workshops)
       .orderBy(asc(workshops.createdAt))
       .get();
-    if (workshop === undefined) return;
-    const recorded = orm
-      .select({ id: auditLog.id })
-      .from(auditLog)
-      .where(
-        and(
-          eq(auditLog.action, reset.marker.action),
-          eq(auditLog.entityId, reset.marker.entityId),
-          eq(auditLog.at, now),
-        ),
-      )
-      .get();
-    if (recorded !== undefined) return;
+    if (workshop === undefined) return false;
+    if (finished(db, reset.marker, now)) return false;
 
     orm.update(sessions).set({ endedAt: now }).where(isNull(sessions.endedAt)).run();
     orm
@@ -254,5 +260,73 @@ function resetAccess(
     more(workshop.id);
 
     recordAudit(db, { workshopId: workshop.id, at: now, ...actor, ...reset.marker });
+    return true;
+  });
+  // NORMAL sync leaves the commit to the next checkpoint, so a power loss could take it back after
+  // the server reported ready, and no start would run this again: what it takes away would come
+  // back. Nothing else has the database open yet, so the WAL folds in whole.
+  if (changed) foldInWal(db);
+}
+
+/** Whether MARKER, the audit entry resetAccess writes last, says that it ran AT. */
+function finished(db: Sqlite, marker: AccessReset['marker'], at: number): boolean {
+  return (
+    ormOf(db)
+      .select({ id: auditLog.id })
+      .from(auditLog)
+      .where(
+        and(
+          eq(auditLog.action, marker.action),
+          eq(auditLog.entityId, marker.entityId),
+          eq(auditLog.at, at),
+        ),
+      )
+      .get() !== undefined
+  );
+}
+
+/**
+ * Pairs DEVICE again in this database, as it was, unless the database knows it: one paired since
+ * the database was made. ACTION goes to the audit log.
+ */
+function keepPaired(
+  db: Sqlite,
+  keep: {
+    readonly workshopId: string;
+    readonly at: number;
+    readonly actor: AccessReset['actor'];
+    readonly device: PairedDevice;
+    readonly action: string;
+  },
+): void {
+  const orm = ormOf(db);
+  const { device } = keep;
+  const known =
+    orm
+      .select({ id: devices.id })
+      .from(devices)
+      .where(or(eq(devices.id, device.id), eq(devices.credentialHash, device.credentialHash)))
+      .get() !== undefined;
+  if (known) return;
+  orm
+    .insert(devices)
+    .values({
+      id: device.id,
+      workshopId: keep.workshopId,
+      kind: device.kind,
+      name: device.name,
+      credentialHash: device.credentialHash,
+      lastSeenAt: device.lastSeenAt,
+      createdAt: device.createdAt,
+      updatedAt: keep.at,
+    })
+    .run();
+  recordAudit(db, {
+    workshopId: keep.workshopId,
+    at: keep.at,
+    ...keep.actor,
+    action: keep.action,
+    entityType: 'device',
+    entityId: device.id,
   });
 }

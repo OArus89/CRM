@@ -1,6 +1,6 @@
 // Going back by hand (ADR 0002), finished in the database it put back before the server serves
 // anything, as a restore is finished in the database it restores (architecture §15).
-import { carryOverOf, finishGoingBack, type WentBack } from '@motoservice/api';
+import { carryOverOfGoingBack, finishGoingBack, type GoingBackCarryOver } from '@motoservice/api';
 import { openDatabaseToRead, type Sqlite } from '@motoservice/db';
 import path from 'node:path';
 import { readChanges, type DatabaseChange } from './changes.ts';
@@ -9,8 +9,9 @@ type Log = { readonly warn: (message: string) => void };
 
 /**
  * Finishes, in DATABASE, open and migrated, each time this VERSION went back by hand that is still
- * tentative (ADR 0002): every session ends, every unused pairing code expires, and the devices
- * revoked and users deactivated in the database it replaced stay so (finishGoingBack). Run it at
+ * tentative (ADR 0002): every session ends, every unused pairing code expires, the devices revoked
+ * and users deactivated in the database it replaced stay so, and the devices paired in it stay
+ * paired (finishGoingBack). Run it at
  * every start, before the server serves anything: a start can stop after it put the copy back and
  * before it finished, and the launcher then starts the same version again. Once the version is
  * current, it finished before it reported ready.
@@ -26,7 +27,7 @@ export async function finishGoingBackAtStart(options: {
     finishGoingBack(options.database, {
       replaced: change.copy,
       at: change.at,
-      carryOver: carryOverFrom(path.join(options.dataDir, change.copy), options.log),
+      carryOver: () => carryOverFrom(path.join(options.dataDir, change.copy), options.log),
     });
   }
 }
@@ -42,23 +43,22 @@ function isGoingBackOf(version: string, change: DatabaseChange): boolean {
 }
 
 /**
- * What the database in FILE, the copy of the one going back replaced, had taken away. A copy that
- * can't be read, such as one a newer version changed past what this one knows, gives nothing, and
- * says so.
+ * What the database in FILE, the copy of the one going back replaced, passes on. A copy that can't
+ * be read, such as one a newer version changed past what this one knows, passes on nothing, as a
+ * replaced database that can't be read after a restore, and the server says so.
  */
-function carryOverFrom(file: string, log: Log): WentBack['carryOver'] {
+function carryOverFrom(file: string, log: Log): GoingBackCarryOver {
   try {
     const db = openDatabaseToRead(file);
     try {
-      const { revokedDevices, deactivatedUsers } = carryOverOf(db, null);
-      return { revokedDevices, deactivatedUsers };
+      return carryOverOfGoingBack(db);
     } finally {
       db.close();
     }
   } catch (error) {
     log.warn(
-      `${file}, the database going back replaced, can't be read, so devices revoked and users deactivated since the copy put back was made keep what that copy gives them: ${error instanceof Error ? error.message : String(error)}`,
+      `${file}, the database going back replaced, can't be read, so devices revoked and users deactivated since the copy put back was made keep what that copy gives them, and devices paired since pair again: ${error instanceof Error ? error.message : String(error)}`,
     );
-    return { revokedDevices: [], deactivatedUsers: [] };
+    return { revokedDevices: [], deactivatedUsers: [], pairedDevices: [] };
   }
 }
