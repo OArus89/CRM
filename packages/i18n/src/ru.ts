@@ -237,6 +237,12 @@ export const ru = {
       appChecksum: 'Контрольная сумма приложения (SHA-256)',
       unavailable: 'Не удалось получить данные сервера.',
     },
+    /** Settings → About: the licences of the software the web client is made of (#44). */
+    licences: {
+      heading: 'Лицензии',
+      thirdParty: 'Лицензии стороннего программного обеспечения',
+      thirdPartyHint: 'Библиотеки, из которых собран веб-интерфейс, и тексты их лицензий.',
+    },
     notFound: {
       heading: 'Страница не найдена',
       backHome: 'На главную',

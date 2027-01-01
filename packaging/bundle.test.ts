@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addApp } from './app-bundle.ts';
 import { fakeApkDir, fakeSignedApk } from './fake-apk.ts';
 import { bundleLauncher, bundleServer } from './esbuild.ts';
+import { NOTICES_FILE } from './notices.ts';
 
 const VERSION = '9.8.7-canary.6';
 
@@ -145,6 +146,21 @@ async function eventually<T>(attempt: () => Promise<T>, what: string): Promise<T
 }
 
 describe('server bundle', () => {
+  it('ships the licence texts of the packages it bundles', async () => {
+    const notices = await readFile(path.join(serverBuild, 'server', NOTICES_FILE), 'utf8');
+
+    expect(notices).toMatch(/^MotoService CRM: the third-party software in the server, /);
+    // The framework, the binding whose binary ships beside main.mjs, and a package that publishes
+    // no licence text, whose text packaging/licences/ supplies.
+    expect(notices).toMatch(/\nfastify \S+ \(MIT\)\n\n--- LICENSE\n\n/);
+    expect(notices).toMatch(/\nbetter-sqlite3 \S+ \(MIT\)\n\n--- LICENSE\n\n/);
+    // esbuild, whose helpers, such as __commonJS, are in main.mjs too.
+    expect(notices).toMatch(/\nesbuild \S+ \(MIT\)\n\n--- LICENSE\.md\n\n/);
+    expect(notices).toMatch(
+      /\ndrizzle-orm \S+ \(Apache-2\.0\)\n\n--- LICENSE\n\n +Apache License\n/,
+    );
+  });
+
   it('migrates its database, tells the launcher it is ready, and serves its version and its app', async () => {
     const dataDir = path.join(root, 'server-data');
     const appDir = path.join(root, 'server-app');

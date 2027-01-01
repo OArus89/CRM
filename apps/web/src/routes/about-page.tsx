@@ -3,11 +3,15 @@ import { Card, CardContent, CardHeader, CardTitle } from '@motoservice/ui';
 import { useQuery } from '@tanstack/react-query';
 import { metaQuery } from '../api/meta.ts';
 
+/** What the build writes beside index.html: the third-party licence texts (packaging/notices.ts). */
+const THIRD_PARTY_NOTICES = '/THIRD-PARTY-NOTICES.txt';
+
 /**
  * Settings → About: the server's version, as GET /api/v1/meta reports it, and the app it
  * offers phones. This page comes over the trusted HTTPS origin, so its SHA-256 is the one to check
  * the bootstrap page's download against (architecture §7.4), and the bootstrap page says where
- * to find it.
+ * to find it. Then the licence texts of the libraries in the web client, whose licences ask them to
+ * go along with it (#44).
  */
 export function AboutPage() {
   return (
@@ -19,6 +23,22 @@ export function AboutPage() {
         </CardHeader>
         <CardContent>
           <ServerStatus />
+        </CardContent>
+      </Card>
+      <Card className="max-w-lg">
+        <CardHeader>
+          <CardTitle>{ru.app.licences.heading}</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-1 text-sm">
+          <a
+            href={THIRD_PARTY_NOTICES}
+            target="_blank"
+            rel="noreferrer"
+            className="text-link underline-offset-4 hover:underline"
+          >
+            {ru.app.licences.thirdParty}
+          </a>
+          <p className="text-muted-foreground">{ru.app.licences.thirdPartyHint}</p>
         </CardContent>
       </Card>
     </div>
