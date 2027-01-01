@@ -2,7 +2,13 @@ import * as esbuild from 'esbuild';
 import { cp, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { bundledPackages, NOTICES_FILE, noticesText } from './notices.ts';
+import {
+  bundledPackages,
+  filesOfMetafile,
+  NOTICES_FILE,
+  noticesText,
+  ownCodeOnly,
+} from './notices.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 /** esbuild's own package: the helpers it writes into a bundle, such as __commonJS, are its code. */
@@ -53,7 +59,13 @@ export async function bundleServer(
   });
   await writeFile(
     path.join(bundleDir, 'server', NOTICES_FILE),
-    noticesText('the server', await bundledPackages([...inputsOf(result.metafile), ESBUILD])),
+    noticesText(
+      'the server',
+      await bundledPackages([
+        ...filesOfMetafile(Object.keys(result.metafile.inputs), ROOT),
+        ESBUILD,
+      ]),
+    ),
   );
   await cp(path.join(ROOT, 'packages/db/migrations'), path.join(bundleDir, 'migrations'), {
     recursive: true,
@@ -88,15 +100,5 @@ export async function bundleLauncher(outfile: string): Promise<void> {
   });
   // It ships no licence texts, so it may hold no third-party code. Nor does esbuild write any of its
   // helpers into code like the launcher's, which has no CommonJS to load.
-  const packages = await bundledPackages(inputsOf(result.metafile));
-  if (packages.length > 0) {
-    throw new Error(
-      `The launcher bundles ${packages.map((pkg) => pkg.name).join(', ')}, whose licence texts it doesn't ship`,
-    );
-  }
-}
-
-/** The files a build took in, which its metafile names relative to ROOT. */
-function inputsOf(metafile: esbuild.Metafile): string[] {
-  return Object.keys(metafile.inputs).map((input) => path.resolve(ROOT, input));
+  await ownCodeOnly('The launcher', filesOfMetafile(Object.keys(result.metafile.inputs), ROOT));
 }

@@ -1,8 +1,17 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { bundledPackages, noticesText, type BundledPackage } from './notices.ts';
+import {
+  bundledPackages,
+  cssImportsOf,
+  filesOfMetafile,
+  filesOfModuleIds,
+  noticesText,
+  ownCodeOnly,
+  unlistedCodeIn,
+  type BundledPackage,
+} from './notices.ts';
 
 let dir: string;
 
@@ -157,7 +166,7 @@ describe('bundledPackages', () => {
       'node_modules/@scope/zeta/index.js': '',
       'node_modules/eta/package.json': manifest({ name: 'eta', version: '1.0.0', license: 'MIT' }),
       'node_modules/eta/index.js': '',
-      'supplied/epsilon/LICENSE': 'Epsilon, as its author publishes it',
+      'supplied/epsilon@1.0.0/LICENSE': 'Epsilon, as its author publishes it',
     });
     const modules = [
       files['node_modules/epsilon/index.js']!,
@@ -171,8 +180,8 @@ describe('bundledPackages', () => {
     );
 
     await tree({
-      'supplied/@scope/zeta/LICENSE': 'Zeta',
-      'supplied/eta/COPYING.txt': 'Eta',
+      'supplied/@scope/zeta@1.0.0/LICENSE': 'Zeta',
+      'supplied/eta@1.0.0/COPYING.txt': 'Eta',
     });
     expect(await bundledPackages(modules, supplied)).toEqual([
       {
@@ -205,7 +214,7 @@ describe('bundledPackages', () => {
       }),
       'node_modules/theta/LICENSE': 'Theta, as published',
       'node_modules/theta/index.js': '',
-      'supplied/theta/LICENSE': 'Theta, supplied before it published one',
+      'supplied/theta@1.0.0/LICENSE': 'Theta, supplied before it published one',
     });
 
     const packages = await bundledPackages(
@@ -228,6 +237,291 @@ describe('bundledPackages', () => {
     const files = await tree({ 'apps/launcher/src/main.ts': '' });
 
     expect(await bundledPackages([files['apps/launcher/src/main.ts']!])).toEqual([]);
+  });
+});
+
+describe('notice files', () => {
+  it('counts a notice alone as no licence, and adds the package’s notices to a supplied licence', async () => {
+    const files = await tree({
+      'node_modules/kappa/package.json': manifest({
+        name: 'kappa',
+        version: '1.0.0',
+        license: 'Apache-2.0',
+      }),
+      'node_modules/kappa/NOTICE': 'Kappa',
+      'node_modules/kappa/CopyrightNotice.txt': 'Copyright Kappa',
+      'node_modules/kappa/ThirdPartyNoticeText.txt': 'What Kappa holds of others',
+      // Code and data, whatever their names.
+      'node_modules/kappa/notices.js': '',
+      'node_modules/kappa/license-list.json': '[]',
+      'node_modules/kappa/index.js': '',
+      // A folder, whatever its name.
+      'node_modules/kappa/third_party/README': '',
+    });
+    const modules = [files['node_modules/kappa/index.js']!];
+    const supplied = path.join(dir, 'supplied');
+
+    await expect(bundledPackages(modules, supplied)).rejects.toThrow(
+      'No licence text for kappa@1.0.0',
+    );
+
+    // Supplied for another version, which may have other terms.
+    await tree({ 'supplied/kappa@0.9.0/LICENSE': 'Apache License' });
+    await expect(bundledPackages(modules, supplied)).rejects.toThrow(
+      'No licence text for kappa@1.0.0',
+    );
+
+    await tree({ 'supplied/kappa@1.0.0/LICENSE': 'Apache License' });
+    expect((await bundledPackages(modules, supplied))[0]?.texts).toEqual([
+      { file: 'LICENSE', text: 'Apache License' },
+      { file: 'CopyrightNotice.txt', text: 'Copyright Kappa' },
+      { file: 'NOTICE', text: 'Kappa' },
+      { file: 'ThirdPartyNoticeText.txt', text: 'What Kappa holds of others' },
+    ]);
+  });
+});
+
+describe('font licences', () => {
+  it('takes a font’s OFL.txt as its licence', async () => {
+    const files = await tree({
+      'node_modules/nu-font/package.json': manifest({
+        name: 'nu-font',
+        version: '5.0.0',
+        license: 'OFL-1.1',
+      }),
+      'node_modules/nu-font/OFL.txt': 'SIL Open Font License',
+      'node_modules/nu-font/files/nu.woff2': '',
+    });
+
+    expect(
+      (
+        await bundledPackages(
+          [files['node_modules/nu-font/files/nu.woff2']!],
+          path.join(dir, 'none'),
+        )
+      )[0]?.texts,
+    ).toEqual([{ file: 'OFL.txt', text: 'SIL Open Font License' }]);
+  });
+});
+
+describe('ownCodeOnly', () => {
+  it('passes our own code, and fails on any package', async () => {
+    const files = await tree({
+      'apps/launcher/src/main.ts': '',
+      'node_modules/lambda/package.json': manifest({
+        name: 'lambda',
+        version: '1.0.0',
+        license: 'MIT',
+      }),
+      'node_modules/lambda/LICENSE': 'Lambda',
+      'node_modules/lambda/index.js': '',
+    });
+
+    await expect(
+      ownCodeOnly('The launcher', [files['apps/launcher/src/main.ts']!]),
+    ).resolves.toBeUndefined();
+    await expect(ownCodeOnly('The launcher', Object.values(files))).rejects.toThrow(
+      "The launcher bundles lambda, whose licence texts it doesn't ship",
+    );
+  });
+});
+
+describe('filesOfMetafile', () => {
+  it('resolves the inputs against the root, and fails on one from a plugin’s namespace', () => {
+    const root = path.join(dir, 'repo');
+
+    expect(
+      filesOfMetafile(
+        ['apps/server/src/main.ts', 'node_modules/.pnpm/mu@1.0.0/node_modules/mu/index.js'],
+        root,
+      ),
+    ).toEqual([
+      path.join(root, 'apps', 'server', 'src', 'main.ts'),
+      path.join(root, 'node_modules', '.pnpm', 'mu@1.0.0', 'node_modules', 'mu', 'index.js'),
+    ]);
+    // A file on another drive, which esbuild names by its absolute path: no namespace.
+    expect(() => filesOfMetafile(['C:/elsewhere/index.js'], root)).not.toThrow();
+    expect(() => filesOfMetafile(['virtual:config'], root)).toThrow(
+      "esbuild took in virtual:config, from a plugin's namespace",
+    );
+  });
+});
+
+describe('filesOfModuleIds', () => {
+  const virtual = [
+    ['\0rolldown/', '/store/rolldown/package.json'],
+    ['\0vite/', '/store/vite/package.json'],
+  ] as const;
+
+  it('drops queries, and maps virtual modules to their packages', () => {
+    expect(
+      filesOfModuleIds(
+        [
+          'D:/web/node_modules/react/index.js?commonjs-es-import',
+          'D:/web/src/styles.css',
+          '\0rolldown/runtime.js',
+          '\0vite/modulepreload-polyfill.js',
+        ],
+        virtual,
+      ),
+    ).toEqual([
+      'D:/web/node_modules/react/index.js',
+      'D:/web/src/styles.css',
+      '/store/rolldown/package.json',
+      '/store/vite/package.json',
+    ]);
+  });
+
+  it('fails on a virtual module of no known package', () => {
+    expect(() => filesOfModuleIds(['\0commonjsHelpers.js'], virtual)).toThrow(
+      'a virtual module of no known package',
+    );
+  });
+});
+
+describe('cssImportsOf', () => {
+  it('finds the packages that CSS takes in, following our CSS, the workspace’s and the packages’', async () => {
+    const files = await tree({
+      'apps/web/src/styles.css': [
+        "/* @import 'commented-out'; */",
+        "@import 'tailwindcss' source(none);",
+        "@import '@motoservice/ui/theme.css';",
+        "@import './local.css';",
+        "@plugin '@tailwindcss/typography';",
+        "@import url('https://fonts.example.com/inter.css');",
+        // Read for reference only: nothing of it is copied in.
+        "@reference 'not-copied';",
+      ].join('\n'),
+      'apps/web/src/local.css':
+        '@import url("tw-animate-css");\n@import url(./more.css) layer(base);',
+      'apps/web/src/more.css': "@import 'plain-css/theme.css' supports(display: grid);",
+      'apps/web/node_modules/plain-css/package.json': manifest({
+        name: 'plain-css',
+        version: '1.0.0',
+      }),
+      'apps/web/node_modules/plain-css/theme.css': "@import 'index-only';",
+      // No style field and no exports: Tailwind takes its index.css.
+      'apps/web/node_modules/index-only/package.json': manifest({
+        name: 'index-only',
+        version: '1.0.0',
+        main: 'index.js',
+      }),
+      'apps/web/node_modules/index-only/index.css': '',
+      'apps/web/node_modules/tailwindcss/package.json': manifest({
+        name: 'tailwindcss',
+        version: '4.0.0',
+        style: 'index.css',
+      }),
+      'apps/web/node_modules/tailwindcss/index.css': "@import './preflight.css';",
+      'apps/web/node_modules/tailwindcss/preflight.css': '',
+      'apps/web/node_modules/@tailwindcss/typography/package.json': manifest({
+        name: '@tailwindcss/typography',
+        version: '0.5.0',
+      }),
+      'node_modules/tw-animate-css/package.json': manifest({
+        name: 'tw-animate-css',
+        version: '1.0.0',
+        exports: { '.': { style: './dist/tw-animate.css' } },
+      }),
+      'node_modules/tw-animate-css/dist/tw-animate.css': "@import 'animate-base';",
+      'node_modules/animate-base/package.json': manifest({
+        name: 'animate-base',
+        version: '1.0.0',
+      }),
+      'node_modules/animate-base/index.css': '',
+      // A package of the workspace, linked in as pnpm links it, whose CSS takes in another one.
+      'packages/ui/package.json': manifest({
+        name: '@motoservice/ui',
+        exports: { './theme.css': './src/theme.css' },
+      }),
+      'packages/ui/src/theme.css': "@import 'lean-font/index.css';",
+      'packages/ui/node_modules/lean-font/package.json': manifest({
+        name: 'lean-font',
+        version: '2.0.0',
+      }),
+      'packages/ui/node_modules/lean-font/index.css': '',
+    });
+    await mkdir(path.join(dir, 'apps', 'web', 'node_modules', '@motoservice'));
+    await symlink(
+      path.join(dir, 'packages', 'ui'),
+      path.join(dir, 'apps', 'web', 'node_modules', '@motoservice', 'ui'),
+      'junction',
+    );
+    const manifestIn = async (...folders: string[]) =>
+      path.join(await realpath(path.join(dir, ...folders)), 'package.json');
+
+    const found = await cssImportsOf([
+      files['apps/web/src/styles.css']!,
+      // Not CSS, so not read.
+      path.join(dir, 'apps', 'web', 'src', 'main.tsx'),
+    ]);
+
+    expect(found).toEqual(
+      [
+        await manifestIn('apps', 'web', 'node_modules', 'tailwindcss'),
+        await manifestIn('apps', 'web', 'node_modules', '@tailwindcss', 'typography'),
+        await manifestIn('node_modules', 'tw-animate-css'),
+        await manifestIn('node_modules', 'animate-base'),
+        await manifestIn('apps', 'web', 'node_modules', 'plain-css'),
+        await manifestIn('apps', 'web', 'node_modules', 'index-only'),
+        await manifestIn('packages', 'ui', 'node_modules', 'lean-font'),
+      ].sort(),
+    );
+  });
+
+  it('fails on an import that no node_modules folder holds', async () => {
+    const files = await tree({ 'src/styles.css': "@import 'missing-package';" });
+
+    await expect(cssImportsOf([files['src/styles.css']!])).rejects.toThrow(
+      'imports missing-package, which no node_modules folder above it holds',
+    );
+  });
+
+  it('fails on a package whose CSS it can’t find', async () => {
+    const files = await tree({
+      'src/styles.css': "@import 'no-css';",
+      'node_modules/no-css/package.json': manifest({ name: 'no-css', version: '1.0.0' }),
+      'node_modules/no-css/index.js': '',
+    });
+
+    await expect(cssImportsOf([files['src/styles.css']!])).rejects.toThrow(
+      "whose CSS the notices can't find",
+    );
+  });
+
+  it.each([
+    ["@config '../tailwind.config.js';", 'a JavaScript config'],
+    ["@import '/src/theme.css';", 'a path from the root'],
+    ['@import theme.css;', 'no string or URL'],
+  ])('fails on %s, which it can’t follow (%s)', async (rule) => {
+    const files = await tree({ 'src/styles.css': rule });
+
+    await expect(cssImportsOf([files['src/styles.css']!])).rejects.toThrow(
+      "which the notices can't follow",
+    );
+  });
+});
+
+describe('unlistedCodeIn', () => {
+  it('names the code, styles and fonts in the output that the build didn’t list', async () => {
+    await tree({
+      'dist/index.html': '',
+      'dist/favicon.svg': '',
+      'dist/THIRD-PARTY-NOTICES.txt': '',
+      'dist/assets/index-1.js': '',
+      'dist/assets/index-2.css': '',
+      'dist/sw.js': '',
+      'dist/assets/worker-3.js': '',
+      'dist/fonts/inter.woff2': '',
+      'dist/vendor/x.css': '',
+    });
+
+    expect(
+      await unlistedCodeIn(
+        path.join(dir, 'dist'),
+        new Set(['assets/index-1.js', 'assets/index-2.css']),
+      ),
+    ).toEqual(['assets/worker-3.js', 'fonts/inter.woff2', 'sw.js', 'vendor/x.css']);
   });
 });
 
