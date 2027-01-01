@@ -147,8 +147,12 @@ export function finishGoingBack(db: Sqlite, wentBack: WentBack): void {
     entityId: wentBack.replaced,
   };
   // Once it is finished, the database it replaced needs no reading, which goes before the
-  // transaction, as all file IO does.
-  if (finished(db, marker, now)) return;
+  // transaction, as all file IO does. An earlier start may have stopped before it folded the
+  // finish in (resetAccess).
+  if (finished(db, marker, now)) {
+    foldInWal(db);
+    return;
+  }
   const carryOver = wentBack.carryOver();
   // No device asked for it.
   resetAccess(db, { at: now, carryOver, actor: {}, marker }, (workshopId) => {
@@ -185,15 +189,15 @@ function resetAccess(
   const orm = ormOf(db);
   const now = reset.at;
   const actor = reset.actor;
-  const changed = transaction(db, (): boolean => {
+  transaction(db, () => {
     // A database from before the setup holds no workshop, and nothing to sign in to.
     const workshop = orm
       .select({ id: workshops.id })
       .from(workshops)
       .orderBy(asc(workshops.createdAt))
       .get();
-    if (workshop === undefined) return false;
-    if (finished(db, reset.marker, now)) return false;
+    if (workshop === undefined) return;
+    if (finished(db, reset.marker, now)) return;
 
     orm.update(sessions).set({ endedAt: now }).where(isNull(sessions.endedAt)).run();
     orm
@@ -260,12 +264,12 @@ function resetAccess(
     more(workshop.id);
 
     recordAudit(db, { workshopId: workshop.id, at: now, ...actor, ...reset.marker });
-    return true;
   });
   // NORMAL sync leaves the commit to the next checkpoint, so a power loss could take it back after
   // the server reported ready, and no start would run this again: what it takes away would come
-  // back. Nothing else has the database open yet, so the WAL folds in whole.
-  if (changed) foldInWal(db);
+  // back. So every run folds the WAL in, also one after a start that stopped between the commit
+  // and the fold. Nothing else has the database open yet, so the WAL folds in whole.
+  foldInWal(db);
 }
 
 /** Whether MARKER, the audit entry resetAccess writes last, says that it ran AT. */

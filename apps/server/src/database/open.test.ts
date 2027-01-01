@@ -793,7 +793,11 @@ describe('finishing going back by hand', () => {
       pending: OLDER,
       downgrade: true,
     });
+    // Whatever an earlier start left in the WAL, such as a finish it committed and never folded
+    // in, goes to the database file too.
+    again.prepare("UPDATE devices SET name = 'Office' WHERE id = ?").run(office);
     await finish(dataDir, again, OLDER, warnings);
+    expect(statSync(path.join(dataDir, `${DATABASE_FILE}-wal`)).size).toBe(0);
     expect(again.prepare('SELECT ended_at FROM sessions ORDER BY created_at').all()).toEqual([
       { ended_at: at },
       { ended_at: null },
@@ -810,7 +814,11 @@ describe('finishing going back by hand', () => {
     // On the newer version, a new PC takes the office PC's place.
     const newer = await startReal(dataDir, NEWER, { current: NEWER });
     const replacement = addDevice(newer, workshopId).id;
-    newer.prepare('UPDATE devices SET revoked_at = ? WHERE id = ?').run(REVOKED_AT, office);
+    // And a phone paired after the copy was made, then lost.
+    const lost = addDevice(newer, workshopId, { kind: 'phone' }).id;
+    newer
+      .prepare('UPDATE devices SET revoked_at = ? WHERE id IN (?, ?)')
+      .run(REVOKED_AT, office, lost);
     const paired = newer
       .prepare(
         'SELECT id, kind, name, credential_hash, last_seen_at, revoked_at, created_at FROM devices WHERE id = ?',
@@ -832,6 +840,7 @@ describe('finishing going back by hand', () => {
     expect(db.prepare('SELECT revoked_at FROM devices WHERE id = ?').get(office)).toEqual({
       revoked_at: REVOKED_AT,
     });
+    expect(db.prepare('SELECT id FROM devices WHERE id = ?').get(lost)).toBeUndefined();
   });
 
   it('leaves the trial of an update alone: its migration is no going back', async () => {
