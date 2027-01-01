@@ -593,7 +593,9 @@ describe('verifyBackup', () => {
   });
 });
 
-describe('restoring a backup', () => {
+// Each test makes a real backup and restores it: on a slow Windows runner, some took longer than
+// Vitest's default 5 s (#96).
+describe('restoring a backup', { timeout: 30_000 }, () => {
   it('restores the database and the files, and the database passes the integrity check (spec §15, case 12)', async () => {
     const { file } = await backup();
     db.prepare('UPDATE workshops SET name = ?').run('Changed After The Backup');
