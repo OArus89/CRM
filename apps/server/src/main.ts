@@ -18,6 +18,7 @@ import {
   type RestoredState,
 } from './backups/restore.ts';
 import { startBackups, type Backups } from './backups/schedule.ts';
+import { finishGoingBackAtStart } from './database/going-back.ts';
 import { keepChangesOnceCurrent, openServiceDatabase, startsInSafeMode } from './database/open.ts';
 import { currentHostProfile } from './host/index.ts';
 import { readLauncherState, readPending } from './launcher-files.ts';
@@ -65,6 +66,16 @@ try {
   );
   safeMode = true;
   database = emptyDatabase(migrations);
+}
+// Before anything is served, as after a restore: after going back by hand, everyone signs in
+// again, and what was taken away since the copy put back was made stays taken away (ADR 0002).
+if (!safeMode) {
+  await finishGoingBackAtStart({
+    dataDir: profile.dataDir,
+    database,
+    version: SERVER_VERSION,
+    log: startLog,
+  });
 }
 // Before anything is served: the backup's sessions end, and what was revoked since stays revoked.
 // A trial of an update keeps the record of the restore until it is current. A restored database

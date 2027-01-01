@@ -1,7 +1,11 @@
+import { carryOverOf, finishRestore } from '@motoservice/api';
+import { addDevice, addUser, addWorkshop, openSession, TEST_NOW } from '@motoservice/api/testing';
 import {
   closeDatabase,
   loadMigrations,
+  MIGRATIONS_DIR,
   openDatabase,
+  openDatabaseToRead,
   SchemaMismatchError,
   type Migration,
   type Sqlite,
@@ -15,6 +19,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -24,7 +29,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { STATE_FILE } from '../launcher-files.ts';
-import { COPIES_DIR, readChanges, writeChanges } from './changes.ts';
+import { CHANGES_FILE, COPIES_DIR, readChanges, writeChanges } from './changes.ts';
+import { finishGoingBackAtStart } from './going-back.ts';
 import {
   DATABASE_FILE,
   DatabaseDamagedError,
@@ -674,5 +680,275 @@ describe('openServiceDatabase', () => {
 
     expect(ids(db, 'vehicles')).toEqual(['v1']);
     expect((await readChanges(dataDir)).map((change) => change.kept)).toEqual([true, true]);
+  });
+});
+
+describe('finishing going back by hand', () => {
+  // The real schema, as an older version knows it, and a newer version with one migration more.
+  const OLDER = '2.0.0';
+  const NEWER = '2.1.0';
+  const OLDER_MIGRATIONS = loadMigrations(MIGRATIONS_DIR);
+  const NEWER_MIGRATIONS: Migration[] = [
+    ...OLDER_MIGRATIONS,
+    {
+      tag: '9999_newer',
+      statements: ['CREATE TABLE newer (id TEXT PRIMARY KEY) STRICT'],
+      sha256: 'e'.repeat(64),
+    },
+  ];
+  const REVOKED_AT = TEST_NOW + 60_000;
+  const RESTORED_AT = TEST_NOW + 120_000;
+
+  function startReal(dataDir: string, version: string, launcher: Launcher): Promise<Sqlite> {
+    return start(
+      dataDir,
+      version,
+      launcher,
+      version === NEWER ? NEWER_MIGRATIONS : OLDER_MIGRATIONS,
+    );
+  }
+
+  /** What the start of VERSION does once the database is open, before it serves anything. */
+  function finish(dataDir: string, database: Sqlite, version: string, warnings: string[] = []) {
+    return finishGoingBackAtStart({
+      dataDir,
+      database,
+      version,
+      log: { warn: (message) => warnings.push(message) },
+    });
+  }
+
+  /**
+   * A workshop the older version set up: its owner, an office PC, a mechanic signed in on a phone,
+   * and a pairing code not used yet.
+   */
+  async function setUp(db: Sqlite) {
+    const workshopId = addWorkshop(db);
+    const owner = await addUser(db, workshopId, { login: 'owner', presets: ['owner'] });
+    const mechanic = await addUser(db, workshopId, { login: 'mechanic', presets: ['mechanic'] });
+    const office = addDevice(db, workshopId).id;
+    const phone = addDevice(db, workshopId, { kind: 'phone' }).id;
+    openSession(db, { workshopId, userId: mechanic, deviceId: phone });
+    db.prepare(
+      `INSERT INTO pairing_codes (id, workshop_id, kind, code_hash, created_by, issuing_device_id, created_at, expires_at, used_at)
+       VALUES ('code', ?, 'pc', 'code-hash', ?, ?, ?, ?, NULL)`,
+    ).run(workshopId, owner, office, TEST_NOW, clock + 365 * 86_400_000);
+    return { workshopId, owner, mechanic, office, phone };
+  }
+
+  /** The older version, set up, then the newer one, updated to and current. */
+  async function updated(dataDir: string) {
+    const older = await startReal(dataDir, OLDER, { current: OLDER });
+    const workshop = await setUp(older);
+    closeDatabase(older);
+    closeDatabase(await startReal(dataDir, NEWER, { current: OLDER, pending: NEWER }));
+    return workshop;
+  }
+
+  /** The change of going back, which its time and the copy of the database it replaced. */
+  async function goingBack(dataDir: string) {
+    const change = (await readChanges(dataDir)).find((each) => each.kind === 'restore');
+    if (change === undefined) throw new Error('It never went back');
+    return change;
+  }
+
+  it('ends every session, expires the unused pairing codes, and keeps what the database it replaced took away', async () => {
+    const dataDir = temporaryDirectory();
+    const { workshopId, owner, mechanic, office, phone } = await updated(dataDir);
+    // Taken away after the update, so not in the copy made before it.
+    const newer = await startReal(dataDir, NEWER, { current: NEWER });
+    newer.prepare('UPDATE devices SET revoked_at = ? WHERE id = ?').run(REVOKED_AT, phone);
+    newer.prepare("UPDATE users SET status = 'deactivated' WHERE id = ?").run(mechanic);
+    closeDatabase(newer);
+
+    const db = await startReal(dataDir, OLDER, { current: NEWER, pending: OLDER, downgrade: true });
+    const warnings: string[] = [];
+    await finish(dataDir, db, OLDER, warnings);
+
+    const { at, copy } = await goingBack(dataDir);
+    expect(db.prepare('SELECT ended_at FROM sessions').all()).toEqual([{ ended_at: at }]);
+    expect(db.prepare('SELECT expires_at FROM pairing_codes').all()).toEqual([{ expires_at: at }]);
+    expect(db.prepare('SELECT revoked_at FROM devices WHERE id = ?').get(phone)).toEqual({
+      revoked_at: REVOKED_AT,
+    });
+    expect(db.prepare('SELECT status FROM users WHERE id = ?').get(mechanic)).toEqual({
+      status: 'deactivated',
+    });
+    expect(db.prepare('SELECT action, entity_id FROM audit_log').all()).toEqual([
+      { action: 'device.revoked', entity_id: phone },
+      { action: 'user.deactivated', entity_id: mechanic },
+      { action: 'database.went_back', entity_id: copy },
+    ]);
+    expect(warnings).toEqual([]);
+
+    // Signed in since, then a start that stops before it is ready: the launcher starts the older
+    // version again, which finds going back finished.
+    openSession(db, { workshopId, userId: owner, deviceId: office, at: TEST_NOW + 1 });
+    closeDatabase(db);
+    const again = await startReal(dataDir, OLDER, {
+      current: NEWER,
+      pending: OLDER,
+      downgrade: true,
+    });
+    await finish(dataDir, again, OLDER, warnings);
+    expect(again.prepare('SELECT ended_at FROM sessions ORDER BY created_at').all()).toEqual([
+      { ended_at: at },
+      { ended_at: null },
+    ]);
+    expect(again.prepare('SELECT count(*) AS entries FROM audit_log').get()).toEqual({
+      entries: 3,
+    });
+    expect(warnings).toEqual([]);
+  });
+
+  it('leaves the trial of an update alone: its migration is no going back', async () => {
+    const dataDir = temporaryDirectory();
+    const older = await startReal(dataDir, OLDER, { current: OLDER });
+    await setUp(older);
+    closeDatabase(older);
+
+    const db = await startReal(dataDir, NEWER, { current: OLDER, pending: NEWER });
+    await finish(dataDir, db, NEWER);
+
+    expect(db.prepare('SELECT ended_at FROM sessions').all()).toEqual([{ ended_at: null }]);
+    expect(db.prepare('SELECT count(*) AS entries FROM audit_log').get()).toEqual({ entries: 0 });
+  });
+
+  it('still ends every session when the copy of the database it replaced cannot be read, and says so', async () => {
+    const dataDir = temporaryDirectory();
+    const { phone } = await updated(dataDir);
+    const newer = await startReal(dataDir, NEWER, { current: NEWER });
+    newer.prepare('UPDATE devices SET revoked_at = ? WHERE id = ?').run(REVOKED_AT, phone);
+    closeDatabase(newer);
+    const db = await startReal(dataDir, OLDER, { current: NEWER, pending: OLDER, downgrade: true });
+    const { at, copy } = await goingBack(dataDir);
+    writeFileSync(path.join(dataDir, copy), 'not a database');
+    const warnings: string[] = [];
+
+    await finish(dataDir, db, OLDER, warnings);
+
+    expect(db.prepare('SELECT ended_at FROM sessions').all()).toEqual([{ ended_at: at }]);
+    expect(db.prepare('SELECT revoked_at FROM devices WHERE id = ?').get(phone)).toEqual({
+      revoked_at: null,
+    });
+    expect(warnings).toEqual([
+      expect.stringMatching(/, the database going back replaced, can't be read, /),
+    ]);
+  });
+
+  it('leaves alone going back that became current unfinished, as a release without this leaves it', async () => {
+    const dataDir = temporaryDirectory();
+    await updated(dataDir);
+    closeDatabase(
+      await startReal(dataDir, OLDER, { current: NEWER, pending: OLDER, downgrade: true }),
+    );
+    // A release from before this went back without finishing it, then became current: what its
+    // users did since, such as letting someone back in, stands.
+    const db = await startReal(dataDir, OLDER, { current: OLDER });
+
+    await finish(dataDir, db, OLDER);
+
+    expect(db.prepare('SELECT ended_at FROM sessions').all()).toEqual([{ ended_at: null }]);
+    expect(db.prepare('SELECT count(*) AS entries FROM audit_log').get()).toEqual({ entries: 0 });
+  });
+
+  it('finishes only the latest going back, when the newer version undid an earlier one', async () => {
+    const dataDir = temporaryDirectory();
+    await updated(dataDir);
+    const first = await startReal(dataDir, OLDER, {
+      current: NEWER,
+      pending: OLDER,
+      downgrade: true,
+    });
+    await finish(dataDir, first, OLDER);
+    closeDatabase(first);
+    // The older version never gets ready, the newer one undoes going back, and install.sh
+    // --downgrade asks again.
+    closeDatabase(
+      await startReal(dataDir, NEWER, { current: NEWER, pending: OLDER, downgrade: true }),
+    );
+    const db = await startReal(dataDir, OLDER, { current: NEWER, pending: OLDER, downgrade: true });
+
+    await finish(dataDir, db, OLDER);
+
+    const latest = (await readChanges(dataDir)).findLast((change) => change.kind === 'restore');
+    expect(db.prepare('SELECT ended_at FROM sessions').all()).toEqual([{ ended_at: latest?.at }]);
+    expect(
+      db.prepare("SELECT entity_id FROM audit_log WHERE action = 'database.went_back'").all(),
+    ).toEqual([{ entity_id: latest?.copy }]);
+  });
+
+  it('finishes nothing in the database of the newer version, which undoes going back', async () => {
+    const dataDir = temporaryDirectory();
+    const { workshopId, owner, office } = await updated(dataDir);
+    const newer = await startReal(dataDir, NEWER, { current: NEWER });
+    openSession(newer, { workshopId, userId: owner, deviceId: office, at: TEST_NOW + 1 });
+    closeDatabase(newer);
+    const older = await startReal(dataDir, OLDER, {
+      current: NEWER,
+      pending: OLDER,
+      downgrade: true,
+    });
+    await finish(dataDir, older, OLDER);
+    closeDatabase(older);
+
+    // The older version never gets ready, and the launcher starts the newer one in its place.
+    const db = await startReal(dataDir, NEWER, { current: NEWER, pending: OLDER, downgrade: true });
+    await finish(dataDir, db, NEWER);
+
+    expect(db.prepare('SELECT ended_at FROM sessions').all()).toEqual([
+      { ended_at: null },
+      { ended_at: null },
+    ]);
+    expect(db.prepare('SELECT count(*) AS entries FROM audit_log').get()).toEqual({ entries: 0 });
+  });
+
+  it('ends again the sessions of a backup restored at the older schema, when going back puts back the copy made before the restore was finished', async () => {
+    const dataDir = temporaryDirectory();
+    const older = await startReal(dataDir, OLDER, { current: OLDER });
+    const { phone } = await setUp(older);
+    closeDatabase(older);
+    // A backup the older version made: its database, at the older schema.
+    const backup = path.join(temporaryDirectory(), 'backup.db');
+    copyFileSync(path.join(dataDir, DATABASE_FILE), backup);
+    closeDatabase(await startReal(dataDir, NEWER, { current: OLDER, pending: NEWER }));
+    const newer = await startReal(dataDir, NEWER, { current: NEWER });
+    newer.prepare('UPDATE devices SET revoked_at = ? WHERE id = ?').run(REVOKED_AT, phone);
+    closeDatabase(newer);
+
+    // The newer version restores the backup, as resumeRestore does: the database it replaces goes
+    // aside with the record of its changes and their copies, and the backup takes its place.
+    const replaced = temporaryDirectory();
+    renameSync(path.join(dataDir, DATABASE_FILE), path.join(replaced, DATABASE_FILE));
+    renameSync(path.join(dataDir, CHANGES_FILE), path.join(replaced, CHANGES_FILE));
+    renameSync(path.join(dataDir, COPIES_DIR), path.join(replaced, 'database'));
+    copyFileSync(backup, path.join(dataDir, DATABASE_FILE));
+    // The start that carries it out migrates the backup, then finishes the restore in it.
+    const restored = await startReal(dataDir, NEWER, { current: NEWER });
+    const replacedDatabase = openDatabaseToRead(path.join(replaced, DATABASE_FILE));
+    const carryOver = carryOverOf(replacedDatabase, null);
+    replacedDatabase.close();
+    finishRestore(restored, {
+      backup: 'motoservice-2026-12-30T00-00-00.000Z.tar.gz',
+      restoredAt: RESTORED_AT,
+      requestedBy: null,
+      carryOver,
+    });
+    expect(restored.prepare('SELECT ended_at FROM sessions').all()).toEqual([
+      { ended_at: RESTORED_AT },
+    ]);
+    closeDatabase(restored);
+
+    // The newest copy at the older schema is the backup as that start found it, before the restore
+    // was finished: its sessions are open again.
+    const db = await startReal(dataDir, OLDER, { current: NEWER, pending: OLDER, downgrade: true });
+    expect(db.prepare('SELECT ended_at FROM sessions').all()).toEqual([{ ended_at: null }]);
+    await finish(dataDir, db, OLDER);
+
+    const { at } = await goingBack(dataDir);
+    expect(db.prepare('SELECT ended_at FROM sessions').all()).toEqual([{ ended_at: at }]);
+    expect(db.prepare('SELECT revoked_at FROM devices WHERE id = ?').get(phone)).toEqual({
+      revoked_at: REVOKED_AT,
+    });
   });
 });

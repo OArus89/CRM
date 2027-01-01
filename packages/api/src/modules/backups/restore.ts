@@ -1,4 +1,11 @@
-import { ormOf, recordAudit, schema, transaction, type Sqlite } from '@motoservice/db';
+import {
+  ormOf,
+  recordAudit,
+  schema,
+  transaction,
+  type AuditEntry,
+  type Sqlite,
+} from '@motoservice/db';
 import { and, asc, eq, gt, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import type { CarryOver } from '../../options.ts';
 
@@ -58,11 +65,9 @@ export interface RestoredData {
 
 /**
  * Finishes a restore in the restored database, once it is open and migrated and before the server
- * serves anything (architecture §15). Every session ends and every pairing code expires, so that
- * everyone signs in again: the backup's sessions and codes belong to a time since gone. The
- * devices revoked and users deactivated in the database the restore replaced lose their access
- * again, and the device that asked stays paired (CarryOver). The restore goes into the audit log,
- * which also tells a second run that it is done: running it again changes nothing.
+ * serves anything (architecture §15): as resetAccess does, and the device that asked stays paired
+ * (CarryOver). The restore goes into the audit log, which also tells a second run that it is done:
+ * running it again changes nothing.
  */
 export function finishRestore(db: Sqlite, restore: RestoredData): void {
   const orm = ormOf(db);
@@ -72,8 +77,99 @@ export function finishRestore(db: Sqlite, restore: RestoredData): void {
     actorId: restore.requestedBy?.userId,
     deviceId: restore.requestedBy?.deviceId ?? restore.carryOver.requestingDevice?.id,
   };
+  const marker = { action: 'backup.restored', entityType: 'backup', entityId: restore.backup };
+  resetAccess(db, { at: now, carryOver: restore.carryOver, actor, marker }, (workshopId) => {
+    // Unknown to the backup, as one paired since it was made: paired again, as it was.
+    const requesting = restore.carryOver.requestingDevice;
+    const known =
+      requesting !== null &&
+      orm
+        .select({ id: devices.id })
+        .from(devices)
+        .where(
+          or(eq(devices.id, requesting.id), eq(devices.credentialHash, requesting.credentialHash)),
+        )
+        .get() !== undefined;
+    if (requesting === null || known) return;
+    orm
+      .insert(devices)
+      .values({
+        id: requesting.id,
+        workshopId,
+        kind: requesting.kind,
+        name: requesting.name,
+        credentialHash: requesting.credentialHash,
+        lastSeenAt: requesting.lastSeenAt,
+        createdAt: requesting.createdAt,
+        updatedAt: now,
+      })
+      .run();
+    recordAudit(db, {
+      workshopId,
+      at: now,
+      ...actor,
+      // One that asked with the setup code is new to the workshop: the restore pairs it.
+      action: restore.requestedBy === null ? 'device.paired' : 'device.carried_over',
+      entityType: 'device',
+      entityId: requesting.id,
+    });
+  });
+}
+
+/** Going back by hand (ADR 0002), as finishGoingBack needs it. */
+export interface WentBack {
+  /** The copy of the database it replaced, as database-changes.json names it. */
+  readonly replaced: string;
+  /** When it went back. */
+  readonly at: number;
+  /** What the database it replaced had taken away. No device asked for it. */
+  readonly carryOver: Pick<CarryOver, 'revokedDevices' | 'deactivatedUsers'>;
+}
+
+/**
+ * Finishes going back by hand (ADR 0002) in the database put back, once it is open and migrated and
+ * before the server serves anything, as resetAccess does: the copy put back belongs to a time since
+ * gone. It goes into the audit log as `database.went_back`, which also tells a second run that it
+ * is done: running it again changes nothing.
+ */
+export function finishGoingBack(db: Sqlite, wentBack: WentBack): void {
+  resetAccess(db, {
+    at: wentBack.at,
+    carryOver: wentBack.carryOver,
+    actor: {},
+    marker: { action: 'database.went_back', entityType: 'database', entityId: wentBack.replaced },
+  });
+}
+
+/** How a database put in place of another takes over from it, for resetAccess. */
+interface AccessReset {
+  /** When it took the other's place: the time of what it changes. */
+  readonly at: number;
+  readonly carryOver: Pick<CarryOver, 'revokedDevices' | 'deactivatedUsers'>;
+  /** Who asked for it, as the audit log records each change. */
+  readonly actor: Pick<AuditEntry, 'actorId' | 'deviceId'>;
+  /** The audit entry that records it, written last. */
+  readonly marker: Pick<AuditEntry, 'action' | 'entityType' | 'entityId'>;
+}
+
+/**
+ * What a database put in place of another does before the server serves anything, as a restore and
+ * going back by hand both put one there. Every session ends and every pairing code expires, so that
+ * everyone signs in again: its sessions and codes belong to a time since gone. The devices revoked
+ * and users deactivated in the database it replaced lose their access again. MORE does what the one
+ * case needs besides, in the same transaction. The audit entry MARKER tells a second run that it is
+ * done. A database from before the setup holds no workshop, and nothing to sign in to.
+ */
+function resetAccess(
+  db: Sqlite,
+  reset: AccessReset,
+  more: (workshopId: string) => void = () => undefined,
+): void {
+  const orm = ormOf(db);
+  const now = reset.at;
+  const actor = reset.actor;
   transaction(db, () => {
-    // A backup made before the setup holds no workshop, and nothing to sign in to.
+    // A database from before the setup holds no workshop, and nothing to sign in to.
     const workshop = orm
       .select({ id: workshops.id })
       .from(workshops)
@@ -85,8 +181,8 @@ export function finishRestore(db: Sqlite, restore: RestoredData): void {
       .from(auditLog)
       .where(
         and(
-          eq(auditLog.action, 'backup.restored'),
-          eq(auditLog.entityId, restore.backup),
+          eq(auditLog.action, reset.marker.action),
+          eq(auditLog.entityId, reset.marker.entityId),
           eq(auditLog.at, now),
         ),
       )
@@ -100,7 +196,7 @@ export function finishRestore(db: Sqlite, restore: RestoredData): void {
       .where(and(isNull(pairingCodes.usedAt), gt(pairingCodes.expiresAt, now)))
       .run();
 
-    const revoked = new Map(restore.carryOver.revokedDevices.map((d) => [d.id, d.revokedAt]));
+    const revoked = new Map(reset.carryOver.revokedDevices.map((d) => [d.id, d.revokedAt]));
     const stillPaired =
       revoked.size === 0
         ? []
@@ -129,7 +225,7 @@ export function finishRestore(db: Sqlite, restore: RestoredData): void {
       });
     }
 
-    const deactivated = restore.carryOver.deactivatedUsers;
+    const deactivated = reset.carryOver.deactivatedUsers;
     const stillActive =
       deactivated.length === 0
         ? []
@@ -155,49 +251,8 @@ export function finishRestore(db: Sqlite, restore: RestoredData): void {
       });
     }
 
-    // Unknown to the backup, as one paired since it was made: paired again, as it was.
-    const requesting = restore.carryOver.requestingDevice;
-    const known =
-      requesting !== null &&
-      orm
-        .select({ id: devices.id })
-        .from(devices)
-        .where(
-          or(eq(devices.id, requesting.id), eq(devices.credentialHash, requesting.credentialHash)),
-        )
-        .get() !== undefined;
-    if (requesting !== null && !known) {
-      orm
-        .insert(devices)
-        .values({
-          id: requesting.id,
-          workshopId: workshop.id,
-          kind: requesting.kind,
-          name: requesting.name,
-          credentialHash: requesting.credentialHash,
-          lastSeenAt: requesting.lastSeenAt,
-          createdAt: requesting.createdAt,
-          updatedAt: now,
-        })
-        .run();
-      recordAudit(db, {
-        workshopId: workshop.id,
-        at: now,
-        ...actor,
-        // One that asked with the setup code is new to the workshop: the restore pairs it.
-        action: restore.requestedBy === null ? 'device.paired' : 'device.carried_over',
-        entityType: 'device',
-        entityId: requesting.id,
-      });
-    }
+    more(workshop.id);
 
-    recordAudit(db, {
-      workshopId: workshop.id,
-      at: now,
-      ...actor,
-      action: 'backup.restored',
-      entityType: 'backup',
-      entityId: restore.backup,
-    });
+    recordAudit(db, { workshopId: workshop.id, at: now, ...actor, ...reset.marker });
   });
 }

@@ -1,5 +1,11 @@
 export { registerApi, SERVER_VERSION_HEADER } from './app.ts';
-export { carryOverOf, finishRestore, type RestoredData } from './modules/backups/restore.ts';
+export {
+  carryOverOf,
+  finishGoingBack,
+  finishRestore,
+  type RestoredData,
+  type WentBack,
+} from './modules/backups/restore.ts';
 export { setupStage } from './modules/setup/set-up.ts';
 export type {
   ApiOptions,

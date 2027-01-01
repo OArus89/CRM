@@ -8,7 +8,7 @@ import {
   openSession,
   TEST_NOW,
 } from '../../testing.ts';
-import { carryOverOf, finishRestore, type RestoredData } from './restore.ts';
+import { carryOverOf, finishGoingBack, finishRestore, type RestoredData } from './restore.ts';
 
 const RESTORED_AT = TEST_NOW + 60_000;
 
@@ -98,6 +98,59 @@ describe('carryOverOf', () => {
     });
     expect(carryOverOf(db, revoked).requestingDevice).toBeNull();
     expect(carryOverOf(db, null).requestingDevice).toBeNull();
+  });
+});
+
+describe('finishGoingBack', () => {
+  const WENT_BACK_AT = TEST_NOW + 120_000;
+  const REPLACED = 'backups/database/20261230T120200000Z-1.4.0-restore-a1b2c3.db';
+
+  it('signs everyone out, expires the pairing codes, and takes away again what the database it replaced took away, once', async () => {
+    openSession(db, { workshopId, userId: owner, deviceId: frontDesk });
+    addPairingCode(frontDesk, WENT_BACK_AT + 600_000, null);
+    const phone = addDevice(db, workshopId, { kind: 'phone' }).id;
+    const mechanic = await addUser(db, workshopId, { login: 'mechanic', presets: ['mechanic'] });
+    const wentBack = {
+      replaced: REPLACED,
+      at: WENT_BACK_AT,
+      carryOver: {
+        revokedDevices: [{ id: phone, revokedAt: TEST_NOW + 1_000 }],
+        deactivatedUsers: [mechanic],
+      },
+    };
+
+    finishGoingBack(db, wentBack);
+    // Signed in since, then run again, as the start after one that stopped part way runs it.
+    openSession(db, { workshopId, userId: owner, deviceId: frontDesk, at: WENT_BACK_AT + 1 });
+    finishGoingBack(db, wentBack);
+
+    expect(db.prepare('SELECT ended_at FROM sessions ORDER BY created_at').all()).toEqual([
+      { ended_at: WENT_BACK_AT },
+      { ended_at: null },
+    ]);
+    expect(db.prepare('SELECT expires_at FROM pairing_codes').all()).toEqual([
+      { expires_at: WENT_BACK_AT },
+    ]);
+    expect(db.prepare('SELECT revoked_at FROM devices WHERE id = ?').get(phone)).toEqual({
+      revoked_at: TEST_NOW + 1_000,
+    });
+    expect(db.prepare('SELECT status FROM users WHERE id = ?').get(mechanic)).toEqual({
+      status: 'deactivated',
+    });
+    // The server's own work: no user or device asked for it.
+    expect(auditRows()).toEqual([
+      expect.objectContaining({ action: 'device.revoked', actor_id: null, device_id: null }),
+      expect.objectContaining({ action: 'user.deactivated', actor_id: null, device_id: null }),
+      {
+        at: WENT_BACK_AT,
+        action: 'database.went_back',
+        actor_id: null,
+        device_id: null,
+        entity_type: 'database',
+        entity_id: REPLACED,
+        changes: null,
+      },
+    ]);
   });
 });
 
