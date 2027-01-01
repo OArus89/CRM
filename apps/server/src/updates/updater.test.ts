@@ -807,23 +807,36 @@ describe('checkForUpdate', () => {
 });
 
 describe('startUpdater', () => {
-  it('checks soon after the start, then again after each interval', async () => {
-    const run: Run = { logs: [], restarts: 0 };
-    const updater = startUpdater({
-      ...options(run),
-      firstCheckAfterMs: 0,
-      checkEveryMs: 10,
-    });
+  it(
+    'checks soon after the start, then again after each interval',
+    { timeout: 30_000 },
+    async () => {
+      const run: Run = { logs: [], restarts: 0 };
+      const updater = startUpdater({
+        ...options(run),
+        firstCheckAfterMs: 0,
+        checkEveryMs: 10,
+      });
 
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    await updater.stop();
+      const checks = () =>
+        requests.filter(({ path: url }) => url === '/repos/test/releases/tags/channel-canary');
+      // However slow the machine, the second check comes 10 ms after the first has ended: waited
+      // for, rather than for a fixed time, which a slow first check may use up (#96). The deadline
+      // is within the test's timeout, so that a missing check fails at the assertion below, and the
+      // updater is stopped whatever happens, so that it checks no more during the next test.
+      const deadline = Date.now() + 10_000;
+      try {
+        while (checks().length < 2 && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+      } finally {
+        await updater.stop();
+      }
 
-    const checks = requests.filter(
-      ({ path: url }) => url === '/repos/test/releases/tags/channel-canary',
-    );
-    expect(checks.length).toBeGreaterThan(1);
-    expect(run.logs).toEqual([]);
-  });
+      expect(checks().length).toBeGreaterThan(1);
+      expect(run.logs).toEqual([]);
+    },
+  );
 
   it('stops once the check under way has ended, so that nothing writes after it', async () => {
     publish('canary', manifest('canary', '1.1.0-canary.1'));
