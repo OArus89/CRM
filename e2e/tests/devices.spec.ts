@@ -3,15 +3,30 @@ import type { Browser, Page, Route } from '@playwright/test';
 import { expect, NEW_PC, OWNER, setUp, test, TIME_ZONE } from '../fixtures.ts';
 import { heading, scrollsSideways } from '../helpers.ts';
 
-const CODE = /^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/;
-/** A new PC: a browser of its own that has never reached the server, as wide as PAGE. */
+/** What Chrome on Windows says of itself, which names the PC it pairs. */
+const CHROME_ON_WINDOWS =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36';
+
+/**
+ * A new PC: a browser of its own that has never reached the server, as wide as PAGE, and Chrome on
+ * Windows by what it says.
+ */
 async function newPc(browser: Browser, page: Page) {
   const context = await browser.newContext({
     storageState: NEW_PC,
     ignoreHTTPSErrors: true,
     viewport: page.viewportSize(),
+    userAgent: CHROME_ON_WINDOWS,
   });
   return { context, page: await context.newPage() };
+}
+
+async function signInOn(page: Page) {
+  await expect(heading(page, ru.app.auth.signIn.heading)).toBeVisible();
+  await page.getByLabel(ru.app.auth.signIn.login).fill(OWNER.login);
+  await page.getByLabel(ru.app.auth.signIn.password).fill(OWNER.password);
+  await page.getByRole('button', { name: ru.app.auth.signIn.submit }).click();
+  await expect(heading(page, ru.app.sections.home)).toBeVisible();
 }
 
 /**
@@ -58,7 +73,7 @@ test.describe('on a server of its own', () => {
   // Each test sets up its own server, so that the codes it asks for replace no other test's.
   test.use({ storageState: NEW_PC, signedIn: false });
 
-  test('a new PC pairs with the code the owner shows, and the owner revokes it', async ({
+  test('a new PC pairs by signing in, and the owner revokes it, which signs it out', async ({
     page,
     browser,
     freshServer,
@@ -68,6 +83,7 @@ test.describe('on a server of its own', () => {
     await page.goto(`${freshServer.baseURL}/settings`);
     await page.getByRole('link', { name: ru.app.settings.devices }).click();
     await expect(heading(page, ru.app.devices.heading)).toBeVisible();
+    await expect(page.getByText(ru.app.devices.pcHint)).toBeVisible();
     const list = page.getByRole('list', { name: ru.app.devices.listLabel });
     await expect(list.getByRole('listitem')).toHaveCount(1);
     await expect(list.getByRole('listitem')).toContainText(ru.app.devices.current);
@@ -75,43 +91,25 @@ test.describe('on a server of its own', () => {
     await expect(list.getByRole('button')).toHaveCount(0);
     expect(await scrollsSideways(page)).toBe(false);
 
-    await page.getByRole('button', { name: ru.app.devices.pairPc }).click();
-    const dialog = page.getByRole('dialog', { name: ru.app.devices.code.pcHeading });
-    const shown = dialog.getByText(CODE);
-    await expect(shown).toBeVisible();
-    const code = (await shown.textContent()) ?? '';
-    expect(await scrollsSideways(page)).toBe(false);
-
     const pc = await newPc(browser, page);
     try {
+      // The new PC needs nothing from the owner: its user signs in, which pairs it.
       await pc.page.goto(`${freshServer.baseURL}/`);
-      await expect(heading(pc.page, ru.app.auth.unpaired.heading)).toBeVisible();
       expect(await scrollsSideways(pc.page)).toBe(false);
-      // As a person may type it: in lowercase, without its hyphen.
-      const codeField = pc.page.getByLabel(ru.app.auth.pair.code);
-      await codeField.fill(code.replace('-', '').toLowerCase());
-      await expect(codeField).toHaveValue(code);
-      await pc.page.getByLabel(ru.app.auth.pair.name).fill('Office');
-      await pc.page.getByRole('button', { name: ru.app.auth.pair.submit }).click();
+      await signInOn(pc.page);
 
-      // Paired, the PC's user signs in on it.
-      await expect(heading(pc.page, ru.app.auth.signIn.heading)).toBeVisible();
-      await pc.page.getByLabel(ru.app.auth.signIn.login).fill(OWNER.login);
-      await pc.page.getByLabel(ru.app.auth.signIn.password).fill(OWNER.password);
-      await pc.page.getByRole('button', { name: ru.app.auth.signIn.submit }).click();
-      await expect(heading(pc.page, ru.app.sections.home)).toBeVisible();
-
-      // Closed, the dialog leaves the list as the server has it now.
-      await dialog.getByRole('button', { name: ru.app.devices.code.close }).click();
-      const office = list.getByRole('listitem').filter({ hasText: 'Office' });
+      // Read again, the list has it, named by its browser and system.
+      await page.reload();
+      const name = 'Chrome · Windows';
+      const office = list.getByRole('listitem').filter({ hasText: name });
       await expect(office).toContainText(ru.app.devices.kinds.pc);
       await expect(office).not.toContainText(ru.app.devices.neverSeen);
 
       await office
-        .getByRole('button', { name: fill(ru.app.devices.revokeNamed, { name: 'Office' }) })
+        .getByRole('button', { name: fill(ru.app.devices.revokeNamed, { name }) })
         .click();
       const confirm = page.getByRole('dialog', { name: ru.app.devices.revokeDialog.heading });
-      await expect(confirm).toContainText('Office');
+      await expect(confirm).toContainText(name);
       // The row shows the server's answer at once, before the list is read again.
       const revoked = revokedNow();
       const listRead = await hold(page, '**/api/v1/devices');
@@ -120,10 +118,12 @@ test.describe('on a server of its own', () => {
       await expect(office.getByRole('button')).toHaveCount(0);
       listRead.release();
 
-      // Revoked, the PC is back at pairing the next time its page asks the server.
+      // Revoked, the PC is signed out the next time its page asks the server; signing in again
+      // pairs it anew.
       await pc.page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
-      await expect(heading(pc.page, ru.app.auth.unpaired.heading)).toBeVisible();
-      await expect(pc.page.getByLabel(ru.app.auth.pair.code)).toBeVisible();
+      await signInOn(pc.page);
+      await page.reload();
+      await expect(list.getByRole('listitem').filter({ hasText: name })).toHaveCount(2);
     } finally {
       await pc.context.close();
     }
@@ -204,7 +204,8 @@ test('a phone code comes as a QR code, which a server without a LAN address can 
   );
   await dialog.getByRole('button', { name: ru.app.devices.code.newCode }).click();
   await expect(dialog.getByRole('img', { name: ru.app.devices.code.qrLabel })).toBeVisible();
-  await expect(dialog.getByText('7KQ4-M2XD')).toBeVisible();
+  // The QR code carries the code: nobody types it.
+  await expect(dialog.getByText('7KQ4-M2XD')).toHaveCount(0);
   await expect(dialog.getByText('http://192.168.1.10:8088/')).toBeVisible();
   // In the workshop's time zone, Moscow: 9:15 UTC is 12:15 there.
   await expect(
@@ -213,43 +214,4 @@ test('a phone code comes as a QR code, which a server without a LAN address can 
   expect(await scrollsSideways(page)).toBe(false);
   await dialog.getByRole('button', { name: ru.app.devices.code.close }).click();
   await expect(dialog).toBeHidden();
-});
-
-test.describe('pairing this PC', () => {
-  test.use({ storageState: NEW_PC, signedIn: false });
-
-  test('says why a code was refused, and keeps what was typed', async ({ page }) => {
-    await page.goto('/');
-    await expect(heading(page, ru.app.auth.unpaired.heading)).toBeVisible();
-    const codeField = page.getByLabel(ru.app.auth.pair.code);
-    const submit = page.getByRole('button', { name: ru.app.auth.pair.submit });
-
-    // Checked before anything is sent.
-    await codeField.fill('7KQ4');
-    await submit.click();
-    await expect(page.getByText(ru.app.auth.pair.incomplete)).toBeVisible();
-    await expect(page.getByText(ru.app.form.required)).toBeVisible();
-
-    await codeField.fill('7KQ4M2XD');
-    await page.getByLabel(ru.app.auth.pair.name).fill('Office');
-    const answers = [
-      (route: Route) => refuse(route, 401, 'INVALID_PAIRING_CODE'),
-      (route: Route) => refuse(route, 409, 'WRONG_DEVICE_KIND'),
-      (route: Route) => refuse(route, 429, 'RATE_LIMITED', { 'retry-after': '840' }),
-      (route: Route) => route.abort(),
-    ];
-    await page.route('**/api/v1/devices/pair', (route) => answers.shift()?.(route));
-    for (const message of [
-      ru.app.auth.pair.invalid,
-      ru.app.auth.pair.wrongKind,
-      fill(ru.app.auth.pair.rateLimited.many, { count: 14 }),
-      ru.app.auth.pair.unreachable,
-    ]) {
-      await submit.click();
-      await expect(page.getByText(message)).toBeVisible();
-    }
-    await expect(codeField).toHaveValue('7KQ4-M2XD');
-    await expect(page.getByLabel(ru.app.auth.pair.name)).toHaveValue('Office');
-    await expect(heading(page, ru.app.auth.unpaired.heading)).toBeVisible();
-  });
 });

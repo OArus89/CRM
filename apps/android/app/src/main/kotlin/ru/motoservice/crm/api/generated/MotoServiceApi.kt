@@ -12,7 +12,7 @@ class MotoServiceApi(
     private val transport: ApiTransport,
 ) {
     /**
-     * The server release and the Android app versions it supports
+     * The server release, the Android app versions it supports, and its CA
      *
      * `GET /api/v1/meta`
      */
@@ -104,11 +104,18 @@ class MotoServiceApi(
         )
 
     /**
-     * Signs a user in on a paired device
+     * Signs a user in, and pairs a browser that is not paired yet as a PC
      *
-     * A wrong password, an unknown login and a deactivated user get the same INVALID_CREDENTIALS.
-     * After too many failures, a device or an address gets RATE_LIMITED for a while. A sign-in ends
-     * the session whose token the request carries, if any.
+     * A browser that carries no credential of a paired device, or that of a revoked one, becomes a
+     * paired PC as its user signs in: it gets its new device credential as a cookie, with the
+     * session's, and the owner sees it among the devices under a name made of its browser and
+     * system, such as Chrome · Windows. The app's phone must be paired already (POST
+     * /devices/pair): a request with credentials in headers and no paired device gets
+     * DEVICE_NOT_PAIRED. A wrong password, an unknown login and a deactivated user get the same
+     * INVALID_CREDENTIALS. After too many failures, a device or an address gets RATE_LIMITED for a
+     * while; the failures of browsers that are not paired count apart from those of paired devices
+     * at the same address. A sign-in on a paired device ends the session whose token the request
+     * carries, if any.
      *
      * `POST /api/v1/auth/sign-in`
      */
@@ -160,10 +167,12 @@ class MotoServiceApi(
         )
 
     /**
-     * A one-time code that pairs a new PC or phone
+     * A one-time code that pairs a new phone, or a PC
      *
      * The code works once, for a device of its kind, for ten minutes. A new code replaces the
-     * caller's unused one for the same kind. A PC types it in; a phone scans it in qrText.
+     * caller's unused one for the same kind. A phone scans it in qrText. A PC needs none, since
+     * signing in on it pairs it (POST /auth/sign-in); a code for a PC still works when typed in
+     * (POST /devices/pair), for the clients made before that.
      *
      * `POST /api/v1/devices/pairing-codes`
      */
@@ -178,10 +187,11 @@ class MotoServiceApi(
     /**
      * Pairs this device with a one-time pairing code
      *
-     * A PC gets its device credential as a cookie; a phone gets it in the answer, to send in the
-     * X-Motoservice-Device header. A wrong, used or expired code, or one whose user is deactivated
-     * or may no longer pair devices, always gets INVALID_PAIRING_CODE, and after too many an
-     * address gets RATE_LIMITED for a while. Then the user signs in.
+     * A phone gets its device credential in the answer, to send in the X-Motoservice-Device header;
+     * a PC gets it as a cookie, though a browser needs no code, since signing in pairs it (POST
+     * /auth/sign-in). A wrong, used or expired code, or one whose user is deactivated or may no
+     * longer pair devices, always gets INVALID_PAIRING_CODE, and after too many an address gets
+     * RATE_LIMITED for a while. Then the user signs in.
      *
      * `POST /api/v1/devices/pair`
      */

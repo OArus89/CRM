@@ -128,9 +128,9 @@ test('a server whose database is damaged starts in safe mode, and a backup bring
   );
 
   await signInAsOwner(page);
-  // The page left open on the other PC opens again once the server is back, to the data that never
-  // paired that PC.
-  await expect(heading(otherPage, ru.app.auth.unpaired.heading)).toBeVisible({ timeout: 30_000 });
+  // The page left open on the other PC opens again once the server is back, at signing in, which
+  // pairs that PC with the restored data.
+  await expect(heading(otherPage, ru.app.auth.signIn.heading)).toBeVisible({ timeout: 30_000 });
   await other.close();
   // The PC that restored is a device of the restored data; the one the setup paired still is.
   expect(await deviceNames(page, base)).toEqual(['Front desk', 'Office PC']);

@@ -37,6 +37,12 @@ export const metaResponse = z
       .describe(
         'The SHA-256 of that APK as 64 lowercase hex digits, to check a download over plain HTTP against this trusted answer; absent when it has none',
       ),
+    caFingerprint: z
+      .string()
+      .optional()
+      .describe(
+        "The SHA-256 of the workshop CA certificate, as colon-separated hex pairs, as the bootstrap page shows it: a new PC's user checks the certificate that page offers over plain HTTP against this trusted answer before installing it. Absent until the server listens.",
+      ),
   })
   .meta({ id: 'Meta' });
 

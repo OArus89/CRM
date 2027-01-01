@@ -11,7 +11,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The server release and the Android app versions it supports */
+        /** The server release, the Android app versions it supports, and its CA */
         get: operations["getMeta"];
         put?: never;
         post?: never;
@@ -99,8 +99,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Signs a user in on a paired device
-         * @description A wrong password, an unknown login and a deactivated user get the same INVALID_CREDENTIALS. After too many failures, a device or an address gets RATE_LIMITED for a while. A sign-in ends the session whose token the request carries, if any.
+         * Signs a user in, and pairs a browser that is not paired yet as a PC
+         * @description A browser that carries no credential of a paired device, or that of a revoked one, becomes a paired PC as its user signs in: it gets its new device credential as a cookie, with the session's, and the owner sees it among the devices under a name made of its browser and system, such as Chrome · Windows. The app's phone must be paired already (POST /devices/pair): a request with credentials in headers and no paired device gets DEVICE_NOT_PAIRED. A wrong password, an unknown login and a deactivated user get the same INVALID_CREDENTIALS. After too many failures, a device or an address gets RATE_LIMITED for a while; the failures of browsers that are not paired count apart from those of paired devices at the same address. A sign-in on a paired device ends the session whose token the request carries, if any.
          */
         post: operations["signIn"];
         delete?: never;
@@ -173,8 +173,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * A one-time code that pairs a new PC or phone
-         * @description The code works once, for a device of its kind, for ten minutes. A new code replaces the caller's unused one for the same kind. A PC types it in; a phone scans it in qrText.
+         * A one-time code that pairs a new phone, or a PC
+         * @description The code works once, for a device of its kind, for ten minutes. A new code replaces the caller's unused one for the same kind. A phone scans it in qrText. A PC needs none, since signing in on it pairs it (POST /auth/sign-in); a code for a PC still works when typed in (POST /devices/pair), for the clients made before that.
          */
         post: operations["createPairingCode"];
         delete?: never;
@@ -194,7 +194,7 @@ export interface paths {
         put?: never;
         /**
          * Pairs this device with a one-time pairing code
-         * @description A PC gets its device credential as a cookie; a phone gets it in the answer, to send in the X-Motoservice-Device header. A wrong, used or expired code, or one whose user is deactivated or may no longer pair devices, always gets INVALID_PAIRING_CODE, and after too many an address gets RATE_LIMITED for a while. Then the user signs in.
+         * @description A phone gets its device credential in the answer, to send in the X-Motoservice-Device header; a PC gets it as a cookie, though a browser needs no code, since signing in pairs it (POST /auth/sign-in). A wrong, used or expired code, or one whose user is deactivated or may no longer pair devices, always gets INVALID_PAIRING_CODE, and after too many an address gets RATE_LIMITED for a while. Then the user signs in.
          */
         post: operations["pairDevice"];
         delete?: never;
@@ -326,7 +326,7 @@ export interface components {
         };
         PairRequestInput: {
             /**
-             * @description What this device is: pc for a browser, which gets its credential as a cookie, or phone for the app, which gets it in the answer. A code for the other kind gets WRONG_DEVICE_KIND and still works on the right device.
+             * @description What this device is: phone for the app, which gets its credential in the answer, or pc for a browser, which gets it as a cookie, though a browser now pairs by signing in instead. A code for the other kind gets WRONG_DEVICE_KIND and still works on the right device.
              * @enum {string}
              */
             kind: "pc" | "phone";
@@ -522,6 +522,8 @@ export interface components {
             latestAppVersionName?: string;
             /** @description The SHA-256 of that APK as 64 lowercase hex digits, to check a download over plain HTTP against this trusted answer; absent when it has none */
             latestAppSha256?: string;
+            /** @description The SHA-256 of the workshop CA certificate, as colon-separated hex pairs, as the bootstrap page shows it: a new PC's user checks the certificate that page offers over plain HTTP against this trusted answer before installing it. Absent until the server listens. */
+            caFingerprint?: string;
         };
         ScanMatch: {
             /** @description The kind of record, such as work_order, vehicle, product or storage_location */

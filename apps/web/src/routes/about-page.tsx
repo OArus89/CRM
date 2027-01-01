@@ -7,11 +7,11 @@ import { metaQuery } from '../api/meta.ts';
 const THIRD_PARTY_NOTICES = '/THIRD-PARTY-NOTICES.txt';
 
 /**
- * Settings → About: the server's version, as GET /api/v1/meta reports it, and the app it
- * offers phones. This page comes over the trusted HTTPS origin, so its SHA-256 is the one to check
- * the bootstrap page's download against (architecture §7.4), and the bootstrap page says where
- * to find it. Then the licence texts of the libraries in the web client, whose licences ask them to
- * go along with it (#44).
+ * Settings → About: the server's version, as GET /api/v1/meta reports it, the app it offers
+ * phones, and the workshop CA's fingerprint. This page comes over the trusted HTTPS origin, so its
+ * SHA-256s are the ones to check the bootstrap page's certificate and download against
+ * (architecture §7.3, §7.4), and the bootstrap page says where to find them. Then the licence texts
+ * of the libraries in the web client, whose licences ask them to go along with it (#44).
  */
 export function AboutPage() {
   return (
@@ -60,9 +60,18 @@ function ServerStatus() {
               <dt className="text-muted-foreground">{ru.app.status.appVersion}</dt>
               <dd className="mb-2 font-mono break-all sm:mb-0">{meta.data.latestAppVersionName}</dd>
               <dt className="text-muted-foreground">{ru.app.status.appChecksum}</dt>
-              <dd className="font-mono break-words">{inGroupsOfFour(meta.data.latestAppSha256)}</dd>
+              <dd className="mb-2 font-mono break-words sm:mb-0">
+                {inGroupsOfFour(meta.data.latestAppSha256)}
+              </dd>
             </>
           )}
+        {meta.data.caFingerprint !== undefined && (
+          <>
+            <dt className="text-muted-foreground">{ru.app.status.caFingerprint}</dt>
+            {/* As the bootstrap page shows it: colon-separated pairs, which break after a colon. */}
+            <dd className="font-mono break-all">{meta.data.caFingerprint}</dd>
+          </>
+        )}
       </dl>
     );
   }

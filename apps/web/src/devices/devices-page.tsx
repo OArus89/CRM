@@ -4,15 +4,16 @@ import { Alert, Button, cn } from '@motoservice/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Monitor, Smartphone } from 'lucide-react';
 import { useState } from 'react';
-import { createPairingCode, DEVICES_KEY, devicesQuery } from '../api/devices.ts';
+import { createPhonePairingCode, DEVICES_KEY, devicesQuery } from '../api/devices.ts';
 import { useSignedIn } from '../auth/signed-in.ts';
 import { workshopTimeZone } from '../setup/time-zones.ts';
-import { PairingCodeDialog, type DeviceKind } from './pairing-code-dialog.tsx';
+import { PhonePairingDialog } from './phone-pairing-dialog.tsx';
 import { RevokeDialog, type RevokeOutcome } from './revoke-dialog.tsx';
 
 /**
- * Settings → Devices (architecture §7.3–7.5): the PCs and phones the workshop works from, a code
- * that pairs a new one, and revoking one. The server allows it only with devices.manage.
+ * Settings → Devices (architecture §7.3–7.5): the PCs and phones the workshop works from, the QR
+ * code that pairs a new phone, and revoking one. A PC needs no code: signing in on it pairs it.
+ * The server allows it only with devices.manage.
  */
 export function DevicesPage() {
   const { session } = useSignedIn();
@@ -21,6 +22,7 @@ export function DevicesPage() {
       <div className="space-y-1">
         <h1 className="text-2xl font-semibold tracking-tight">{ru.app.devices.heading}</h1>
         <p className="text-sm text-muted-foreground">{ru.app.devices.intro}</p>
+        <p className="text-sm text-muted-foreground">{ru.app.devices.pcHint}</p>
       </div>
       {session.permissions.includes('devices.manage') ? (
         <Devices timeZone={workshopTimeZone(session)} />
@@ -33,25 +35,21 @@ export function DevicesPage() {
 
 function Devices({ timeZone }: { readonly timeZone: string }) {
   const queryClient = useQueryClient();
-  const [pairing, setPairing] = useState<DeviceKind | null>(null);
+  const [pairing, setPairing] = useState(false);
   const [revoking, setRevoking] = useState<Device | null>(null);
   const [conflict, setConflict] = useState(false);
-  const code = useMutation({ mutationFn: createPairingCode });
+  const code = useMutation({ mutationFn: createPhonePairingCode });
   const refresh = () => void queryClient.invalidateQueries({ queryKey: DEVICES_KEY });
 
-  const startPairing = (kind: DeviceKind) => {
-    setPairing(kind);
-    code.mutate(kind);
+  const startPairing = () => {
+    setPairing(true);
+    code.mutate();
   };
 
   return (
     <>
       <div className="flex flex-wrap gap-2">
-        <Button onClick={() => startPairing('pc')}>
-          <Monitor aria-hidden="true" />
-          {ru.app.devices.pairPc}
-        </Button>
-        <Button variant="outline" onClick={() => startPairing('phone')}>
+        <Button onClick={startPairing}>
           <Smartphone aria-hidden="true" />
           {ru.app.devices.pairPhone}
         </Button>
@@ -68,19 +66,17 @@ function Devices({ timeZone }: { readonly timeZone: string }) {
           setRevoking(device);
         }}
       />
-      <PairingCodeDialog
-        kind={pairing}
+      <PhonePairingDialog
+        open={pairing}
         code={code.data}
         error={code.error}
         pending={code.isPending}
         timeZone={timeZone}
-        onNewCode={() => {
-          if (pairing !== null) code.mutate(pairing);
-        }}
+        onNewCode={() => code.mutate()}
         onClose={() => {
-          setPairing(null);
+          setPairing(false);
           code.reset();
-          // A device may have paired with the code meanwhile.
+          // A phone may have paired with the code meanwhile.
           refresh();
         }}
       />

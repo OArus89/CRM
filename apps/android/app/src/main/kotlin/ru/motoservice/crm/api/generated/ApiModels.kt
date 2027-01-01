@@ -179,14 +179,20 @@ data class Meta(
      * against this trusted answer; absent when it has none
      */
     val latestAppSha256: String? = null,
+    /**
+     * The SHA-256 of the workshop CA certificate, as colon-separated hex pairs, as the bootstrap
+     * page shows it: a new PC's user checks the certificate that page offers over plain HTTP
+     * against this trusted answer before installing it. Absent until the server listens.
+     */
+    val caFingerprint: String? = null,
 )
 
 @Serializable
 data class PairRequestInput(
     /**
-     * What this device is: pc for a browser, which gets its credential as a cookie, or phone for
-     * the app, which gets it in the answer. A code for the other kind gets WRONG_DEVICE_KIND and
-     * still works on the right device.
+     * What this device is: phone for the app, which gets its credential in the answer, or pc for a
+     * browser, which gets it as a cookie, though a browser now pairs by signing in instead. A code
+     * for the other kind gets WRONG_DEVICE_KIND and still works on the right device.
      */
     val kind: String,
     /**
