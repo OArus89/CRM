@@ -113,10 +113,18 @@ export const users = sqliteTable(
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
     /**
-     * The owner's one-time recovery code, given at setup (architecture §10), hashed like a
-     * password; none for anyone else. Last, as a column added later.
+     * The owner's one-time recovery code, which servers before #93 gave at setup (architecture
+     * §10), hashed like a password; none for anyone else, and no server makes one any more. Last,
+     * as a column added later.
      */
     recoveryCodeHash: text('recovery_code_hash'),
+    /**
+     * Whether the user must choose a new password before anything else: the owner a new server
+     * makes with the default password (architecture §6, First run). Added later, so last.
+     */
+    mustChangePassword: integer('must_change_password', { mode: 'boolean' })
+      .notNull()
+      .default(false),
   },
   (table) => [
     // What composite foreign keys refer to, so that nothing names another workshop's user.

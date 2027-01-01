@@ -252,6 +252,10 @@ describe('startBackups', { timeout: 30_000 }, () => {
     db.prepare(
       'INSERT INTO workshops (id, name, timezone, currency, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
     ).run('w1', 'Synthetic Workshop', 'Europe/Moscow', 'RUB', NOW, NOW);
+    // Its owner, who chose a password: the setup is done (isSetUp).
+    db.prepare(
+      "INSERT INTO users (id, workshop_id, login, display_name, password_hash, created_at, updated_at) VALUES ('u1', 'w1', 'owner', 'Synthetic Owner', 'not a real hash', ?, ?)",
+    ).run(NOW, NOW);
     logged.length = 0;
     now = NOW;
     clockReadings = 0;
@@ -345,7 +349,7 @@ describe('startBackups', { timeout: 30_000 }, () => {
   });
 
   it('makes no scheduled backup before the setup, which would restore nothing', async () => {
-    db.prepare('DELETE FROM workshops').run();
+    db.prepare('UPDATE users SET must_change_password = 1').run();
     start({ firstCheckAfterMs: 0 });
     await eventually(() => {
       expect(clockReadings).toBeGreaterThan(0);
@@ -880,7 +884,7 @@ describe('startBackups', { timeout: 30_000 }, () => {
     });
 
     it('refuses a backup made before the setup', async () => {
-      db.prepare('DELETE FROM workshops').run();
+      db.prepare('UPDATE users SET must_change_password = 1').run();
       const running = start();
       const name = await madeName(running.create());
 

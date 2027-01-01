@@ -1,5 +1,5 @@
 // The composition root: `pnpm dev` runs this file directly, and the server bundle is built from it.
-import { setupStage } from '@motoservice/api';
+import { createDefaultSetup } from '@motoservice/api';
 import {
   applyMigrations,
   closeDatabase,
@@ -10,6 +10,8 @@ import {
   type Migration,
   type Sqlite,
 } from '@motoservice/db';
+import { rm } from 'node:fs/promises';
+import path from 'node:path';
 import {
   concludeRestoreAtStart,
   forgetRestore,
@@ -24,7 +26,6 @@ import { currentHostProfile } from './host/index.ts';
 import { readLauncherState, readPending } from './launcher-files.ts';
 import { connectToLauncher, RESTART_EXIT_CODE } from './launcher-link.ts';
 import { startServer } from './server.ts';
-import { prepareSetupCode } from './setup-code.ts';
 import { TRUSTED_KEYS } from './updates/keys.ts';
 import { startUpdater, type Updater } from './updates/updater.ts';
 import { SERVER_VERSION } from './version.ts';
@@ -62,7 +63,7 @@ try {
 } catch (error) {
   if (!startsInSafeMode(error, launcher, SERVER_VERSION)) throw error;
   console.error(
-    `${(error as Error).message}. The server starts in safe mode: it serves none of the workshop's data, and offers to restore a backup with the setup code`,
+    `${(error as Error).message}. The server starts in safe mode: it serves none of the workshop's data, and offers to restore a backup to a PC signed in as admin, with the password admin`,
   );
   safeMode = true;
   database = emptyDatabase(migrations);
@@ -93,14 +94,17 @@ if (!safeMode) {
     log: startLog,
   });
 }
-// Before the server listens, so that install.sh finds it once the server is ready.
-const setupCode = await prepareSetupCode(profile.dataDir, setupStage(database) !== 'done');
+// Before the server listens: a new server sets itself up, with the owner admin, whose password is
+// admin and must be changed first (architecture §6, First run). So does the empty database of
+// safe mode, where that owner restores a backup.
+await createDefaultSetup(database, Date.now());
+// Servers before #93 kept a setup code in this file until the setup was done; none is needed now.
+await rm(path.join(profile.dataDir, 'setup-code'), { force: true });
 // The backups, once they run: the API answers 503 until then.
 const running: { backups?: Backups } = {};
 const server = await startServer({
   profile,
   database,
-  setupCode,
   serverVersion: SERVER_VERSION,
   logger: true,
   backups: () => running.backups,
@@ -202,7 +206,8 @@ if (profile.updates !== undefined && !safeMode) {
 
 /**
  * The database of a server in safe mode: an empty one in memory, migrated, so that the server
- * serves as one that waits for its setup, and nothing it does reaches the workshop's files.
+ * serves as one that waits for its setup, and nothing it does reaches the workshop's files. The
+ * server then sets it up as a new server's, with the owner admin.
  */
 function emptyDatabase(all: readonly Migration[]): Sqlite {
   const db = openDatabase(':memory:');

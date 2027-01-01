@@ -12,4 +12,6 @@ Spec §9.1 (original: [`source/motoservice-prd-technical-spec-v1.md`](../source/
 | AUTH-006 | Password recovery | P1 |
 | AUTH-007 | Viewing and revoking active sessions | P2 |
 
+> **This edition:** `AUTH-005`: a new server makes the owner `admin` / `admin`, whose password must be changed at the first sign-in (owner decision, 2027-01-01), see [architecture](../../architecture.md) §17.
+
 > **This edition:** `AUTH-007`: device and session revocation in R1, see [architecture](../../architecture.md) §17.

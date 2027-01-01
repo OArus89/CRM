@@ -315,7 +315,7 @@ describe('finishRestore', () => {
     ]);
   });
 
-  it('pairs a PC that asked with the setup code, which no user of the backup asked from', () => {
+  it('pairs a PC that asked in place of the setup, which no user of the backup asked from', () => {
     const officeNew = { ...OFFICE, lastSeenAt: null, createdAt: TEST_NOW + 50_000 };
     finishRestore(db, {
       ...restored({ ...NOTHING, requestingDevice: officeNew }),

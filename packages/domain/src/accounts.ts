@@ -13,6 +13,12 @@ export const PASSWORD_MAX_LENGTH = 1024;
 /** The longest name of a workshop or a person. */
 export const NAME_MAX_LENGTH = 120;
 
+/**
+ * The owner a new server makes at its first start (architecture §6, First run), who signs in with
+ * this login and password and must then choose another password.
+ */
+export const DEFAULT_OWNER = { login: 'admin', password: 'admin' } as const;
+
 /** The longest name of a device. */
 export const DEVICE_NAME_MAX_LENGTH = 64;
 

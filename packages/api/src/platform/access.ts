@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Authentication, Caller } from './auth/caller.ts';
+import { DEVICE_HEADER } from './auth/credentials.ts';
 import { ApiError } from './errors.ts';
 import { isPermissionCode, type PermissionCode } from '@motoservice/domain';
 
@@ -21,9 +22,17 @@ declare module 'fastify' {
     access?: RouteAccess;
     /**
      * Whether a route under /api/ answers while the server runs in safe mode (architecture §15):
-     * only what restores a backup does, and meta. The others answer SAFE_MODE (safeModeGate).
+     * only meta and whether the server waits for its setup, for everyone (true), and, for browsers
+     * only, signing in and what restores a backup ('browsers'). The others, and those for browsers
+     * to a request with the app's credentials in headers, answer SAFE_MODE (safeModeGate).
      */
-    servedInSafeMode?: boolean;
+    servedInSafeMode?: boolean | 'browsers';
+    /**
+     * Whether a protected route answers a user who must choose a new password first, such as the
+     * owner a new server makes (architecture §6, First run): only what finishing the setup, or
+     * restoring a backup in its place, needs. The others answer PASSWORD_CHANGE_REQUIRED.
+     */
+    servedBeforePasswordChange?: boolean;
   }
   interface FastifyRequest {
     /** Who called a protected route, once the access check let them through; null on others. */
@@ -58,8 +67,9 @@ export type RouteRecord = {
  * Makes route access mandatory on `app` and on everything registered on it afterwards:
  * - registering a route without a valid `config.access` throws, so such a server never starts;
  * - each request is checked against its route's access before any handler runs: a protected
- *   route needs a paired device and a signed-in user (401 otherwise), and that user needs every
- *   permission the route lists (403 otherwise).
+ *   route needs a paired device and a signed-in user (401 otherwise); a user who must choose a new
+ *   password reaches only the routes servedBeforePasswordChange (403 PASSWORD_CHANGE_REQUIRED
+ *   otherwise); and the user needs every permission the route lists (403 FORBIDDEN otherwise).
  *
  * A server without AUTHENTICATE, such as the plain-HTTP bootstrap server, serves only public
  * routes: registering any other throws.
@@ -115,6 +125,19 @@ export function enforceRouteAccess(
       return;
     }
     const { caller } = authentication;
+    if (
+      caller.mustChangePassword &&
+      request.routeOptions.config.servedBeforePasswordChange !== true
+    ) {
+      done(
+        new ApiError(
+          'PASSWORD_CHANGE_REQUIRED',
+          403,
+          'Choose a new password first, in place of the default one (POST /setup/finish)',
+        ),
+      );
+      return;
+    }
     const missing =
       'requires' in access ? access.requires.filter((code) => !caller.permissions.has(code)) : [];
     if (missing.length > 0) {
@@ -130,18 +153,23 @@ export function enforceRouteAccess(
 
 /**
  * Makes every route under /api/ that isn't servedInSafeMode answer 503 SAFE_MODE, before its access
- * check: a server in safe mode has an empty database (architecture §15), so a device would read
- * DEVICE_NOT_PAIRED there as its pairing revoked, and a user a sign-in refused as a wrong password.
- * The web UI and the app download stay. Call it before enforceRouteAccess, so that it runs first.
+ * check: a server in safe mode has an empty database (architecture §15), which holds only the
+ * owner it made with the default password. So a phone would read DEVICE_NOT_PAIRED there as its
+ * pairing revoked: every request with the app's credentials in headers gets SAFE_MODE, but those
+ * to meta and to whether the server waits for its setup. A browser signs in there as admin to
+ * restore a backup. The web UI and the app download stay. Call it before enforceRouteAccess, so
+ * that it runs first.
  */
 export function safeModeGate(app: FastifyInstance): void {
   app.addHook('onRequest', (request, _reply, done) => {
     const url = request.routeOptions.url;
+    const served = request.routeOptions.config.servedInSafeMode;
     if (
       request.is404 ||
       url === undefined ||
       !url.startsWith('/api/') ||
-      request.routeOptions.config.servedInSafeMode === true
+      served === true ||
+      (served === 'browsers' && request.headers[DEVICE_HEADER] === undefined)
     ) {
       done();
       return;
@@ -150,7 +178,7 @@ export function safeModeGate(app: FastifyInstance): void {
       new ApiError(
         'SAFE_MODE',
         503,
-        'The server runs in safe mode: it found its database damaged, and only restores a backup (POST /setup/restore)',
+        'The server runs in safe mode: it found its database damaged, and only restores a backup, which a PC signed in as admin asks for (POST /setup/restore)',
       ),
     );
   });

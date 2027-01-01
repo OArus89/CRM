@@ -1,4 +1,4 @@
-import { carryOverOf, finishRestore, type CarryOver } from '@motoservice/api';
+import { carryOverOf, finishRestore, isSetUp, type CarryOver } from '@motoservice/api';
 import {
   closeDatabase,
   openDatabase,
@@ -58,7 +58,10 @@ function placeOf(entry: (typeof BRING_IN)[number]): string {
 /** A file in backups/, by its name: never a path, nor a hidden file. */
 const backupName = z.string().regex(/^[\w-][\w.-]*$/);
 
-/** A PC that asked with the setup code (POST /setup/restore): the restored data pairs it. */
+/**
+ * A PC that asked in place of a setup, or in safe mode, signed in as admin (POST /setup/restore):
+ * the restored data pairs it.
+ */
 const newDevice = z.object({
   id: z.string().min(1),
   kind: z.enum(['pc', 'phone']),
@@ -108,7 +111,8 @@ type Moving = Extract<RestoreState, { phase: 'moving' }>;
 
 /**
  * A restore as it is asked for: the backup, by its name in backups/, when, and by whom: a signed-in
- * user on a paired device, or a PC with the setup code, which the restored data pairs (NEW_DEVICE).
+ * user on a paired device, or the owner signed in as admin on a PC of a server that waits for its
+ * setup or runs in safe mode, which the restored data pairs (NEW_DEVICE).
  */
 export type RestoreRequest = Omit<Requested, 'phase' | 'unpacked'>;
 
@@ -200,10 +204,10 @@ export async function requestRestore(
   try {
     const check = await checkUnpacked(unpacked, options.migrations);
     if (check.problems.length > 0) throw new RestoreRefusal('damaged', check.problems.join('; '));
-    if (!holdsWorkshop(path.join(unpacked, DATABASE_ENTRY))) {
+    if (!madeAfterSetup(path.join(unpacked, DATABASE_ENTRY))) {
       throw new RestoreRefusal(
         'before-setup',
-        'it was made before the setup, so it holds no workshop',
+        'it was made before the setup was done, so it holds nothing of the workshop',
       );
     }
     // Before any of it takes a name the server opens.
@@ -320,7 +324,7 @@ export async function readCarryOver(
   state: RestoredState,
   log: RestoreLog,
 ): Promise<CarryOver> {
-  // A PC that asked with the setup code is new to both databases: the restored one pairs it.
+  // A PC that asked in place of a setup, or in safe mode, is new to the restored data: it pairs it.
   const nothing: CarryOver = {
     revokedDevices: [],
     deactivatedUsers: [],
@@ -631,12 +635,15 @@ async function holdsNothing(dir: string): Promise<boolean> {
   return names.length === 0 || (await readdir(path.join(dir, copiesParent))).length === 0;
 }
 
-/** Whether the database FILE holds a workshop: one made before the setup holds none. */
-export function holdsWorkshop(file: string): boolean {
+/**
+ * Whether the database FILE is of a server whose setup was done. One from before holds nothing of
+ * the workshop's, only the owner a new server makes, whose password everyone knows (architecture
+ * §6, First run): restored, it would let anyone in.
+ */
+export function madeAfterSetup(file: string): boolean {
   const db = openDatabase(file);
   try {
-    const row = db.prepare('SELECT COUNT(*) AS count FROM workshops').get() as { count: number };
-    return row.count > 0;
+    return isSetUp(db);
   } finally {
     closeDatabase(db);
   }

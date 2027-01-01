@@ -29,16 +29,37 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Whether the server still waits to be set up, or runs in safe mode
-         * @description needed is true until the server has a workshop and has heard from a device it paired since: the answer to a setup may never have reached its PC, which then sets the server up again. safeMode is true when the server found its database damaged as it started: it then serves none of the workshop's data, and every route but this one, GET /setup/backups, POST /setup/backups, POST /setup/restore and GET /meta answers SAFE_MODE.
+         * Whether the server still waits for its setup, or runs in safe mode
+         * @description needed is true until someone has chosen a password: a new server holds only the owner admin, whose password is admin, until that owner finishes the setup (POST /setup/finish). safeMode is true when the server found its database damaged as it started: it then serves none of the workshop's data, and every route answers SAFE_MODE but this one, GET /meta, and, to a browser, signing in as admin and what restores a backup.
          */
         get: operations["getSetup"];
         put?: never;
         /**
-         * Sets up a new server: its workshop, its owner, and the PC that sends this
-         * @description Takes the setup code that install.sh printed. The owner is signed in on this PC, which becomes the first paired device: a browser gets both credentials as cookies. A wrong code always gets INVALID_SETUP_CODE, and after too many an address gets RATE_LIMITED for a while. While another setup is being made, or a backup restored in place of one (POST /setup/restore), the answer is SETUP_IN_PROGRESS, as it is once such a restore is taken. Until a device reaches the server with its credential, a setup replaces the one before, as its answer may have been lost: the devices paired before are revoked. After that, the code is spent and the answer is ALREADY_SET_UP. A server in safe mode answers SAFE_MODE: it only restores a backup (POST /setup/restore).
+         * Set up a new server with a setup code; now always refused
+         * @deprecated
+         * @description Servers no longer make a setup code: a new server sets itself up at its first start, with the owner admin, whose password is admin, and that owner finishes the setup with POST /setup/finish. So this answers ALREADY_SET_UP, whatever it is sent.
          */
         post: operations["setUp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/setup/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finishes the setup: the owner chooses a password, and names the workshop
+         * @description For the owner a new server made, signed in as admin with the password admin: the new password, in place of that one, and the workshop's name and time zone, the owner's name and the login they keep. The owner stays signed in on this PC, and their other sessions end, since the default password opened them. Once someone has chosen a password, the answer is ALREADY_SET_UP. A login another user has gets CONFLICT. While a backup is being restored in place of the setup (POST /setup/restore), or another request finishes it, the answer is SETUP_IN_PROGRESS. A server in safe mode answers SAFE_MODE: it only restores a backup.
+         */
+        post: operations["finishSetup"];
         delete?: never;
         options?: never;
         head?: never;
@@ -54,13 +75,13 @@ export interface paths {
         };
         /**
          * The backups a server can restore in place of its setup, or in safe mode
-         * @description While the server waits for its setup or runs in safe mode (GET /setup): the backups in its backups folder, the newest first, and what came of the latest restore. Once it is set up, the answer is ALREADY_SET_UP, and GET /backups lists them to whoever may see them.
+         * @description While the server waits for its setup or runs in safe mode (GET /setup), to the owner signed in as admin: the backups in its backups folder, the newest first, and what came of the latest restore. Once it is set up, the answer is ALREADY_SET_UP, and GET /backups lists them to whoever may see them.
          */
         get: operations["listSetupBackups"];
         put?: never;
         /**
          * Uploads a backup to restore in place of a setup, or in safe mode
-         * @description While the server waits for its setup or runs in safe mode (GET /setup): takes in a backup file from the PC, such as one downloaded from the server this one replaces (GET /backups/{name}/download), to restore with POST /setup/restore. The body is the file, as application/gzip, with its size in Content-Length; the setup code goes in the x-motoservice-setup-code header. It takes the code as POST /setup/restore does: INVALID_SETUP_CODE, RATE_LIMITED, and ALREADY_SET_UP once the server is set up. The server checks the backup as a restore would: BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, or BACKUP_NO_SPACE when the disk has too little room for it. Then it names the backup as the server that made it did. One of that name on the server already stays when it is the same file, and is replaced when it fails its check. Another that passes its check keeps its name: BACKUP_EXISTS. While a restore is under way, the answer is CONFLICT. A browser reads the answer only once it has sent the whole file, a refusal such as to a wrong code too: the server reads the rest of the file and drops it. It gives up on an upload that sends nothing for two minutes.
+         * @description While the server waits for its setup or runs in safe mode (GET /setup), the owner signed in as admin sends a backup file from the PC, such as one downloaded from the server this one replaces (GET /backups/{name}/download), to restore with POST /setup/restore. The body is the file, as application/gzip, with its size in Content-Length. Once the server is set up, the answer is ALREADY_SET_UP. The server checks the backup as a restore would: BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, or BACKUP_NO_SPACE when the disk has too little room for it. Then it names the backup as the server that made it did. One of that name on the server already stays when it is the same file, and is replaced when it fails its check. Another that passes its check keeps its name: BACKUP_EXISTS. While a restore is under way, the answer is CONFLICT. A browser reads the answer only once it has sent the whole file, a refusal too: the server reads the rest of the file and drops it. It gives up on an upload that sends nothing for two minutes.
          */
         post: operations["uploadSetupBackup"];
         delete?: never;
@@ -80,7 +101,7 @@ export interface paths {
         put?: never;
         /**
          * Restores a backup in place of a setup, or in safe mode
-         * @description In place of a setup, restores a backup that GET /setup/backups lists: one of the server this one replaces, copied into its backups folder, or, in safe mode, one made before the database was damaged. It takes the setup code, as POST /setup does: INVALID_SETUP_CODE, RATE_LIMITED, ALREADY_SET_UP once the server is set up, and SETUP_IN_PROGRESS while a setup is being made or another restore checked. Then, as POST /backups/{name}/restore: BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_NO_SPACE, NOT_FOUND, and CONFLICT while a restore is under way. It answers, restarts and restores the backup. The PC that sends this becomes a device paired in the restored data: a browser gets its credential as a cookie, and signs in with an account of the backup.
+         * @description In place of finishing the setup, the owner signed in as admin restores a backup that GET /setup/backups lists: one of the server this one replaces, copied into its backups folder, or, in safe mode, one made before the database was damaged. ALREADY_SET_UP once the server is set up, and SETUP_IN_PROGRESS while the setup is being finished or another restore checked. Then, as POST /backups/{name}/restore: BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_NO_SPACE, NOT_FOUND, and CONFLICT while a restore is under way. It answers, restarts and restores the backup. The PC that sends this becomes a device paired in the restored data: a browser gets its credential as a cookie, and signs in with an account of the backup.
          */
         post: operations["restoreAtSetup"];
         delete?: never;
@@ -343,12 +364,27 @@ export interface components {
             /** @description The text a scanner read: a workshop label (MS1:<type>:<id>), a VIN or a barcode */
             code: string;
         };
+        SetupFinishRequestInput: {
+            workshop: {
+                name: string;
+                /** @description An IANA time zone, such as Europe/Moscow: the workshop shows its times in it */
+                timezone: string;
+            };
+            /** @description The owner who finishes the setup: the new password, in place of the default one, and the name and login they keep */
+            owner: {
+                /** @description How the CRM names the owner */
+                displayName: string;
+                /** @description Letters of any script, digits, and . _ - @. The server keeps it in lowercase, and signing in ignores case. */
+                login: string;
+                password: string;
+            };
+        };
         SetupDeviceInput: {
             /** @description A name for the PC that sets the server up, which becomes its first device */
             name: string;
         };
         SetupRequestInput: {
-            /** @description The setup code, such as 7KQ4-M2XD-9H3B, in any case and with or without its hyphens */
+            /** @description The setup code, such as 7KQ4-M2XD-9H3B. Servers no longer make one: this request is always refused. */
             code: string;
             workshop: {
                 name: string;
@@ -369,11 +405,12 @@ export interface components {
             name: string;
         };
         SetupRestoreRequestInput: {
-            /** @description The setup code, such as 7KQ4-M2XD-9H3B, in any case and with or without its hyphens */
-            code: string;
+            /** @description The setup code, which servers no longer make: ignored, if sent */
+            code?: string;
             /** @description The backup's name, as the list gives it */
             backup: string;
-            device: components["schemas"]["SetupRestoreDeviceInput"];
+            /** @description The PC's name in the restored data. Without one, the server names it from its browser and system, such as Chrome · Windows. */
+            device?: components["schemas"]["SetupRestoreDeviceInput"];
         };
         SessionWorkshop: {
             name: string;
@@ -393,6 +430,8 @@ export interface components {
             permissions: string[];
             /** @description When the session ends at the latest, in epoch milliseconds. It also ends after a time unused. */
             expiresAt: number;
+            /** @description Whether the user must choose a new password before anything else: the owner a new server makes with the default password, until they finish the setup (POST /setup/finish). Until then every other route answers PASSWORD_CHANGE_REQUIRED. Older servers send none. */
+            passwordChangeRequired?: boolean;
         };
         SignInResult: {
             user: {
@@ -407,6 +446,8 @@ export interface components {
             permissions: string[];
             /** @description When the session ends at the latest, in epoch milliseconds. It also ends after a time unused. */
             expiresAt: number;
+            /** @description Whether the user must choose a new password before anything else: the owner a new server makes with the default password, until they finish the setup (POST /setup/finish). Until then every other route answers PASSWORD_CHANGE_REQUIRED. Older servers send none. */
+            passwordChangeRequired?: boolean;
             /** @description The session token, for a client that sends its device credential in the X-Motoservice-Device header, as the app does; it sends the token back in X-Motoservice-Session. A browser gets it as a cookie instead. */
             token?: string;
         };
@@ -500,7 +541,7 @@ export interface components {
         };
         Error: {
             error: {
-                /** @description A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, INVALID_SETUP_CODE, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, SAFE_MODE, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_EXISTS, WRONG_PASSWORD, INTERNAL */
+                /** @description A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, PASSWORD_CHANGE_REQUIRED, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, SAFE_MODE, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_EXISTS, WRONG_PASSWORD, INTERNAL */
                 code: string;
                 /** @description An English description for developers. Clients never show it as UI text. */
                 message: string;
@@ -540,9 +581,9 @@ export interface components {
             matches: components["schemas"]["ScanMatch"][];
         };
         SetupState: {
-            /** @description Whether the server still waits to be set up. Until it is, nobody can sign in, and the first PC sets it up with the setup code. */
+            /** @description Whether the server still waits for its owner to finish the setup. A new server sets itself up at its first start, with the owner admin, whose password is admin. Until that owner chooses another (POST /setup/finish), signing in as admin / admin is how to reach it. */
             needed: boolean;
-            /** @description Whether the server runs in safe mode: it found its database damaged as it started, so it serves none of the workshop's data and offers only to restore a backup (POST /setup/restore). It then waits to be set up as well, but refuses a setup. */
+            /** @description Whether the server runs in safe mode: it found its database damaged as it started, so it serves none of the workshop's data and offers only to restore a backup (POST /setup/restore), which a PC signed in as admin / admin asks for. It then waits to be set up as well, but refuses to finish a setup. */
             safeMode: boolean;
         };
         SetupBackups: {
@@ -568,7 +609,9 @@ export interface components {
             permissions: string[];
             /** @description When the session ends at the latest, in epoch milliseconds. It also ends after a time unused. */
             expiresAt: number;
-            /** @description The owner's recovery code, such as 7KQ4-M2XD-9H3B-0PWE-5RNA: shown this once and never again, for the owner to keep in case the password is lost. The server keeps only its hash. */
+            /** @description Whether the user must choose a new password before anything else: the owner a new server makes with the default password, until they finish the setup (POST /setup/finish). Until then every other route answers PASSWORD_CHANGE_REQUIRED. Older servers send none. */
+            passwordChangeRequired?: boolean;
+            /** @description The owner's recovery code, such as 7KQ4-M2XD-9H3B-0PWE-5RNA. Servers no longer set up with POST /setup, so no answer carries one. */
             recoveryCode: string;
         };
     };
@@ -671,6 +714,39 @@ export interface operations {
             };
         };
     };
+    finishSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetupFinishRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     listSetupBackups: {
         parameters: {
             query?: never;
@@ -703,9 +779,9 @@ export interface operations {
     uploadSetupBackup: {
         parameters: {
             query?: never;
-            header: {
-                /** @description The setup code, such as 7KQ4-M2XD-9H3B, in any case and with or without its hyphens */
-                "x-motoservice-setup-code": string;
+            header?: {
+                /** @description The setup code, which servers no longer make: ignored, if sent */
+                "x-motoservice-setup-code"?: string;
             };
             path?: never;
             cookie?: never;

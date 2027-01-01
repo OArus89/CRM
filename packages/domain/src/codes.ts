@@ -5,15 +5,9 @@
  */
 export const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 
-/** The setup code's groups: 60 random bits (architecture §6, First run). */
-export const SETUP_CODE_GROUPS = 3;
-
-/** The recovery code's groups: 100 random bits (architecture §10). */
-export const RECOVERY_CODE_GROUPS = 5;
-
 /**
- * A pairing code (architecture §7.3, §7.4), such as 7KQ4-M2XD: 40 random bits, typed on a PC or
- * carried in a phone's QR code. It lives 10 minutes, works once, and wrong ones are throttled.
+ * A pairing code (architecture §7.3, §7.4), such as 7KQ4-M2XD: 40 random bits, carried in a phone's
+ * QR code. It lives 10 minutes, works once, and wrong ones are throttled.
  */
 export const PAIRING_CODE_GROUPS = 2;
 

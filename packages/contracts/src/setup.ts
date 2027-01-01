@@ -14,15 +14,51 @@ export const setupState = z
     needed: z
       .boolean()
       .describe(
-        'Whether the server still waits to be set up. Until it is, nobody can sign in, and the first PC sets it up with the setup code.',
+        'Whether the server still waits for its owner to finish the setup. A new server sets itself up at its first start, with the owner admin, whose password is admin. Until that owner chooses another (POST /setup/finish), signing in as admin / admin is how to reach it.',
       ),
     safeMode: z
       .boolean()
       .describe(
-        "Whether the server runs in safe mode: it found its database damaged as it started, so it serves none of the workshop's data and offers only to restore a backup (POST /setup/restore). It then waits to be set up as well, but refuses a setup.",
+        "Whether the server runs in safe mode: it found its database damaged as it started, so it serves none of the workshop's data and offers only to restore a backup (POST /setup/restore), which a PC signed in as admin / admin asks for. It then waits to be set up as well, but refuses to finish a setup.",
       ),
   })
   .meta({ id: 'SetupState' });
+
+/** The setup's fields, which finishing it (POST /setup/finish) and the old POST /setup share. */
+const setupWorkshop = z.object({
+  name: z.string().trim().min(1).max(NAME_MAX_LENGTH),
+  timezone: z
+    .string()
+    .min(1)
+    .max(64)
+    .describe('An IANA time zone, such as Europe/Moscow: the workshop shows its times in it'),
+});
+
+const setupOwner = z.object({
+  displayName: z
+    .string()
+    .trim()
+    .min(1)
+    .max(NAME_MAX_LENGTH)
+    .describe('How the CRM names the owner'),
+  login: z
+    .string()
+    .min(1)
+    .max(LOGIN_MAX_LENGTH)
+    .describe(
+      'Letters of any script, digits, and . _ - @. The server keeps it in lowercase, and signing in ignores case.',
+    ),
+  password: z.string().min(PASSWORD_MIN_LENGTH).max(PASSWORD_MAX_LENGTH),
+});
+
+export const setupFinishRequest = z
+  .object({
+    workshop: setupWorkshop,
+    owner: setupOwner.describe(
+      'The owner who finishes the setup: the new password, in place of the default one, and the name and login they keep',
+    ),
+  })
+  .meta({ id: 'SetupFinishRequest' });
 
 export const setupRequest = z
   .object({
@@ -31,32 +67,10 @@ export const setupRequest = z
       .min(1)
       .max(64)
       .describe(
-        'The setup code, such as 7KQ4-M2XD-9H3B, in any case and with or without its hyphens',
+        'The setup code, such as 7KQ4-M2XD-9H3B. Servers no longer make one: this request is always refused.',
       ),
-    workshop: z.object({
-      name: z.string().trim().min(1).max(NAME_MAX_LENGTH),
-      timezone: z
-        .string()
-        .min(1)
-        .max(64)
-        .describe('An IANA time zone, such as Europe/Moscow: the workshop shows its times in it'),
-    }),
-    owner: z.object({
-      displayName: z
-        .string()
-        .trim()
-        .min(1)
-        .max(NAME_MAX_LENGTH)
-        .describe('How the CRM names the owner'),
-      login: z
-        .string()
-        .min(1)
-        .max(LOGIN_MAX_LENGTH)
-        .describe(
-          'Letters of any script, digits, and . _ - @. The server keeps it in lowercase, and signing in ignores case.',
-        ),
-      password: z.string().min(PASSWORD_MIN_LENGTH).max(PASSWORD_MAX_LENGTH),
-    }),
+    workshop: setupWorkshop,
+    owner: setupOwner,
     device: z
       .object({
         name: z
@@ -84,7 +98,11 @@ export const setupBackups = z
 
 export const setupRestoreRequest = z
   .object({
-    code: setupRequest.shape.code,
+    code: z
+      .string()
+      .max(64)
+      .optional()
+      .describe('The setup code, which servers no longer make: ignored, if sent'),
     backup: backupParams.shape.name,
     device: z
       .object({
@@ -98,18 +116,26 @@ export const setupRestoreRequest = z
           ),
       })
       // Named, since Device is the paired device a client lists (devices.ts).
-      .meta({ id: 'SetupRestoreDevice' }),
+      .meta({ id: 'SetupRestoreDevice' })
+      .optional()
+      .describe(
+        "The PC's name in the restored data. Without one, the server names it from its browser and system, such as Chrome · Windows.",
+      ),
   })
   .meta({ id: 'SetupRestoreRequest' });
 
 /**
- * The header that carries the setup code in a request whose body is a file: POST /setup/backups.
- * Never in the URL, which logs and the browser's history keep.
+ * The header that carried the setup code in a request whose body is a file: POST /setup/backups.
+ * Servers no longer make a setup code, and ignore the header.
  */
 export const SETUP_CODE_HEADER = 'x-motoservice-setup-code';
 
 export const setupUploadHeaders = z.looseObject({
-  [SETUP_CODE_HEADER]: setupRequest.shape.code,
+  [SETUP_CODE_HEADER]: z
+    .string()
+    .max(64)
+    .optional()
+    .describe('The setup code, which servers no longer make: ignored, if sent'),
 });
 
 export const uploadedBackup = z
@@ -125,13 +151,14 @@ export const setupResult = session
     recoveryCode: z
       .string()
       .describe(
-        "The owner's recovery code, such as 7KQ4-M2XD-9H3B-0PWE-5RNA: shown this once and never again, for the owner to keep in case the password is lost. The server keeps only its hash.",
+        "The owner's recovery code, such as 7KQ4-M2XD-9H3B-0PWE-5RNA. Servers no longer set up with POST /setup, so no answer carries one.",
       ),
   })
   .meta({ id: 'SetupResult' });
 
 export type SetupState = z.infer<typeof setupState>;
 export type SetupRequest = z.infer<typeof setupRequest>;
+export type SetupFinishRequest = z.infer<typeof setupFinishRequest>;
 export type SetupResult = z.infer<typeof setupResult>;
 export type SetupBackups = z.infer<typeof setupBackups>;
 export type SetupRestoreRequest = z.infer<typeof setupRestoreRequest>;

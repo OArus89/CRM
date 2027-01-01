@@ -63,6 +63,10 @@ beforeEach(async () => {
   db.prepare(
     'INSERT INTO workshops (id, name, timezone, currency, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
   ).run('w1', 'Synthetic Workshop', 'Europe/Moscow', 'RUB', NOW, NOW);
+  // Its owner, who chose a password: the setup is done (isSetUp).
+  db.prepare(
+    "INSERT INTO users (id, workshop_id, login, display_name, password_hash, created_at, updated_at) VALUES ('u1', 'w1', 'owner', 'Synthetic Owner', 'not a real hash', ?, ?)",
+  ).run(NOW, NOW);
   await mkdir(path.join(oldDataDir, 'tls', 'ca'), { recursive: true });
   await writeFile(path.join(oldDataDir, 'tls', 'ca', 'ca.key'), 'not a real key\n', {
     mode: 0o600,
@@ -246,7 +250,7 @@ describe('taking in a backup sent to the server', { timeout: 30_000 }, () => {
   });
 
   it('refuses a backup made before the setup, which no restore would take', async () => {
-    db.prepare('DELETE FROM workshops').run();
+    db.prepare('UPDATE users SET must_change_password = 1').run();
 
     expect(await reasonOf(upload(await made()))).toBe('before-setup');
     expect(await names()).toEqual([]);

@@ -1,3 +1,4 @@
+import { isSetUp } from '@motoservice/api';
 import type {
   BackupOutcome,
   BackupService,
@@ -321,8 +322,9 @@ export function startBackups(options: BackupsOptions): Backups {
       retry = { at: now, waitMs: retry.waitMs };
     }
     if (retry !== undefined && now < retry.at) return;
-    // Until the setup there is no workshop to back up, and a backup without one restores nothing.
-    if (!holdsWorkshop(options.db)) return;
+    // Until the setup is done there is nothing to back up: a backup from before it holds only the
+    // owner a new server makes, whose password everyone knows, and no restore takes it.
+    if (!isSetUp(options.db)) return;
     const newest = Math.max(...(await backupsUpTo(now)).values());
     const timeZone = workshopTimeZone(options.db);
     if (!dailyBackupDue(now, Number.isFinite(newest) ? newest : undefined, timeZone, hour)) return;
@@ -514,11 +516,6 @@ async function fileSize(file: string): Promise<number | undefined> {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-/** Whether DB holds a workshop, as it does once the server is set up. */
-function holdsWorkshop(db: Sqlite): boolean {
-  return db.prepare('SELECT 1 FROM workshops LIMIT 1').get() !== undefined;
 }
 
 /** The workshop's time zone, which counts its days; UTC until the setup names it. */

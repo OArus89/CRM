@@ -40,6 +40,14 @@ export const session = z
       .describe(
         'When the session ends at the latest, in epoch milliseconds. It also ends after a time unused.',
       ),
+    passwordChangeRequired: z
+      .boolean()
+      // Added after the first release, so optional: a newer app still reads an older server's
+      // answer, which has none.
+      .optional()
+      .describe(
+        'Whether the user must choose a new password before anything else: the owner a new server makes with the default password, until they finish the setup (POST /setup/finish). Until then every other route answers PASSWORD_CHANGE_REQUIRED. Older servers send none.',
+      ),
   })
   .meta({ id: 'Session' });
 

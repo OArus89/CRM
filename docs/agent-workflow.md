@@ -165,7 +165,7 @@ An implementer starts by reading CLAUDE.md, its issue, the module doc, and the s
 - **DB platform:** connection, migration runner with pre-migration backup, transaction helper, idempotency, audit, optimistic concurrency, schema guard, change events (SSE).
 - **Backups:** backup and restore, plus safe mode.
 - **Auth:**
-  - the setup wizard in the browser (setup code, workshop, owner, timezone, backup destination);
+  - the first sign-in in the browser as `admin` / `admin`, then the setup (workshop, owner, new password, timezone, backup destination);
   - login, sessions, PIN, auto-lock;
   - users, the permission registry and role presets;
   - the route guard and matrix tests.
@@ -193,7 +193,7 @@ services (price list) ────────────┴─► work orders 
 - Work orders split into issues: core + status machine; items + totals; assignments; status history; print view.
 - The Android mobile workspace follows the work-order contract.
 - QA writes the E2E tests for spec scenarios A and B alongside.
-- **Production image** (O11): Ubuntu Server LTS with MotoService installed by `install.sh --channel stable --no-start`. The workshop CA, the setup code and the install ID are created on the customer's first boot, never in the image (architecture §6). The pilot runs on it.
+- **Production image** (O11): Ubuntu Server LTS with MotoService installed by `install.sh --channel stable --no-start`. The workshop CA, the database with its default owner and the install ID are created on the customer's first boot, never in the image (architecture §6). The pilot runs on it.
 
 **Exit:**
 1. the spec §17 MVP criteria, as adapted for this edition;
