@@ -10,6 +10,12 @@ plugins {
 val devVersionName = "0.0.0-dev"
 val appVersion: String = providers.gradleProperty("appVersion").getOrElse(devVersionName)
 
+// The release key (docs/release-process.md §4): only canary.yml has it, from the repository's
+// secrets, and passes its keystore in these variables. Without them a release build is unsigned,
+// and the server bundle refuses an unsigned APK.
+val releaseKeystore: String? = providers.environmentVariable("MOTOSERVICE_KEYSTORE_FILE").orNull
+val releaseKeystorePassword: String? = providers.environmentVariable("MOTOSERVICE_KEYSTORE_PASSWORD").orNull
+
 android {
     // Provisional application ID: it must be final before the first install
     // outside our own test phones (architecture §19, O13).
@@ -25,6 +31,25 @@ android {
         versionName = appVersion
         versionCode = versionCodeOf(appVersion)
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storeType = "PKCS12"
+                storePassword = releaseKeystorePassword
+                    ?: throw GradleException("MOTOSERVICE_KEYSTORE_FILE is set, but MOTOSERVICE_KEYSTORE_PASSWORD is not")
+                keyAlias = "motoservice"
+                keyPassword = storePassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.findByName("release")
+        }
     }
 
     buildFeatures {
