@@ -29,8 +29,8 @@ class MotoServiceApi(
      * needed is true until someone has chosen a password: a new server holds only the owner admin,
      * whose password is admin, until that owner finishes the setup (POST /setup/finish). safeMode
      * is true when the server found its database damaged as it started: it then serves none of the
-     * workshop's data, and every route answers SAFE_MODE but this one, GET /meta, and, to a
-     * browser, signing in as admin and what restores a backup.
+     * workshop's data, and every route answers SAFE_MODE but this one, GET /meta and GET
+     * /setup/backups, and, to a browser, signing in as admin and what restores a backup.
      *
      * `GET /api/v1/setup`
      */

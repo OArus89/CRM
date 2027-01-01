@@ -1,7 +1,7 @@
 // Safe mode (architecture §15): a server that found its database damaged serves an empty one in its
 // place, which holds only the owner admin with the default password, so every route but meta, the
-// setup's state, and, to a browser, signing in and what restores a backup must say so, rather than
-// answer from it.
+// setup's state and its list of backups, and, to a browser, signing in and what restores a backup
+// must say so, rather than answer from it.
 import { errorResponse } from '@motoservice/contracts';
 import Fastify from 'fastify';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -31,7 +31,7 @@ afterAll(() => api.app.close());
 /** A browser signed in as admin on the empty database, as the owner does to restore a backup. */
 const cookie = await signedInAsDefaultOwner(api);
 
-/** What safe mode serves to everyone: meta, and whether the server waits for its setup. */
+/** What safe mode serves to everyone: meta, whether the server waits for its setup, and its backups. */
 const SERVED_TO_ALL = new Set([
   'GET /api/v1/meta',
   'GET /api/v1/setup',

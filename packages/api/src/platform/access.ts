@@ -22,9 +22,10 @@ declare module 'fastify' {
     access?: RouteAccess;
     /**
      * Whether a route under /api/ answers while the server runs in safe mode (architecture §15):
-     * only meta and whether the server waits for its setup, for everyone (true), and, for browsers
-     * only, signing in and what restores a backup ('browsers'). The others, and those for browsers
-     * to a request with the app's credentials in headers, answer SAFE_MODE (safeModeGate).
+     * only meta, whether the server waits for its setup and the backups it could restore, for
+     * everyone (true), and, for browsers only, signing in and what restores a backup ('browsers').
+     * The others, and those for browsers to a request with the app's credentials in headers, answer
+     * SAFE_MODE (safeModeGate).
      */
     servedInSafeMode?: boolean | 'browsers';
     /**
@@ -156,8 +157,8 @@ export function enforceRouteAccess(
  * check: a server in safe mode has an empty database (architecture §15), which holds only the
  * owner it made with the default password. So a phone would read DEVICE_NOT_PAIRED there as its
  * pairing revoked: every request with the app's credentials in headers gets SAFE_MODE, but those
- * to meta and to whether the server waits for its setup. A browser signs in there as admin to
- * restore a backup. The web UI and the app download stay. Call it before enforceRouteAccess, so
+ * to meta, to whether the server waits for its setup and to the backups it could restore. A
+ * browser signs in there as admin to restore a backup. The web UI and the app download stay. Call it before enforceRouteAccess, so
  * that it runs first.
  */
 export function safeModeGate(app: FastifyInstance): void {
