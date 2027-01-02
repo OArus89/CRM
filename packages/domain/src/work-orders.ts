@@ -208,6 +208,29 @@ export function nextStatuses(
   );
 }
 
+const OPEN: ReadonlySet<string> = new Set(OPEN_WORK_ORDER_STATUSES);
+
+/** Whether an order with STATUS is open: neither closed nor cancelled, nor a status unknown here. */
+export function isOpenStatus(status: string): boolean {
+  return OPEN.has(status);
+}
+
+/** A work order, as much as whether it is overdue needs. */
+export interface DueState extends StatusState {
+  /** The planned due date, YYYY-MM-DD; null for none. */
+  readonly dueOn: string | null;
+}
+
+/**
+ * Whether an order in STATE is overdue on TODAY, a date YYYY-MM-DD in the workshop's time zone
+ * (docs/modules/work-orders.md, API): its due date is before today, and it is open but neither
+ * `ready` nor on hold from `ready`, whose work is done. One due today isn't overdue yet.
+ */
+export function isOverdue(state: DueState, today: string): boolean {
+  if (state.dueOn === null || state.dueOn >= today || !isOpenStatus(state.status)) return false;
+  return state.status !== 'ready' && !(state.status === 'on_hold' && state.heldFrom === 'ready');
+}
+
 /**
  * The kinds of work order line (spec §9.5; decision 4): labor, from the price list or typed, and a
  * part, material or consumable, which R1 keeps as free text with no effect on stock.

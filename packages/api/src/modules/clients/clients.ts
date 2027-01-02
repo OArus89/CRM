@@ -223,14 +223,36 @@ function readClient(db: Sqlite, workshopId: string, clientId: string): Client {
 const LETTER = /\p{L}/u;
 
 /**
+ * Whether a client matches the search QUERY (CLI-002): its name holds every word of the query, or
+ * its phone holds the query's digits, 8 at the start read as 7 too, and its name the words of the
+ * query that have a letter. Undefined for a query of nothing but spaces, which every client
+ * matches. A query of work orders, which joins the clients, finds orders by their client with it.
+ */
+export function clientSearch(query: string): SQL | undefined {
+  const words = searchWords(query);
+  if (words.length === 0) return undefined;
+  const phones = phoneQueryKeys(query);
+  // instr, not LIKE: the words need no escaping of % and _.
+  const inName = (word: string) => sql`instr(${clients.nameKey}, ${word}) > 0`;
+  return or(
+    and(...words.map(inName)),
+    // By phone, the words with a letter still name the client: so "Smirnova 903" finds the
+    // Smirnovas whose phone holds 903, not every client whose phone does.
+    phones.length === 0
+      ? undefined
+      : and(
+          or(...phones.map((digits) => sql`instr(${clients.phoneKey}, ${digits}) > 0`)),
+          ...words.filter((word) => LETTER.test(word)).map(inName),
+        ),
+  );
+}
+
+/**
  * A page of the clients of WORKSHOP_ID, in name order (CLI-002): the active ones, or the archived
- * ones alone. A QUERY finds a client by its name, with every word of the query in it, or by its
- * phone, with the query's digits in it, 8 at the start read as 7 too, and the words of the query
- * that have a letter in its name.
+ * ones alone, that match the query, if there is one (clientSearch).
  */
 export function listClients(db: Sqlite, workshopId: string, query: ClientListQuery): ClientPage {
   const words = searchWords(query.query ?? '');
-  const phones = phoneQueryKeys(query.query ?? '');
   const archived = query.archived === 'true';
   // The search as the words make it, so that a cursor fits the same search typed in another case
   // or spacing, and a blank query is none; and the list, so that no other list's cursor fits.
@@ -241,22 +263,7 @@ export function listClients(db: Sqlite, workshopId: string, query: ClientListQue
   };
   const after = decodeCursor(query.cursor, filters);
   const limit = pageLimit(query.limit);
-  // instr, not LIKE: the words need no escaping of % and _.
-  const inName = (word: string) => sql`instr(${clients.nameKey}, ${word}) > 0`;
-  const search =
-    words.length === 0
-      ? undefined
-      : or(
-          and(...words.map(inName)),
-          // By phone, the words with a letter still name the client: so "Smirnova 903" finds the
-          // Smirnovas whose phone holds 903, not every client whose phone does.
-          phones.length === 0
-            ? undefined
-            : and(
-                or(...phones.map((digits) => sql`instr(${clients.phoneKey}, ${digits}) > 0`)),
-                ...words.filter((word) => LETTER.test(word)).map(inName),
-              ),
-        );
+  const search = clientSearch(query.query ?? '');
   const rows = ormOf(db)
     .select({ client: clients, vehicleCount })
     .from(clients)

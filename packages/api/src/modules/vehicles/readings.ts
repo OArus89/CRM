@@ -1,6 +1,6 @@
 import type { AddReadingRequest, ReadingHistory, VehicleReading } from '@motoservice/contracts';
 import { newId, ormOf, postOnce, recordAudit, schema, type Sqlite } from '@motoservice/db';
-import { ENGINE_HOURS_UNIT, VEHICLE_YEAR_MIN } from '@motoservice/domain';
+import { ENGINE_HOURS_UNIT, isCalendarDate, VEHICLE_YEAR_MIN } from '@motoservice/domain';
 import { and, asc, desc, eq, getTableColumns, sql, type SQL } from 'drizzle-orm';
 import type { Caller } from '../../platform/auth/caller.ts';
 import {
@@ -26,6 +26,31 @@ function selectReadings(db: Sqlite, workshopId: string, where: SQL) {
     )
     .where(and(eq(vehicleReadings.workshopId, workshopId), where))
     .$dynamic();
+}
+
+/**
+ * The readings of the vehicle VEHICLE_ID of the workshop WORKSHOP_ID entered with the work order
+ * WORK_ORDER_ID, as its card shows them (docs/modules/work-orders.md, Readings at intake): newest
+ * first, in the order of the history.
+ */
+export function readingsOfOrder(
+  db: Sqlite,
+  workshopId: string,
+  { vehicleId, workOrderId }: { readonly vehicleId: string; readonly workOrderId: string },
+): VehicleReading[] {
+  const ofOrder = and(
+    eq(vehicleReadings.vehicleId, vehicleId),
+    eq(vehicleReadings.sourceType, 'work_order'),
+    eq(vehicleReadings.sourceId, workOrderId),
+  );
+  return selectReadings(db, workshopId, ofOrder ?? sql`0`)
+    .orderBy(
+      desc(vehicleReadings.takenOn),
+      desc(vehicleReadings.createdAt),
+      desc(vehicleReadings.id),
+    )
+    .all()
+    .map(readingOf);
 }
 
 /**
@@ -69,20 +94,11 @@ export function listReadings(
 /** The earliest date a reading can have: the first day of the earliest model year. */
 const EARLIEST_READING_DATE = `${VEHICLE_YEAR_MIN}-01-01`;
 
-/** Whether TEXT, YYYY-MM-DD, is a day of the calendar: 2026-02-30 and 2026-13-01 are not. */
-function isCalendarDate(text: string): boolean {
-  const [year, month, day] = text.split('-').map(Number);
-  if (year === undefined || month === undefined || day === undefined) return false;
-  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
-  return days !== undefined && day >= 1 && day <= days;
-}
-
 /**
  * A reading about to join its history, the vehicle's readings of its type and unit, with the ID
  * and the time it will be stored with.
  */
-interface NewReading {
+export interface NewReading {
   readonly id: string;
   readonly workshopId: string;
   readonly vehicleId: string;
@@ -102,7 +118,7 @@ interface NewReading {
  * it, which of its date is the one entered last, and the reading after it is the first one dated
  * after it, which of that date is the one entered first.
  */
-function keepsOrder(db: Sqlite, reading: NewReading): boolean {
+export function keepsOrder(db: Sqlite, reading: NewReading): boolean {
   const orm = ormOf(db);
   const history = and(
     eq(vehicleReadings.workshopId, reading.workshopId),
@@ -134,6 +150,62 @@ function keepsOrder(db: Sqlite, reading: NewReading): boolean {
     (before === undefined || reading.value >= before.value) &&
     (after === undefined || reading.value <= after.value)
   );
+}
+
+/**
+ * Where a reading came from: entered by hand, or with a work order (docs/modules/work-orders.md,
+ * Readings at intake), which its source_id then names.
+ */
+export type ReadingSource =
+  { readonly type: 'manual' } | { readonly type: 'work_order'; readonly workOrderId: string };
+
+/**
+ * Stores READING, which CALLER entered from SOURCE, with REASON, the one an out-of-order reading
+ * needs or null, and its audit entry: in the transaction of the use case that placed it in its
+ * history and checked it, with keepsOrder.
+ */
+export function storeReading(
+  db: Sqlite,
+  caller: Caller,
+  reading: NewReading & { readonly reason: string | null; readonly source: ReadingSource },
+): void {
+  const { id, workshopId, vehicleId, type, value, unit, takenOn, reason, source } = reading;
+  const workOrderId = source.type === 'work_order' ? source.workOrderId : null;
+  ormOf(db)
+    .insert(vehicleReadings)
+    .values({
+      id,
+      workshopId,
+      vehicleId,
+      type,
+      value,
+      unit,
+      takenOn,
+      sourceType: source.type,
+      sourceId: workOrderId,
+      reason,
+      authorId: caller.user.id,
+      createdAt: reading.createdAt,
+    })
+    .run();
+  recordAudit(db, {
+    workshopId,
+    at: reading.createdAt,
+    actorId: caller.user.id,
+    deviceId: caller.device.id,
+    action: 'vehicle_reading.added',
+    entityType: 'vehicle_reading',
+    entityId: id,
+    changes: {
+      vehicle_id: [null, vehicleId],
+      type: [null, type],
+      value: [null, value],
+      unit: [null, unit],
+      taken_on: [null, takenOn],
+      has_reason: [null, reason !== null],
+      ...(workOrderId !== null && { work_order_id: [null, workOrderId] }),
+    },
+  });
 }
 
 /**
@@ -188,40 +260,17 @@ export function addReading(
           refuse({ kind: 'reason-required', subject: 'reading' });
         }
       }
-      const reason = inOrder ? null : reasonOf(request.reason);
-      ormOf(db)
-        .insert(vehicleReadings)
-        .values({
-          id,
-          workshopId,
-          vehicleId,
-          type,
-          value,
-          unit,
-          takenOn,
-          sourceType: 'manual',
-          sourceId: null,
-          reason,
-          authorId: caller.user.id,
-          createdAt: now,
-        })
-        .run();
-      recordAudit(db, {
+      storeReading(db, caller, {
+        id,
         workshopId,
-        at: now,
-        actorId: caller.user.id,
-        deviceId: caller.device.id,
-        action: 'vehicle_reading.added',
-        entityType: 'vehicle_reading',
-        entityId: id,
-        changes: {
-          vehicle_id: [null, vehicleId],
-          type: [null, type],
-          value: [null, value],
-          unit: [null, unit],
-          taken_on: [null, takenOn],
-          has_reason: [null, reason !== null],
-        },
+        vehicleId,
+        type,
+        unit,
+        takenOn,
+        createdAt: now,
+        value,
+        reason: inOrder ? null : reasonOf(request.reason),
+        source: { type: 'manual' },
       });
       return { id };
     });
