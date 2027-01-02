@@ -61,7 +61,7 @@ data class QueueFile(
     val owners: List<QueueOwner> = emptyList(),
 ) {
     companion object {
-        /** The file's format: an app that reads a format it doesn't know holds the queue as empty. */
+        /** The file's format: an older one is upgraded as it is read, and a newer one refused ([QueueDisk]). */
         const val FORMAT = 1
     }
 }

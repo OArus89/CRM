@@ -25,14 +25,17 @@ sealed interface AccountState {
      * Not paired. [revoked]: because the owner revoked the phone, which the phone then says.
      * [droppedUploads]: the unsent records of the upload queue that went with the pairing, when the
      * owner revoked it, or the phone found it unreadable or incomplete as it read it, which the phone
-     * says too.
+     * says too. What it says is kept until a screen has shown it ([AccountNotice]).
      */
     data class Unpaired(
         val revoked: Boolean = false,
         val droppedUploads: Int = 0,
     ) : AccountState
 
-    /** Paired, and no one is signed in. [sessionEnded]: because the server ended the session. */
+    /**
+     * Paired, and no one is signed in. [sessionEnded]: because the server ended the session, which is
+     * kept until a screen has shown it ([AccountNotice]).
+     */
     data class SignedOut(
         val sessionEnded: Boolean = false,
     ) : AccountState
@@ -40,6 +43,13 @@ sealed interface AccountState {
     /** Paired and signed in. [user] is null after a restart, until the server says who it is. */
     data class SignedIn(
         val user: SignedInUser?,
+        /**
+         * The id of the user signed in, as the phone keeps it with their session token: after a
+         * restart, before the server has said who it is, too; null for a session kept before the
+         * phone kept it. What the phone shows and counts of the upload queue goes by it; what it
+         * sends waits for the server ([user]).
+         */
+        val userId: String? = user?.id,
     ) : AccountState {
         /** What the user may do, once the server has said: the codes of packages/domain/src/permissions.ts. */
         val permissions: Set<String>? get() = user?.permissions
@@ -93,7 +103,8 @@ sealed interface AccountOutcome {
  *
  * Every user's upload queue goes with the pairing, through [dropUploads], which returns how many items
  * it held; it outlives a session ([ru.motoservice.crm.uploads.UploadQueue]). What a request learns
- * too late, after the phone paired or signed in anew, changes nothing.
+ * too late, after the phone paired or signed in anew, changes nothing. What the state has yet to say
+ * is kept in [notices] until a screen has shown it, as the state is lost with the process.
  */
 @Suppress("TooManyFunctions") // One lock guards the credential, the token and what an answer ends: each function takes it.
 class Account(
@@ -101,6 +112,7 @@ class Account(
     private val secrets: DeviceSecrets,
     private val wipeCache: () -> Unit,
     private val dropUploads: () -> Int,
+    private val notices: NoticeStore,
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val mutableState = MutableStateFlow<AccountState>(AccountState.Unpaired())
@@ -113,6 +125,11 @@ class Account(
     @Volatile
     private var token: String? = null
 
+    // The session token the server said must change its password first: in memory only, since the
+    // server says so again after a restart.
+    @Volatile
+    private var passwordChangeFor: String? = null
+
     private val changes = Mutex()
 
     /**
@@ -124,6 +141,9 @@ class Account(
      *
      * Read [again], it reads only in that state, and returns the server only once they open: null
      * while the Keystore still fails, and in any other state.
+     *
+     * The state says again what it had yet to say when the process ended ([AccountNotice]), such as
+     * a revocation a worker found while no screen was open.
      */
     suspend fun load(again: Boolean = false): PairedServer? =
         changes.withLock {
@@ -143,13 +163,14 @@ class Account(
                     mutableState.value = AccountState.SecretsUnavailable
                     return@withLock if (again) null else server
                 }
+            val untold = withContext(io) { notices.read() }
             if (server == null || credential == null) {
                 forgetEach(io, secrets::forgetAll, servers::clear, wipeCache)
-                // A phone paired again is a new device, whose Idempotency-Keys are new too: nothing
-                // queued before goes, and the phone says how much did. Read again, it can find the
-                // pairing gone, as when the key is.
+                // A new pairing starts with an empty queue, as a new device: what was queued goes,
+                // and the phone says how much did. Read again, it can find the pairing gone, as when
+                // the key is.
                 val dropped = withContext(io) { dropped(dropUploads) }
-                mutableState.value = AccountState.Unpaired(droppedUploads = dropped)
+                show(AccountState.Unpaired(untold?.revoked == true, (untold?.droppedUploads ?: 0) + dropped))
                 return@withLock null
             }
             // Signed out, the phone holds no cache, whatever ended the session: a token that will
@@ -157,7 +178,13 @@ class Account(
             if (token == null) forgetEach(io, wipeCache)
             this.credential = credential
             this.token = token
-            mutableState.value = if (token == null) AccountState.SignedOut() else AccountState.SignedIn(user = null)
+            show(
+                if (token == null) {
+                    AccountState.SignedOut(sessionEnded = untold?.sessionEnded == true)
+                } else {
+                    AccountState.SignedIn(user = null, userId = withContext(io) { storedUser() })
+                },
+            )
             server
         }
 
@@ -243,8 +270,7 @@ class Account(
             }
         changes.withLock {
             if (session != null && sent != null && token == sent) {
-                val user = SignedInUser(session.user.id, session.user.displayName, session.permissions.toSet())
-                mutableState.value = AccountState.SignedIn(user)
+                show(AccountState.SignedIn(SignedInUser(session.user.id, session.user.displayName, session.permissions.toSet())))
             }
         }
     }
@@ -279,7 +305,35 @@ class Account(
         return send(sent, request)
     }
 
-    /** Runs [request] with the headers of [sent], and forgets what the answer says to before it reaches the caller. */
+    /**
+     * Whether the server said that the user signed in must change their password before anything
+     * else (403 PASSWORD_CHANGE_REQUIRED), for the session the phone has now: a new session, or none,
+     * clears it.
+     */
+    fun mustChangePassword(): Boolean = token.let { it != null && it == passwordChangeFor }
+
+    /** The password of the user signed in changed (#155): their session goes on as before. */
+    fun passwordChanged() {
+        passwordChangeFor = null
+    }
+
+    /**
+     * A screen has shown what the state had to say ([AccountNotice]): the next screen, or a restart,
+     * no longer says it. What the phone learns later shows in its turn.
+     */
+    suspend fun noticeShown() {
+        withContext(NonCancellable) {
+            changes.withLock {
+                val shown = noticeOf(mutableState.value) ?: return@withLock
+                stored(io) { if (notices.read() == shown) notices.write(null) }
+            }
+        }
+    }
+
+    /**
+     * Runs [request] with the headers of [sent], and forgets or notes what the answer says to before
+     * it reaches the caller, if the phone still has what [sent] carried.
+     */
     private suspend fun <T> send(
         sent: Sent,
         request: suspend (headers: Map<String, String>) -> T,
@@ -290,10 +344,17 @@ class Account(
             when (error.code) {
                 ApiException.DEVICE_NOT_PAIRED -> lose(sent, AccountState.Unpaired(revoked = true))
                 ApiException.UNAUTHENTICATED -> lose(sent, AccountState.SignedOut(sessionEnded = true))
+                ApiException.PASSWORD_CHANGE_REQUIRED -> mustChange(sent)
             }
             throw error
         }
     }
+
+    /** The server said that the password of the user [sent] was sent for must change: for that session only, if it still is. */
+    private suspend fun mustChange(sent: Sent) =
+        withContext(NonCancellable) {
+            changes.withLock { if (sent.token != null && token == sent.token) passwordChangeFor = sent.token }
+        }
 
     /**
      * Forgets the server and all the phone had from it, as when its user disconnects it. The phone
@@ -320,8 +381,9 @@ class Account(
     ): AccountOutcome =
         withContext(NonCancellable) {
             changes.withLock {
-                // Nothing queued for another pairing ever reaches this one.
-                forgetEach(io, { dropUploads() })
+                // Nothing queued for another pairing ever reaches this one: while the old queue
+                // stays, the phone keeps no new pairing.
+                if (!stored(io) { dropUploads() }) return@withLock AccountOutcome.NotKept
                 val kept =
                     stored(io) {
                         // The old key goes too, so that the credential is sealed with a new one.
@@ -332,7 +394,7 @@ class Account(
                 if (kept) {
                     this@Account.credential = credential
                     token = null
-                    mutableState.value = AccountState.SignedOut()
+                    show(AccountState.SignedOut())
                     AccountOutcome.Done
                 } else {
                     // Half kept would read as unpaired anyway: nothing of it stays.
@@ -342,18 +404,20 @@ class Account(
             }
         }
 
-    /** Keeps the session [token] of [user]; once it has, the user is signed in. */
+    /** Keeps the session [token] of [user], and whose it is; once it has, the user is signed in. */
     private suspend fun keepSession(
         token: String,
         user: SignedInUser,
     ): AccountOutcome =
         withContext(NonCancellable) {
             changes.withLock {
-                if (credential != null && stored(io) { secrets.saveSessionToken(token) }) {
+                if (credential != null && stored(io) { secrets.saveSession(token, user.id) }) {
                     this@Account.token = token
-                    mutableState.value = AccountState.SignedIn(user)
+                    show(AccountState.SignedIn(user))
                     AccountOutcome.Done
                 } else {
+                    // Half kept would read as signed out anyway: nothing of it stays.
+                    forgetEach(io, secrets::forgetSession)
                     AccountOutcome.NotKept
                 }
             }
@@ -377,7 +441,7 @@ class Account(
             if (!stillSo) return@withLock
             if (then is AccountState.Unpaired) credential = null
             token = null
-            mutableState.value =
+            show(
                 if (then is AccountState.Unpaired) {
                     forgetEach(io, secrets::forgetAll, servers::clear, wipeCache)
                     val dropped = withContext(io) { dropped(dropUploads) }
@@ -385,9 +449,29 @@ class Account(
                 } else {
                     forgetEach(io, secrets::forgetSession, wipeCache)
                     then
-                }
+                },
+            )
         }
     }
+
+    /**
+     * Has the phone be [state], under [changes], once it has kept what the state has yet to say
+     * ([AccountNotice]), so that it outlives the process: a state that says nothing forgets what an
+     * earlier one said, which no longer holds.
+     */
+    private suspend fun show(state: AccountState) {
+        val notice = noticeOf(state)
+        stored(io) { if (notices.read() != notice) notices.write(notice) }
+        mutableState.value = state
+    }
+
+    /** The id of the user whose session the phone keeps; null when it can't say for now, as it is only what the screens show. */
+    private fun storedUser(): String? =
+        try {
+            secrets.sessionUser
+        } catch (ignored: GeneralSecurityException) {
+            null
+        }
 
     private companion object {
         const val PHONE = "phone"

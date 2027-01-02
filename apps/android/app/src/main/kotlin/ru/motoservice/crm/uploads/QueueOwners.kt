@@ -84,10 +84,16 @@ fun QueueFile.withOwner(
 }
 
 /** The queue without the items of [user], and without what it kept about them, unless they have to be told something. */
-fun QueueFile.withoutItemsOf(user: String): QueueFile = copy(items = items.filter { it.owner != user }).normalized()
+fun QueueFile.withoutItemsOf(user: String): QueueFile = without { it.owner == user }
 
 /** The queue without the item [id]. */
-fun QueueFile.withoutItem(id: String): QueueFile = copy(items = items.filter { it.id != id }).normalized()
+fun QueueFile.withoutItem(id: String): QueueFile = without { it.id == id }
+
+/**
+ * The queue without the items [deleted] matches, and without what it kept about users left with
+ * none, unless they have to be told something.
+ */
+fun QueueFile.without(deleted: (QueuedItem) -> Boolean): QueueFile = copy(items = items.filterNot(deleted)).normalized()
 
 /** The queue without what it keeps about users who have no items and nothing to be told. */
 private fun QueueFile.normalized(): QueueFile {

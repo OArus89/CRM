@@ -163,7 +163,16 @@ fun SignOutDialog(
         is SignOutConfirm.Delete ->
             AlertDialog(
                 onDismissRequest = onCancel,
-                text = { Text(russianPluralString(R.plurals.sign_out_delete_confirm, count, russianNumber(count))) },
+                text = {
+                    // The singular pronoun for exactly one record: 21 take the singular noun, and a plural pronoun.
+                    val text =
+                        if (count == 1L) {
+                            stringResource(R.string.sign_out_delete_confirm_one)
+                        } else {
+                            russianPluralString(R.plurals.sign_out_delete_confirm, count, russianNumber(count))
+                        }
+                    Text(text)
+                },
                 confirmButton = { TextButton(onClick = onConfirmDelete) { Text(stringResource(R.string.uploads_delete)) } },
                 dismissButton = { TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) } },
             )

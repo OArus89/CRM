@@ -1,10 +1,14 @@
 package ru.motoservice.crm.uploads
 
 import android.content.Context
+import android.net.NetworkCapabilities
+import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.Configuration
+import androidx.work.Constraints
 import androidx.work.ListenableWorker
+import androidx.work.NetworkType
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerFactory
@@ -12,6 +16,7 @@ import androidx.work.WorkerParameters
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -66,12 +71,45 @@ class UploadWorkDeviceTest {
         results += SendResult.RETRY
 
         scheduler.sendNow()
+        withNetwork()
 
         val waiting = awaitWork(WorkUploadScheduler.SEND) { it.runAttemptCount == 1 && it.state == WorkInfo.State.ENQUEUED }
         assertTrue(results.isEmpty())
         results += SendResult.DONE
         scheduler.sendNow()
+        withNetwork()
         awaitWork(WorkUploadScheduler.SEND) { it.id != waiting.id && it.state == WorkInfo.State.SUCCEEDED }
+        assertTrue(results.isEmpty())
+    }
+
+    /**
+     * The sending waits for any network, the workshop's Wi-Fi without internet access too, and a
+     * VPN; Android 8 can't wait for such a network, and there it waits for none.
+     */
+    @Test
+    fun theSendingWaitsForAnyNetworkAndNeverForTheInternet() {
+        val scheduler = WorkUploadScheduler(workManager, running = { false }) { T0 }
+        results += SendResult.DONE
+
+        scheduler.sendNow()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val work = awaitWork(WorkUploadScheduler.SEND) { it.state == WorkInfo.State.ENQUEUED }
+            assertEquals(NetworkType.NOT_REQUIRED, work.constraints.requiredNetworkType)
+            val network = checkNotNull(work.constraints.requiredNetworkRequest)
+            listOf(
+                NetworkCapabilities.NET_CAPABILITY_INTERNET,
+                NetworkCapabilities.NET_CAPABILITY_VALIDATED,
+                NetworkCapabilities.NET_CAPABILITY_NOT_VPN,
+            ).forEach { assertFalse("$it", network.hasCapability(it)) }
+            // Not run while no network is there.
+            Thread.sleep(HELD_MILLIS)
+            assertEquals(1, results.size)
+            checkNotNull(WorkManagerTestInitHelper.getTestDriver(context)).setAllConstraintsMet(work.id)
+        } else {
+            assertEquals(Constraints.NONE, anyNetwork())
+        }
+        awaitWork(WorkUploadScheduler.SEND) { it.state == WorkInfo.State.SUCCEEDED }
         assertTrue(results.isEmpty())
     }
 
@@ -102,6 +140,13 @@ class UploadWorkDeviceTest {
         awaitWork(WorkUploadScheduler.EXPIRE) { it.state == WorkInfo.State.CANCELLED }
     }
 
+    /** Has the test's WorkManager take the new sending's network as there, as a phone with one would: from Android 9 on, it waits for one. */
+    private fun withNetwork() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+        val work = awaitWork(WorkUploadScheduler.SEND) { it.runAttemptCount == 0 && it.state == WorkInfo.State.ENQUEUED }
+        checkNotNull(WorkManagerTestInitHelper.getTestDriver(context)).setAllConstraintsMet(work.id)
+    }
+
     /** The one work of the unique [name], once it is as [expected]: a CoroutineWorker ends off the test's thread. */
     private fun awaitWork(
         name: String,
@@ -121,5 +166,6 @@ class UploadWorkDeviceTest {
         val DAY_MILLIS = TimeUnit.DAYS.toMillis(1)
         const val TIMEOUT_SECONDS = 10L
         const val POLL_MILLIS = 20L
+        const val HELD_MILLIS = 300L
     }
 }

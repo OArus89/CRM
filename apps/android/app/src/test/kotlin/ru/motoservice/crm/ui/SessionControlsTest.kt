@@ -13,6 +13,7 @@ import ru.motoservice.crm.account.Account
 import ru.motoservice.crm.account.AccountState
 import ru.motoservice.crm.account.DeviceSecrets
 import ru.motoservice.crm.account.FakeCipher
+import ru.motoservice.crm.account.MemoryNotices
 import ru.motoservice.crm.account.MemoryServers
 import ru.motoservice.crm.account.MemorySlots
 import ru.motoservice.crm.pairing.PairedServer
@@ -29,7 +30,8 @@ class SessionControlsTest {
     private val servers = MemoryServers()
     private val directory = Files.createTempDirectory("uploads").toFile()
     private val store = UploadStore(directory, FakeCipher())
-    private val account = Account(servers, secrets, wipeCache = {}, dropUploads = store::dropAll, io = Dispatchers.Unconfined)
+    private val account =
+        Account(servers, secrets, wipeCache = {}, dropUploads = store::dropAll, notices = MemoryNotices(), io = Dispatchers.Unconfined)
     private val read = mutableListOf<PairedServer>()
     private val session =
         SessionControls(
@@ -48,7 +50,7 @@ class SessionControlsTest {
     fun start() {
         servers.server = server
         secrets.saveCredential("device-credential-1")
-        secrets.saveSessionToken("session-token-1")
+        secrets.saveSession("session-token-1", "u1")
         cipher.failingOnce += "device_credential"
         runBlocking { account.load() }
         assertEquals(AccountState.SecretsUnavailable, account.state.value)
@@ -66,7 +68,7 @@ class SessionControlsTest {
 
         assertEquals(setOf(SessionState(working = true)), whileReading.toSet())
         assertEquals(SessionState(), session.state.value)
-        assertEquals(AccountState.SignedIn(user = null), account.state.value)
+        assertEquals(AccountState.SignedIn(user = null, userId = "u1"), account.state.value)
         assertSame(server, read.single())
         // Read, they have nothing more to give.
         session.readSecretsAgain()
@@ -102,7 +104,7 @@ class SessionControlsTest {
 
         session.readSecretsAgain(quietly = true)
         assertEquals(SessionState(), session.state.value)
-        assertEquals(AccountState.SignedIn(user = null), account.state.value)
+        assertEquals(AccountState.SignedIn(user = null, userId = "u1"), account.state.value)
         assertSame(server, read.single())
     }
 }

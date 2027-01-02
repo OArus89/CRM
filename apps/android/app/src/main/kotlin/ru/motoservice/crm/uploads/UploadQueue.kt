@@ -37,24 +37,34 @@ class UploadQueue(
 
     /**
      * Queues [request] for the user signed in, and has it sent. Returns the item's id, or null when no
-     * one is signed in, or the server hasn't yet said who, so that it has no owner: nothing is queued.
+     * one is signed in, or the server hasn't yet said who, so that it has no owner, or the phone was
+     * unpaired or someone else signed in meanwhile: nothing is queued.
      *
      * @throws IOException or [GeneralSecurityException] when the phone couldn't keep it: nothing is
      *   queued, and the screen keeps what was typed.
      */
     suspend fun enqueue(request: UploadRequest): String? {
+        val generation = store.generation
         val owner = account.signedInUser() ?: return null
         val id = UUID.randomUUID().toString()
         val sent = QueuedRequest(request.method, request.path, request.body, UUID.randomUUID().toString(), request.label)
-        withContext(Dispatchers.IO) {
-            val sealed = store.seal(id, owner, request.group, request.kind, sent)
-            store.change { queue ->
-                val item = QueuedItem(id, owner, request.group, request.kind, queue.nextSeq, sealed = sealed)
-                queue.copy(nextSeq = queue.nextSeq + 1, items = queue.items + item) to Unit
+        val queued =
+            withContext(Dispatchers.IO) {
+                store.change { queue ->
+                    // Sealed under the queue's lock, so that no drop deletes the key between sealing
+                    // and keeping, then checked, so that nothing made before a drop, or for a user no
+                    // longer signed in, joins the queue.
+                    val sealed = store.seal(id, owner, request.group, request.kind, sent)
+                    if (store.generation != generation || account.signedInUser() != owner) {
+                        queue to false
+                    } else {
+                        val item = QueuedItem(id, owner, request.group, request.kind, queue.nextSeq, sealed = sealed)
+                        queue.copy(nextSeq = queue.nextSeq + 1, items = queue.items + item) to true
+                    }
+                }
             }
-        }
-        scheduler.sendNow()
-        return id
+        if (queued) scheduler.sendNow()
+        return id.takeIf { queued }
     }
 
     /**
@@ -71,7 +81,7 @@ class UploadQueue(
 
     /**
      * Deletes the item [id] of the user signed in, once it is stuck or refused: one that waits is on
-     * its way. False when it isn't theirs, or waits.
+     * its way, and one being sent is waited for. False when it isn't theirs, or waits.
      *
      * @throws IOException when the phone couldn't keep the change.
      */
@@ -82,7 +92,7 @@ class UploadQueue(
      * theirs, or the phone can't open it.
      */
     suspend fun label(id: String): String? {
-        val owner = account.signedInUser() ?: return null
+        val owner = account.userOnPhone() ?: return null
         return withContext(Dispatchers.IO) {
             try {
                 store
@@ -125,15 +135,16 @@ class UploadQueue(
 
     /**
      * Changes the item [id] of the user signed in by [change], which returns it changed, [DELETED], or
-     * null to leave it. Whether it changed.
+     * null to leave it, once it is no longer on its way to the server. Whether it changed. The list
+     * shows the user's items after a restart, before the server names the user, and so does this.
      */
     private suspend fun changeMine(
         id: String,
         change: (QueuedItem) -> QueuedItem?,
     ): Boolean {
-        val owner = account.signedInUser() ?: return false
+        val owner = account.userOnPhone() ?: return false
         return withContext(Dispatchers.IO) {
-            store.change { queue ->
+            store.change(waitFor = { it.id == id }) { queue ->
                 val item = queue.items.firstOrNull { it.id == id && it.owner == owner }
                 when (val changed = item?.let(change)) {
                     null -> queue to false
@@ -150,8 +161,14 @@ class UploadQueue(
     }
 }
 
-/** The id of the user signed in, once the server has said who: the owner of what they queue. */
+/** The id of the user signed in, once the server has said who: the owner of what they queue, and whose items go. */
 internal fun Account.signedInUser(): String? = (state.value as? AccountState.SignedIn)?.user?.id
+
+/**
+ * The id of the user signed in, as the phone keeps it with their session: after a restart, before the
+ * server has said who, too. Whose items the phone shows, counts, retries and deletes.
+ */
+internal fun Account.userOnPhone(): String? = (state.value as? AccountState.SignedIn)?.userId
 
 /**
  * Who is signed in, as the queue sees it. While the phone's secrets don't open, no one can say: the

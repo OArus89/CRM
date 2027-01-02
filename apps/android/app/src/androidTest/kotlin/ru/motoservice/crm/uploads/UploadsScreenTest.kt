@@ -15,6 +15,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -98,6 +99,7 @@ class UploadsScreenTest {
         assertEquals(listOf("delete"), done)
     }
 
+    /** Exactly one record is asked about in the singular: 21 take the singular noun, but not its pronoun. */
     @Test
     fun deletingAsksInRussianWhateverTheCount() {
         var count by mutableStateOf(1)
@@ -105,10 +107,12 @@ class UploadsScreenTest {
             MotoServiceTheme { SignOutDialog(SignOutConfirm.Delete(count), {}, {}, {}, {}) }
         }
 
-        for (next in listOf(1, 3, 5, 21)) {
+        shows(string(R.string.sign_out_delete_confirm_one))
+        for (next in listOf(3, 5, 21)) {
             count = next
             shows(russianPlural(next))
         }
+        assertNotEquals(string(R.string.sign_out_delete_confirm_one).replace("1", "21"), russianPlural(21))
     }
 
     @Test

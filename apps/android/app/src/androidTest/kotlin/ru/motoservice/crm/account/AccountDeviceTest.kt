@@ -49,6 +49,7 @@ class AccountDeviceTest {
             .build()
     private val mock = MockWebServer()
     private var cacheWipes = 0
+    private val notices = PreferenceNotices(context)
     private val clientFor: (X509TrustManager) -> OkHttpClient = { trust ->
         WorkshopTls
             .client(trust)
@@ -104,7 +105,7 @@ class AccountDeviceTest {
         // After a restart, the phone opens what it sealed.
         val restarted = newAccount()
         assertArrayEquals(workshopCa.certificate.encoded, runBlocking { restarted.load() }?.caCertificateDer)
-        assertEquals(AccountState.SignedIn(user = null), restarted.state.value)
+        assertEquals(AccountState.SignedIn(user = null, userId = "u1"), restarted.state.value)
 
         val error = assertThrows(ApiException::class.java) { runBlocking { restarted.call(connection) { it.getSession() } } }
 
@@ -120,7 +121,27 @@ class AccountDeviceTest {
         // The key went with what it sealed.
         assertFalse(keyStore().containsAlias(alias))
         assertEquals(1, cacheWipes)
-        assertNull(runBlocking { newAccount().load() })
+        // What the phone has yet to say outlives the process, until a screen has shown it.
+        val next = newAccount()
+        assertNull(runBlocking { next.load() })
+        assertEquals(AccountState.Unpaired(revoked = true), next.state.value)
+        runBlocking { next.noticeShown() }
+        assertNull(notices.read())
+        val after = newAccount()
+        assertNull(runBlocking { after.load() })
+        assertEquals(AccountState.Unpaired(), after.state.value)
+    }
+
+    @Test
+    fun keepsWhatThePhoneHasYetToSayInItsPreferences() {
+        notices.write(AccountNotice(revoked = true, droppedUploads = 3))
+        assertEquals(AccountNotice(revoked = true, droppedUploads = 3), PreferenceNotices(context).read())
+
+        notices.write(AccountNotice(sessionEnded = true))
+        assertEquals(AccountNotice(sessionEnded = true), PreferenceNotices(context).read())
+
+        notices.write(null)
+        assertNull(PreferenceNotices(context).read())
     }
 
     /**
@@ -209,11 +230,13 @@ class AccountDeviceTest {
             secrets = DeviceSecrets(PreferenceSlots(context), KeystoreCipher(alias)),
             wipeCache = { cacheWipes++ },
             dropUploads = { 0 },
+            notices = notices,
         )
 
     private fun forgetAll() {
         PairedServerStore(context).clear()
         PreferenceSlots(context).clear()
+        notices.write(null)
     }
 
     private fun answer(

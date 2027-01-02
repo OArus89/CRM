@@ -184,6 +184,9 @@ fun UiState.withAccount(account: AccountState): UiState {
     }
 }
 
+/** Back to Home, which says [notice]. */
+private fun MutableStateFlow<UiState>.showHome(notice: Notice?) = update { it.copy(screen = Screen.Home, notice = notice) }
+
 /**
  * This screen as a user with [permissions] may see it, once the server has said: a vehicle's card
  * goes Home without vehicles.read, and shows no client without clients.read.
@@ -262,6 +265,14 @@ class AppViewModel(
         }
     }
 
+    /**
+     * Home showed [notice]: when it is what the account had yet to say, such as a revocation a worker
+     * found while no screen was open, it is said, and the next screen doesn't say it again.
+     */
+    fun noticeShown(notice: Notice) {
+        if (notice == accountNotice(account.state.value)) viewModelScope.launch { account.noticeShown() }
+    }
+
     /** Opens a scanner, About, or the unsent records. What Home last said goes, since the person has moved on. */
     fun open(screen: Screen.Plain) = mutableState.update { it.copy(screen = screen, notice = null) }
 
@@ -294,7 +305,7 @@ class AppViewModel(
                     link != null -> R.string.pairing_needs_code
                     else -> R.string.pairing_not_a_code
                 }
-            show(Notice.Text(notice))
+            mutableState.showHome(Notice.Text(notice))
             return
         }
         mutableState.update { it.copy(screen = Screen.Pairing) }
@@ -308,7 +319,7 @@ class AppViewModel(
                     val name = suggestedDeviceName(getApplication())
                     mutableState.update { it.copy(screen = Screen.DeviceName(result.server, result.meta, pairingCode, name)) }
                 } else {
-                    show(contactNotice(result))
+                    mutableState.showHome(contactNotice(result))
                 }
             }
     }
@@ -329,7 +340,7 @@ class AppViewModel(
                 val outcome = account.pair(ServerConnection(naming.server), naming.server, naming.code, name.trim())
                 if (outcome == AccountOutcome.Done) connect(naming.server, ServerStatus.Online(naming.meta))
                 if (outcome == AccountOutcome.Done || pairingNeedsNewCode(outcome)) {
-                    show(pairingNotice(outcome))
+                    mutableState.showHome(pairingNotice(outcome))
                 } else {
                     // Unless the person left the screen meanwhile.
                     mutableState.update { if (it.screen == working) it.copy(screen = naming.copy(notice = pairingNotice(outcome))) else it }
@@ -395,8 +406,6 @@ class AppViewModel(
         mutableState.update { it.copy(server = server, status = status) }
         if (status == ServerStatus.Checking) refreshStatus()
     }
-
-    private fun show(notice: Notice?) = mutableState.update { it.copy(screen = Screen.Home, notice = notice) }
 }
 
 /** The phone's name as its settings give it, such as «Galaxy A52», or else its model; at most what the server takes. */

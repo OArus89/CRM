@@ -19,6 +19,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -110,7 +111,11 @@ private fun HomeScreen(
     modifier: Modifier,
 ) {
     Page(modifier) {
-        state.notice?.let { Text(noticeText(it), style = MaterialTheme.typography.titleMedium) }
+        state.notice?.let { notice ->
+            Text(noticeText(notice), style = MaterialTheme.typography.titleMedium)
+            // Shown while the person can see it: the account needn't say it again.
+            LaunchedEffect(notice) { viewModel.noticeShown(notice) }
+        }
         val server = state.server
         if (server == null) {
             Text(stringResource(R.string.home_not_paired), style = MaterialTheme.typography.headlineSmall)

@@ -162,6 +162,6 @@ class SessionControls(
         mutableState.value = SessionState(notice = if (answered) null else Notice.Text(R.string.sign_out_offline))
     }
 
-    /** The user signed in, once the server has said who. */
-    private val signedInUser: String? get() = (account.state.value as? AccountState.SignedIn)?.user?.id
+    /** The user signed in, as the phone keeps it with their session: after a restart, before the server says who, too. */
+    private val signedInUser: String? get() = (account.state.value as? AccountState.SignedIn)?.userId
 }

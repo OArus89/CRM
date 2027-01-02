@@ -39,14 +39,19 @@ class PairedUploadLink(
 
     /**
      * Calls [onAvailable] each time the phone has a network again, or another, for as long as the
-     * process lives; once at once when it has one.
+     * process lives; once at once when it has one. Where the phone refuses to say, the queue goes by
+     * WorkManager alone.
      */
     fun watch(onAvailable: () -> Unit) {
-        connectivity?.registerDefaultNetworkCallback(
+        val callback =
             object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) = onAvailable()
-            },
-        )
+            }
+        try {
+            connectivity?.registerDefaultNetworkCallback(callback)
+        } catch (ignored: SecurityException) {
+            // Some Android 11 builds refuse it, the permission granted or not.
+        }
     }
 
     private fun PairedServer.isSame(other: PairedServer): Boolean =

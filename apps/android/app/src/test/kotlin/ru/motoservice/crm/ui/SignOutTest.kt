@@ -18,6 +18,7 @@ import ru.motoservice.crm.account.Account
 import ru.motoservice.crm.account.AccountState
 import ru.motoservice.crm.account.DeviceSecrets
 import ru.motoservice.crm.account.FakeCipher
+import ru.motoservice.crm.account.MemoryNotices
 import ru.motoservice.crm.account.MemoryServers
 import ru.motoservice.crm.account.MemorySlots
 import ru.motoservice.crm.account.MockServer
@@ -44,7 +45,8 @@ class SignOutTest {
     private val store = UploadStore(directory, FakeCipher())
     private val servers = MemoryServers()
     private val secrets = DeviceSecrets(MemorySlots(), FakeCipher())
-    private val account = Account(servers, secrets, wipeCache = {}, dropUploads = store::dropAll, io = Dispatchers.Unconfined)
+    private val account =
+        Account(servers, secrets, wipeCache = {}, dropUploads = store::dropAll, notices = MemoryNotices(), io = Dispatchers.Unconfined)
     private var now = T0
     private val sessions = UploadSessions(store, account, FakeScheduler()) { now }
     private val queue = UploadQueue(store, account, FakeScheduler())

@@ -21,6 +21,7 @@ import ru.motoservice.crm.account.Account
 import ru.motoservice.crm.account.AccountState
 import ru.motoservice.crm.account.DeviceSecrets
 import ru.motoservice.crm.account.FakeCipher
+import ru.motoservice.crm.account.MemoryNotices
 import ru.motoservice.crm.account.MemoryServers
 import ru.motoservice.crm.account.MemorySlots
 import ru.motoservice.crm.account.MockServer
@@ -43,7 +44,8 @@ class VehicleCardsTest {
     private val mock = MockWebServer()
     private val secrets = DeviceSecrets(MemorySlots(), FakeCipher())
     private val servers = MemoryServers()
-    private val account = Account(servers, secrets, wipeCache = {}, dropUploads = { 0 }, io = Dispatchers.Unconfined)
+    private val account =
+        Account(servers, secrets, wipeCache = {}, dropUploads = { 0 }, notices = MemoryNotices(), io = Dispatchers.Unconfined)
     private val matches = Screen.ScanResult(CODE, ScanOutcome.Resolved(ScanResolution("vin", listOf(HONDA, OLDER_HONDA))), request = 1)
     private val state = MutableStateFlow(UiState(loaded = true, screen = matches, account = signedIn(MECHANIC)))
     private var connection: ServerApi? = null
@@ -56,7 +58,7 @@ class VehicleCardsTest {
         connection = MockServer(mock)
         servers.server = PairedServer(byteArrayOf(1, 2, 3), 8443, listOf("192.168.1.10"))
         secrets.saveCredential("device-credential-1")
-        secrets.saveSessionToken("session-token-1")
+        secrets.saveSession("session-token-1", "u1")
         runBlocking { account.load() }
     }
 

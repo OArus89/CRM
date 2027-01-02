@@ -2,6 +2,7 @@ package ru.motoservice.crm.uploads
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -26,6 +27,7 @@ import ru.motoservice.crm.account.AccountState
 import ru.motoservice.crm.account.DEVICE_HEADER
 import ru.motoservice.crm.account.DeviceSecrets
 import ru.motoservice.crm.account.FakeCipher
+import ru.motoservice.crm.account.MemoryNotices
 import ru.motoservice.crm.account.MemoryServers
 import ru.motoservice.crm.account.MemorySlots
 import ru.motoservice.crm.account.SESSION_HEADER
@@ -33,6 +35,7 @@ import ru.motoservice.crm.pairing.PairedServer
 import ru.motoservice.crm.server.ServerConnection
 import ru.motoservice.crm.ui.uploadsState
 import java.net.InetAddress
+import java.net.ServerSocket
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 
@@ -50,11 +53,13 @@ class UploadsTest {
             .build()
     private val mock = MockWebServer()
     private val directory = Files.createTempDirectory("uploads").toFile()
-    private val store = UploadStore(directory, FakeCipher())
+    private val storeKeys = FakeCipher()
+    private val store = UploadStore(directory, storeKeys)
     private val servers = MemoryServers()
     private val keys = FakeCipher()
     private val secrets = DeviceSecrets(MemorySlots(), keys)
-    private val account = Account(servers, secrets, wipeCache = {}, dropUploads = store::dropAll, io = Dispatchers.Unconfined)
+    private val account =
+        Account(servers, secrets, wipeCache = {}, dropUploads = store::dropAll, notices = MemoryNotices(), io = Dispatchers.Unconfined)
     private val scheduler = FakeScheduler()
     private var now = T0
     private val sessions = UploadSessions(store, account, scheduler) { now }
@@ -129,22 +134,23 @@ class UploadsTest {
 
         assertEquals(SendResult.RETRY, run())
         assertEquals(UploadState.WAITING to 1, stateOf(id)?.let { it.state to it.attempts })
-        repeat(2) { if (store.read().items.isNotEmpty()) run() }
+        later()
+        assertEquals(SendResult.DONE, run())
 
         assertEquals(emptyList<QueuedItem>(), store.read().items)
         mock.takeRequest()
-        // The 5xx, the lost answer, and the one that came.
+        // The 5xx, the lost answer, and the one that came: OkHttp sends it again at once, on a new connection.
         val keys = List(mock.requestCount - 1) { mock.takeRequest().headers["Idempotency-Key"] }
         assertEquals(List(3) { key }, keys)
     }
 
     @Test
-    fun `ten failed tries make a record stuck, another order's go on, and its own wait behind it until it is retried`() {
+    fun `ten 503s make a record stuck, another order's go on, and its own wait behind it until it is retried`() {
         signIn(ANNA)
         val first = enqueue(ORDER_1, "Chain replaced")
         val second = enqueue(ORDER_1, "Chain tensioned")
         val other = enqueue(ORDER_2, "Brakes bled")
-        answer(500, error("INTERNAL"))
+        answer(503, error("SAFE_MODE"))
         answer(201, "{}")
         assertEquals(SendResult.RETRY, run())
         mock.takeRequest()
@@ -152,7 +158,8 @@ class UploadsTest {
         val key = keyOf(first)
 
         repeat(MAX_TRIES - 1) {
-            answer(500, error("INTERNAL"))
+            later()
+            answer(503, error("SAFE_MODE"))
             run()
         }
 
@@ -211,16 +218,101 @@ class UploadsTest {
         assertEquals(emptyList<QueuedItem>(), store.read().items)
     }
 
+    /** Off the workshop's network no host answers, which is no failed try: the records wait as without a network. */
     @Test
-    fun `with no host answering, each record the run would send counts a failed try, and none is lost`() {
+    fun `twenty tries that reach no server count no try, and the records go once it answers`() {
         signIn(ANNA)
         val first = enqueue(ORDER_1, "Chain replaced")
         val other = enqueue(ORDER_2, "Brakes bled")
-        mock.close()
+        val workshop = link.server
+        link.server = unreachable()
+
+        repeat(20) {
+            assertEquals(SendResult.RETRY, run())
+            later()
+        }
+
+        assertEquals(
+            listOf(UploadState.WAITING to 0, UploadState.WAITING to 0),
+            listOf(first, other).map {
+                stateOf(it)?.let { item ->
+                    item.state to
+                        item.attempts
+                }
+            },
+        )
+        link.server = workshop
+        answer(201, "{}")
+        answer(201, "{}")
+        assertEquals(SendResult.DONE, run())
+        assertEquals(emptyList<QueuedItem>(), store.read().items)
+    }
+
+    /** However often the queue is asked to go at once, as each new record does, a record counts one failed try per wait. */
+    @Test
+    fun `a record that failed waits out its backoff, whatever starts a run meanwhile`() {
+        signIn(ANNA)
+        val id = enqueue(ORDER_1, "Chain replaced")
+        answer(503, error("SAFE_MODE"))
+        assertEquals(SendResult.RETRY, run())
+
+        now += FIRST_BACKOFF_MILLIS - 1
+        enqueue(ORDER_2, "Brakes bled")
+        answer(201, "{}")
+        assertEquals(SendResult.RETRY, run())
+        assertEquals(1, stateOf(id)?.attempts)
+
+        now += 1
+        answer(503, error("SAFE_MODE"))
+        assertEquals(SendResult.RETRY, run())
+        assertEquals(2, stateOf(id)?.attempts)
+        now += 2 * FIRST_BACKOFF_MILLIS - 1
+        assertEquals(SendResult.RETRY, run())
+        assertEquals(2, stateOf(id)?.attempts)
+        // Sign-in, two tries of the record, and the other record.
+        assertEquals(4, mock.requestCount)
+    }
+
+    /**
+     * The Keystore failing to open a record is a failed try, whatever it throws, as keystore2's
+     * IllegalThreadStateException: the record waits, and opens at the next try.
+     */
+    @Test
+    fun `a record the Keystore fails to open for a moment counts a try, and goes at the next`() {
+        signIn(ANNA)
+        val id = enqueue(ORDER_1, "Chain replaced")
+        storeKeys.failure = { IllegalThreadStateException("Keystore operation failed") }
+        storeKeys.onOpen = { slot ->
+            storeKeys.failingOnce += slot
+            storeKeys.onOpen = {}
+        }
 
         assertEquals(SendResult.RETRY, run())
 
-        assertEquals(listOf(1, 1), listOf(first, other).map { stateOf(it)?.attempts })
+        assertEquals(UploadState.WAITING to 1, stateOf(id)?.let { it.state to it.attempts })
+        assertEquals(1, mock.requestCount)
+        later()
+        answer(201, "{}")
+        assertEquals(SendResult.DONE, run())
+        assertNull(stateOf(id))
+    }
+
+    /** A key that reads as gone may be a failure that passes (#151): the record is tried ten times, then stuck, and the user deletes it. */
+    @Test
+    fun `a record whose key is gone is stuck after ten tries, and its user deletes it`() {
+        signIn(ANNA)
+        val id = enqueue(ORDER_1, "Chain replaced")
+        storeKeys.lostKey = true
+
+        repeat(MAX_TRIES) {
+            run()
+            later()
+        }
+
+        assertEquals(UploadState.STUCK to MAX_TRIES, stateOf(id)?.let { it.state to it.attempts })
+        assertEquals(1, mock.requestCount)
+        assertTrue(runBlocking { queue.delete(id) })
+        assertEquals(emptyList<QueuedItem>(), store.read().items)
     }
 
     @Test
@@ -273,6 +365,67 @@ class UploadsTest {
     }
 
     @Test
+    fun `deleting the records as the user signs out waits for one on its way, and nothing deleted goes afterwards`() {
+        signIn(ANNA)
+        enqueue(ORDER_1, "Chain replaced")
+        enqueue(ORDER_1, "Chain tensioned")
+        val held = HeldUpload(checkNotNull(link.server))
+        link.server = held
+        answer(201, "{}")
+
+        val deleted =
+            runBlocking {
+                val sending = async(Dispatchers.Default) { sender.run() }
+                held.sent.await()
+                val deleting = async(Dispatchers.Default) { sessions.discard(ANNA) }
+                delay(WIRE_WAIT_MILLIS)
+                assertFalse(deleting.isCompleted)
+                held.release.complete(Unit)
+                sending.await()
+                deleting.await()
+            }
+
+        // The first went while the user signed out; the second was deleted, and never goes.
+        assertEquals(1, deleted)
+        assertEquals(emptyList<QueuedItem>(), store.read().items)
+        assertEquals(SendResult.DONE, run())
+        assertEquals(2, mock.requestCount)
+    }
+
+    @Test
+    fun `a record being queued as the queue is dropped never joins the queue that follows`() {
+        signIn(ANNA)
+        // The drop comes between reading who is signed in and keeping the record.
+        storeKeys.onSeal = {
+            storeKeys.onSeal = {}
+            store.dropAll()
+        }
+
+        assertNull(runBlocking { queue.enqueue(comment(ORDER_1, "Chain replaced")) })
+
+        assertEquals(emptyList<QueuedItem>(), store.read().items)
+        assertFalse(directory.resolve("queue.json").exists())
+    }
+
+    @Test
+    fun `a drop waits for a record being sealed, and takes it with the key it was sealed with`() {
+        signIn(ANNA)
+        val drop = Thread { store.dropAll() }
+        storeKeys.onSeal = {
+            storeKeys.onSeal = {}
+            drop.start()
+            // Long enough for the drop to run, unless it waits for the queue.
+            Thread.sleep(WIRE_WAIT_MILLIS)
+        }
+
+        enqueue(ORDER_1, "Chain replaced")
+        drop.join()
+
+        assertEquals(emptyList<QueuedItem>(), store.read().items)
+        assertEquals(1, storeKeys.keyDeletions)
+    }
+
+    @Test
     fun `a revoked phone drops every user's records, and says how many`() {
         signIn(BORIS)
         enqueue(ORDER_1, "Brakes bled")
@@ -316,6 +469,64 @@ class UploadsTest {
         assertEquals(SendResult.DONE, run())
         repeat(5) { mock.takeRequest() }
         assertEquals(token(ANNA), mock.takeRequest().headers[SESSION_HEADER])
+    }
+
+    @Test
+    fun `another user can neither retry nor delete a stuck or refused record`() {
+        signIn(ANNA)
+        val stuck = enqueue(ORDER_1, "Chain replaced")
+        val refused = enqueue(ORDER_2, "Reading 1200")
+        store.change { queue ->
+            queue
+                .replaced(stuck) { it.copy(state = UploadState.STUCK, attempts = MAX_TRIES) }
+                .replaced(refused) { it.refused("FORBIDDEN") } to Unit
+        }
+        val kept = store.read()
+        signOut()
+        signIn(BORIS)
+
+        assertFalse(runBlocking { queue.retry(stuck) })
+        assertFalse(runBlocking { queue.delete(stuck) })
+        assertFalse(runBlocking { queue.delete(refused) })
+
+        assertEquals(kept.items, store.read().items)
+        signOut()
+        signIn(ANNA)
+        assertTrue(runBlocking { queue.retry(stuck) })
+        assertTrue(runBlocking { queue.delete(refused) })
+    }
+
+    /**
+     * After a restart the phone knows whose session it keeps before the server says who, so that
+     * the user sees, retries and deletes their records off the workshop's network too; they go only
+     * once the server has named the user.
+     */
+    @Test
+    fun `after a restart, off the workshop's network, the user sees, counts, retries and deletes their records`() {
+        signIn(ANNA)
+        val stuck = enqueue(ORDER_1, "Chain replaced")
+        val refused = enqueue(ORDER_2, "Reading 1200")
+        enqueue(null, "Brakes bled")
+        store.change { queue ->
+            queue
+                .replaced(stuck) { it.copy(state = UploadState.STUCK, attempts = MAX_TRIES) }
+                .replaced(refused) { it.refused("FORBIDDEN") } to Unit
+        }
+        runBlocking { account.load() }
+        link.server = unreachable()
+        val requests = mock.requestCount
+
+        val user = account.userOnPhone()
+        assertEquals(ANNA, user)
+        assertEquals(3, uploadsState(store.items.value, user, emptyMap(), null).mine.size)
+        // Signing out asks about the two that will still go; the refused one won't.
+        assertEquals(2, sessions.countOf(ANNA))
+        assertEquals("Comment to order 1", runBlocking { queue.label(stuck) })
+        assertTrue(runBlocking { queue.retry(stuck) })
+        assertTrue(runBlocking { queue.delete(refused) })
+        assertEquals(SendResult.RETRY, run())
+        assertEquals(requests, mock.requestCount)
+        assertEquals(2, store.read().items.size)
     }
 
     @Test
@@ -438,6 +649,17 @@ class UploadsTest {
 
     private fun run(): SendResult = runBlocking { sender.run() }
 
+    /** Later than any record waits after a failed try. */
+    private fun later() {
+        now += MAX_BACKOFF_MILLIS
+    }
+
+    /** The paired server where no host answers, as off the workshop's network: nothing listens on its port. */
+    private fun unreachable(): UploadServer {
+        val port = ServerSocket(0, 0, InetAddress.getByName(HOST)).use { it.localPort }
+        return ConnectionUploadServer(ServerConnection(PairedServer(workshopCa.certificate.encoded, port, listOf(HOST))))
+    }
+
     private fun stateOf(id: String): QueuedItem? = store.read().items.singleOrNull { it.id == id }
 
     private fun keyOf(id: String): String = checkNotNull(store.open(checkNotNull(stateOf(id)))).idempotencyKey
@@ -481,6 +703,9 @@ class UploadsTest {
         const val ORDER_2 = "work_order:2"
         const val T0 = 1_800_000_000_000L
         const val TIMEOUT_MILLIS = 5_000L
+
+        /** How long a test waits to see that something waits. */
+        const val WIRE_WAIT_MILLIS = 300L
 
         fun token(user: String) = "session-token-$user"
 

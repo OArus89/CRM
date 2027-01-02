@@ -1,7 +1,10 @@
 package ru.motoservice.crm.uploads
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,6 +15,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import ru.motoservice.crm.account.ACCOUNT_KEY_ALIAS
 import ru.motoservice.crm.account.FakeCipher
+import ru.motoservice.crm.account.SecretCipher
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -42,17 +46,34 @@ class UploadStoreTest {
         assertTrue(text, ANNA in text)
     }
 
+    /**
+     * The Keystore refuses a record moved to another owner, group, kind or id as it refuses one whose
+     * key it fails to find: the queue can't tell them apart, so each is a failed try, never a refusal.
+     */
     @Test
     fun `a record opens only as its owner's, in its group, of its kind`() {
         val store = UploadStore(directory, FakeCipher())
         val kept = add(store, "a1", ANNA)
 
-        assertNull(store.open(kept.copy(owner = BORIS)))
-        assertNull(store.open(kept.copy(group = "work_order:2")))
-        assertNull(store.open(kept.copy(kind = "vehicle.reading")))
-        assertNull(store.open(kept.copy(id = "a2")))
-        assertNull(store.open(kept.copy(sealed = "not base64!")))
+        listOf(kept.copy(owner = BORIS), kept.copy(group = "work_order:2"), kept.copy(kind = "vehicle.reading"), kept.copy(id = "a2"))
+            .forEach { moved -> assertThrows("$moved", GeneralSecurityException::class.java) { store.open(moved) } }
         assertEquals(REQUEST, store.open(kept.copy(state = UploadState.STUCK, attempts = 10)))
+    }
+
+    @Test
+    fun `a record this app didn't write is unreadable, as when it isn't Base64, or opens as no request`() {
+        val kept = add(UploadStore(directory, FakeCipher()), "a1", ANNA)
+        val notRequests =
+            object : SecretCipher by FakeCipher() {
+                override fun open(
+                    sealed: ByteArray,
+                    slot: String,
+                ) = """{"not":"a request"}""".toByteArray()
+            }
+        val store = UploadStore(directory, notRequests)
+
+        assertNull(store.open(kept.copy(sealed = "not base64!")))
+        assertNull(store.open(kept))
     }
 
     @Test
@@ -70,14 +91,53 @@ class UploadStoreTest {
     }
 
     @Test
-    fun `a file the app didn't write reads as an empty queue, which the next change replaces`() {
-        file.writeText("{not a queue")
+    fun `a file that isn't a queue is set aside, never deleted, and the queue starts empty`() {
+        val aside = File(directory, "queue.json.unreadable")
+        listOf("{not a queue", "[]", """{"format":"first"}""", """{"format":1,"items":"none"}""").forEach { text ->
+            file.writeText(text)
 
+            val store = UploadStore(directory, FakeCipher())
+
+            assertEquals(text, QueueFile(), store.read())
+            assertEquals(text, text, aside.readText())
+            add(store, "a1", ANNA)
+            assertEquals(text, 1, UploadStore(directory, FakeCipher()).read().items.size)
+            store.change { it.withoutItem("a1") to Unit }
+        }
+        // It goes with the queue, when the phone is unpaired.
+        UploadStore(directory, FakeCipher()).dropAll()
+        assertFalse(aside.exists())
+    }
+
+    @Test
+    fun `a queue a newer app wrote is refused, and stays as it was until the phone is unpaired`() {
+        val newer = """{"format":${QueueFile.FORMAT + 1},"nextSeq":3,"items":[],"added":"later"}"""
+        file.writeText(newer)
         val store = UploadStore(directory, FakeCipher())
 
-        assertEquals(QueueFile(), store.read())
-        add(store, "a1", ANNA)
-        assertEquals(1, UploadStore(directory, FakeCipher()).read().items.size)
+        assertThrows(NewerQueueException::class.java) { store.read() }
+        assertThrows(IOException::class.java) { add(store, "a1", ANNA) }
+
+        assertEquals(newer, file.readText())
+        assertEquals(0, store.dropAll())
+        assertFalse(file.exists())
+    }
+
+    /** No format older than this one yet: a step that renames a field stands for the first one that comes. */
+    @Test
+    fun `a queue of an older format is upgraded as it is read, and every older format has its step`() {
+        val store = UploadStore(directory, FakeCipher())
+        val kept = add(store, "a1", ANNA)
+        val written = Json.parseToJsonElement(file.readText()).jsonObject
+        val older = JsonObject(written - "items" + ("entries" to written.getValue("items"))).toString()
+        val upgrades = mapOf(1 to { old: JsonObject -> JsonObject(old - "entries" + ("items" to old.getValue("entries"))) })
+
+        assertEquals(listOf(kept), decodeQueue(older, upgrades, current = 2)?.items)
+        assertEquals(2, decodeQueue(older, upgrades, current = 2)?.format)
+        // Without its step, or a file its step can't read, it isn't a queue: set aside, never read as empty.
+        assertNull(decodeQueue(older, emptyMap(), current = 2))
+        assertNull(decodeQueue(written.toString(), upgrades, current = 2))
+        assertEquals((1 until QueueFile.FORMAT).toSet(), QUEUE_UPGRADES.keys)
     }
 
     @Test
@@ -93,24 +153,35 @@ class UploadStoreTest {
         assertEquals(0, store.dropAll())
     }
 
+    /**
+     * Whatever the Keystore throws opening a record is a failure that may pass, never a refusal: a key
+     * that reads as gone may be one (#151), and runtime errors never crash the app.
+     */
     @Test
-    fun `a record whose key is gone never opens, and one the Keystore fails to open for a moment opens the next time`() {
+    fun `whatever the Keystore throws opening a record, the record stays, and opens once the Keystore does`() {
         val cipher = FakeCipher()
         val store = UploadStore(directory, cipher)
         val kept = add(store, "a1", ANNA)
 
         cipher.lostKey = true
-        assertNull(store.open(kept))
-
-        cipher.lostKey = false
-        // A runtime error, as from a keystore daemon that restarts: a failure that may pass, not a crash.
-        cipher.failure = { NullPointerException("The keystore daemon is restarting") }
-        cipher.onOpen = { slot ->
-            cipher.failingOnce += slot
-            cipher.onOpen = {}
-        }
         assertThrows(GeneralSecurityException::class.java) { store.open(kept) }
+        cipher.lostKey = false
         assertEquals(REQUEST, store.open(kept))
+
+        listOf(
+            ProviderException("The Keystore is busy"),
+            NullPointerException("The keystore daemon is restarting"),
+            // keystore2's, an IllegalArgumentException.
+            IllegalThreadStateException("Keystore operation failed"),
+        ).forEach { error ->
+            cipher.failure = { error }
+            cipher.onOpen = { slot ->
+                cipher.failingOnce += slot
+                cipher.onOpen = {}
+            }
+            assertThrows("$error", GeneralSecurityException::class.java) { store.open(kept) }
+            assertEquals("$error", REQUEST, store.open(kept))
+        }
     }
 
     /**

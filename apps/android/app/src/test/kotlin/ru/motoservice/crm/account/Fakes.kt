@@ -15,10 +15,11 @@ import java.security.ProviderException
 import javax.crypto.AEADBadTagException
 
 /**
- * Seals by reversing the bytes behind the slot's name: no secret at all, but what it seals doesn't
- * read as typed, and opens only for its slot. [lostKey] makes it fail as a Keystore that lost its
- * key; [sealFailure], as one that refuses to seal; [failingOnce], as one that fails for a moment;
- * [brokenKey], as one whose key no longer works.
+ * Seals by reversing the bytes behind the slot's name and the key's number: no secret at all, but
+ * what it seals doesn't read as typed, and opens only for its slot, and only until the key is
+ * deleted, as the Keystore's. [lostKey] makes it fail as a Keystore that lost its key; [sealFailure],
+ * as one that refuses to seal; [failingOnce], as one that fails for a moment; [brokenKey], as one
+ * whose key no longer works.
  */
 class FakeCipher : SecretCipher {
     var lostKey = false
@@ -44,10 +45,18 @@ class FakeCipher : SecretCipher {
     /** Called as each open begins, with its slot: a test sees there what shows while the Keystore works. */
     var onOpen: (String) -> Unit = {}
 
+    /** Called as each seal begins, with its slot: a test does there what happens meanwhile. */
+    var onSeal: (String) -> Unit = {}
+
+    // The key's number: deleting the key makes a new one, and what the old one sealed never opens.
+    @Volatile
+    private var key = 0
+
     override fun seal(
         plain: ByteArray,
         slot: String,
     ): ByteArray {
+        onSeal(slot)
         sealFailure?.let { throw it() }
         if (brokenKey) throw InvalidKeyException("Keystore operation failed")
         return prefix(slot) + plain.reversedArray()
@@ -63,7 +72,7 @@ class FakeCipher : SecretCipher {
         if (failingOnce.remove(slot)) throw failure()
         val prefix = prefix(slot)
         if (sealed.size < prefix.size || !sealed.copyOfRange(0, prefix.size).contentEquals(prefix)) {
-            throw AEADBadTagException("Sealed for another slot")
+            throw AEADBadTagException("Sealed for another slot, or with another key")
         }
         return sealed.copyOfRange(prefix.size, sealed.size).reversedArray()
     }
@@ -71,11 +80,23 @@ class FakeCipher : SecretCipher {
     override fun deleteKey() {
         deleteFailure?.let { throw it() }
         keyDeletions++
+        key++
         // The next seal makes a new key, which works.
         brokenKey = false
     }
 
-    private fun prefix(slot: String) = slot.toByteArray() + 0
+    private fun prefix(slot: String) = slot.toByteArray() + 0 + "$key".toByteArray() + 0
+}
+
+/** What the phone has yet to say, in memory. */
+class MemoryNotices : NoticeStore {
+    var notice: AccountNotice? = null
+
+    override fun read(): AccountNotice? = notice
+
+    override fun write(notice: AccountNotice?) {
+        this.notice = notice
+    }
 }
 
 /** Slots in memory; [failing] makes them fail as a full disk. */

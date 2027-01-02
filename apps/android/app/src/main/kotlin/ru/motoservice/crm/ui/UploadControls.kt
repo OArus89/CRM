@@ -42,7 +42,9 @@ data class UploadsState(
 
 /**
  * The upload queue as the screens see it: the list of the user's unsent records with what each
- * waits for, to retry or delete, a part of the view model with a state of its own.
+ * waits for, to retry or delete, a part of the view model with a state of its own. The user is the
+ * one whose session the phone keeps, so that their records show after a restart, before the server
+ * names them, off the workshop's network too.
  */
 class UploadControls(
     private val scope: CoroutineScope,
@@ -51,7 +53,7 @@ class UploadControls(
 ) {
     private val labels = MutableStateFlow<Map<String, String>>(emptyMap())
     private val notice = MutableStateFlow<Notice?>(null)
-    private val user = account.state.map { (it as? AccountState.SignedIn)?.user?.id }.distinctUntilChanged()
+    private val user = account.state.map { (it as? AccountState.SignedIn)?.userId }.distinctUntilChanged()
 
     val state: StateFlow<UploadsState> =
         combine(queue.items, user, labels, notice, ::uploadsState).stateIn(scope, SharingStarted.Eagerly, UploadsState())

@@ -13,6 +13,7 @@ import ru.motoservice.crm.account.CLIENTS_READ
 import ru.motoservice.crm.account.DEVICE_HEADER
 import ru.motoservice.crm.account.DeviceSecrets
 import ru.motoservice.crm.account.FakeCipher
+import ru.motoservice.crm.account.MemoryNotices
 import ru.motoservice.crm.account.MemoryServers
 import ru.motoservice.crm.account.MemorySlots
 import ru.motoservice.crm.account.MockServer
@@ -30,7 +31,8 @@ class VehicleCardTest {
     private val server = MockServer(mock)
     private val secrets = DeviceSecrets(MemorySlots(), FakeCipher())
     private val servers = MemoryServers()
-    private val account = Account(servers, secrets, wipeCache = {}, dropUploads = { 0 }, io = Dispatchers.Unconfined)
+    private val account =
+        Account(servers, secrets, wipeCache = {}, dropUploads = { 0 }, notices = MemoryNotices(), io = Dispatchers.Unconfined)
 
     @Before
     fun start() {
@@ -38,7 +40,7 @@ class VehicleCardTest {
         // Paired and signed in before the app started.
         servers.server = PairedServer(byteArrayOf(1, 2, 3), 8443, listOf("192.168.1.10"))
         secrets.saveCredential(CREDENTIAL)
-        secrets.saveSessionToken(TOKEN)
+        secrets.saveSession(TOKEN, "u1")
         runBlocking { account.load() }
     }
 

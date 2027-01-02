@@ -13,6 +13,7 @@ import ru.motoservice.crm.account.ACCOUNT_KEY_ALIAS
 import ru.motoservice.crm.account.Account
 import ru.motoservice.crm.account.DeviceSecrets
 import ru.motoservice.crm.account.KeystoreCipher
+import ru.motoservice.crm.account.PreferenceNotices
 import ru.motoservice.crm.account.PreferenceSlots
 import ru.motoservice.crm.pairing.PairedServer
 import ru.motoservice.crm.pairing.PairedServerStore
@@ -67,6 +68,7 @@ class AppGraph(
             secrets = DeviceSecrets(PreferenceSlots(app), KeystoreCipher(ACCOUNT_KEY_ALIAS)),
             wipeCache = { wipeCache(app.cacheDir, keep = setOf(AppUpdates.DOWNLOAD_DIRECTORY)) },
             dropUploads = store::dropAll,
+            notices = PreferenceNotices(app),
         )
 
     private val scheduler: WorkUploadScheduler =

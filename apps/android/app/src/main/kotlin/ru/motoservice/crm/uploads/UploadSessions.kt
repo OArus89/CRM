@@ -10,8 +10,8 @@ import java.io.IOException
  * - a user's items go only while they are signed in; signed out, they wait for the user's next
  *   sign-in on the phone, for [KEEP_MILLIS], and are then deleted, which that sign-in says;
  * - when the server says that the user's password must change, their items wait until they sign in
- *   again or change it ([resume]);
- * - signing out, the user may delete their items first ([discard]);
+ *   again or change it ([resume]): [Account] notes it for the session it was said of;
+ * - signing out, the user may delete their items that wait first ([discard]);
  * - unpaired, the phone deletes every user's items: [Account] does, through [UploadStore.dropAll].
  */
 class UploadSessions(
@@ -20,33 +20,30 @@ class UploadSessions(
     private val scheduler: UploadScheduler,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    // In memory only: a restart tries once more, and the server says so again.
-    @Volatile
-    private var paused: String? = null
-
     // What the last settling asked WorkManager for, so that an unchanged time isn't asked again.
     @Volatile
     private var expiry: Long? = UNKNOWN
 
-    /** Whether the items of [user] wait for them to sign in again, or change their password. */
-    fun paused(user: String): Boolean = paused == user
-
-    /** Has the items of [user] wait: the server said that their password must change first (403 PASSWORD_CHANGE_REQUIRED). */
-    fun pause(user: String) {
-        paused = user
-    }
+    /**
+     * Whether the items of [user] wait for them to sign in again, or change their password: the
+     * server said that it must change first (403 PASSWORD_CHANGE_REQUIRED), in their session.
+     */
+    fun paused(user: String): Boolean = account.signedInUser() == user && account.mustChangePassword()
 
     /**
      * The password of the user signed in changed (#155): their items go again, as after signing in,
      * since their session goes on.
      */
     fun resume() {
-        paused = null
+        account.passwordChanged()
         scheduler.sendNow()
     }
 
-    /** How many items of [user] the phone holds, as last read: what signing out asks about. */
-    fun countOf(user: String): Int = store.items.value.count { it.owner == user }
+    /**
+     * How many items of [user] wait to be sent, stuck ones too, as last read: what signing out asks
+     * about. A refused one waits for nothing.
+     */
+    fun countOf(user: String): Int = store.items.value.count { it.owner == user && it.state != UploadState.REFUSED }
 
     /**
      * The queue at the account's state now: the items of users signed out for [KEEP_MILLIS] go, and
@@ -65,7 +62,6 @@ class UploadSessions(
      * screen then says, once.
      */
     suspend fun signedIn(user: String): Boolean {
-        paused = null
         val settled =
             kept {
                 store.change { queue ->
@@ -81,13 +77,18 @@ class UploadSessions(
     }
 
     /**
-     * Deletes every item of [user], as they sign out and ask to. Returns how many went.
+     * Deletes the items of [user] that wait to be sent, stuck ones too, as they sign out and ask to:
+     * those signing out counted ([countOf]). One on its way to the server is waited for, so that none
+     * is sent afterwards. Returns how many went.
      *
      * @throws IOException when the phone couldn't delete them: they stay.
      */
     suspend fun discard(user: String): Int =
         withContext(Dispatchers.IO) {
-            store.change { queue -> queue.withoutItemsOf(user) to queue.items.count { it.owner == user } }
+            store.change(waitFor = { it.owner == user }) { queue ->
+                val waiting = { item: QueuedItem -> item.owner == user && item.state != UploadState.REFUSED }
+                queue.without(waiting) to queue.items.count(waiting)
+            }
         }
 
     private fun expireAt(time: Long?) {

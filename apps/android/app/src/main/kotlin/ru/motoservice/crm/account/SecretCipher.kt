@@ -72,7 +72,7 @@ class KeystoreCipher(
     ): ByteArray {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         // The Keystore picks a random IV itself, and refuses one from the caller.
-        cipher.init(Cipher.ENCRYPT_MODE, existingKey() ?: newKey())
+        cipher.init(Cipher.ENCRYPT_MODE, key())
         cipher.updateAAD(slot.toByteArray(Charsets.UTF_8))
         val sealed = cipher.doFinal(plain)
         val iv = cipher.iv
@@ -93,7 +93,14 @@ class KeystoreCipher(
         return cipher.doFinal(sealed, IV_BYTES, sealed.size - IV_BYTES)
     }
 
-    override fun deleteKey() = keyStore().deleteEntry(alias)
+    override fun deleteKey() = synchronized(KEYS) { keyStore().deleteEntry(alias) }
+
+    /**
+     * The key, made now if there is none. One thread at a time, in the whole app: two first seals
+     * would otherwise each make a key, the second in place of the first, and what the first sealed
+     * would never open again.
+     */
+    private fun key(): SecretKey = synchronized(KEYS) { existingKey() ?: newKey() }
 
     private fun existingKey(): SecretKey? = keyStore().getKey(alias, null) as? SecretKey
 
@@ -113,6 +120,9 @@ class KeystoreCipher(
     }
 
     private companion object {
+        /** What making and deleting keys holds, whatever the alias. */
+        val KEYS = Any()
+
         const val KEYSTORE = "AndroidKeyStore"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val IV_BYTES = 12

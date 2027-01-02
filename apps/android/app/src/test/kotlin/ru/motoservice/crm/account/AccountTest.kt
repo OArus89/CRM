@@ -1,61 +1,21 @@
 package ru.motoservice.crm.account
 
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import mockwebserver3.MockResponse
-import mockwebserver3.MockWebServer
-import okhttp3.tls.HeldCertificate
-import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
 import ru.motoservice.crm.api.ApiException
 import ru.motoservice.crm.api.generated.ScanResolveRequestInput
-import ru.motoservice.crm.pairing.PairedServer
 
 /** The phone's account with its server, answer by answer (architecture §7.4, §13; AUTH-001, AUTH-007). */
-class AccountTest {
-    private val mock = MockWebServer()
-    private val server = MockServer(mock)
-    private val slots = MemorySlots()
-    private val cipher = FakeCipher()
-    private val secrets = DeviceSecrets(slots, cipher)
-    private val servers = MemoryServers()
-    private var cacheWipes = 0
-
-    // The upload queue, as the account sees it: how many records it holds, and how often it was dropped.
-    private var queued = 0
-    private var queueDrops = 0
-    private val account = newAccount()
-    private val paired =
-        PairedServer(
-            HeldCertificate
-                .Builder()
-                .certificateAuthority(0)
-                .build()
-                .certificate.encoded,
-            8443,
-            listOf("192.168.1.10"),
-        )
-
-    @Before
-    fun start() {
-        mock.start()
-    }
-
-    @After
-    fun stop() {
-        mock.close()
-    }
-
+class AccountTest : AccountTestBase() {
     @Test
     fun `pairs with the owner's code as a phone, and keeps the credential and the server`() {
         answer(200, PAIRED)
@@ -121,6 +81,7 @@ class AccountTest {
         assertEquals(CREDENTIAL, request.headers[DEVICE_HEADER])
         assertNull(request.headers[SESSION_HEADER])
         assertEquals(TOKEN, secrets.sessionToken)
+        assertEquals("u1", secrets.sessionUser)
         assertEquals(AccountState.SignedIn(SignedInUser("u1", "Anna Petrova", setOf("scan.resolve"))), account.state.value)
     }
 
@@ -325,7 +286,7 @@ class AccountTest {
         val server = runBlocking { restarted.load() }
 
         assertArrayEquals(paired.caCertificateDer, server?.caCertificateDer)
-        assertEquals(AccountState.SignedIn(user = null), restarted.state.value)
+        assertEquals(AccountState.SignedIn(user = null, userId = "u1"), restarted.state.value)
 
         // A server pinned before devices, with no credential, is forgotten.
         secrets.forgetAll()
@@ -349,8 +310,10 @@ class AccountTest {
     }
 
     /**
-     * The server ties Idempotency-Keys to the device, and a phone paired again is a new one: a start
-     * that finds no pairing it can use drops what was queued under the old one, and says so.
+     * A phone paired again starts with an empty queue, as a new device: a start that finds no pairing
+     * it can use drops what was queued under the old one, and says so. The server would refuse the
+     * old keys from a new device rather than post twice: dropping is so that a new pairing, maybe
+     * with another server, never sends the old one's records.
      */
     @Test
     fun `a start that finds the pairing unreadable or incomplete drops every user's unsent records`() {
@@ -363,6 +326,7 @@ class AccountTest {
 
         assertEquals(AccountState.Unpaired(droppedUploads = 2), unreadable.state.value)
         assertEquals(0, queued)
+        runBlocking { unreadable.noticeShown() }
 
         // A pairing left incomplete: a server, and no credential.
         cipher.lostKey = false
@@ -374,6 +338,7 @@ class AccountTest {
         assertEquals(AccountState.Unpaired(droppedUploads = 1), incomplete.state.value)
         assertEquals(0, queued)
         assertNull(servers.server)
+        runBlocking { incomplete.noticeShown() }
 
         // A phone never paired holds none, and says nothing.
         val fresh = newAccount()
@@ -435,7 +400,8 @@ class AccountTest {
         signIn()
         val stored = slots.values.toMap()
 
-        for (slot in stored.keys) {
+        // Whose session it is only shows: the phone does without it for now (the test after a restart).
+        for (slot in stored.keys - "session_user") {
             cipher.failingOnce += slot
             val failed = newAccount()
             assertArrayEquals(slot, paired.caCertificateDer, runBlocking { failed.load() }?.caCertificateDer)
@@ -446,7 +412,7 @@ class AccountTest {
 
             val next = newAccount()
             assertArrayEquals(slot, paired.caCertificateDer, runBlocking { next.load() }?.caCertificateDer)
-            assertEquals(slot, AccountState.SignedIn(user = null), next.state.value)
+            assertEquals(slot, AccountState.SignedIn(user = null, userId = "u1"), next.state.value)
         }
 
         // Its requests carry both again.
@@ -474,7 +440,7 @@ class AccountTest {
         assertEquals(0, cacheWipes)
         // Read again once the daemon is back, everything opens.
         assertArrayEquals(paired.caCertificateDer, runBlocking { failed.load(again = true) }?.caCertificateDer)
-        assertEquals(AccountState.SignedIn(user = null), failed.state.value)
+        assertEquals(AccountState.SignedIn(user = null, userId = "u1"), failed.state.value)
     }
 
     @Test
@@ -534,7 +500,7 @@ class AccountTest {
 
         assertArrayEquals(paired.caCertificateDer, runBlocking { restarted.load(again = true) }?.caCertificateDer)
 
-        assertEquals(AccountState.SignedIn(user = null), restarted.state.value)
+        assertEquals(AccountState.SignedIn(user = null, userId = "u1"), restarted.state.value)
         assertEquals(0, cacheWipes)
         answer(200, SESSION)
         runBlocking { restarted.checkSession(server) }
@@ -670,70 +636,5 @@ class AccountTest {
         assertTrue(AccountState.SignedIn(SignedInUser("u1", "Anna Petrova", setOf("devices.manage", "scan.resolve"))).mayScan)
         assertFalse(AccountState.SignedIn(SignedInUser("u1", "Anna Petrova", setOf("devices.manage"))).mayScan)
         assertFalse(AccountState.SignedIn(user = null).mayScan)
-    }
-
-    private fun newAccount() =
-        Account(
-            servers,
-            secrets,
-            wipeCache = { cacheWipes++ },
-            dropUploads = {
-                queueDrops++
-                queued.also { queued = 0 }
-            },
-            io = Dispatchers.Unconfined,
-        )
-
-    /** What Android's Keystore throws while its daemon restarts and the daemon's binder is null. */
-    private fun daemonRestarting() =
-        NullPointerException(
-            "Attempt to invoke interface method 'android.os.IBinder android.os.IInterface.asBinder()' on a null object reference",
-        )
-
-    private fun pair() {
-        answer(200, PAIRED)
-        assertEquals(AccountOutcome.Done, runBlocking { account.pair(server, paired, "ABCD-EFGH", "Pixel 7") })
-        mock.takeRequest()
-    }
-
-    private fun signIn() {
-        pair()
-        answer(200, SIGNED_IN)
-        assertEquals(AccountOutcome.Done, runBlocking { account.signIn(server, "anna", "secret") })
-        mock.takeRequest()
-    }
-
-    private fun assertNothingKept() {
-        assertNull(secrets.credential)
-        assertNull(secrets.sessionToken)
-        assertNull(servers.server)
-    }
-
-    private fun answer(
-        code: Int,
-        body: String,
-        retryAfter: String? = null,
-    ) {
-        val response =
-            MockResponse
-                .Builder()
-                .code(code)
-                .addHeader("Content-Type", "application/json")
-                .body(body)
-        if (retryAfter != null) response.addHeader("Retry-After", retryAfter)
-        mock.enqueue(response.build())
-    }
-
-    private fun error(code: String) = """{"error":{"code":"$code","message":"Refused"}}"""
-
-    private companion object {
-        const val CREDENTIAL = "device-credential-1"
-        const val TOKEN = "session-token-1"
-        const val PAIRED =
-            """{"device":{"id":"d1","kind":"phone","name":"Pixel 7","pairedAt":1,"lastSeenAt":null,""" +
-                """"revokedAt":null,"version":1,"current":false},"credential":"$CREDENTIAL"}"""
-        const val USER = """"user":{"id":"u1","login":"anna","displayName":"Anna Petrova"},"permissions":["scan.resolve"]"""
-        const val SIGNED_IN = """{$USER,"expiresAt":2,"token":"$TOKEN"}"""
-        const val SESSION = """{$USER,"expiresAt":2}"""
     }
 }

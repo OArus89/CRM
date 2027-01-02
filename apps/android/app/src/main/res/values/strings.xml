@@ -84,8 +84,9 @@
     <string name="sign_out_uploads">Ждут отправки: %1$s. Сохранить до вашего следующего входа на этом телефоне?</string>
     <string name="sign_out_keep">Сохранить и выйти</string>
     <string name="sign_out_delete">Удалить и выйти</string>
+    <string name="sign_out_delete_confirm_one">Удалить 1 неотправленную запись? Её не вернуть.</string>
     <plurals name="sign_out_delete_confirm">
-        <item quantity="one">Удалить %1$s неотправленную запись? Её не вернуть.</item>
+        <item quantity="one">Удалить %1$s неотправленную запись? Их не вернуть.</item>
         <item quantity="few">Удалить %1$s неотправленные записи? Их не вернуть.</item>
         <item quantity="many">Удалить %1$s неотправленных записей? Их не вернуть.</item>
         <item quantity="other">Удалить %1$s неотправленной записи? Их не вернуть.</item>

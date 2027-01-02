@@ -605,13 +605,14 @@ The mobile workspace (architecture §13, O1), for users with `work_orders.read`:
   - **Whose:** each item belongs to the user who made it, and is sent only under that user's session, since the server takes the author from the session and ties a key to the device alone. Another user signed in on the phone never sees it, nor sends it.
   - **Where:** in the app's private storage, encrypted with an Android Keystore key as the device credential is, and out of backups. It is the one thing that outlives a session (architecture §13).
   - **Order:** the items of one order go in the order made; those of other orders, and readings sent without an order, don't wait for them. Each carries the `Idempotency-Key` made with it, and shows «Ждёт отправки» until the server confirms it.
-  - **Retried:** network errors, 5xx, 408 and 429 (after its `Retry-After`), with backoff, once the network is back.
+  - **Retried:** 5xx, 408 and 429 are failed tries, each followed by a wait that doubles from 30 seconds up to 5 hours, or the `Retry-After` when that is longer. So is the phone failing to open an item, which may pass. A try that reaches no server, as off the workshop's network, isn't a failed try: the item waits as if there were no network, and goes once the network is back.
   - **A stuck item:** after 10 failed tries it shows «Не удаётся отправить», with «Повторить» and «Удалить». The items of other orders go on; those of its order wait behind it, so that one order's changes keep their order.
   - **Refused:** any other 4xx marks the item «Не отправлено», with its reason and «Удалить», such as «Нет права вносить такое показание.», «Технику перенесли в архив.» or «Заказ не найден или больше не назначен вам.» Nothing sends it again, and the items behind it go on.
     - A reading refused with `WORK_ORDER_NOT_FOUND`, such as for an order closed meanwhile, also offers «Внести без заказа», which sends it to the vehicle alone under a new key.
   - **Paused:** 401 `UNAUTHENTICATED` and 403 `PASSWORD_CHANGE_REQUIRED` pause that user's items until they sign in again. 401 `DEVICE_NOT_PAIRED` is a revocation.
   - **Signing out** with items waiting says how many: «Ждут отправки: 3. Сохранить до вашего следующего входа на этом телефоне?», with «Сохранить и выйти», «Удалить и выйти» and «Отмена».
-    - «Удалить и выйти» asks again, as a plural (`<plurals>` in `strings.xml`): «Удалить 1 неотправленную запись? Её не вернуть.», «Удалить 3 неотправленные записи? Их не вернуть.» or «Удалить 5 неотправленных записей? Их не вернуть.», with «Удалить» and «Отмена».
+    - The count and «Удалить и выйти» are only of what will still be sent: waiting and stuck items. A refused item stays in the list until it is deleted, or waits its 7 days. An item on its way to the server as the user signs out is waited for, so that nothing deleted is sent afterwards.
+    - «Удалить и выйти» asks again: «Удалить 1 неотправленную запись? Её не вернуть.» for exactly one, and otherwise a plural (`<plurals>` in `strings.xml`) whose every form says «Их не вернуть»: «Удалить 21 неотправленную запись? Их не вернуть.», «Удалить 3 неотправленные записи? Их не вернуть.» or «Удалить 5 неотправленных записей? Их не вернуть.», with «Удалить» and «Отмена».
     - Kept items go once the same user signs in on this phone again. Those still unsent 7 days after the sign-out are deleted, and that user's next sign-in says «Неотправленные записи удалены: прошло больше 7 дней.»
   - **A revocation** drops every user's items with the rest of the server's data, and the app's message about it adds how many: «Неотправленные записи удалены: 3.»
   - **«Отключить от сервера»** with items waiting asks first: its confirmation says instead «На телефоне есть неотправленные записи: 3, в том числе других сотрудников. Отключить телефон и удалить их?», and its button becomes «Отключить и удалить». The words «в том числе других сотрудников» show only when there are such items.
@@ -691,6 +692,7 @@ The mobile workspace (architecture §13, O1), for users with `work_orders.read`:
 47. **The queue's retries:**
     - A comment that gets 503 stays «Ждёт отправки», and is sent once the server answers.
     - After 10 failed tries an item shows «Не удаётся отправить», with «Повторить» and «Удалить»; another order's items go on, and its own order's wait behind it.
+    - Off the workshop's network, 20 tries that reach no server leave an item «Ждёт отправки», with none of its 10 tries used.
     - A reading refused with `WORK_ORDER_NOT_FOUND` for an order closed meanwhile offers «Внести без заказа», which saves it to the vehicle alone.
 48. **The queue's storage:** Given items kept at a sign-out, when 8 days pass before that user signs in again, then the items are gone, and the sign-in says so. «Отключить от сервера» with items waiting asks first, and counts other users' items.
 

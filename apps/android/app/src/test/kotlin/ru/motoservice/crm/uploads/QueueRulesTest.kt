@@ -50,16 +50,32 @@ class QueueRulesTest {
     }
 
     @Test
-    fun `a record waits out its Retry-After, and a run tries each record once`() {
+    fun `a record waits out its Retry-After when the server asks for longer than its backoff`() {
         val waiting = item("a1", ORDER_1, 1).failed(NOW, retryAfterMillis = 120_000)
         val queue = queueOf(waiting, item("b1", ORDER_2, 2))
 
         assertEquals(NOW + 120_000, waiting.notBefore)
         assertEquals(listOf("b1"), queue.dueHeads(ANNA, NOW + 119_999).ids())
         assertEquals(listOf("a1", "b1"), queue.dueHeads(ANNA, NOW + 120_000).ids())
-        assertEquals(listOf("a1"), queue.dueHeads(ANNA, NOW + 120_000, tried = setOf("b1")).ids())
         // Not due yet, it still goes later.
         assertTrue(queueOf(waiting).pending(ANNA))
+        // A shorter Retry-After waits the backoff.
+        assertEquals(NOW + FIRST_BACKOFF_MILLIS, item("a1", ORDER_1, 1).failed(NOW, retryAfterMillis = 1_000).notBefore)
+    }
+
+    @Test
+    fun `after each failed try a record waits twice as long as after the one before, up to five hours`() {
+        var record = item("a1", ORDER_1, 1)
+        val waits =
+            List(MAX_TRIES - 1) {
+                record = record.failed(NOW)
+                record.notBefore - NOW
+            }
+
+        assertEquals(List(MAX_TRIES - 1) { FIRST_BACKOFF_MILLIS shl it }, waits)
+        assertEquals(TimeUnit.SECONDS.toMillis(30), backoffMillis(1))
+        assertEquals(MAX_BACKOFF_MILLIS, backoffMillis(20))
+        assertEquals(MAX_BACKOFF_MILLIS, backoffMillis(Int.MAX_VALUE))
     }
 
     @Test

@@ -1,9 +1,13 @@
 package ru.motoservice.crm.uploads
 
 import android.content.Context
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import androidx.work.BackoffPolicy
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -12,11 +16,11 @@ import java.util.concurrent.TimeUnit
 
 /*
  * The upload queue in WorkManager (architecture §13): it sends in the background, and again, with
- * backoff, while tries fail, and it deletes what waited too long, even while the app is closed.
+ * backoff, while something waits, and it deletes what waited too long, even while the app is closed.
  *
- * Neither work waits for a network: WorkManager's network constraint takes a network that reaches
- * the internet, and the workshop's Wi-Fi may not. The queue tries while the phone has any network,
- * and again once a network is back ([PairedUploadLink.watch]).
+ * The sending waits for any network ([anyNetwork]), and never for one that reaches the internet,
+ * which the workshop's Wi-Fi may not. While the process lives, a network that comes back starts it
+ * at once too ([PairedUploadLink.watch]).
  */
 
 /** Sends the upload queue, as [UploadSender] does. */
@@ -63,6 +67,7 @@ class WorkUploadScheduler(
         if (running()) return
         val request =
             OneTimeWorkRequestBuilder<UploadWorker>()
+                .setConstraints(anyNetwork())
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_SECONDS, TimeUnit.SECONDS)
                 .build()
         // What waits for a backoff goes now, since something new may go.
@@ -88,7 +93,21 @@ class WorkUploadScheduler(
         /** The unique work that deletes what waited too long. */
         const val EXPIRE = "uploads.expire"
 
-        /** The first wait after a failed run; each next one doubles, up to WorkManager's five hours. */
-        const val BACKOFF_SECONDS = 30L
+        /** The first wait after a run that left something waiting; each next one doubles, up to five hours. */
+        val BACKOFF_SECONDS: Long = TimeUnit.MILLISECONDS.toSeconds(FIRST_BACKOFF_MILLIS)
     }
 }
+
+/**
+ * Any network, the workshop's Wi-Fi without internet access too, and a VPN: on Android 9 and later,
+ * WorkManager starts the sending once the phone has one, even when its process ended meanwhile.
+ * Android 8 can only wait for a network that reaches the internet (validated): there the sending
+ * waits for none, and the queue finds out, with backoff.
+ */
+fun anyNetwork(): Constraints =
+    Constraints
+        .Builder()
+        .setRequiredNetworkRequest(
+            NetworkRequest.Builder().removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build(),
+            NetworkType.NOT_REQUIRED,
+        ).build()
