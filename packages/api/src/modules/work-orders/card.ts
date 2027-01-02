@@ -32,7 +32,7 @@ import {
   workshopToday,
   type ReadingRow,
 } from '../vehicles/vehicles.ts';
-import { refuse, scopeOf, type OrderRow, type ScopeConditions } from './orders.ts';
+import { refuse, scopeOf, type OrderRow, type Scope, type ScopeConditions } from './orders.ts';
 
 const {
   clients,
@@ -411,14 +411,24 @@ export function cardOf(db: Sqlite, caller: Caller, orderId: string, now: number)
 }
 
 /**
- * The card of the order ORDER_ID as a change CALLER made left it, at NOW: in full, without the
- * scope check (docs/modules/work-orders.md, Assignments). The change can take the order out of
- * CALLER's scope, as an assignee who takes themselves off it does, and the order was in it, in full,
- * for the change to go through: only an open order changes, and an open order a caller sees at all
- * they see in full.
+ * The card of the order ORDER_ID as a change CALLER made left it, at NOW, without the scope check
+ * (docs/modules/work-orders.md, Assignments): the change can take the order out of CALLER's scope,
+ * as an assignee who takes themselves off it does. The caller must have checked, in the change's
+ * transaction, that CALLER sees the order (visibleOrder), and passes the SCOPE that check found:
+ * the card shows the client, and the comments of its estimate decisions, only as that scope does
+ * (decision 15).
  */
-export function changedCardOf(db: Sqlite, caller: Caller, orderId: string, now: number): WorkOrder {
-  return cardWithin(db, caller, orderId, now, { full: sql`1`, visible: sql`1` });
+export function changedCardOf(
+  db: Sqlite,
+  caller: Caller,
+  orderId: string,
+  now: number,
+  scope: Scope,
+): WorkOrder {
+  return cardWithin(db, caller, orderId, now, {
+    full: scope === 'full' ? sql`1` : sql`0`,
+    visible: sql`1`,
+  });
 }
 
 /** The card of the order ORDER_ID at NOW, as cardOf, if SCOPE lets CALLER see it. */

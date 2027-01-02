@@ -302,7 +302,7 @@ The statuses show as «Черновик», «Принят», «Диагност�
 - **Who:** one responsible person, and up to 10 performers. `performerIds` holds at most 10 ids, duplicates included (400 `VALIDATION_FAILED` otherwise); a duplicate then counts once, and their order doesn't matter. One user can be both.
 - **Who can be assigned:** an active user who holds `work_orders.read`, so that they see the order. [Users](users.md) gives them: `activeUsersHolding(db, workshopId, 'work_orders.read')`, which counts implied codes, so `work_orders.read_all` qualifies too.
   - Anyone else is 422 `ASSIGNEE_NOT_ALLOWED`.
-  - Only the users a request adds are checked: someone assigned earlier, since deactivated or without the permission, stays while requests keep them.
+  - Only the assignments a request adds are checked; a user kept in a new role is checked too. So someone assigned earlier, since deactivated or without the permission, stays while requests keep them in their role, but a deactivated responsible person moved to performer gets 422 `ASSIGNEE_NOT_ALLOWED`.
 - **Setting them:** one request replaces the responsible person and the performers, with the order's `version`.
   - One that changes nothing answers with the order as it is, whatever its version, so a retry after a lost answer is safe.
   - A replace keeps the rows of users who stay, with their `assigned_by` and `assigned_at`, and adds and deletes only the difference.
@@ -651,10 +651,10 @@ The mobile workspace (architecture §13, O1), for users with `work_orders.read`:
 18. **Estimates:** Given an order totalling 10,000.00 ₽, when the receptionist records «Согласовано» by phone, then version 1 holds 10,000.00 ₽, the lines, the method, the author and the time. When a 1,500.00 ₽ line is then added, the card shows the approved 10,000.00 ₽, the total 11,500.00 ₽, the new line as «не согласовано», and «Сверх согласованного: +1 500,00 ₽». A second approval is version 2, with 11,500.00 ₽; version 1 is unchanged, and the database refuses to change it. Had version 2 been declined, the card would show both decisions, and the marks would follow version 1.
 19. **Approvals and versions:** Given a user who read an order at version 5, when someone adds a line and the user then records a decision with version 5, then they get 409 `CONFLICT`, and no version is recorded. After «Загрузить заново» the dialog shows the new estimate and records nothing until pressed again. Two decisions recorded at once with one version both land, as two versions.
 20. **Assignments:**
-    - Given an order at version 5, a request with a responsible person and three performers sets them, at version 6, and a second request replaces them. The first request sent again with version 5 answers with the order as it is.
+    - Given an order at version 5, a request with a responsible person and three performers sets them, at version 6. Sent again before a second request, it answers with the order at version 6; once a second request has replaced them, it gets 409 `CONFLICT`.
     - A replace that keeps a performer keeps their `assigned_by` and `assigned_at`.
     - More than 10 performer ids, duplicates included, get 400 `VALIDATION_FAILED`, and the database never holds two responsible persons for one order.
-    - A user without `work_orders.read` gets 422 `ASSIGNEE_NOT_ALLOWED`; one assigned earlier who has lost it since stays when a request keeps them.
+    - A user without `work_orders.read` gets 422 `ASSIGNEE_NOT_ALLOWED`; one assigned earlier who has lost it since stays when a request keeps them in their role.
 21. **Scope (decisions 5 and 15):** Given a mechanic assigned as a performer, «Мои заказы» lists the order.
     - An order they aren't assigned to is in neither their list nor their scans. Its card, an edit, a line, a status change, an approval and a comment naming it all get 404 `NOT_FOUND`, and a reading naming it 422 `WORK_ORDER_NOT_FOUND`.
     - The exception is a closed order of a vehicle with an open order assigned to them: they read it with `client` null, and a search by that client's phone or name doesn't find it.

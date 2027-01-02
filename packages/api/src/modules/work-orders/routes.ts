@@ -226,7 +226,7 @@ export const workOrdersRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, c
     schema: {
       operationId: 'setWorkOrderAssignments',
       summary: 'Replaces the responsible person and the performers',
-      description: `Each user added must be active and see work orders: ASSIGNEE_NOT_ALLOWED otherwise. A request that changes nothing answers with the order as it is, whatever its version; otherwise the version must be the one the client read (CONFLICT). ${OPEN_ONLY} ${CARD}`,
+      description: `Each user added, or kept in a new role, must be active and see work orders: ASSIGNEE_NOT_ALLOWED otherwise. A request that changes nothing answers with the order as it is, whatever its version; otherwise the version must be the one the client read (CONFLICT). ${OPEN_ONLY} ${CARD} The answer is the card as the change left it, even when the caller can no longer see the order, whose next GET or PUT then gets NOT_FOUND.`,
       tags: ['work-orders'],
       params: workOrderParams,
       body: setWorkOrderAssignmentsRequest,

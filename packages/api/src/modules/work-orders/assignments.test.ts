@@ -5,6 +5,7 @@ import { presetPermissions, WORK_ORDER_PERFORMERS_MAX } from '@motoservice/domai
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   addClient,
+  addPresetSets,
   addUser,
   addVehicle,
   addWorkOrder,
@@ -140,7 +141,7 @@ function auditOf(orderId: string): { action: string; changes: string }[] {
 }
 
 describe('assignments (criterion 20)', () => {
-  it('set a responsible person and three performers at the next version, and a second request replaces them', async () => {
+  it('set a responsible person and three performers at the next version, and sent again answer with them until a second request replaces them', async () => {
     const me = idOf('receptionist');
     const orderId = addOrder();
     api.db.prepare('UPDATE work_orders SET version = 5 WHERE id = ?').run(orderId);
@@ -177,6 +178,9 @@ describe('assignments (criterion 20)', () => {
 
     expect(replaced).toMatchObject({ version: 7, responsible: { id: boris } });
     expect(replaced.performers.map((performer) => performer.id)).toEqual([anna]);
+    // Sent again after it, the first request meets the second's change.
+    const late = await assign(orderId, first);
+    expect([late.statusCode, errorCode(late)]).toEqual([409, 'CONFLICT']);
     const entries = auditOf(orderId);
     expect(entries.map((entry) => entry.action)).toEqual([
       'work_order.assignments_changed',
@@ -278,6 +282,81 @@ describe('assignments (criterion 20)', () => {
 
     expect(order.responsible).toMatchObject({ id: anna, active: false });
     expect(order.performers.map((performer) => performer.id)).toEqual([ivan]);
+  });
+
+  it('keep a user assigned earlier who has since lost work_orders.read, while requests keep them in their role', async () => {
+    const orderId = addOrder({ responsibleId: anna, performerIds: [boris] });
+    const sets = addPresetSets(api.db, api.workshopId);
+    const moved = api.db
+      .prepare(
+        'UPDATE user_permission_sets SET permission_set_id = ? WHERE user_id = ? AND permission_set_id = ?',
+      )
+      .run(sets.seller, anna, sets.mechanic);
+    expect(moved.changes).toBe(1);
+
+    const order = await assigned(orderId, {
+      version: 1,
+      responsibleId: anna,
+      performerIds: [boris, ivan],
+    });
+
+    expect(order.responsible).toEqual({ id: anna, name: 'anna', active: true });
+    expect(order.performers.map((performer) => performer.id)).toEqual([boris, ivan]);
+    const offered = await api.app.inject({
+      method: 'GET',
+      url: '/api/v1/work-orders/assignees',
+      headers: receptionist,
+    });
+    expect(assignableUsers.parse(offered.json()).users.map((user) => user.id)).toEqual([
+      boris,
+      ivan,
+      ownerId,
+      idOf('receptionist'),
+    ]);
+  });
+
+  it('check a user kept in a new role too, as a swap of the responsible person and a performer does', async () => {
+    const orderId = addOrder({ responsibleId: anna, performerIds: [boris] });
+    const swap = { version: 1, responsibleId: boris, performerIds: [anna] };
+    api.db.prepare("UPDATE users SET status = 'deactivated' WHERE id = ?").run(boris);
+
+    const refused = await assign(orderId, swap);
+
+    expect([refused.statusCode, errorCode(refused)]).toEqual([422, 'ASSIGNEE_NOT_ALLOWED']);
+    expect(rowsOf(orderId).map(({ type, userId }) => `${type}:${userId}`)).toEqual([
+      `performer:${boris}`,
+      `responsible:${anna}`,
+    ]);
+    api.db.prepare("UPDATE users SET status = 'active' WHERE id = ?").run(boris);
+    api.clock.now = TEST_NOW + 60_000;
+
+    const swapped = await assigned(orderId, swap);
+
+    expect(swapped).toMatchObject({ version: 2, responsible: { id: boris } });
+    expect(swapped.performers.map((performer) => performer.id)).toEqual([anna]);
+    const me = idOf('receptionist');
+    expect(rowsOf(orderId)).toEqual([
+      { userId: anna, type: 'performer', assignedBy: me, assignedAt: TEST_NOW + 60_000 },
+      { userId: boris, type: 'responsible', assignedBy: me, assignedAt: TEST_NOW + 60_000 },
+    ]);
+  });
+
+  it('refuse a deactivated responsible person moved to performer', async () => {
+    const orderId = addOrder({ responsibleId: anna });
+    api.db.prepare("UPDATE users SET status = 'deactivated' WHERE id = ?").run(anna);
+
+    const demoted = await assign(orderId, {
+      version: 1,
+      responsibleId: boris,
+      performerIds: [anna],
+    });
+
+    expect([demoted.statusCode, errorCode(demoted)]).toEqual([422, 'ASSIGNEE_NOT_ALLOWED']);
+    expect(rowsOf(orderId).map(({ type, userId }) => `${type}:${userId}`)).toEqual([
+      `responsible:${anna}`,
+    ]);
+    expect(versionOf(orderId)).toBe(1);
+    expect(auditOf(orderId)).toEqual([]);
   });
 
   it('with an old version get CONFLICT when they change something', async () => {

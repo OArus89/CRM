@@ -3,7 +3,12 @@
 // that #161 fills: lines, sums and estimate decisions.
 import { errorResponse, workOrder, type WorkOrder } from '@motoservice/contracts';
 import { newId, ormOf, schema } from '@motoservice/db';
-import { lineAmounts } from '@motoservice/domain';
+import {
+  lineAmounts,
+  presetPermissions,
+  withImpliedPermissions,
+  type PermissionCode,
+} from '@motoservice/domain';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   addClient,
@@ -19,6 +24,8 @@ import {
   type TestApi,
   type TestWorkOrder,
 } from '../../testing.ts';
+import type { Caller } from '../../platform/auth/caller.ts';
+import { changedCardOf } from './card.ts';
 
 let api: TestApi;
 let clientId: string;
@@ -122,6 +129,42 @@ function addDecision(
     })
     .run();
 }
+
+/** USER_ID signed in with PERMISSIONS, as the route guard hands a use case its caller. */
+function callerWith(userId: string, permissions: readonly PermissionCode[]): Caller {
+  return {
+    workshopId: api.workshopId,
+    device: { id: 'a-device', kind: 'pc' },
+    session: { id: 'a-session', expiresAt: TEST_NOW + 3_600_000 },
+    user: { id: userId, login: 'someone', displayName: 'someone' },
+    permissions: withImpliedPermissions(permissions),
+    mustChangePassword: false,
+  };
+}
+
+describe('the card a change answers with (changedCardOf)', () => {
+  it('shows the client, and the comments of the estimate decisions, only as the scope the change found', async () => {
+    const mechanicId = await addUser(api.db, api.workshopId, {
+      login: 'mechanic',
+      presets: ['mechanic'],
+    });
+    const orderId = addOrder({
+      status: 'ready',
+      items: [{ name: 'Diagnostics', price: 1_000_000 }],
+    });
+    addDecision(orderId, 'approved', { version: 1, comment: 'Agreed by phone with Anna Test' });
+    const caller = callerWith(mechanicId, presetPermissions('mechanic'));
+
+    const history = changedCardOf(api.db, caller, orderId, TEST_NOW, 'history');
+    const full = changedCardOf(api.db, caller, orderId, TEST_NOW, 'full');
+
+    expect([history.client, history.approvedEstimate?.comment]).toEqual([null, null]);
+    expect([full.client?.id, full.approvedEstimate?.comment]).toEqual([
+      clientId,
+      'Agreed by phone with Anna Test',
+    ]);
+  });
+});
 
 describe('the card', () => {
   it('shows the lines, labor first in the order added, with their amounts and sums (WO-006, WO-010)', async () => {

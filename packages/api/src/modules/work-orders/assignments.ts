@@ -51,7 +51,8 @@ export function assigneesOf(db: Sqlite, workshopId: string): AssignableUsers {
 /**
  * Refuses, as ASSIGNEE_NOT_ALLOWED, any of USER_IDS an order of the workshop WORKSHOP_ID can't be
  * given to: a deactivated user, one who doesn't see work orders, and another workshop's or no one
- * (assigneesOf). Only the users a request adds are checked.
+ * (assigneesOf). A change checks the users of the assignments it adds, a user kept in a new role
+ * included.
  */
 export function checkAssignable(db: Sqlite, workshopId: string, userIds: readonly string[]): void {
   if (userIds.length === 0) return;
@@ -151,11 +152,13 @@ const keyOf = ({ userId, type }: Assignment): string => `${type}:${userId}`;
 /**
  * Replaces the responsible person and the performers of the order ORDER_ID (WO-007) with those
  * REQUEST names, as of the version it read. A request that changes nothing answers with the order
- * as it is, whatever its version, so that a retry after a lost answer is safe. Only the users it
- * adds must be assignable: someone assigned earlier, since deactivated or without the permission,
- * stays while requests keep them, and keeps the time and author of their assignment. An open order
- * only, within CALLER's scope. Answers with the card as the change left it, without the scope
- * check: a user who takes themselves off the order gets it, though they may see the order no more.
+ * as it is, whatever its version, so that a retry after a lost answer is safe. Only the assignments
+ * it adds are checked, and a user kept in a new role is checked too: someone assigned earlier, since
+ * deactivated or without the permission, stays while requests keep them in their role, and keeps
+ * the time and author of their assignment, but a deactivated responsible person moved to performer
+ * is ASSIGNEE_NOT_ALLOWED. An open order only, within CALLER's scope. Answers with the card as the
+ * change left it, without the scope check: a user who takes themselves off the order gets it,
+ * though they may see the order no more.
  */
 export function setAssignments(
   db: Sqlite,
@@ -166,8 +169,8 @@ export function setAssignments(
 ): Outcome<WorkOrder> {
   const { workshopId } = caller;
   return outcomeOf(() => {
-    transaction(db, () => {
-      const { row } = visibleOrder(db, caller, orderId);
+    const scope = transaction(db, () => {
+      const { row, scope: seen } = visibleOrder(db, caller, orderId);
       checkOpen(row);
       const before = assignedNow(db, workshopId, row.id);
       const after = {
@@ -177,7 +180,7 @@ export function setAssignments(
       const responsibleChanged = before.responsibleId !== after.responsibleId;
       const performersChanged =
         before.performerIds.join('\u0000') !== after.performerIds.join('\u0000');
-      if (!responsibleChanged && !performersChanged) return;
+      if (!responsibleChanged && !performersChanged) return seen;
       checkVersion(row, request.version);
       const kept = new Set(assignmentsOf(before.responsibleId, before.performerIds).map(keyOf));
       const wanted = assignmentsOf(after.responsibleId, after.performerIds);
@@ -222,7 +225,8 @@ export function setAssignments(
         },
         now,
       );
+      return seen;
     });
-    return changedCardOf(db, caller, orderId, now);
+    return changedCardOf(db, caller, orderId, now, scope);
   });
 }
