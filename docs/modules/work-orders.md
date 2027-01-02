@@ -141,7 +141,7 @@ The estimates the client decided on, one version each (WO-009). Append-only.
 
 - **`work_order_comments`,** append-only: `id`, `workshop_id`, `work_order_id` (FK), `author_id` (FK to `users`), `text` (1–2,000 characters) and `created_at`.
 - **`document_counters`,** the per-workshop counters of document numbers (architecture §9): `workshop_id`, `document_type` (`work_order`; sales and storage contracts add their own) and `last_number`, with the primary key `(workshop_id, document_type)`.
-- **`workshops.print_details`,** a new column: TEXT, at most 1,000 characters on at most 10 lines, null when none. The printed documents carry it under the workshop's name (decision 9).
+- **`workshops.print_details`,** a new column: TEXT, at most 1,000 characters on at most 10 lines, null when none. The printed documents carry it under the workshop's name (decision 9). The server keeps it without the blank lines and spaces around it, and with each line break as `\n`: `\r\n` and a lone `\r` count, and compare, as the one character they print as.
 - **Triggers,** in a custom migration:
   - `work_orders`: refuse DELETE, and refuse UPDATE of a row that is `closed` or `cancelled` (decision 7);
   - `work_order_items`, `work_order_assignments` and `work_order_approvals`: refuse INSERT, UPDATE and DELETE while the order is `closed` or `cancelled`;
@@ -496,7 +496,7 @@ New catalog codes in `packages/domain/src/permissions.ts`:
   - Readings in responses gain `workOrderId`, null for one entered by hand.
 - **The workshop:**
   - The session's `workshop` gains an optional `printDetails`, as it gained `currency`: an older server sends none.
-  - A change to the print details writes a `workshop.updated` audit entry, the text by name only. A save that changes nothing answers as it is, and its `version` must still match.
+  - A change to the print details writes a `workshop.updated` audit entry under the workshop (`entity_type` `workshop`, its id), the text by name only: `printDetails` as `[null, null]`. A save that changes nothing answers as it is, with no new `version` and no entry, and its `version` must still match.
 - **Errors:**
   - An unknown id, another workshop's order, an order outside the caller's scope, and a line not of the order are all 404 `NOT_FOUND`.
   - New error codes, all 422: `VEHICLE_NOT_FOUND`, `VEHICLE_NOT_OF_CLIENT`, `TRANSITION_NOT_ALLOWED`, `WORK_ORDER_CLOSED`, `WORK_ORDER_CANCELLED`, `RESPONSIBLE_REQUIRED`, `ASSIGNEE_NOT_ALLOWED`, `PERFORMER_NOT_ASSIGNED`, `ESTIMATE_EMPTY`, `ITEM_UNPRICED`, `TOO_MANY_ITEMS`, `WORK_ORDER_NOT_FOUND` and `SERVICE_NOT_FOUND`.
@@ -567,10 +567,14 @@ New catalog codes in `packages/domain/src/permissions.ts`:
     - cells of 70 × 37 mm, of an A4 sheet of 24 stickers, 3 × 8 (architecture O7), printed with `@page { size: A4; margin: 0 }`; each cell keeps its content 4 mm inside;
     - «Количество» (2 by default: the keys and the vehicle) fills that many cells, from «Начать с ячейки» (1–24), so a used sheet serves again;
     - no client data: it hangs where anyone can read it.
-- **«Настройки» → «Реквизиты для печати»,** for a user with `workshop.edit`:
+- **«Настройки» → «Реквизиты для печати»,** an entry with the hint «Адрес, телефон и ИНН в шапке печатных документов», for a user with `workshop.edit`; without it, Settings has no such entry, and the page, `/settings/print-details`, says «У вас нет права изменять реквизиты для печати.» The page:
   - the field «Реквизиты», with the hint «Адрес, телефон, ИНН — так, как их печатать в шапке документов», and «Сохранить»;
-  - over the limit: «Не больше 1 000 символов и 10 строк.»;
-  - a network error keeps the text, in the clients' words. A conflict: «Реквизиты уже изменили. Загрузите их заново и повторите правку.»
+  - over the limit: «Не больше 1 000 символов и 10 строк.», checked before anything is sent, with the blank lines around the text left out as the server leaves them out. Saving then moves the focus to the field. The server's own 400 `VALIDATION_FAILED` says the same;
+  - it reads the print details each time it opens, never showing them as an earlier visit read them: a read that fails says «Не удалось загрузить реквизиты.», with «Повторить». Once the page shows them, nothing reads them again by itself, so that nothing moves under the form;
+  - a saved change stays on the page, which says «Изменения сохранены.» until something is typed again. The session the page runs in takes the new details at once, for the printed documents;
+  - a save that changes nothing still asks the server, sending the `version` alone: if the details changed meanwhile, even by the user's own save whose answer was lost, it gets the conflict;
+  - a network error keeps the text, in the clients' words: «Нет связи с сервером: неизвестно, сохранилось ли. Нажмите «Сохранить» ещё раз, ничего не меняя, — копии не будет.» Sent again unchanged, a save whose first try went through meets the conflict, reads the details again, and counts as saved when they hold its change. A save that changed nothing never counts so: it can't have moved the version, so the conflict it meets is someone else's change. Any other conflict: «Реквизиты уже изменили. Загрузите их заново и повторите правку.», with «Загрузить заново», which starts the form over from the details as they are now;
+  - the page is a form, so a scan there offers what it found rather than leave the page and what was typed.
 - **Other cards:** the vehicle's card gains «История обслуживания» and «Новый заказ», and the client's card «Заказ-наряды» and «Новый заказ».
 - **Scanning with a USB scanner:** a scanned `MS1:work_order:` label opens the card. On a form, or with a dialog open, a scan never drops what was typed: the banner offers the order with «Открыть» instead, as for [vehicles](vehicles.md).
 - **Errors:**

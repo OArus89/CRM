@@ -1,4 +1,9 @@
-import { lineCount, PRINT_DETAILS_MAX_LENGTH, PRINT_DETAILS_MAX_LINES } from '@motoservice/domain';
+import {
+  lineCount,
+  normalizeLineBreaks,
+  PRINT_DETAILS_MAX_LENGTH,
+  PRINT_DETAILS_MAX_LINES,
+} from '@motoservice/domain';
 import { z } from 'zod';
 
 // The workshop's own settings for its owner (docs/modules/work-orders.md, decision 9): so far its
@@ -24,6 +29,9 @@ export const updateWorkshopSettingsRequest = z
       .describe('The version of the workshop as the client read it: an older one gets CONFLICT'),
     printDetails: z
       .string()
+      // Each line break as \n before the limits count the text: \r\n prints as one character,
+      // so it counts as one, and the workshop keeps it so.
+      .overwrite(normalizeLineBreaks)
       .trim()
       .max(PRINT_DETAILS_MAX_LENGTH)
       .refine((text) => lineCount(text) <= PRINT_DETAILS_MAX_LINES, {
