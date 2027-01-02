@@ -377,11 +377,40 @@ jobs:
           target: google_apis
           working-directory: apps/android
           script: ./gradlew connectedDebugAndroidTest
+      # Gradle passes a run in which no test ran, as when the emulator's system dies before the
+      # first test (#104); one that stops partway through already fails.
+      - name: Check that the tests ran
+        shell: bash
+        env:
+          API_LEVEL: ${{ matrix.api-level }}
+        run: |
+          shopt -s nullglob
+          results=(apps/android/app/build/outputs/androidTest-results/connected/debug/TEST-*.xml)
+          if [ ${#results[@]} -eq 0 ]; then
+            echo "The emulator left no test results" >&2
+            exit 1
+          fi
+          # Each file's root element counts its tests: <testsuites tests="12" ...>.
+          tests=$(awk 'match($0, /<testsuites tests="[0-9]+"/) {
+            n += substr($0, RSTART + 19, RLENGTH - 20); found = 1
+          } END { print (found ? n : "none") }' "${results[@]}")
+          if [ "$tests" = none ]; then
+            echo "The test results count no tests: ${results[*]}" >&2
+            exit 1
+          fi
+          echo "$tests instrumented tests ran on API $API_LEVEL" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$tests" -eq 0 ]; then
+            echo "The emulator ran no tests" >&2
+            exit 1
+          fi
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: android-device-reports-${{ matrix.api-level }}
-          path: apps/android/app/build/reports/androidTests/
+          # The raw results too: when no test ran, the report is a page of zeros.
+          path: |
+            apps/android/app/build/reports/androidTests/
+            apps/android/app/build/outputs/androidTest-results/
           retention-days: 7
 
   # The single check that decides whether a PR may merge. Path-skipped jobs count
