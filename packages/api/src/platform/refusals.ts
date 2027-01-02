@@ -10,6 +10,11 @@ export interface Refusals<R extends { readonly kind: string }> {
   readonly refuse: (refusal: R) => never;
   /** What WORK returns, or the refusal it threw with `refuse`. */
   readonly outcomeOf: <T>(work: () => T) => Outcome<T, R>;
+  /**
+   * What the promise WORK returns settles to, or the refusal it threw with `refuse`: for a use case
+   * that awaits, such as scrypt, before its transaction.
+   */
+  readonly outcomeOfAsync: <T>(work: () => Promise<T>) => Promise<Outcome<T, R>>;
 }
 
 /**
@@ -36,6 +41,14 @@ export function refusals<R extends { readonly kind: string }>(): Refusals<R> {
     outcomeOf: (work) => {
       try {
         return { kind: 'done', value: work() };
+      } catch (error) {
+        if (isRefused(error)) return error.refusal;
+        throw error;
+      }
+    },
+    outcomeOfAsync: async (work) => {
+      try {
+        return { kind: 'done', value: await work() };
       } catch (error) {
         if (isRefused(error)) return error.refusal;
         throw error;

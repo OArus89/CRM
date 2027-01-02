@@ -4,11 +4,13 @@ export {
   carryOverOfGoingBack,
   finishGoingBack,
   finishRestore,
+  leavesAnOwner,
   type GoingBackCarryOver,
   type RestoredData,
   type WentBack,
 } from './modules/backups/restore.ts';
 export { createDefaultSetup, isSetUp, setupStage } from './modules/setup/set-up.ts';
+export type { Accounts, CarryOverOutcome } from './modules/users/carry-over.ts';
 export type {
   ApiOptions,
   BackupOutcome,

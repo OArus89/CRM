@@ -256,6 +256,13 @@ describe('startBackups', { timeout: 30_000 }, () => {
     db.prepare(
       "INSERT INTO users (id, workshop_id, login, display_name, password_hash, created_at, updated_at) VALUES ('u1', 'w1', 'owner', 'Synthetic Owner', 'not a real hash', ?, ?)",
     ).run(NOW, NOW);
+    // With the owner preset, as the setup gives it.
+    db.prepare(
+      "INSERT INTO permission_sets (id, workshop_id, preset, created_at, updated_at) VALUES ('owner-set', 'w1', 'owner', ?, ?)",
+    ).run(NOW, NOW);
+    db.prepare(
+      "INSERT INTO user_permission_sets (workshop_id, user_id, permission_set_id) VALUES ('w1', 'u1', 'owner-set')",
+    ).run();
     logged.length = 0;
     now = NOW;
     clockReadings = 0;
@@ -893,6 +900,90 @@ describe('startBackups', { timeout: 30_000 }, () => {
       expect(logged).toContainEqual(expect.stringMatching(/made before the setup/));
     });
 
+    it('refuses a backup that would leave the workshop no active owner (decision 5)', async () => {
+      const holds = db.prepare(
+        "INSERT INTO user_permission_sets (workshop_id, user_id, permission_set_id) VALUES ('w1', ?, 'owner-set')",
+      );
+      const running = start();
+      const name = await madeName(running.create());
+      // Since: an owner added after the backup deactivated the one it knows.
+      db.prepare(
+        "INSERT INTO users (id, workshop_id, login, display_name, password_hash, created_at, updated_at) VALUES ('u2', 'w1', 'second', 'Second Owner', 'not a real hash', ?, ?)",
+      ).run(NOW, NOW);
+      holds.run('u2');
+      db.prepare("UPDATE users SET status = 'deactivated' WHERE id = 'u1'").run();
+
+      const asked = await running.requestRestore(name, {
+        requestedBy: { userId: 'u2', deviceId: 'd1' },
+        newDevice: null,
+      });
+
+      expect(asked).toEqual({ kind: 'leaves-no-owner' });
+      expect(logged).toContainEqual(expect.stringMatching(/no active user with the owner preset/));
+      await expect(readFile(path.join(dataDir, RESTORE_FILE))).rejects.toThrow(/ENOENT/);
+      expect(await namesInBackups()).toEqual([name]);
+    });
+
+    /** The database of a server in safe mode: an empty one in memory, as main.ts makes it. */
+    function emptyDatabase(): Sqlite {
+      const empty = openDatabase(':memory:');
+      applyMigrations(empty, planMigrations(empty, MIGRATIONS), NOW);
+      return empty;
+    }
+
+    const OFFICE = {
+      id: 'office',
+      kind: 'pc',
+      name: 'Office PC',
+      credentialHash: 'hash-office',
+      lastSeenAt: null,
+      createdAt: NOW,
+    } as const;
+
+    it('in safe mode, refuses such a backup too, as the damaged database passes on what changed since', async () => {
+      const name = await madeName(start().create());
+      await backups?.stop();
+      // Since: an owner added after the backup deactivated the one it knows; then the database was
+      // damaged, though it can still be read, and the server started in safe mode.
+      db.prepare(
+        "INSERT INTO users (id, workshop_id, login, display_name, password_hash, created_at, updated_at) VALUES ('u2', 'w1', 'second', 'Second Owner', 'not a real hash', ?, ?)",
+      ).run(NOW, NOW);
+      db.prepare(
+        "INSERT INTO user_permission_sets (workshop_id, user_id, permission_set_id) VALUES ('w1', 'u2', 'owner-set')",
+      ).run();
+      db.prepare("UPDATE users SET status = 'deactivated' WHERE id = 'u1'").run();
+      const empty = emptyDatabase();
+      try {
+        const safe = start({ db: empty, safeMode: true, restart: vi.fn<() => void>() });
+
+        const asked = await safe.requestRestore(name, { requestedBy: null, newDevice: OFFICE });
+
+        expect(asked).toEqual({ kind: 'leaves-no-owner' });
+        await safe.stop();
+      } finally {
+        empty.close();
+      }
+      await expect(readFile(path.join(dataDir, RESTORE_FILE))).rejects.toThrow(/ENOENT/);
+    });
+
+    it("in safe mode, takes such a backup when the damaged database can't be read, as the restore's finish can't read it either", async () => {
+      const name = await madeName(start().create());
+      await backups?.stop();
+      db.prepare("UPDATE users SET status = 'deactivated' WHERE id = 'u1'").run();
+      db.close();
+      await writeFile(path.join(dataDir, DATABASE_FILE), 'not a database');
+      db = emptyDatabase();
+      const safe = start({ safeMode: true, restart: vi.fn<() => void>() });
+
+      expect(await safe.requestRestore(name, { requestedBy: null, newDevice: OFFICE })).toEqual({
+        kind: 'requested',
+      });
+
+      expect(logged).toContainEqual(
+        expect.stringMatching(/^warn: The damaged database can't be read/),
+      );
+    });
+
     it('restarts by itself shortly should nothing else restart it, and only once', async () => {
       const restart = vi.fn<() => void>();
       const running = start({ restart, restartFallbackMs: 50 });
@@ -967,6 +1058,7 @@ describe('startBackups', { timeout: 30_000 }, () => {
         backup: 'motoservice-2026-12-30T00-00-00.000Z.tar.gz',
         outcome: 'restored',
         reason: null,
+        carryOver: 'carried-over',
       } as const;
 
       expect(start({ lastRestore }).status().lastRestore).toEqual({

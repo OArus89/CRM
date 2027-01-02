@@ -1,6 +1,6 @@
 # Glossary
 
-The Russian domain terms of the spec ([original](source/motoservice-prd-technical-spec-v1.md)), the English term these docs use for each, and the code name where one already exists. Code names come from the spec itself (the §10 tables, the status codes in §9.4, §9.10 and §9.11, the §11 operations), from CLAUDE.md and from [architecture](../architecture.md) §9. A dash means that no code name exists yet.
+The Russian domain terms of the spec ([original](source/motoservice-prd-technical-spec-v1.md)), the English term these docs use for each, and the code name where one already exists. Code names come from the spec itself (the §10 tables, the status codes in §9.4, §9.10 and §9.11, the §11 operations), from CLAUDE.md and from [architecture](../architecture.md) §9; where this edition's schema names a thing otherwise, as for users and permissions, the code name is the schema's, followed by the spec's. A dash means that no code name exists yet.
 
 ## Workshop and people
 
@@ -9,8 +9,8 @@ The Russian domain terms of the spec ([original](source/motoservice-prd-technica
 | мастерская | workshop | `workshops`; `workshop_id` on every business table |
 | направление (бизнеса) | business line: repair, maintenance and servicing, parts sales, vehicle sales, seasonal storage, tuning and modification, tire service | — |
 | сотрудник | staff member | — |
-| пользователь | user | `profiles` |
-| членство | membership | `workshop_members` |
+| пользователь | user | `users`, each of one workshop; the spec's `profiles` |
+| членство | membership | `users.workshop_id`; the spec's `workshop_members` |
 | владелец | owner (of the workshop) | — |
 | владелец продукта | product owner | — |
 | приёмщик/администратор | receptionist/administrator | — |
@@ -25,16 +25,16 @@ The Russian domain terms of the spec ([original](source/motoservice-prd-technica
 
 | Russian | English in these docs | Code name |
 |---|---|---|
-| роль/профиль | role/profile | `roles`, assigned through `member_roles` |
-| разрешение | permission | `permissions`, `role_permissions` |
-| набор разрешений | permission set | — |
+| роль/профиль | role/profile | a preset: `permission_sets.preset` (owner, receptionist, mechanic, seller, finance), given through `user_permission_sets`; the spec's `roles` and `member_roles` |
+| разрешение | permission | a code of the permission catalog (`packages/domain/src/permissions.ts`), listed for a set the workshop made in `permission_set_permissions`; the spec's `permissions` and `role_permissions` |
+| набор разрешений | permission set | `permission_sets`: a preset, or a set the workshop made |
 | права | rights, in §0 and in the §2 list of rights: view, create, edit, archive, post, close, view cost and finance data; permission(s) elsewhere | — |
 | вход, выход | sign-in, sign-out | — |
 | приглашение | invitation | — |
-| отключение пользователя | deactivating a user | — |
+| отключение пользователя | deactivating a user | `users.status` `deactivated` |
 | публичная регистрация | public registration | — |
 | восстановление пароля | password recovery | — |
-| сессия | session | — |
+| сессия | session | `sessions` |
 | аудит | audit; the audit log | `audit_log` |
 | журнал событий | event log | — |
 

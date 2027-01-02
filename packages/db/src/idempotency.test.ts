@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { recordAudit } from './audit.ts';
 import type { Sqlite } from './database.ts';
-import { IdempotencyKeyReusedError, postOnce, type Posting } from './idempotency.ts';
+import { IdempotencyKeyReusedError, postedResult, postOnce, type Posting } from './idempotency.ts';
 import { migratedDatabase } from './test-support.ts';
 
 /** A posting that leaves a trace to count: an audit entry. */
@@ -91,6 +91,23 @@ describe('postOnce', () => {
     expect(postOnce(db, request, () => payment(db, workshopId, 150_000))).toEqual({
       paymentId: 'payment-150000',
     });
+    expect(postings(db)).toBe(1);
+  });
+
+  it('tells a retry apart before it posts, as postOnce would answer it', () => {
+    const { db, workshopId } = migratedDatabase();
+    const request = posting(workshopId, { amount: 150_000 });
+
+    expect(postedResult(db, request)).toBeUndefined();
+    postOnce(db, request, () => payment(db, workshopId, 150_000));
+
+    expect(postedResult(db, request)).toEqual({ result: { paymentId: 'payment-150000' } });
+    expect(() => postedResult(db, posting(workshopId, { amount: 1 }))).toThrow(
+      IdempotencyKeyReusedError,
+    );
+    expect(() =>
+      postedResult(db, posting(workshopId, { amount: 150_000 }, 'register_payment', 'device-2')),
+    ).toThrow(IdempotencyKeyReusedError);
     expect(postings(db)).toBe(1);
   });
 

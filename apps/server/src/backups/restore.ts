@@ -1,4 +1,12 @@
-import { carryOverOf, finishRestore, isSetUp, type CarryOver } from '@motoservice/api';
+import {
+  carryOverOf,
+  finishRestore,
+  isSetUp,
+  leavesAnOwner,
+  type CarryOver,
+  type CarryOverOutcome,
+} from '@motoservice/api';
+import { RESTORE_CARRY_OVERS } from '@motoservice/contracts';
 import {
   closeDatabase,
   openDatabase,
@@ -124,6 +132,8 @@ const resultSchema = z.object({
   backup: backupName,
   outcome: z.enum(['restored', 'failed']),
   reason: z.enum(['failed']).nullable(),
+  // What became of the staff's accounts; a record from before there was any has none.
+  carryOver: z.enum(RESTORE_CARRY_OVERS).nullable().default(null),
 });
 
 export type RestoreResult = z.output<typeof resultSchema>;
@@ -134,8 +144,8 @@ export type RestoreLog = {
 };
 
 /**
- * Why a backup can't be restored: it fails its check, it was made before the setup, or the disk
- * has too little room to unpack it.
+ * Why a backup can't be restored: it fails its check, it was made before the setup, a newer server
+ * made it, the disk has too little room to unpack it, or it would leave the workshop no owner.
  */
 export class RestoreRefusal extends Error {
   readonly reason: RefusalReason;
@@ -160,11 +170,12 @@ export class RestoreUnderWay extends Error {
  * part happens here, while the server still serves, so that the start only renames: the launcher
  * gives a start 120 s, whatever the size of the backup. The backup is unpacked into backups/, once
  * its manifest shows the disk has room for it and MARGIN more, as the server goes on writing. It is
- * checked, and so that a restore never wipes the setup, one made before it is refused; then it is
- * written through to the disk before the request names it. A backup that can't be restored
- * throws a RestoreRefusal, and so does a disk that fills; what else goes wrong on the server throws
- * as it is. Either way nothing stays. Throws a RestoreUnderWay when a restore is already asked
- * for, or not yet settled.
+ * checked, and so that a restore never wipes the setup, one made before it is refused, as is one
+ * that would leave the workshop no active owner once what changed since carries over (decision 5
+ * of docs/modules/users.md); then it is written through to the disk before the request names it.
+ * A backup that can't be restored throws a RestoreRefusal, and so does a disk that fills; what else
+ * goes wrong on the server throws as it is. Either way nothing stays. Throws a RestoreUnderWay
+ * when a restore is already asked for, or not yet settled.
  */
 export async function requestRestore(
   dataDir: string,
@@ -174,6 +185,11 @@ export async function requestRestore(
     /** The bytes free on the disk that holds DIR. */
     readonly freeBytes: (dir: string) => Promise<number>;
     readonly margin: number;
+    /**
+     * What the database the restore would replace passes on as it is now (carryOverOf): the
+     * restore's finish reads it again, so that what changes after the request counts too.
+     */
+    readonly carryOver: () => CarryOver;
   },
 ): Promise<void> {
   if ((await readState(dataDir)) !== undefined) throw new RestoreUnderWay();
@@ -210,6 +226,13 @@ export async function requestRestore(
         'it was made before the setup was done, so it holds nothing of the workshop',
       );
     }
+    const requesterId = request.requestedBy?.userId ?? null;
+    if (!leavesAnOwnerIn(path.join(unpacked, DATABASE_ENTRY), options.carryOver(), requesterId)) {
+      throw new RestoreRefusal(
+        'leaves-no-owner',
+        'it would leave no active user with the owner preset once what changed since it was made carries over: every owner it knows has been deactivated, or has lost the preset, since, or it knows none',
+      );
+    }
     // Before any of it takes a name the server opens.
     await syncTree(unpacked);
     await syncToDisk(backupsDir);
@@ -226,7 +249,7 @@ export async function requestRestore(
   }
 }
 
-type RefusalReason = 'damaged' | 'before-setup' | 'too-new' | 'no-space';
+type RefusalReason = 'damaged' | 'before-setup' | 'too-new' | 'no-space' | 'leaves-no-owner';
 
 /** ERROR, as the refusal it makes: a damaged backup, or a full disk; anything else as it is. */
 function refusalOf(error: unknown): unknown {
@@ -314,40 +337,93 @@ export async function resumeRestore(options: {
 }
 
 /**
- * What the database a restore replaced had taken away, and the device that asked, as the restored
- * database is to keep it (CarryOver): read at the start that finishes the restore, so that what
- * changed after the request counts too. A database that can't be read, as a damaged one may be,
- * gives nothing, and says so.
+ * What the database a restore replaced had taken away, its staff's accounts, and the device that
+ * asked, as the restored database is to keep them (CarryOver): read at the start that finishes the
+ * restore, so that what changed after the request counts too. A database that can't be read, as a
+ * damaged one may be, gives nothing, and says so; one whose accounts alone can't be read still
+ * gives what it took away.
  */
 export async function readCarryOver(
   dataDir: string,
   state: RestoredState,
   log: RestoreLog,
 ): Promise<CarryOver> {
+  const file = replacedDatabaseOf(dataDir, state);
+  return (await exists(file)) ? carryOverIn(file, state, log) : nothingFor(state);
+}
+
+/** Where the database the restore STATE replaced was set aside. */
+function replacedDatabaseOf(dataDir: string, state: RestoredState): string {
+  return path.join(dataDir, BACKUPS_DIR, state.replaced, DATABASE_FILE);
+}
+
+/** What a database the restore STATE replaced passes on when it passes on nothing. */
+function nothingFor(state: RestoredState): CarryOver {
   // A PC that asked in place of a setup, or in safe mode, is new to the restored data: it pairs it.
-  const nothing: CarryOver = {
+  return {
     revokedDevices: [],
     deactivatedUsers: [],
     requestingDevice: state.newDevice,
+    accounts: null,
   };
-  const file = path.join(dataDir, BACKUPS_DIR, state.replaced, DATABASE_FILE);
-  if (!(await exists(file))) return nothing;
+}
+
+/** What the database in FILE, which the restore STATE replaced, passes on (readCarryOver). */
+function carryOverIn(file: string, state: RestoredState, log: RestoreLog): CarryOver {
   try {
-    // Read only, so that it stays as the restore set it aside, damaged or not, its WAL with it.
-    const db = openDatabaseToRead(file);
-    try {
-      const carryOver = carryOverOf(db, state.requestedBy?.deviceId ?? null);
-      return state.newDevice === null
-        ? carryOver
-        : { ...carryOver, requestingDevice: state.newDevice };
-    } finally {
-      db.close();
-    }
+    const carryOver = carryOverInFile(file, state.requestedBy?.deviceId ?? null, (error) => {
+      log.warn(
+        `The staff's accounts in the database the restore replaced can't be read, so their passwords, logins and permission sets stay as the backup gives them, while devices revoked and users deactivated since it was made stay so: ${messageOf(error)}`,
+      );
+    });
+    return state.newDevice === null
+      ? carryOver
+      : { ...carryOver, requestingDevice: state.newDevice };
   } catch (error) {
     log.warn(
-      `The database the restore replaced can't be read, so devices revoked and users deactivated since the backup was made keep what the backup gives them: ${messageOf(error)}`,
+      `The database the restore replaced can't be read, so devices revoked and users deactivated since the backup was made keep what the backup gives them, and so do the staff's passwords, logins and permission sets: ${messageOf(error)}`,
     );
-    return nothing;
+    return nothingFor(state);
+  }
+}
+
+/**
+ * What the database in FILE passes on (carryOverOf), for the device REQUESTING_DEVICE_ID. It is
+ * read only, so that it stays as it is, damaged or not, its WAL with it. Throws when it can't be
+ * read at all; should only the staff's accounts fail to read, UNREADABLE_ACCOUNTS hears why.
+ */
+function carryOverInFile(
+  file: string,
+  requestingDeviceId: string | null,
+  unreadableAccounts: (error: unknown) => void,
+): CarryOver {
+  const db = openDatabaseToRead(file);
+  try {
+    return carryOverOf(db, requestingDeviceId, unreadableAccounts);
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * What the damaged database of a server in safe mode, in DATA_DIR, would pass on to a backup
+ * restored in its place, as the restore's finish reads it once it is set aside (readCarryOver):
+ * for the request to check that the restore leaves an owner (requestRestore). One that can't be
+ * read passes nothing on, as the finish then finds too.
+ */
+export function carryOverOfDamaged(dataDir: string, log: RestoreLog): CarryOver {
+  const file = path.join(dataDir, DATABASE_FILE);
+  try {
+    return carryOverInFile(file, null, (error) => {
+      log.warn(
+        `The staff's accounts in the damaged database can't be read, so a backup restored in its place keeps its own: ${messageOf(error)}`,
+      );
+    });
+  } catch (error) {
+    log.warn(
+      `The damaged database can't be read, so a backup restored in its place is checked without what it would pass on, as the restore's finish can't read it either: ${messageOf(error)}`,
+    );
+    return { revokedDevices: [], deactivatedUsers: [], requestingDevice: null, accounts: null };
   }
 }
 
@@ -368,26 +444,47 @@ export async function finishRestoreAtStart(options: {
   readonly log: RestoreLog;
 }): Promise<RestoredState | undefined> {
   const { dataDir, state, log } = options;
-  const carryOver = await readCarryOver(dataDir, state, log);
-  finishRestore(options.database, {
+  // Asked before the finish, which waits for no file IO: it reads the database replaced only if
+  // it hasn't finished already.
+  const replaced = replacedDatabaseOf(dataDir, state);
+  const present = await exists(replaced);
+  const outcome = finishRestore(options.database, {
     backup: state.backup,
     restoredAt: state.restoredAt,
     requestedBy: state.requestedBy,
-    carryOver,
+    carryOver: () => (present ? carryOverIn(replaced, state, log) : nothingFor(state)),
+    carryOverFailed: (error) => {
+      log.warn(
+        `The staff's accounts couldn't be carried over into the restored database, so their passwords, logins and permission sets stay as the backup ${state.backup} gives them, while devices revoked and users deactivated since it was made stay so: ${messageOf(error)}`,
+      );
+    },
   });
-  await recordRestored(dataDir, state);
+  if (outcome === 'owners-kept') {
+    log.warn(
+      `Once what changed since the backup ${state.backup} was made carried over, no active owner was left, so its owners stay active, with the owner preset`,
+    );
+  }
+  await recordRestored(dataDir, state, outcome);
   if (!keptAtStart(options.launcher, options.version)) return state;
   await forgetRestore(dataDir, state, log);
   return undefined;
 }
 
-/** Says, once the restored database has finished it (finishRestore), that the restore succeeded. */
-export async function recordRestored(dataDir: string, state: RestoredState): Promise<void> {
+/**
+ * Says, once the restored database has finished it (finishRestore), that the restore succeeded,
+ * and what became of the staff's accounts: CARRY_OVER.
+ */
+export async function recordRestored(
+  dataDir: string,
+  state: RestoredState,
+  carryOver: CarryOverOutcome,
+): Promise<void> {
   await writeResult(dataDir, {
     at: state.restoredAt,
     backup: state.backup,
     outcome: 'restored',
     reason: null,
+    carryOver,
   });
 }
 
@@ -441,6 +538,7 @@ async function abandonRestore(dataDir: string, state: RestoredState, now: number
     backup: state.backup,
     outcome: 'failed',
     reason: 'failed',
+    carryOver: null,
   });
   await removeState(dataDir);
 }
@@ -567,6 +665,7 @@ async function fail(dataDir: string, state: Requested | Moving, now: number): Pr
     backup: state.backup,
     outcome: 'failed',
     reason: 'failed',
+    carryOver: null,
   });
   await removeState(dataDir);
   const backupsDir = path.join(dataDir, BACKUPS_DIR);
@@ -644,6 +743,20 @@ export function madeAfterSetup(file: string): boolean {
   const db = openDatabase(file);
   try {
     return isSetUp(db);
+  } finally {
+    closeDatabase(db);
+  }
+}
+
+/**
+ * Whether the database FILE, restored in place of the one whose CARRY_OVER it is, would leave the
+ * workshop an active user with the owner preset once what changed since carries over, the user
+ * REQUESTER_ID who asks keeping their access (leavesAnOwner).
+ */
+function leavesAnOwnerIn(file: string, carryOver: CarryOver, requesterId: string | null): boolean {
+  const db = openDatabase(file);
+  try {
+    return leavesAnOwner(db, carryOver, requesterId);
   } finally {
     closeDatabase(db);
   }

@@ -35,28 +35,12 @@ export interface Posting {
  * posted twice. A retry gets the result back from JSON, so it must be plain data.
  */
 export function postOnce<T>(db: Sqlite, posting: Posting, post: () => NotAPromise<T>): T {
-  const orm = ormOf(db);
-  const requestHash = createHash('sha256').update(canonicalJson(posting.request)).digest('hex');
+  const requestHash = hashOf(posting);
   return transaction<T>(db, () => {
-    const stored = orm
-      .select()
-      .from(operations)
-      .where(and(eq(operations.workshopId, posting.workshopId), eq(operations.key, posting.key)))
-      .get();
-    if (stored !== undefined) {
-      if (
-        stored.operation !== posting.operation ||
-        stored.requestHash !== requestHash ||
-        stored.deviceId !== posting.deviceId
-      ) {
-        throw new IdempotencyKeyReusedError(
-          `Idempotency-Key ${posting.key} was used for another request, or by another device`,
-        );
-      }
-      return JSON.parse(stored.result) as NotAPromise<T>;
-    }
+    const stored = storedFor<T>(db, posting, requestHash);
+    if (stored !== undefined) return stored.result;
     const result = post();
-    orm
+    ormOf(db)
       .insert(operations)
       .values({
         workshopId: posting.workshopId,
@@ -70,6 +54,49 @@ export function postOnce<T>(db: Sqlite, posting: Posting, post: () => NotAPromis
       .run();
     return result;
   });
+}
+
+/**
+ * The result stored for POSTING's Idempotency-Key, as a retry would get it from postOnce, in
+ * `result`; undefined when no posting with the key went through. A key used for another request or
+ * operation, or by another device, throws IdempotencyKeyReusedError, as postOnce does. For a use
+ * case that must tell a retry apart before work that can't run in a transaction, such as checking a
+ * password: postOnce still has the last word, since two requests with one key may run at once.
+ */
+export function postedResult<T>(
+  db: Sqlite,
+  posting: Posting,
+): { readonly result: NotAPromise<T> } | undefined {
+  return storedFor<T>(db, posting, hashOf(posting));
+}
+
+/** The SHA-256 of POSTING's request, as `operations` keeps it. */
+function hashOf(posting: Posting): string {
+  return createHash('sha256').update(canonicalJson(posting.request)).digest('hex');
+}
+
+/** What is stored for POSTING's key, whose request hashes to REQUEST_HASH (postedResult). */
+function storedFor<T>(
+  db: Sqlite,
+  posting: Posting,
+  requestHash: string,
+): { readonly result: NotAPromise<T> } | undefined {
+  const stored = ormOf(db)
+    .select()
+    .from(operations)
+    .where(and(eq(operations.workshopId, posting.workshopId), eq(operations.key, posting.key)))
+    .get();
+  if (stored === undefined) return undefined;
+  if (
+    stored.operation !== posting.operation ||
+    stored.requestHash !== requestHash ||
+    stored.deviceId !== posting.deviceId
+  ) {
+    throw new IdempotencyKeyReusedError(
+      `Idempotency-Key ${posting.key} was used for another request, or by another device`,
+    );
+  }
+  return { result: JSON.parse(stored.result) as NotAPromise<T> };
 }
 
 /** JSON with every object's keys in order, so that the same request always hashes the same. */

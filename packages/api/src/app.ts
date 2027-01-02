@@ -16,6 +16,7 @@ import type { ApiContext, ApiOptions } from './options.ts';
 import { enforceRouteAccess, safeModeGate, type RouteRecord } from './platform/access.ts';
 import { authenticate, DEFAULT_AUTH_SETTINGS } from './platform/auth/caller.ts';
 import { credentialsOf } from './platform/auth/credentials.ts';
+import { OwnPasswordLimit } from './platform/auth/own-password.ts';
 import { installErrorHandlers } from './platform/errors.ts';
 import { registerOpenApi } from './platform/openapi.ts';
 
@@ -57,6 +58,7 @@ export async function registerApi(
     db: options.database,
     clock: options.clock ?? Date.now,
     auth: { ...DEFAULT_AUTH_SETTINGS, ...options.auth },
+    ownPassword: new OwnPasswordLimit(),
     pairing: options.pairing ?? (() => undefined),
     backups: options.backups ?? (() => undefined),
     safeMode: options.safeMode ?? false,

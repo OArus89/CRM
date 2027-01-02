@@ -26,11 +26,13 @@ class MotoServiceApi(
     /**
      * Whether the server still waits for its setup, or runs in safe mode
      *
-     * needed is true until someone has chosen a password: a new server holds only the owner admin,
-     * whose password is admin, until that owner finishes the setup (POST /setup/finish). safeMode
-     * is true when the server found its database damaged as it started: it then serves none of the
-     * workshop's data, and every route answers SAFE_MODE but this one, GET /meta and GET
-     * /setup/backups, and, to a browser, signing in as admin and what restores a backup.
+     * needed is true until the setup is finished: a new server holds only the owner admin, whose
+     * password is admin, until that owner finishes the setup (POST /setup/finish). Once finished,
+     * it stays false, even when every user's password is a temporary one since, as after the owner
+     * reset them or a restore brought such passwords back. safeMode is true when the server found
+     * its database damaged as it started: it then serves none of the workshop's data, and every
+     * route answers SAFE_MODE but this one, GET /meta and GET /setup/backups, and, to a browser,
+     * signing in as admin and what restores a backup.
      *
      * `GET /api/v1/setup`
      */
@@ -64,10 +66,13 @@ class MotoServiceApi(
      * For the owner a new server made, signed in as admin with the password admin: the new
      * password, in place of that one, and the workshop's name and time zone, the owner's name and
      * the login they keep. The owner stays signed in on this PC, and their other sessions end,
-     * since the default password opened them. Once someone has chosen a password, the answer is
-     * ALREADY_SET_UP. A login another user has gets CONFLICT. While a backup is being restored in
-     * place of the setup (POST /setup/restore), or another request finishes it, the answer is
-     * SETUP_IN_PROGRESS. A server in safe mode answers SAFE_MODE: it only restores a backup.
+     * since the default password opened them. Once the setup is finished, the answer is
+     * ALREADY_SET_UP, also to a user with a temporary password the owner gave them, who changes it
+     * with POST /auth/change-password. Before then, a user who may not manage users (users.manage),
+     * who is no owner, gets FORBIDDEN. A login another user has gets CONFLICT. While a backup is
+     * being restored in place of the setup (POST /setup/restore), or another request finishes it,
+     * the answer is SETUP_IN_PROGRESS. A server in safe mode answers SAFE_MODE: it only restores a
+     * backup.
      *
      * `POST /api/v1/setup/finish`
      */
@@ -172,10 +177,11 @@ class MotoServiceApi(
      * counted with those typed to confirm a change to the owners or a restore; the current password
      * again gets SAME_PASSWORD. The user's other sessions end, and this one goes on; no device is
      * unpaired. The answer is the session, which no longer requires a password change. Posts once
-     * per Idempotency-Key: a retry after a lost answer gets the session as it is now, whatever the
-     * passwords. While the server waits for its setup, the answer is SETUP_REQUIRED: the owner a
-     * new server made chooses a password by finishing it (POST /setup/finish). A server in safe
-     * mode answers SAFE_MODE.
+     * per Idempotency-Key, which is the user's: a retry after a lost answer gets the session as it
+     * is now, whatever the passwords, and the same key from another user, as on a shared PC, gets
+     * IDEMPOTENCY_KEY_REUSED. While the server waits for its setup, the answer is SETUP_REQUIRED:
+     * the owner a new server made chooses a password by finishing it (POST /setup/finish). A server
+     * in safe mode answers SAFE_MODE.
      *
      * `POST /api/v1/auth/change-password`
      */

@@ -15,10 +15,10 @@ export const DEFAULT_OWNER_NAME = 'Admin';
 
 /**
  * Where the server is in its setup (architecture §6, First run):
- * - `needed`: nobody has chosen a password yet. The server holds only the owner it made with the
- *   default password (or no workshop at all, before its first start ends), and that owner must
- *   choose one;
- * - `done`: someone has.
+ * - `needed`: it was never finished. The server holds only the owner it made with the default
+ *   password (or no workshop at all, before its first start ends), and that owner must choose one
+ *   by finishing it;
+ * - `done`: it was (isSetUp).
  */
 export type SetupStage = 'needed' | 'done';
 
@@ -27,20 +27,38 @@ export function setupStage(db: Sqlite): SetupStage {
 }
 
 /**
- * Whether DB is of a server whose setup is done: someone chose a password. It reads a database of
- * any version, such as a backup's before its migrations run: one from before the default owner
- * (migration 0005) is set up once it holds a workshop, as a server then made one only as its owner
- * set it up.
+ * Whether DB is of a server whose setup is done (docs/modules/users.md, Data): a user has chosen a
+ * password, or the setup was finished, though every user may have a temporary password since, as
+ * after a restore that brings back passwords reset since. The owner who finished the setup either
+ * has a recovery code, as every server before #93 gave them, or the audit log records the finish.
+ * It reads a database of any version, such as a backup's before its migrations run, and checks
+ * each only where its column exists: one from before the default owner (migration 0005) is set up
+ * once it holds a workshop, as a server then made one only as its owner set it up.
  */
 export function isSetUp(db: Sqlite): boolean {
-  const columns = db
-    .prepare<[], { name: string }>("SELECT name FROM pragma_table_info('users')")
-    .all();
-  if (!columns.some(({ name }) => name === 'must_change_password')) {
+  const columns = new Set(
+    db
+      .prepare<[], { name: string }>("SELECT name FROM pragma_table_info('users')")
+      .all()
+      .map(({ name }) => name),
+  );
+  if (!columns.has('must_change_password')) {
     return db.prepare('SELECT 1 FROM workshops LIMIT 1').get() !== undefined;
   }
+  const holds = (query: string): boolean => db.prepare(query).get() !== undefined;
   return (
-    db.prepare('SELECT 1 FROM users WHERE must_change_password = 0 LIMIT 1').get() !== undefined
+    holds('SELECT 1 FROM users WHERE must_change_password = 0 LIMIT 1') ||
+    (columns.has('recovery_code_hash') &&
+      holds('SELECT 1 FROM users WHERE recovery_code_hash IS NOT NULL LIMIT 1')) ||
+    // By its entity, the workshop, through the audit index: GET /setup, which anyone may ask,
+    // never scans the log.
+    holds(
+      `SELECT 1 FROM workshops WHERE EXISTS (
+         SELECT 1 FROM audit_log
+         WHERE audit_log.workshop_id = workshops.id AND audit_log.entity_type = 'workshop'
+           AND audit_log.entity_id = workshops.id AND audit_log.action = 'setup.finished'
+       ) LIMIT 1`,
+    )
   );
 }
 
@@ -130,13 +148,16 @@ export type FinishedSetup =
   | { readonly kind: 'finished'; readonly caller: Caller }
   /** The setup is done, or the caller isn't the owner who must choose a password. */
   | { readonly kind: 'already-set-up' }
+  /** The caller may not manage users, as the owner the server made may: no owner at all. */
+  | { readonly kind: 'forbidden' }
   | { readonly kind: 'login-taken' };
 
 /**
  * Finishes the setup (AUTH-005, architecture §6, First run), in one transaction: CALLER, the owner
  * the server made, chooses their password, and names the workshop, its time zone and themselves,
  * and their login. Their other sessions end, since the default password opened them; the one they
- * finish it in goes on.
+ * finish it in goes on. A caller who may not manage users, such as a user with a temporary
+ * password the owner gave them, is no owner, and finishes nothing.
  */
 export async function finishSetup(
   db: Sqlite,
@@ -157,6 +178,7 @@ export async function finishSetup(
     if (setupStage(db) === 'done' || owner?.mustChangePassword !== true) {
       return { kind: 'already-set-up' };
     }
+    if (!caller.permissions.has('users.manage')) return { kind: 'forbidden' };
     const taken = orm
       .select({ id: users.id })
       .from(users)

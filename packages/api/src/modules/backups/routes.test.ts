@@ -41,6 +41,7 @@ const LAST_RESTORE: RestoreResult = {
   backupCreatedAt: OLDER.createdAt,
   outcome: 'failed',
   reason: 'failed',
+  carryOver: null,
 };
 
 let api: TestApi;
@@ -55,6 +56,8 @@ let restoreGate: (() => Promise<void>) | undefined;
 /** The restores asked for, as the service got them, and how often it was told to restart. */
 let restoreRequests: ({ name: string } & RestoreRequest)[];
 let restarts: number;
+/** The latest restore, as the server found it when it started. */
+let lastRestore: RestoreResult;
 
 /** A stand-in for the server's backups: NEWEST is in FOLDER, OLDER is listed but gone. */
 const backups: BackupService = {
@@ -62,7 +65,7 @@ const backups: BackupService = {
   status: () => ({
     lastFailure: { at: TEST_NOW - 60_000, reason: 'no-space' },
     retryAt: TEST_NOW + 3_600_000,
-    lastRestore: LAST_RESTORE,
+    lastRestore,
   }),
   schedule: { dailyHour: 3, keptDaily: 14, keptWeekly: 8 },
   create: () => Promise.resolve(outcome),
@@ -90,6 +93,7 @@ beforeEach(async () => {
   restoreGate = undefined;
   restoreRequests = [];
   restarts = 0;
+  lastRestore = LAST_RESTORE;
   api = await buildTestApi({ backups: () => (running ? backups : undefined) });
   const userId = await addUser(api.db, api.workshopId, { login: 'owner', presets: ['owner'] });
   const device = addDevice(api.db, api.workshopId);
@@ -141,8 +145,30 @@ describe('GET /api/v1/backups', () => {
         backupCreatedAt: OLDER.createdAt,
         outcome: 'failed',
         reason: 'failed',
+        carryOver: null,
       },
     });
+  });
+
+  it("says what became of the staff's passwords, logins and sets in the latest restore", async () => {
+    for (const carryOver of ['carried-over', 'not-carried-over', 'owners-kept'] as const) {
+      lastRestore = { ...LAST_RESTORE, outcome: 'restored', reason: null, carryOver };
+
+      const response = await api.app.inject({
+        method: 'GET',
+        url: '/api/v1/backups',
+        headers: owner.headers,
+      });
+
+      expect(response.json<BackupList>().lastRestore).toEqual({
+        at: LAST_RESTORE.at,
+        backupName: OLDER.name,
+        backupCreatedAt: OLDER.createdAt,
+        outcome: 'restored',
+        reason: null,
+        carryOver,
+      });
+    }
   });
 
   it('answers 503 while the backups are not running yet', async () => {
@@ -400,12 +426,32 @@ describe('POST /api/v1/backups/{name}/restore', () => {
     expect((await restore()).statusCode).toBe(202);
   });
 
+  it("counts wrong passwords together with those typed to change one's own (docs/modules/users.md)", async () => {
+    for (let i = 0; i < 4; i += 1) {
+      const change = await api.app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/change-password',
+        headers: { ...owner.headers, 'idempotency-key': `change-${i}` },
+        payload: { currentPassword: 'not the password', newPassword: 'New password 2027' },
+      });
+      expect(errorCode(change)).toBe('WRONG_PASSWORD');
+    }
+    expect(errorCode(await restore('not the password'))).toBe('WRONG_PASSWORD');
+
+    const refused = await restore();
+
+    expect(refused.statusCode).toBe(429);
+    expect(errorCode(refused)).toBe('RATE_LIMITED');
+    expect(restoreRequests).toEqual([]);
+  });
+
   it.each([
     [{ kind: 'not-found' }, 404, 'NOT_FOUND'],
     [{ kind: 'damaged' }, 422, 'BACKUP_DAMAGED'],
     [{ kind: 'before-setup' }, 422, 'BACKUP_BEFORE_SETUP'],
     [{ kind: 'too-new' }, 422, 'BACKUP_TOO_NEW'],
     [{ kind: 'no-space' }, 507, 'BACKUP_NO_SPACE'],
+    [{ kind: 'leaves-no-owner' }, 409, 'RESTORE_LEAVES_NO_OWNER'],
     [{ kind: 'pending' }, 409, 'CONFLICT'],
     [{ kind: 'stopped' }, 503, 'INTERNAL'],
     [{ kind: 'failed', error: new Error('The disk is full') }, 500, 'INTERNAL'],
