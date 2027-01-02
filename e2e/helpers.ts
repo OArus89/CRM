@@ -1,6 +1,6 @@
 // Page helpers the specs share.
 import { ru } from '@motoservice/i18n';
-import type { Page, Response } from '@playwright/test';
+import type { Locator, Page, Response } from '@playwright/test';
 import { narrow } from './fixtures.ts';
 
 /** The page's title: its one level-one heading. */
@@ -86,6 +86,27 @@ export async function holdAnswers(
   });
   return () => answeredOnce;
 }
+
+/**
+ * Fails the page's reads, its GET requests, of the addresses MATCHES picks, as a dropped
+ * connection fails them. Undo it with page.unroute.
+ */
+export async function failListReads(page: Page, matches: (url: URL) => boolean): Promise<void> {
+  await page.route(matches, (route) =>
+    route.request().method() === 'GET' ? route.abort('failed') : route.continue(),
+  );
+}
+
+/** The page reads again what it shows, as when the user comes back to its window. */
+export async function comeBack(page: Page): Promise<void> {
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+}
+
+/**
+ * The part of a list screen that holds SHOWN, its list of rows or the text that there are none:
+ * marked busy, and dimmed, while the server is asked for the rows (apps/web/src/lists).
+ */
+export const rowsArea = (shown: Locator): Locator => shown.locator('..');
 
 /**
  * Where the shell shows who is signed in, and the sign-out button: the sidebar, or on a narrow

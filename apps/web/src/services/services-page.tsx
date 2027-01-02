@@ -1,13 +1,14 @@
 import type { Service } from '@motoservice/contracts';
 import { nameKey, SERVICE_NAME_MAX_LENGTH } from '@motoservice/domain';
 import { ru } from '@motoservice/i18n';
-import { Alert, Button, buttonClasses, Checkbox, cn, Input, Select } from '@motoservice/ui';
+import { Alert, Button, buttonClasses, Checkbox, Input, Select } from '@motoservice/ui';
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Plus, Search } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { serviceCategoriesQuery, servicesQuery } from '../api/services.ts';
 import { useSignedIn } from '../auth/signed-in.ts';
+import { RowList } from '../lists/row-list.tsx';
 import { useSearchParams } from '../routes/route-params.ts';
 import { useSettled } from '../routes/use-settled.ts';
 import { priceWithUnit, workshopCurrency } from './service-text.ts';
@@ -149,29 +150,23 @@ function ServiceList({ currency }: { readonly currency: string }) {
         </label>
       </div>
       {services.data !== undefined ? (
-        <>
-          <Rows
-            services={services.data.pages.flatMap((page) => page.items)}
-            stale={services.isPlaceholderData}
-            currency={currency}
-          >
-            {asked !== '' || search.category !== undefined
+        <RowList
+          source={services}
+          text={text}
+          empty={
+            asked !== '' || search.category !== undefined
               ? text.notFound
               : archived
                 ? text.emptyArchive
-                : text.empty}
-          </Rows>
-          {services.isFetchNextPageError && <Alert variant="destructive">{text.loadFailed}</Alert>}
-          {services.hasNextPage && (
-            <Button
-              variant="outline"
-              disabled={services.isFetchingNextPage}
-              onClick={() => void services.fetchNextPage()}
-            >
-              {services.isFetchingNextPage ? ru.app.loading : text.more}
-            </Button>
-          )}
-        </>
+                : text.empty
+          }
+        >
+          {services.data.pages
+            .flatMap((page) => page.items)
+            .map((service) => (
+              <ServiceRow key={service.id} service={service} currency={currency} />
+            ))}
+        </RowList>
       ) : services.isError ? (
         <Alert variant="destructive" className="space-y-3">
           <p>{text.loadFailed}</p>
@@ -223,45 +218,29 @@ function CategoryFilter({
 }
 
 /**
- * The services found, or EMPTY's text when there are none. STALE ones were found for the search
- * before, and stay, dimmed, until the server answers this one. A row shows the name, the category
- * and the price with its unit in a line; at 360 px, as a card, the name above the other two.
+ * A service found, as a row of the list: the name, the category and the price with its unit in a
+ * line, priced in CURRENCY; at 360 px, as a card, the name above the other two.
  */
-function Rows({
-  services,
-  stale,
+function ServiceRow({
+  service,
   currency,
-  children: empty,
 }: {
-  readonly services: readonly Service[];
-  readonly stale: boolean;
+  readonly service: Service;
   readonly currency: string;
-  readonly children: string;
 }) {
-  if (services.length === 0) {
-    return <p className="text-sm text-muted-foreground">{stale ? ru.app.loading : empty}</p>;
-  }
   return (
-    <ul
-      aria-label={ru.app.services.listLabel}
-      aria-busy={stale}
-      className={cn('divide-y rounded-lg border bg-card transition-opacity', stale && 'opacity-60')}
-    >
-      {services.map((service) => (
-        <li key={service.id}>
-          <Link
-            to="/settings/services/$serviceId"
-            params={{ serviceId: service.id }}
-            className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-1 px-4 py-3 transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,12rem)_auto]"
-          >
-            <span className="col-span-2 font-medium break-words sm:col-span-1">{service.name}</span>
-            <span className="text-sm break-words text-muted-foreground">{service.category}</span>
-            <span className="text-right text-sm whitespace-nowrap">
-              {priceWithUnit(service, currency)}
-            </span>
-          </Link>
-        </li>
-      ))}
-    </ul>
+    <li>
+      <Link
+        to="/settings/services/$serviceId"
+        params={{ serviceId: service.id }}
+        className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-1 px-4 py-3 transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,12rem)_auto]"
+      >
+        <span className="col-span-2 font-medium break-words sm:col-span-1">{service.name}</span>
+        <span className="text-sm break-words text-muted-foreground">{service.category}</span>
+        <span className="text-right text-sm whitespace-nowrap">
+          {priceWithUnit(service, currency)}
+        </span>
+      </Link>
+    </li>
   );
 }

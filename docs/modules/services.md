@@ -136,6 +136,9 @@ New catalog codes in `packages/domain/src/permissions.ts`:
   - the button «Новая услуга», with `services.create`.
   - Rows show the name, the category, and the price with its unit, such as «1 500,00 ₽ / ч». A price of 0 shows «цена в заказе». At 360 px the rows become cards.
   - The search, the category and the archive switch stay in the address, so that Back from a service's page brings them back.
+  - While the list asks the server for its rows, for another search, after a change or on coming back to the window, the rows shown stay, dimmed, and they, or the text that there are none, are marked busy for screen readers.
+  - If reading them again fails, they stay, no longer dimmed, under «Не удалось загрузить прайс-лист заново. Возможно, он устарел.» with «Повторить», which says «Загрузка…» while it reads them again; a screen reader hears each failure anew. Below the rows, the same words and «Повторить» take the place of «Показать ещё» until the rows are read again. A retry that goes through takes the focus from the notice, which goes, to the list.
+  - «Показать ещё» and «Повторить» wait, while the rows are read, without being disabled, so that a keyboard on them keeps its place.
 - **The service page**, which a row opens:
   - with `services.edit`, the form; without it, the same fields, read-only;
   - «В архив», with `services.archive`, whether or not the user may edit.
@@ -149,6 +152,7 @@ New catalog codes in `packages/domain/src/permissions.ts`:
   - «Описание»;
   - «Сохранить» and «Отмена».
   - It works at 360 px, in one column.
+  - Saving with errors moves the focus to the first field that has one, «Название» too when the server finds the name taken.
   - A new service, once saved, opens its page in place of the form, so that Back leads to the list. A saved edit stays on the page, which says «Изменения сохранены.» until something is typed again. «Отмена» goes back to the list.
   - A unit whose code the client doesn't know shows as «ед.», and stays as it is unless the user picks another.
 - **Archiving asks first:** «Перенести услугу в архив? Её нельзя будет выбрать в заказ-наряде, а прежние заказы не изменятся.»

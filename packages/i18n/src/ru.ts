@@ -258,6 +258,11 @@ export const ru = {
       notFound: 'Никого не нашли.',
       more: 'Показать ещё',
       loadFailed: 'Не удалось загрузить клиентов.',
+      /**
+       * Above the rows, and by «Показать ещё», when reading them again failed: they stay, and may
+       * be out of date.
+       */
+      refreshFailed: 'Не удалось загрузить список клиентов заново. Возможно, он устарел.',
       retry: 'Повторить',
       organization: 'Организация',
       vehicleCount: {
@@ -349,6 +354,11 @@ export const ru = {
       notFound: 'Ничего не нашли.',
       more: 'Показать ещё',
       loadFailed: 'Не удалось загрузить технику.',
+      /**
+       * Above the rows, and by «Показать ещё», when reading them again failed: they stay, and may
+       * be out of date.
+       */
+      refreshFailed: 'Не удалось загрузить список техники заново. Возможно, он устарел.',
       retry: 'Повторить',
       /** A vehicle's title: its make and model, then its year, such as «Honda CB500X, 2021». */
       titleWithYear: '{title}, {year}',
@@ -520,6 +530,11 @@ export const ru = {
       notFound: 'Ничего не нашли.',
       more: 'Показать ещё',
       loadFailed: 'Не удалось загрузить прайс-лист.',
+      /**
+       * Above the rows, and by «Показать ещё», when reading them again failed: they stay, and may
+       * be out of date.
+       */
+      refreshFailed: 'Не удалось загрузить прайс-лист заново. Возможно, он устарел.',
       retry: 'Повторить',
       /** A price with its unit, kept on one line: «1 500,00 ₽ / ч». */
       priceWithUnit: '{price}\u00a0/\u00a0{unit}',

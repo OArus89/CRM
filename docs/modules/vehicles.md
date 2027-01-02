@@ -183,6 +183,9 @@ New catalog codes:
   - the switch «Архив»;
   - the button «Добавить технику».
   - Rows show the make, model and year, the VIN, the registration number, the client, and the newest reading. At 360 px the rows become cards.
+  - While the list asks the server for its rows, for another search, after a change or on coming back to the window, the rows shown stay, dimmed, and they, or the text that there are none, are marked busy for screen readers.
+  - If reading them again fails, they stay, no longer dimmed, under «Не удалось загрузить список техники заново. Возможно, он устарел.» with «Повторить», which says «Загрузка…» while it reads them again; a screen reader hears each failure anew. Below the rows, the same words and «Повторить» take the place of «Показать ещё» until the rows are read again. A retry that goes through takes the focus from the notice, which goes, to the list.
+  - «Показать ещё» and «Повторить» wait, while the rows are read, without being disabled, so that a keyboard on them keeps its place.
 - **The vehicle card:**
   - the title «Honda CB500X, 2021», then «Категория», «VIN/номер рамы», «Госномер», «Объём двигателя», «Цвет» and «Заметки»;
   - the client, as a link to its card.
@@ -203,6 +206,7 @@ New catalog codes:
   - Changing «Единицы пробега» after mileage readings asks for «Причина», and says «Прежние показания останутся в своих единицах». Without the permission: «Нет права менять единицы пробега, когда уже есть показания. Обратитесь к владельцу».
   - A client archived while the form is open: «Клиента перенесли в архив. Выберите другого или верните его из архива».
   - It works at 360 px, in one column.
+  - Saving with errors moves the focus to the first field that has one, «Причина» too when the server asks for it.
 - **The reading dialog:**
   - «Показание»: «Пробег» or «Моточасы»;
   - «Значение»;
@@ -211,6 +215,7 @@ New catalog codes:
   - A higher value than a later one: «Это больше следующего показания (12 345 км, 01.12.2026). Укажите причину».
   - Without the permission: «Нет права вносить такое показание. Обратитесь к владельцу».
   - A vehicle archived while the dialog is open: «Технику перенесли в архив. Сначала верните её».
+  - Saving with errors moves the focus to the first field that has one: «Значение», «Дата» or «Причина».
 - **Duplicate VIN:** «Техника с таким VIN уже есть», listing the matches with their clients and «в архиве» beside an archived one, «Открыть» on each, and «Всё равно сохранить».
 - **Scanning with a USB scanner:**
   - A scanned `MS1:vehicle:` label or VIN opens the vehicle, or lists the matches.

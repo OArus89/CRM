@@ -1,13 +1,14 @@
 import type { Client } from '@motoservice/contracts';
 import { CLIENT_NAME_MAX_LENGTH } from '@motoservice/domain';
 import { plural, ru } from '@motoservice/i18n';
-import { Alert, Button, buttonClasses, Checkbox, cn, Input } from '@motoservice/ui';
+import { Alert, Button, buttonClasses, Checkbox, Input } from '@motoservice/ui';
 import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Plus, Search } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { clientsQuery } from '../api/clients.ts';
 import { useSignedIn } from '../auth/signed-in.ts';
+import { RowList } from '../lists/row-list.tsx';
 import { useSearchParams } from '../routes/route-params.ts';
 import { useSettled } from '../routes/use-settled.ts';
 
@@ -130,24 +131,17 @@ function ClientList() {
         </label>
       </div>
       {clients.data !== undefined ? (
-        <>
-          <Rows
-            clients={clients.data.pages.flatMap((page) => page.items)}
-            stale={clients.isPlaceholderData}
-          >
-            {asked !== '' ? text.notFound : archived ? text.emptyArchive : text.empty}
-          </Rows>
-          {clients.isFetchNextPageError && <Alert variant="destructive">{text.loadFailed}</Alert>}
-          {clients.hasNextPage && (
-            <Button
-              variant="outline"
-              disabled={clients.isFetchingNextPage}
-              onClick={() => void clients.fetchNextPage()}
-            >
-              {clients.isFetchingNextPage ? ru.app.loading : text.more}
-            </Button>
-          )}
-        </>
+        <RowList
+          source={clients}
+          text={text}
+          empty={asked !== '' ? text.notFound : archived ? text.emptyArchive : text.empty}
+        >
+          {clients.data.pages
+            .flatMap((page) => page.items)
+            .map((client) => (
+              <ClientRow key={client.id} client={client} />
+            ))}
+        </RowList>
       ) : clients.isError ? (
         <Alert variant="destructive" className="space-y-3">
           <p>{text.loadFailed}</p>
@@ -163,51 +157,32 @@ function ClientList() {
 }
 
 /**
- * The clients found, or EMPTY's text when there are none. STALE ones were found for the search
- * before, and stay, dimmed, until the server answers this one.
+ * A client found, as a row of the list: the name, with a mark for an organization, the phone, and
+ * the number of vehicles. At 360 px its parts wrap into a card.
  */
-function Rows({
-  clients,
-  stale,
-  children: empty,
-}: {
-  readonly clients: readonly Client[];
-  readonly stale: boolean;
-  readonly children: string;
-}) {
-  if (clients.length === 0) {
-    return <p className="text-sm text-muted-foreground">{stale ? ru.app.loading : empty}</p>;
-  }
+function ClientRow({ client }: { readonly client: Client }) {
   return (
-    <ul
-      aria-label={ru.app.clients.listLabel}
-      aria-busy={stale}
-      className={cn('divide-y rounded-lg border bg-card transition-opacity', stale && 'opacity-60')}
-    >
-      {clients.map((client) => (
-        <li key={client.id}>
-          <Link
-            to="/clients/$clientId"
-            params={{ clientId: client.id }}
-            className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2"
-          >
-            <span className="flex min-w-0 flex-1 basis-56 flex-wrap items-center gap-x-2 font-medium">
-              <span className="min-w-0 break-words">{client.name}</span>
-              {client.type === 'organization' && (
-                <span className="rounded bg-accent px-1.5 py-0.5 text-xs font-normal text-accent-foreground">
-                  {ru.app.clients.organization}
-                </span>
-              )}
+    <li>
+      <Link
+        to="/clients/$clientId"
+        params={{ clientId: client.id }}
+        className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2"
+      >
+        <span className="flex min-w-0 flex-1 basis-56 flex-wrap items-center gap-x-2 font-medium">
+          <span className="min-w-0 break-words">{client.name}</span>
+          {client.type === 'organization' && (
+            <span className="rounded bg-accent px-1.5 py-0.5 text-xs font-normal text-accent-foreground">
+              {ru.app.clients.organization}
             </span>
-            {client.phone !== null && (
-              <span className="text-sm break-words text-muted-foreground">{client.phone}</span>
-            )}
-            <span className="text-sm text-muted-foreground">
-              {plural(client.vehicleCount, ru.app.clients.vehicleCount)}
-            </span>
-          </Link>
-        </li>
-      ))}
-    </ul>
+          )}
+        </span>
+        {client.phone !== null && (
+          <span className="text-sm break-words text-muted-foreground">{client.phone}</span>
+        )}
+        <span className="text-sm text-muted-foreground">
+          {plural(client.vehicleCount, ru.app.clients.vehicleCount)}
+        </span>
+      </Link>
+    </li>
   );
 }
