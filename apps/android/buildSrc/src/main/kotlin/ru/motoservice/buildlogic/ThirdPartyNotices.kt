@@ -54,11 +54,11 @@ abstract class ThirdPartyNotices : DefaultTask() {
     abstract val pomFiles: ListProperty<File>
 
     /**
-     * Whether each folder of [suppliedTexts] must be for a library of the variant: for the variant
-     * that ships (see [libraries]).
+     * Whether the variant ships: its notices must then be complete, and each folder of
+     * [suppliedTexts] for one of its libraries (see [libraries] and [noticesText]).
      */
     @get:Input
-    abstract val checksSuppliedTexts: Property<Boolean>
+    abstract val ships: Property<Boolean>
 
     /** apps/android/licences. */
     @get:InputDirectory
@@ -72,22 +72,23 @@ abstract class ThirdPartyNotices : DefaultTask() {
     fun write() {
         val poms = pomFiles.get().map { parsePom(it.readBytes()) }.associateBy { it.coordinates }
         val supplied = suppliedTexts.get().asFile
-        val libraries = libraries(artifactCoordinates.get().zip(artifactFiles.get()), poms, supplied, checksSuppliedTexts.get())
-        val text = noticesText(libraries, supplied.resolve(APACHE_TEXT).readText())
+        val libraries = libraries(artifactCoordinates.get().zip(artifactFiles.get()), poms, supplied, ships.get())
+        val text = noticesText(libraries, supplied.resolve(APACHE_TEXT).readText(), ships.get())
         outputDirectory.get().file(NOTICES_FILE).asFile.writeText(text)
     }
 }
 
 /**
  * Registers [ThirdPartyNotices] as [name], for the variant whose runtime classpath is [runtime], with
- * the texts [supplied] has, each of which must be for one of its libraries when [checksSupplied].
+ * the texts [supplied] has. When the variant [ships], its notices must be complete, and each text
+ * [supplied] has for one of its libraries.
  * The caller adds its output to the variant's assets.
  */
 fun Project.registerThirdPartyNotices(
     name: String,
     runtime: Configuration,
     supplied: Directory,
-    checksSupplied: Boolean,
+    ships: Boolean,
 ): TaskProvider<ThirdPartyNotices> {
     val artifacts = runtime.incoming.artifacts.resolvedArtifacts
     val handler = dependencies
@@ -96,7 +97,7 @@ fun Project.registerThirdPartyNotices(
         task.artifactFiles.set(artifacts.map { all -> all.map { it.file } })
         task.pomFiles.set(runtime.incoming.resolutionResult.rootComponent.map { pomsOf(handler, it) })
         task.suppliedTexts.set(supplied)
-        task.checksSuppliedTexts.set(checksSupplied)
+        task.ships.set(ships)
     }
 }
 

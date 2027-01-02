@@ -11,7 +11,7 @@ The app ships the licence texts of every library it is built with (#44). For eac
 - declares a licence the task doesn't know;
 - is under a licence whose text names its copyright holders, such as MIT or BSD, with no copy of that text, neither its own nor one supplied here.
 
-**The release build** also fails on a folder here that names none of its libraries, whose texts would otherwise go nowhere. A library's artifact can have a module name of its own: OkHttp's is `okhttp-android`, not `okhttp`, and the error names it. The debug build has more libraries, and some at other versions, so it takes the folders that match it and no more.
+**The release build** also fails on a folder here that names none of its libraries, whose texts would otherwise go nowhere. A library's artifact can have a module name of its own: OkHttp's is `okhttp-android`, not `okhttp`, and the error names it. The debug build has more libraries, and some at other versions, so it takes the folders that match it and no more, and doesn't fail on a library under MIT or BSD without its text.
 
 A library under the Apache License 2.0 that ships no copy of it points to `Apache-2.0.txt`, which ends the notices. Google's own terms, the ML Kit Terms of Service and the Android Software Development Kit License, are named with the address their POMs give.
 

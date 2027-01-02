@@ -56,7 +56,9 @@ fun archiveTexts(archive: File): ArchiveTexts {
             }
         }
     }
-    val own = files.filterKeys { isText(it) }.map { (name, bytes) -> NoticeText(name, bytes.decodeToString()) }
+    // Google's texts without their index can't be split, so they go along whole.
+    val loneGoogleTexts = files.keys.filter { it.substringAfterLast('/') == GOOGLE_TEXTS && it.removeSuffix(GOOGLE_TEXTS) + GOOGLE_INDEX !in files }
+    val own = files.filterKeys { isText(it) || it in loneGoogleTexts }.map { (name, bytes) -> NoticeText(name, bytes.decodeToString()) }
     val bundled =
         files.keys.filter { it.substringAfterLast('/') == GOOGLE_INDEX }.flatMap { index ->
             val folder = index.removeSuffix(GOOGLE_INDEX)

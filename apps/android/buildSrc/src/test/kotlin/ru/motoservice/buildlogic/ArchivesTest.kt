@@ -59,6 +59,10 @@ class ArchivesTest {
         assertEquals(listOf(NoticeText("First", "Licence d\u00e9j\u00e0 vue"), NoticeText("Second", "Second's text")), found.bundled)
         // Not a text of the library's own as well, though its name says third party.
         assertEquals(emptyList<NoticeText>(), found.own)
+        // Without its index, it can't be split: it goes along whole.
+        val lone = folder.newFile("lone.aar").withBytes(zip(mapOf("third_party_licenses.txt" to texts)))
+        assertEquals(listOf(NoticeText("third_party_licenses.txt", texts.decodeToString())), archiveTexts(lone).own)
+        assertEquals(emptyList<NoticeText>(), archiveTexts(lone).bundled)
     }
 
     @Test

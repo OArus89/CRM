@@ -28,15 +28,15 @@ data class Library(
  * [poms] and [supplied] (apps/android/licences) describe them. A library may come more than once,
  * with the same file or another. Fails on an artifact that isn't a Maven module's or has no POM.
  *
- * With [checksSupplied], for the variant that ships, also fails on a supplied folder that names no
- * library of [artifacts], since its texts would go nowhere without a word. Another variant may have
- * other libraries, or other versions of them, so it takes the folders that match and no more.
+ * When the variant [ships], also fails on a supplied folder that names no library of [artifacts],
+ * since its texts would go nowhere without a word. Another variant may have other libraries, or
+ * other versions of them, so it takes the folders that match and no more.
  */
 fun libraries(
     artifacts: List<Pair<String, File>>,
     poms: Map<String, Pom>,
     supplied: File,
-    checksSupplied: Boolean,
+    ships: Boolean,
 ): List<Library> {
     val problems = mutableListOf<String>()
     val libraries =
@@ -56,7 +56,7 @@ fun libraries(
                 texts.flatMap { it.bundled }.distinct(),
             )
         }
-    if (checksSupplied) problems += suppliedProblems(supplied, artifacts.map { it.first }.toSet())
+    if (ships) problems += suppliedProblems(supplied, artifacts.map { it.first }.toSet())
     if (problems.isNotEmpty()) throw GradleException(problems.joinToString("\n", "The app's licence notices can't be written:\n"))
     return libraries
 }
@@ -70,8 +70,9 @@ private fun suppliedProblems(
     coordinates: Set<String>,
 ): List<String> {
     val versions = coordinates.groupBy({ it.substringBeforeLast(':') }, { it.substringAfterLast(':') })
-    return supplied.listFiles().orEmpty().filter { it.isDirectory }.flatMap { group ->
-        group.listFiles().orEmpty().mapNotNull { folder ->
+    // In order of name, so that the message is the same on every file system.
+    return supplied.listFiles().orEmpty().filter { it.isDirectory }.sortedBy { it.name }.flatMap { group ->
+        group.listFiles().orEmpty().sortedBy { it.name }.mapNotNull { folder ->
             val path = "apps/android/licences/${group.name}/${folder.name}"
             val module = "${group.name}:${folder.name.substringBefore('@')}"
             val version = folder.name.substringAfter('@', "")
@@ -123,11 +124,14 @@ private fun suppliedTexts(
 /**
  * The notices file: each library with its licences and their texts, then the code Google's libraries
  * bundle, with its texts, then [apache], the Apache License 2.0. Fails on a library without a licence,
- * with one this build doesn't know, or under one whose text it lacks.
+ * or with one this build doesn't know. When the variant [ships], also fails on a library under a
+ * licence whose text it lacks: in another variant, that library may be at a version no supplied
+ * folder names (see [libraries]).
  */
 fun noticesText(
     libraries: List<Library>,
     apache: String,
+    ships: Boolean,
 ): String {
     val problems = mutableListOf<String>()
     val apacheWords = normalName(apache)
@@ -146,7 +150,7 @@ fun noticesText(
             }
             val known = licences.mapNotNull { it.second }.distinct()
             for (licence in known.filter { it.texts == Licence.Texts.OWN }) {
-                if (library.texts.none { isTextOf(licence, it.text) }) {
+                if (ships && library.texts.none { isTextOf(licence, it.text) }) {
                     problems += "${library.coordinates}: no copy of its ${licence.title}, with its copyright lines"
                 }
             }

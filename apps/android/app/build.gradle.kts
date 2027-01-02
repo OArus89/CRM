@@ -97,8 +97,9 @@ androidComponents {
                 "${variant.name}ThirdPartyNotices",
                 variant.runtimeConfiguration,
                 rootProject.layout.projectDirectory.dir("licences"),
-                // The release build ships: each supplied text must be for one of its libraries.
-                checksSupplied = variant.buildType == "release",
+                // The release build ships: its notices must be complete, and each supplied text
+                // for one of its libraries.
+                ships = variant.buildType == "release",
             )
         variant.sources.assets?.addGeneratedSourceDirectory(notices, ThirdPartyNotices::outputDirectory)
     }
