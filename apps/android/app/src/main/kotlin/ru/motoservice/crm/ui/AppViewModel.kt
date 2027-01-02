@@ -6,6 +6,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -14,20 +15,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ru.motoservice.crm.BuildConfig
 import ru.motoservice.crm.R
-import ru.motoservice.crm.account.ACCOUNT_KEY_ALIAS
-import ru.motoservice.crm.account.Account
 import ru.motoservice.crm.account.AccountOutcome
 import ru.motoservice.crm.account.AccountState
-import ru.motoservice.crm.account.DeviceSecrets
-import ru.motoservice.crm.account.KeystoreCipher
-import ru.motoservice.crm.account.PreferenceSlots
 import ru.motoservice.crm.account.VEHICLES_READ
 import ru.motoservice.crm.api.ApiException
 import ru.motoservice.crm.api.generated.Meta
 import ru.motoservice.crm.api.generated.ScanResolution
 import ru.motoservice.crm.api.generated.ScanResolveRequestInput
+import ru.motoservice.crm.appGraph
 import ru.motoservice.crm.pairing.PairedServer
-import ru.motoservice.crm.pairing.PairedServerStore
 import ru.motoservice.crm.pairing.PairingCode
 import ru.motoservice.crm.scan.ScannedCode
 import ru.motoservice.crm.scan.vehicleToOpen
@@ -73,6 +69,9 @@ sealed interface Screen {
 
     /** The app's version and the licences of its libraries (#44). */
     data object About : Plain
+
+    /** The unsent records of the user signed in: the upload queue's items (architecture §13). */
+    data object Uploads : Plain
 
     /**
      * What the scanned [code] resolved to. [request]: the token of the request the screen waits for,
@@ -161,8 +160,9 @@ data class UiState(
  * The state once the phone's account is [account]. When the owner revoked the phone or the server
  * ended the session, Home shows and says so, whatever was open; scanning, which needs someone
  * signed in, ends with any session, and so does what a scan opened, such as a vehicle's card with
- * its client. A vehicle's card shows only what the user may still see. An unpaired phone shows no
- * server, and a signed-in one no longer needs what Home said before.
+ * its client, and the list of the user's unsent records. A vehicle's card shows only what the user
+ * may still see. An unpaired phone shows no server, and a signed-in one no longer needs what Home
+ * said before.
  */
 fun UiState.withAccount(account: AccountState): UiState {
     val next =
@@ -172,10 +172,14 @@ fun UiState.withAccount(account: AccountState): UiState {
             is AccountState.SignedOut, AccountState.SecretsUnavailable -> copy(account = account)
         }
     val notice = accountNotice(account)
-    val scanning = next.screen is Screen.CodeScanner || next.screen is Screen.ScanResult || next.screen is Screen.VehicleCard
+    val needsUser =
+        next.screen is Screen.CodeScanner ||
+            next.screen is Screen.ScanResult ||
+            next.screen is Screen.VehicleCard ||
+            next.screen is Screen.Uploads
     return when {
         notice != null -> next.copy(screen = Screen.Home, notice = notice)
-        scanning && account !is AccountState.SignedIn -> next.copy(screen = Screen.Home)
+        needsUser && account !is AccountState.SignedIn -> next.copy(screen = Screen.Home)
         else -> next.copy(screen = next.screen.seenWith(next.permissions))
     }
 }
@@ -201,12 +205,8 @@ val Screen.backTo: Screen get() = (this as? Screen.VehicleCard)?.matches ?: Scre
 class AppViewModel(
     application: Application,
 ) : AndroidViewModel(application) {
-    private val account =
-        Account(
-            servers = PairedServerStore(application),
-            secrets = DeviceSecrets(PreferenceSlots(application), KeystoreCipher(ACCOUNT_KEY_ALIAS)),
-            wipeCache = { wipeCache(application.cacheDir, keep = setOf(AppUpdates.DOWNLOAD_DIRECTORY)) },
-        )
+    private val graph = appGraph(application)
+    private val account = graph.account
     private var connection: ServerConnection? = null
     private var pairing: Job? = null
     private val scans = AtomicLong()
@@ -223,32 +223,46 @@ class AppViewModel(
             onServerChanged = { refreshStatus(quietly = true) },
         )
 
-    /** Signing in and out, and reading the phone's secrets again; once they open, the phone connects as after a start. */
+    /**
+     * Signing in and out, and reading the phone's secrets again; once they open, the phone connects as
+     * after a start.
+     */
     val session =
-        SessionControls(viewModelScope, account, connection = { connection }, onSecretsRead = { connect(it, ServerStatus.Checking) })
+        SessionControls(
+            viewModelScope,
+            account,
+            connection = { connection },
+            uploads = graph.sessions,
+            onSecretsRead = { connect(it, ServerStatus.Checking) },
+        )
+
+    /** The unsent records of the upload queue. */
+    val uploads = UploadControls(viewModelScope, graph.uploads, account)
 
     /** The cards of scanned vehicles. */
     val vehicles = VehicleCards(viewModelScope, account, connection = { connection }, mutableState)
 
     init {
         viewModelScope.launch {
-            account.state.collect { account ->
-                if (account is AccountState.Unpaired) {
-                    connection = null
-                    updates.cancel()
-                    session.reset()
+            val server = graph.loadAccount()
+            // Only from the state just read on: the account outlives this screen state (AppGraph), and
+            // what it said before, such as that the owner revoked the phone, was another screen's to say.
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                account.state.collect { account ->
+                    if (account is AccountState.Unpaired) {
+                        connection = null
+                        updates.cancel()
+                        session.reset()
+                    }
+                    mutableState.update { it.withAccount(account) }
                 }
-                mutableState.update { it.withAccount(account) }
             }
-        }
-        viewModelScope.launch {
-            val server = account.load()
             if (server != null) connect(server, ServerStatus.Checking)
             mutableState.update { it.copy(loaded = true) }
         }
     }
 
-    /** Opens a scanner, or About. What Home last said goes, since the person has moved on. */
+    /** Opens a scanner, About, or the unsent records. What Home last said goes, since the person has moved on. */
     fun open(screen: Screen.Plain) = mutableState.update { it.copy(screen = screen, notice = null) }
 
     /**

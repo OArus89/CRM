@@ -208,6 +208,7 @@ class AccountDeviceTest {
             servers = PairedServerStore(context),
             secrets = DeviceSecrets(PreferenceSlots(context), KeystoreCipher(alias)),
             wipeCache = { cacheWipes++ },
+            dropUploads = { 0 },
         )
 
     private fun forgetAll() {

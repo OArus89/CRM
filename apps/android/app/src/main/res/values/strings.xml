@@ -26,6 +26,9 @@
     <string name="forget_title">Отключить телефон от сервера?</string>
     <string name="forget_text">Телефон забудет сервер, и вход на нём закончится. Чтобы подключить его снова, понадобится новый код от владельца.</string>
     <string name="forget_confirm">Отключить</string>
+    <string name="forget_text_uploads">На телефоне есть неотправленные записи: %1$s. Отключить телефон и удалить их?</string>
+    <string name="forget_text_uploads_others">На телефоне есть неотправленные записи: %1$s, в том числе других сотрудников. Отключить телефон и удалить их?</string>
+    <string name="forget_confirm_uploads">Отключить и удалить</string>
 
     <string name="pairing_progress">Подключаемся к серверу…</string>
     <string name="pairing_done">Телефон подключён. Войдите, чтобы начать работу.</string>
@@ -52,6 +55,8 @@
     <string name="device_name_button">Подключить</string>
 
     <string name="account_revoked">Телефон отключён от сервера мастерской. Чтобы работать на нём, попросите владельца подключить его снова.</string>
+    <string name="account_revoked_uploads">Телефон отключён от сервера мастерской. Чтобы работать на нём, попросите владельца подключить его снова. Неотправленные записи удалены: %1$s.</string>
+    <string name="account_unpaired_uploads">Телефон больше не подключён к серверу мастерской. Неотправленные записи удалены: %1$s.</string>
     <string name="account_session_ended">Сеанс закончился. Войдите снова.</string>
     <string name="account_secrets_unavailable">Телефон не смог открыть сохранённые ключи шифрования. Подключение к серверу сохранено. Нажмите «Повторить». Если не поможет, перезагрузите телефон, а если и это не поможет — отключите телефон от сервера и попросите у владельца новый код.</string>
     <string name="account_secrets_not_read">Не удалось открыть ключи. Попробуйте ещё раз или перезагрузите телефон.</string>
@@ -76,6 +81,30 @@
     <string name="signed_in_as">Вы вошли как %1$s.</string>
     <string name="sign_out_button">Выйти</string>
     <string name="sign_out_offline">Вы вышли на этом телефоне. Сервер недоступен, поэтому сеанс на нём закончится сам.</string>
+    <string name="sign_out_uploads">Ждут отправки: %1$s. Сохранить до вашего следующего входа на этом телефоне?</string>
+    <string name="sign_out_keep">Сохранить и выйти</string>
+    <string name="sign_out_delete">Удалить и выйти</string>
+    <plurals name="sign_out_delete_confirm">
+        <item quantity="one">Удалить %1$s неотправленную запись? Её не вернуть.</item>
+        <item quantity="few">Удалить %1$s неотправленные записи? Их не вернуть.</item>
+        <item quantity="many">Удалить %1$s неотправленных записей? Их не вернуть.</item>
+        <item quantity="other">Удалить %1$s неотправленной записи? Их не вернуть.</item>
+    </plurals>
+
+    <string name="uploads_title">Неотправленные записи</string>
+    <string name="uploads_open">Неотправленные записи: %1$s</string>
+    <string name="uploads_none">Неотправленных записей нет.</string>
+    <string name="uploads_record">Запись</string>
+    <string name="uploads_waiting">Ждёт отправки</string>
+    <string name="uploads_stuck">Не удаётся отправить</string>
+    <string name="uploads_refused">Не отправлено</string>
+    <string name="uploads_refused_forbidden">Нет права на это действие.</string>
+    <string name="uploads_refused_code">Сервер не принял запись (%1$s).</string>
+    <string name="uploads_unreadable">Телефон не может прочитать эту запись.</string>
+    <string name="uploads_retry">Повторить</string>
+    <string name="uploads_delete">Удалить</string>
+    <string name="uploads_not_changed">Не удалось изменить записи на телефоне. Попробуйте ещё раз.</string>
+    <string name="uploads_expired">Неотправленные записи удалены: прошло больше 7 дней.</string>
 
     <string name="scan_title_pairing">Наведите камеру на QR-код подключения</string>
     <string name="scan_title_code">Наведите камеру на код</string>

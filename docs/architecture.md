@@ -61,7 +61,7 @@ Related: [release-process.md](release-process.md) (Git, CI, canary and stable up
 - **TLS without settings:**
   - OkHttp trusts only the pinned workshop CA, received by scanning a pairing QR code.
   - Nothing is installed in Android settings.
-- **Uploads:** Room and WorkManager give a robust upload queue.
+- **Uploads:** WorkManager gives a robust upload queue (§13).
 - **Discovery:** DNS-SD finds the server again if its address changes.
 
 **Cost:**
@@ -671,12 +671,34 @@ Everything else stays in the web UI on PCs.
   - **Signing out** ends the session on the server, and forgets it on the phone even when no server answers. The session then expires on the server.
   - **«Отключить от сервера»** forgets the server and all the phone had from it, the upload queue included, and ends the session if the server answers. With items waiting, it asks first. The phone stays in the owner's list until the owner revokes it.
 - A Room cache for lists.
-- **Upload queue:**
-  - A WorkManager queue for photo uploads and postings, each carrying an idempotency key, so retries never double-post.
-  - Each item belongs to the user who made it, and is sent only under that user's session.
-  - **The one thing that outlives a session:** at sign-out the user keeps their waiting items for their next sign-in on the phone, or deletes them. Kept items still unsent 7 days after the sign-out are deleted.
-  - Its items are encrypted with an Android Keystore key, as the device credential is, in private storage that backups leave out.
-  - Its rules (retries, refusals, a stuck item) are in the [work orders](modules/work-orders.md) feature spec, under App.
+- **Upload queue** (`ru.motoservice.crm.uploads`):
+  - A queue of API requests for photo uploads and postings, each carrying the `Idempotency-Key` made with it, so retries never double-post.
+  - **Whose:** each item belongs to the user who made it, and is sent only under that user's session, once the server has named the user: after a restart the queue asks `GET /api/v1/auth/session` first. Another user signed in on the phone neither sees nor sends it.
+  - **Order:** the items of one group, such as a work order, go in the order made. Other groups, and items of no group, don't wait for them.
+  - **The one thing that outlives a session:** at sign-out the user keeps their waiting items for their next sign-in on the phone, or deletes them. Kept items still unsent 7 days after the sign-out are deleted, by a WorkManager work set for that time or at the next start, and that user's next sign-in says so.
+  - **Storage:** one JSON file in the app's `noBackupFilesDir`, which backups leave out, written whole to a file beside it that then takes its place, so the file always holds the queue as it was before a change or after it.
+    - Whose an item is and where it stands are in the clear, so the queue can be ordered and counted without opening anything.
+    - What an item sends, its key and its label are sealed with AES-256-GCM in the Android Keystore, with the item's id, owner, group and kind as the associated data.
+    - Room isn't used for it: it would bring an annotation processor for one small table, while the file needs none, and the queue's rules run in JVM unit tests.
+  - **Its own Keystore key** (`UPLOAD_KEY_ALIAS`), apart from the account's, which goes whenever the phone forgets its secrets. Dropping the queue deletes its key too, so a key that no longer works gives way to a new one.
+  - **Dropped with the pairing:** the server ties a key to the device, and a phone paired again is a new device. So every user's items go:
+    - on a revocation;
+    - on «Отключить от сервера»;
+    - on pairing anew;
+    - at a start that finds the pairing unreadable or incomplete.
+
+    The revocation's message, and the one after such a start, say how many items went.
+  - **While the Keystore fails to open the account's secrets** for the moment (#69), the queue stays as it is, and nothing is sent until they open.
+  - **Sending:**
+    - WorkManager runs one sending at a time. It runs again with exponential backoff from 30 seconds while something waits, and at once when an item is queued or retried, someone signs in, or a network comes back.
+    - It sets no network constraint: WorkManager's takes a network that reaches the internet, and the workshop's Wi-Fi may not. Without any network, nothing is tried and no try counts.
+  - **What the server's answer does:**
+    - Network errors, 5xx, 408 and 429 (not before its `Retry-After`) are failed tries. After 10, an item is stuck until the user retries it, with the same key.
+    - Any other 4xx refuses the item, with its code.
+    - 401 `UNAUTHENTICATED` ends the session, and the user's items wait for their next sign-in.
+    - 403 `PASSWORD_CHANGE_REQUIRED` pauses them until the user signs in again, or changes the password in the app, whose screen (#155) is to call `UploadSessions.resume()`. The pause is kept in memory only: after a restart the queue tries once more, and the server says so again.
+  - **On screen:** Home offers «Неотправленные записи: 3» while the user has any. The list shows each item as «Ждёт отправки», «Не удаётся отправить» or «Не отправлено», with «Повторить» for a stuck one and «Удалить» for a stuck or refused one.
+  - Its rules and texts are in the [work orders](modules/work-orders.md) feature spec, under App.
   - Apart from this queue, nothing is created offline in v1 (spec §1.3).
 
 **Look and language**

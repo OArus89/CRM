@@ -43,7 +43,7 @@ class VehicleCardsTest {
     private val mock = MockWebServer()
     private val secrets = DeviceSecrets(MemorySlots(), FakeCipher())
     private val servers = MemoryServers()
-    private val account = Account(servers, secrets, wipeCache = {}, io = Dispatchers.Unconfined)
+    private val account = Account(servers, secrets, wipeCache = {}, dropUploads = { 0 }, io = Dispatchers.Unconfined)
     private val matches = Screen.ScanResult(CODE, ScanOutcome.Resolved(ScanResolution("vin", listOf(HONDA, OLDER_HONDA))), request = 1)
     private val state = MutableStateFlow(UiState(loaded = true, screen = matches, account = signedIn(MECHANIC)))
     private var connection: ServerApi? = null
@@ -287,6 +287,6 @@ class VehicleCardsTest {
         /** The mechanic's preset: vehicles, but no clients. */
         val MECHANIC = setOf("scan.resolve", "vehicles.read")
 
-        fun signedIn(permissions: Set<String>) = AccountState.SignedIn(SignedInUser("Anna Petrova", permissions))
+        fun signedIn(permissions: Set<String>) = AccountState.SignedIn(SignedInUser("u1", "Anna Petrova", permissions))
     }
 }

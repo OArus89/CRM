@@ -23,13 +23,20 @@ sealed interface Notice {
     ) : Notice
 }
 
-/** Why Home shows on its own: the owner revoked the phone, or the server ended the session. */
-fun accountNotice(account: AccountState): Notice? =
-    when {
-        account is AccountState.Unpaired && account.revoked -> Notice.Text(R.string.account_revoked)
+/**
+ * Why Home shows on its own: the owner revoked the phone, its pairing no longer opened, or the
+ * server ended the session. With the pairing went every user's unsent records, which it counts.
+ */
+fun accountNotice(account: AccountState): Notice? {
+    val dropped = (account as? AccountState.Unpaired)?.droppedUploads?.takeIf { it > 0 }?.let { russianNumber(it.toLong()) }
+    return when {
+        account is AccountState.Unpaired && account.revoked ->
+            if (dropped == null) Notice.Text(R.string.account_revoked) else Notice.Text(R.string.account_revoked_uploads, dropped)
+        dropped != null -> Notice.Text(R.string.account_unpaired_uploads, dropped)
         account is AccountState.SignedOut && account.sessionEnded -> Notice.Text(R.string.account_session_ended)
         else -> null
     }
+}
 
 /** Why the first contact with the server a pairing QR code names failed; null if it didn't. */
 fun contactNotice(result: PairingResult): Notice? =

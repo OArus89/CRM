@@ -30,6 +30,10 @@ class AccountTest {
     private val secrets = DeviceSecrets(slots, cipher)
     private val servers = MemoryServers()
     private var cacheWipes = 0
+
+    // The upload queue, as the account sees it: how many records it holds, and how often it was dropped.
+    private var queued = 0
+    private var queueDrops = 0
     private val account = newAccount()
     private val paired =
         PairedServer(
@@ -117,7 +121,7 @@ class AccountTest {
         assertEquals(CREDENTIAL, request.headers[DEVICE_HEADER])
         assertNull(request.headers[SESSION_HEADER])
         assertEquals(TOKEN, secrets.sessionToken)
-        assertEquals(AccountState.SignedIn(SignedInUser("Anna Petrova", setOf("scan.resolve"))), account.state.value)
+        assertEquals(AccountState.SignedIn(SignedInUser("u1", "Anna Petrova", setOf("scan.resolve"))), account.state.value)
     }
 
     @Test
@@ -185,6 +189,46 @@ class AccountTest {
         assertNull(secrets.sessionToken)
         assertNull(servers.server)
         assertEquals(1, cacheWipes)
+    }
+
+    @Test
+    fun `a revoked phone drops every user's unsent records, and says how many`() {
+        signIn()
+        queued = 3
+        answer(401, error("DEVICE_NOT_PAIRED"))
+
+        assertThrows(ApiException::class.java) { runBlocking { account.call(server) { it.getSession() } } }
+
+        assertEquals(AccountState.Unpaired(revoked = true, droppedUploads = 3), account.state.value)
+        assertEquals(0, queued)
+    }
+
+    @Test
+    fun `an ended session keeps the unsent records, which wait for their users`() {
+        signIn()
+        val drops = queueDrops
+        queued = 2
+        answer(401, error("UNAUTHENTICATED"))
+
+        assertThrows(ApiException::class.java) { runBlocking { account.call(server) { it.getSession() } } }
+
+        assertEquals(AccountState.SignedOut(sessionEnded = true), account.state.value)
+        assertEquals(2, queued)
+        assertEquals(drops, queueDrops)
+    }
+
+    @Test
+    fun `a request made for one user is never sent under another's session`() {
+        signIn()
+        var sent: Map<String, String>? = null
+
+        assertThrows(SessionChangedException::class.java) { runBlocking { account.callAs("u2") { sent = it } } }
+        runBlocking { account.callAs("u1") { sent = it } }
+
+        assertEquals(TOKEN, sent?.get(SESSION_HEADER))
+        runBlocking { account.load() }
+        // After a restart, until the server says who is signed in, nothing is sent for anyone.
+        assertThrows(SessionChangedException::class.java) { runBlocking { account.callAs("u1") {} } }
     }
 
     @Test
@@ -302,6 +346,88 @@ class AccountTest {
         assertEquals(AccountState.Unpaired(), restarted.state.value)
         assertNull(servers.server)
         assertEquals(emptyMap<String, String>(), slots.values)
+    }
+
+    /**
+     * The server ties Idempotency-Keys to the device, and a phone paired again is a new one: a start
+     * that finds no pairing it can use drops what was queued under the old one, and says so.
+     */
+    @Test
+    fun `a start that finds the pairing unreadable or incomplete drops every user's unsent records`() {
+        signIn()
+        cipher.lostKey = true
+        queued = 2
+
+        val unreadable = newAccount()
+        assertNull(runBlocking { unreadable.load() })
+
+        assertEquals(AccountState.Unpaired(droppedUploads = 2), unreadable.state.value)
+        assertEquals(0, queued)
+
+        // A pairing left incomplete: a server, and no credential.
+        cipher.lostKey = false
+        servers.server = paired
+        queued = 1
+        val incomplete = newAccount()
+        assertNull(runBlocking { incomplete.load() })
+
+        assertEquals(AccountState.Unpaired(droppedUploads = 1), incomplete.state.value)
+        assertEquals(0, queued)
+        assertNull(servers.server)
+
+        // A phone never paired holds none, and says nothing.
+        val fresh = newAccount()
+        assertNull(runBlocking { fresh.load() })
+        assertEquals(AccountState.Unpaired(), fresh.state.value)
+    }
+
+    @Test
+    fun `pairing anew and disconnecting drop the unsent records, and say nothing`() {
+        queued = 1
+        pair()
+        assertEquals(0, queued)
+
+        queued = 4
+        runBlocking { account.forget(null) }
+
+        assertEquals(AccountState.Unpaired(), account.state.value)
+        assertEquals(0, queued)
+    }
+
+    /** A Keystore that fails for a moment makes no new device: what waits to go stays, as all the rest does (#69). */
+    @Test
+    fun `a Keystore that fails for a moment keeps every user's unsent records, and a key found gone drops them`() {
+        signIn()
+        queued = 3
+        val drops = queueDrops
+        cipher.failingOnce += "device_credential"
+        val failed = newAccount()
+
+        runBlocking { failed.load() }
+        cipher.failingOnce += "device_credential"
+        assertNull(runBlocking { failed.load(again = true) })
+
+        assertEquals(AccountState.SecretsUnavailable, failed.state.value)
+        assertEquals(3, queued)
+        assertEquals(drops, queueDrops)
+        cipher.lostKey = true
+        assertNull(runBlocking { failed.load(again = true) })
+        assertEquals(AccountState.Unpaired(droppedUploads = 3), failed.state.value)
+        assertEquals(0, queued)
+    }
+
+    @Test
+    fun `disconnecting a phone that failed to read its secrets drops the unsent records too`() {
+        signIn()
+        queued = 2
+        cipher.failingOnce += "device_credential"
+        val failed = newAccount()
+        runBlocking { failed.load() }
+
+        runBlocking { failed.forget(null) }
+
+        assertEquals(AccountState.Unpaired(), failed.state.value)
+        assertEquals(0, queued)
     }
 
     @Test
@@ -483,7 +609,7 @@ class AccountTest {
 
         runBlocking { restarted.checkSession(server) }
 
-        assertEquals(AccountState.SignedIn(SignedInUser("Anna Petrova", setOf("scan.resolve"))), restarted.state.value)
+        assertEquals(AccountState.SignedIn(SignedInUser("u1", "Anna Petrova", setOf("scan.resolve"))), restarted.state.value)
     }
 
     @Test
@@ -541,12 +667,22 @@ class AccountTest {
 
     @Test
     fun `only a user the server lets look codes up may scan, once the server has said who it is`() {
-        assertTrue(AccountState.SignedIn(SignedInUser("Anna Petrova", setOf("devices.manage", "scan.resolve"))).mayScan)
-        assertFalse(AccountState.SignedIn(SignedInUser("Anna Petrova", setOf("devices.manage"))).mayScan)
+        assertTrue(AccountState.SignedIn(SignedInUser("u1", "Anna Petrova", setOf("devices.manage", "scan.resolve"))).mayScan)
+        assertFalse(AccountState.SignedIn(SignedInUser("u1", "Anna Petrova", setOf("devices.manage"))).mayScan)
         assertFalse(AccountState.SignedIn(user = null).mayScan)
     }
 
-    private fun newAccount() = Account(servers, secrets, wipeCache = { cacheWipes++ }, io = Dispatchers.Unconfined)
+    private fun newAccount() =
+        Account(
+            servers,
+            secrets,
+            wipeCache = { cacheWipes++ },
+            dropUploads = {
+                queueDrops++
+                queued.also { queued = 0 }
+            },
+            io = Dispatchers.Unconfined,
+        )
 
     /** What Android's Keystore throws while its daemon restarts and the daemon's binder is null. */
     private fun daemonRestarting() =

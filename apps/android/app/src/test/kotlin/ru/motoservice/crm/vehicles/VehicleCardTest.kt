@@ -30,7 +30,7 @@ class VehicleCardTest {
     private val server = MockServer(mock)
     private val secrets = DeviceSecrets(MemorySlots(), FakeCipher())
     private val servers = MemoryServers()
-    private val account = Account(servers, secrets, wipeCache = {}, io = Dispatchers.Unconfined)
+    private val account = Account(servers, secrets, wipeCache = {}, dropUploads = { 0 }, io = Dispatchers.Unconfined)
 
     @Before
     fun start() {

@@ -21,9 +21,15 @@ import java.security.GeneralSecurityException
 
 /** Who this phone is to the server it is paired with. */
 sealed interface AccountState {
-    /** Not paired. [revoked]: because the owner revoked the phone, which the phone then says. */
+    /**
+     * Not paired. [revoked]: because the owner revoked the phone, which the phone then says.
+     * [droppedUploads]: the unsent records of the upload queue that went with the pairing, when the
+     * owner revoked it, or the phone found it unreadable or incomplete as it read it, which the phone
+     * says too.
+     */
     data class Unpaired(
         val revoked: Boolean = false,
+        val droppedUploads: Int = 0,
     ) : AccountState
 
     /** Paired, and no one is signed in. [sessionEnded]: because the server ended the session. */
@@ -55,6 +61,7 @@ sealed interface AccountState {
 
 /** The user signed in on this phone, as the server described them. */
 data class SignedInUser(
+    val id: String,
     val displayName: String,
     val permissions: Set<String>,
 )
@@ -84,12 +91,16 @@ sealed interface AccountOutcome {
  *   paired server and the local cache (CLAUDE.md, Android app);
  * - UNAUTHENTICATED, once the session ended: the session token and the local cache.
  *
- * What a request learns too late, after the phone paired or signed in anew, changes nothing.
+ * Every user's upload queue goes with the pairing, through [dropUploads], which returns how many items
+ * it held; it outlives a session ([ru.motoservice.crm.uploads.UploadQueue]). What a request learns
+ * too late, after the phone paired or signed in anew, changes nothing.
  */
+@Suppress("TooManyFunctions") // One lock guards the credential, the token and what an answer ends: each function takes it.
 class Account(
     private val servers: ServerStore,
     private val secrets: DeviceSecrets,
     private val wipeCache: () -> Unit,
+    private val dropUploads: () -> Int,
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val mutableState = MutableStateFlow<AccountState>(AccountState.Unpaired())
@@ -134,8 +145,11 @@ class Account(
                 }
             if (server == null || credential == null) {
                 forgetEach(io, secrets::forgetAll, servers::clear, wipeCache)
-                // Read again, it can find the pairing gone, as when the key is.
-                mutableState.value = AccountState.Unpaired()
+                // A phone paired again is a new device, whose Idempotency-Keys are new too: nothing
+                // queued before goes, and the phone says how much did. Read again, it can find the
+                // pairing gone, as when the key is.
+                val dropped = withContext(io) { dropped(dropUploads) }
+                mutableState.value = AccountState.Unpaired(droppedUploads = dropped)
                 return@withLock null
             }
             // Signed out, the phone holds no cache, whatever ended the session: a token that will
@@ -180,7 +194,7 @@ class Account(
             if (token == null) {
                 AccountOutcome.Refused(ApiException.INTERNAL)
             } else {
-                keepSession(token, SignedInUser(signedIn.user.displayName, signedIn.permissions.toSet()))
+                keepSession(token, SignedInUser(signedIn.user.id, signedIn.user.displayName, signedIn.permissions.toSet()))
             }
         } catch (error: ApiException) {
             AccountOutcome.Refused(error.code, error.retryAfterSeconds)
@@ -229,7 +243,8 @@ class Account(
             }
         changes.withLock {
             if (session != null && sent != null && token == sent) {
-                mutableState.value = AccountState.SignedIn(SignedInUser(session.user.displayName, session.permissions.toSet()))
+                val user = SignedInUser(session.user.id, session.user.displayName, session.permissions.toSet())
+                mutableState.value = AccountState.SignedIn(user)
             }
         }
     }
@@ -242,10 +257,35 @@ class Account(
     suspend fun <T> call(
         connection: ServerApi,
         request: suspend (MotoServiceApi) -> T,
+    ): T = send(Sent(credential, token)) { headers -> connection.call(headers, request) }
+
+    /**
+     * Runs [request] as [call] does, with the credentials it is to send, but only while the user
+     * [userId] is the one signed in, and the server has said so: a request made for that user alone,
+     * such as a queued one, whose author the server takes from the session. Under anyone else's
+     * session it is never sent.
+     *
+     * @throws SessionChangedException when [userId] isn't signed in, and nothing was sent.
+     */
+    suspend fun <T> callAs(
+        userId: String,
+        request: suspend (headers: Map<String, String>) -> T,
     ): T {
-        val sent = Sent(credential, token)
+        val sent =
+            changes.withLock {
+                val user = (mutableState.value as? AccountState.SignedIn)?.user
+                if (user?.id == userId && token != null) Sent(credential, token) else null
+            } ?: throw SessionChangedException()
+        return send(sent, request)
+    }
+
+    /** Runs [request] with the headers of [sent], and forgets what the answer says to before it reaches the caller. */
+    private suspend fun <T> send(
+        sent: Sent,
+        request: suspend (headers: Map<String, String>) -> T,
+    ): T {
         try {
-            return connection.call(sent.headers(), request)
+            return request(sent.headers())
         } catch (error: ApiException) {
             when (error.code) {
                 ApiException.DEVICE_NOT_PAIRED -> lose(sent, AccountState.Unpaired(revoked = true))
@@ -280,6 +320,8 @@ class Account(
     ): AccountOutcome =
         withContext(NonCancellable) {
             changes.withLock {
+                // Nothing queued for another pairing ever reaches this one.
+                forgetEach(io, { dropUploads() })
                 val kept =
                     stored(io) {
                         // The old key goes too, so that the credential is sealed with a new one.
@@ -335,12 +377,15 @@ class Account(
             if (!stillSo) return@withLock
             if (then is AccountState.Unpaired) credential = null
             token = null
-            if (then is AccountState.Unpaired) {
-                forgetEach(io, secrets::forgetAll, servers::clear, wipeCache)
-            } else {
-                forgetEach(io, secrets::forgetSession, wipeCache)
-            }
-            mutableState.value = then
+            mutableState.value =
+                if (then is AccountState.Unpaired) {
+                    forgetEach(io, secrets::forgetAll, servers::clear, wipeCache)
+                    val dropped = withContext(io) { dropped(dropUploads) }
+                    if (then.revoked) then.copy(droppedUploads = dropped) else then
+                } else {
+                    forgetEach(io, secrets::forgetSession, wipeCache)
+                    then
+                }
         }
     }
 
@@ -365,6 +410,14 @@ private suspend fun stored(
         }
     }
 
+/** What [drop] deleted: 0 when it couldn't, since the next start, which finds the phone unpaired, deletes it again. */
+private fun dropped(drop: () -> Int): Int =
+    try {
+        drop()
+    } catch (ignored: IOException) {
+        0
+    }
+
 /**
  * Runs each of [steps] on [io], the rest even when one fails, so that as much as can goes. What
  * stays of a pairing is forgotten at the next start, which finds it incomplete.
@@ -375,6 +428,9 @@ private suspend fun forgetEach(
 ) {
     for (step in steps) stored(io, step)
 }
+
+/** The user a request was made for isn't the one signed in on the phone: it went unsent. */
+class SessionChangedException : Exception("The user a request was made for isn't signed in")
 
 /** The credentials a request carried, to tell afterwards whether the phone still has them. */
 private class Sent(
