@@ -135,10 +135,12 @@ New catalog codes in `packages/domain/src/permissions.ts`:
   - the switch «Архив»;
   - the button «Новая услуга», with `services.create`.
   - Rows show the name, the category, and the price with its unit, such as «1 500,00 ₽ / ч». A price of 0 shows «цена в заказе». At 360 px the rows become cards.
+  - The search, the category and the archive switch stay in the address, so that Back from a service's page brings them back.
 - **The service page**, which a row opens:
   - with `services.edit`, the form; without it, the same fields, read-only;
   - «В архив», with `services.archive`, whether or not the user may edit.
   - An archived service says «Услуга в архиве» and offers only «Вернуть из архива».
+  - It reads the service each time it opens, and shows it only as that read found it, never as an earlier visit read it: a read that fails says «Не удалось загрузить услугу.», with «Повторить». Once the page shows it, nothing reads it again by itself, so that nothing moves under the form.
 - **The form, for creating and editing:**
   - «Название»;
   - «Категория», with the categories in use suggested, and the hint «Например: ТО, Двигатель, Шиномонтаж»;
@@ -147,14 +149,18 @@ New catalog codes in `packages/domain/src/permissions.ts`:
   - «Описание»;
   - «Сохранить» and «Отмена».
   - It works at 360 px, in one column.
+  - A new service, once saved, opens its page in place of the form, so that Back leads to the list. A saved edit stays on the page, which says «Изменения сохранены.» until something is typed again. «Отмена» goes back to the list.
+  - A unit whose code the client doesn't know shows as «ед.», and stays as it is unless the user picks another.
 - **Archiving asks first:** «Перенести услугу в архив? Её нельзя будет выбрать в заказ-наряде, а прежние заказы не изменятся.»
 - **Errors:**
-  - A price that isn't one, under «Цена»: «Цена — это рубли и копейки, например 1 500,50.»; a negative one: «Цена не может быть меньше нуля.»; one above the maximum: «Цена не может быть больше 99 999 999,99 ₽.»
+  - A price that isn't one, under «Цена»: «Цена — это рубли и копейки, например 1 500,50.»; a negative one: «Цена не может быть меньше нуля.»; one above the maximum: «Цена не может быть больше 99 999 999,99 ₽.», the maximum in the workshop's currency.
   - A name taken, under «Название»: «Такая услуга уже есть в этой категории.»
   - A restore into a clash: «Не удалось вернуть из архива: в этой категории уже есть действующая услуга с таким названием. Переименуйте её или перенесите в архив.»
   - A network error keeps what was typed, and says it can't tell whether the change was saved, with the clients' words: «Нет связи с сервером: неизвестно, сохранилось ли. Нажмите «Сохранить» ещё раз, ничего не меняя, — копии не будет.» Sent again unchanged, the input is a retry (Rules → Retries), so nothing is saved twice (spec §15 case 11).
   - A conflict: «Услугу уже изменили. Загрузите её заново и повторите правку.», with the button «Загрузить заново».
-  - An archived service: «Услуга в архиве. Верните её из архива, чтобы изменить.»
+  - An archived service: «Услуга в архиве. Верните её из архива, чтобы изменить.», with «Загрузить заново», which shows it archived, with «Вернуть из архива».
+  - A save that changes nothing still asks the server, sending the `version` alone (Rules → An edit that changes nothing). If the service changed meanwhile, even by the user's own save whose answer was lost, it gets the conflict; if it was archived meanwhile, «Услуга в архиве. Верните её из архива, чтобы изменить.» The form says «Изменения сохранены.» only once the server confirms (spec §15 case 11).
+- **Scanning:** the service page is a form, so a scan there offers what it found rather than leave the page and what was typed.
 - **The picker for work order lines** belongs to work orders. It searches `GET /api/v1/services` and shows each service's name, category and price.
 
 ## App
@@ -193,6 +199,7 @@ None in R1: the app shows a work order's lines with what they copied. If work or
 14. **The currency:** Given a workshop whose currency is RUB, then the session's `workshop.currency` is RUB.
 15. **Network error:** Given the server is unreachable when the form is saved, then the form keeps its input, never says it saved, and says it can't tell whether the change was saved (spec §15 case 11).
 16. **Another workshop:** Given a service of another workshop in the database, when a route names it in its path, then the answer is 404 `NOT_FOUND`, and it is never in a list or among the categories (spec §15 case 2).
+17. **A save without changes:** Given a service changed or archived since its page read it, even by the user's own save whose answer was lost, when the form is saved with nothing changed, then it sends the `version` alone, and shows the conflict or that the service is archived, never «Изменения сохранены.» (spec §15 case 11).
 
 ## Later
 
