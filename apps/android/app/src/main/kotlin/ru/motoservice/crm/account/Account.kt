@@ -35,11 +35,14 @@ sealed interface AccountState {
     data class SignedIn(
         val user: SignedInUser?,
     ) : AccountState {
+        /** What the user may do, once the server has said: the codes of packages/domain/src/permissions.ts. */
+        val permissions: Set<String>? get() = user?.permissions
+
         /**
          * Whether the user may look scanned codes up, once the server has said: the server refuses
          * anyone else all the same (scan.resolve, packages/domain/src/permissions.ts).
          */
-        val mayScan: Boolean get() = user?.permissions?.contains(SCAN_RESOLVE) == true
+        val mayScan: Boolean get() = permissions?.contains(SCAN_RESOLVE) == true
     }
 }
 
@@ -367,3 +370,9 @@ const val SESSION_HEADER = "X-Motoservice-Session"
 
 /** The permission to look scanned codes up. */
 private const val SCAN_RESOLVE = "scan.resolve"
+
+/** The permission to see vehicles, with their readings (docs/modules/vehicles.md). */
+const val VEHICLES_READ = "vehicles.read"
+
+/** The permission to see clients, their phones included (docs/modules/clients.md). */
+const val CLIENTS_READ = "clients.read"

@@ -27,8 +27,9 @@ import java.util.concurrent.TimeUnit
 
 /**
  * ML Kit's bundled model reads the codes the workshop meets (architecture §14, Testing): the
- * pairing QR code as the owner's screen draws it, workshop labels, part barcodes and VIN labels. The codes
- * are drawn here, then turned and shrunk the way a hand-held phone sees them.
+ * pairing QR code as the owner's screen draws it, workshop labels, part barcodes, and VIN labels,
+ * one of them as a label printer prints it. The codes come from test-fixtures/ or are drawn here,
+ * and most are also turned and shrunk the way a hand-held phone sees them.
  */
 @RunWith(AndroidJUnit4::class)
 class BarcodeDecodingTest {
@@ -58,6 +59,23 @@ class BarcodeDecodingTest {
             assertEquals(expected, barcode.rawValue)
             assertTrue(PairingCode.parse(expected) is PairingCode.Valid)
         }
+    }
+
+    /**
+     * A VIN label in Code 39, the symbology VIN labels use, as apps/server/src/barcode-fixtures.test.ts
+     * draws it: its VIN is the one a scan then looks up (docs/modules/vehicles.md, App).
+     *
+     * It is read as printed only. Turned and blurred as [handHeld] does it, ML Kit reads it one zero
+     * short, JH2PC40A0XM00001: it can drop a character from a run of like ones (it reads AAAAA as
+     * AAAA), the same way every time for the same picture, so ReadConfirmation can't tell. Real VIN
+     * stickers are checked on phones before each stable release (docs/release-process.md §7).
+     */
+    @Test
+    fun readsTheVinLabelFixture() {
+        val barcode = decode(fixtures.open("barcodes/vin-label-code39.png").use(BitmapFactory::decodeStream))
+
+        assertEquals(Barcode.FORMAT_CODE_39, barcode.format)
+        assertEquals(LABEL_VIN, barcode.rawValue)
     }
 
     @Test
@@ -138,6 +156,9 @@ class BarcodeDecodingTest {
     }
 
     private companion object {
+        /** The synthetic VIN of the VIN label fixture. */
+        const val LABEL_VIN = "JH2PC40A0XM000001"
+
         const val MODULE_PIXELS = 8
         const val QUIET_MODULES = 4
 

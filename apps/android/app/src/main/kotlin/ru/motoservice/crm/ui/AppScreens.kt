@@ -38,11 +38,17 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import ru.motoservice.crm.BuildConfig
 import ru.motoservice.crm.R
 import ru.motoservice.crm.account.AccountState
+import ru.motoservice.crm.api.generated.ScanMatch
+import ru.motoservice.crm.api.generated.ScanResolution
 import ru.motoservice.crm.pairing.PairedServer
 import ru.motoservice.crm.scan.BarcodeScanner
 import ru.motoservice.crm.scan.ScannedCode
+import ru.motoservice.crm.scan.VEHICLE
 import ru.motoservice.crm.scan.formatName
+import ru.motoservice.crm.scan.noMatchText
 import ru.motoservice.crm.update.UpdateState
+import ru.motoservice.crm.vehicles.VehicleCardScreen
+import ru.motoservice.crm.vehicles.dial
 
 /** Every screen of the app, switched by [AppViewModel.state]. */
 @Composable
@@ -50,7 +56,7 @@ fun MotoServiceApp(viewModel: AppViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val update by viewModel.updates.state.collectAsStateWithLifecycle()
     val session by viewModel.session.state.collectAsStateWithLifecycle()
-    if (state.screen != Screen.Home) BackHandler(onBack = viewModel::goHome)
+    if (state.screen != Screen.Home) BackHandler(onBack = viewModel::back)
     // Back in front: the server may have updated, or the person may have let the app install apps.
     LifecycleResumeEffect(viewModel) {
         viewModel.refreshStatus(quietly = true)
@@ -83,7 +89,26 @@ fun MotoServiceApp(viewModel: AppViewModel) {
                 ScannerScreen(R.string.scan_title_code, Barcode.FORMAT_ALL_FORMATS, viewModel::onCode, viewModel::goHome, modifier)
             Screen.Pairing -> Busy(R.string.pairing_progress, modifier)
             is Screen.DeviceName -> DeviceNameScreen(screen, viewModel::onDeviceName, viewModel::goHome, modifier)
-            is Screen.ScanResult -> ScanResultScreen(screen, viewModel, modifier)
+            is Screen.ScanResult ->
+                ScanResultScreen(
+                    screen,
+                    (state.account as? AccountState.SignedIn)?.permissions,
+                    viewModel.vehicles::open,
+                    { viewModel.open(Screen.CodeScanner) },
+                    viewModel::goHome,
+                    modifier,
+                )
+            is Screen.VehicleCard -> {
+                val context = LocalContext.current
+                VehicleCardScreen(
+                    screen.card,
+                    context::dial,
+                    viewModel.vehicles::retry,
+                    { viewModel.open(Screen.CodeScanner) },
+                    viewModel::back,
+                    modifier,
+                )
+            }
             Screen.About -> AboutScreen(viewModel::goHome, modifier)
         }
     }
@@ -187,10 +212,20 @@ private fun ScannerScreen(
     }
 }
 
+/**
+ * What a scanned code resolved to. Vehicles among the matches are listed to open, by the titles the
+ * server gave them; other records show their titles. [permissions]: the user's, once the server has
+ * said, which decide what a scan that found no vehicle says. Each event is a lambda of its own,
+ * as Compose hoists them: an object around them would say no more.
+ */
+@Suppress("LongParameterList")
 @Composable
-private fun ScanResultScreen(
+internal fun ScanResultScreen(
     screen: Screen.ScanResult,
-    viewModel: AppViewModel,
+    permissions: Set<String>?,
+    onVehicle: (ScanMatch) -> Unit,
+    onScanAgain: () -> Unit,
+    onBack: () -> Unit,
     modifier: Modifier,
 ) {
     Page(modifier) {
@@ -204,12 +239,7 @@ private fun ScanResultScreen(
                 CircularProgressIndicator()
                 Text(stringResource(R.string.result_resolving), style = MaterialTheme.typography.bodyLarge)
             }
-            is ScanOutcome.Resolved ->
-                if (outcome.resolution.matches.isEmpty()) {
-                    Text(stringResource(R.string.result_none), style = MaterialTheme.typography.bodyLarge)
-                } else {
-                    outcome.resolution.matches.forEach { Text(it.title, style = MaterialTheme.typography.bodyLarge) }
-                }
+            is ScanOutcome.Resolved -> Matches(screen.code, outcome.resolution, permissions, onVehicle)
             ScanOutcome.Forbidden -> Text(stringResource(R.string.result_forbidden), style = MaterialTheme.typography.bodyLarge)
             ScanOutcome.Unreachable ->
                 Text(
@@ -225,9 +255,32 @@ private fun ScanResultScreen(
                 )
         }
         Spacer(Modifier.weight(1f))
-        WideButton(R.string.result_scan_again, { viewModel.open(Screen.CodeScanner) })
-        WideButton(R.string.back, viewModel::goHome, primary = false)
+        WideButton(R.string.result_scan_again, onScanAgain)
+        WideButton(R.string.back, onBack, primary = false)
     }
+}
+
+/** The records a code matched: vehicles to open, then the rest; or what it means that there are none. */
+@Composable
+private fun Matches(
+    code: ScannedCode,
+    resolution: ScanResolution,
+    permissions: Set<String>?,
+    onVehicle: (ScanMatch) -> Unit,
+) {
+    if (resolution.matches.isEmpty()) {
+        Text(stringResource(noMatchText(code, resolution.kind, permissions)), style = MaterialTheme.typography.bodyLarge)
+        return
+    }
+    val (vehicles, others) = resolution.matches.partition { it.entity == VEHICLE }
+    if (vehicles.isNotEmpty()) {
+        val count = vehicles.size.toLong()
+        Text(russianPluralString(R.plurals.result_vehicles, count, russianNumber(count)), style = MaterialTheme.typography.titleMedium)
+        vehicles.forEach { match ->
+            OutlinedButton(onClick = { onVehicle(match) }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text(match.title) }
+        }
+    }
+    others.forEach { Text(it.title, style = MaterialTheme.typography.bodyLarge) }
 }
 
 @Composable
