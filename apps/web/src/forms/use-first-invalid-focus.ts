@@ -11,7 +11,7 @@ export function useFirstInvalidFocus() {
   // Counts the requests, each of which moves the focus once, after the render that shows its errors.
   const [requests, setRequests] = useState(0);
   // A layout effect runs before the effects that give the focus back to a button that a save
-  // disabled, once the save ends (service-form.tsx): those find it taken, and leave it.
+  // disabled, once the save ends (use-focus-kept.ts): those find it taken, and leave it.
   useLayoutEffect(() => {
     const shown = form.current;
     if (requests === 0 || shown === null) return;
