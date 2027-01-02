@@ -5,14 +5,16 @@ import {
   DatabaseBackup,
   Info,
   MonitorSmartphone,
+  Printer,
   ReceiptText,
   type LucideIcon,
 } from 'lucide-react';
 import { useSignedIn } from '../auth/signed-in.ts';
 
 /**
- * Settings: the pages the user may open, the price list among them (docs/modules/services.md, Web).
- * Users, roles and the workshop's settings come later (spec §4).
+ * Settings: the pages the user may open, the price list (docs/modules/services.md, Web) and the
+ * print details (docs/modules/work-orders.md, Web) among them. Users and roles come later
+ * (spec §4).
  */
 export function SettingsPage() {
   const { session } = useSignedIn();
@@ -26,6 +28,14 @@ export function SettingsPage() {
             icon={ReceiptText}
             title={ru.app.settings.services}
             hint={ru.app.settings.servicesHint}
+          />
+        )}
+        {session.permissions.includes('workshop.edit') && (
+          <SettingsLink
+            to="/settings/print-details"
+            icon={Printer}
+            title={ru.app.settings.printDetails}
+            hint={ru.app.settings.printDetailsHint}
           />
         )}
         {session.permissions.includes('devices.manage') && (
@@ -61,7 +71,12 @@ function SettingsLink({
   title,
   hint,
 }: {
-  readonly to: '/settings/services' | '/settings/devices' | '/settings/backups' | '/settings/about';
+  readonly to:
+    | '/settings/services'
+    | '/settings/print-details'
+    | '/settings/devices'
+    | '/settings/backups'
+    | '/settings/about';
   readonly icon: LucideIcon;
   readonly title: string;
   readonly hint: string;

@@ -5,18 +5,38 @@ import {
 } from '@motoservice/contracts';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { ApiContext } from '../../options.ts';
+import { callerOf } from '../../platform/access.ts';
 import { ApiError } from '../../platform/errors.ts';
+import {
+  getWorkshopSettings,
+  updateWorkshopSettings,
+  type Outcome,
+  type Refusal,
+} from './workshop.ts';
 
-/** What a route answers until its use case lands (#163). */
-function notYet(): never {
-  throw new ApiError('NOT_IMPLEMENTED', 501, 'Not implemented yet (#163)');
+/** The error a refusal of a use case answers. */
+function refusalError(refusal: Refusal): ApiError {
+  switch (refusal.kind) {
+    case 'conflict':
+      return new ApiError(
+        'CONFLICT',
+        409,
+        "The workshop's settings changed since they were read; read them again",
+      );
+  }
+}
+
+/** What a use case did, or the error its refusal answers. */
+function answer<T>(outcome: Outcome<T>): T {
+  if (outcome.kind !== 'done') throw refusalError(outcome);
+  return outcome.value;
 }
 
 /**
  * The workshop's own settings (docs/modules/work-orders.md, decision 9): so far the print details,
  * which the printed documents carry under its name, and which only the owner changes.
  */
-export const workshopRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
+export const workshopRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clock }) => {
   app.route({
     method: 'GET',
     url: '/workshop',
@@ -28,7 +48,7 @@ export const workshopRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       tags: ['workshop'],
       response: { 200: workshopSettings, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request) => getWorkshopSettings(db, callerOf(request).workshopId),
   });
 
   app.route({
@@ -44,7 +64,8 @@ export const workshopRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       body: updateWorkshopSettingsRequest,
       response: { 200: workshopSettings, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request) =>
+      answer(updateWorkshopSettings(db, callerOf(request), request.body, clock())),
   });
 
   return Promise.resolve();

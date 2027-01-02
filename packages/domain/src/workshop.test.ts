@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { lineCount } from './workshop.ts';
+import { lineCount, normalizeLineBreaks } from './workshop.ts';
+
+describe('normalizeLineBreaks', () => {
+  it('writes each line break as \\n, whatever ends the line', () => {
+    expect(normalizeLineBreaks('Main street 1\r\nPhone\rTax number\nBank')).toBe(
+      'Main street 1\nPhone\nTax number\nBank',
+    );
+    expect(normalizeLineBreaks('\r\n\r\n')).toBe('\n\n');
+    // A lone \r ends a line of its own, before \r\n as after \n.
+    expect(normalizeLineBreaks('a\r\r\nb\n\rc')).toBe('a\n\nb\n\nc');
+    expect(normalizeLineBreaks('Main street 1')).toBe('Main street 1');
+  });
+});
 
 describe('lineCount', () => {
   it('counts the lines of the print details, whatever ends them', () => {

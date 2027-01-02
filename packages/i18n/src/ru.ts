@@ -63,6 +63,8 @@ export const ru = {
       backupsHint: 'Ежедневные копии данных мастерской: состояние, скачивание и восстановление',
       services: 'Прайс-лист',
       servicesHint: 'Услуги мастерской и их цены',
+      printDetails: 'Реквизиты для печати',
+      printDetailsHint: 'Адрес, телефон и ИНН в шапке печатных документов',
     },
     /**
      * Settings → Backups (architecture §15): the server's backups, one made now, downloads, and
@@ -595,6 +597,29 @@ export const ru = {
         unreachable: 'Нет связи с сервером. Попробуйте снова.',
         failed: 'Не удалось перенести услугу в архив. Попробуйте снова.',
       },
+    },
+    /**
+     * Settings → the print details (docs/modules/work-orders.md, Web; decision 9): the text the
+     * printed documents carry under the workshop's name, which only the owner changes.
+     */
+    printDetails: {
+      heading: 'Реквизиты для печати',
+      noPermission: 'У вас нет права изменять реквизиты для печати.',
+      loadFailed: 'Не удалось загрузить реквизиты.',
+      retry: 'Повторить',
+      field: 'Реквизиты',
+      hint: 'Адрес, телефон, ИНН — так, как их печатать в шапке документов',
+      /** {length} and {lines} are the limits: «Не больше 1 000 символов и 10 строк.» */
+      tooLong: 'Не больше {length} символов и {lines} строк.',
+      save: 'Сохранить',
+      saving: 'Сохраняем…',
+      saved: 'Изменения сохранены.',
+      /** In the clients' words: sent again unchanged, the save is a retry, never saved twice. */
+      unreachable:
+        'Нет связи с сервером: неизвестно, сохранилось ли. Нажмите «Сохранить» ещё раз, ничего не меняя, — копии не будет.',
+      failed: 'Не удалось сохранить из-за ошибки на сервере. Попробуйте снова.',
+      conflict: 'Реквизиты уже изменили. Загрузите их заново и повторите правку.',
+      reload: 'Загрузить заново',
     },
     /**
      * The names of the codes of the permission catalog (packages/domain, permissions.ts), by area,

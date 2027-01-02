@@ -10,6 +10,15 @@ export const PRINT_DETAILS_MAX_LENGTH = 1000;
 export const PRINT_DETAILS_MAX_LINES = 10;
 
 /**
+ * TEXT with each line break written as \n, as the workshop keeps its print details: \r\n, which
+ * Windows writes, and a lone \r each end one line, so they count, and compare, as the one
+ * character they print as.
+ */
+export function normalizeLineBreaks(text: string): string {
+  return text.replace(/\r\n?/g, '\n');
+}
+
+/**
  * How many lines TEXT takes, leaving out the blank lines it starts or ends with, which print as
  * nothing: `a\r\nb\n` takes 2, and a blank text 0.
  */
