@@ -114,6 +114,20 @@ data class BackupRestore(
 )
 
 @Serializable
+data class ChangePasswordRequestInput(
+    /**
+     * The caller's password as it is, such as the temporary one: WRONG_PASSWORD otherwise, and
+     * RATE_LIMITED after too many wrong ones
+     */
+    val currentPassword: String,
+    /**
+     * The password to sign in with from now on, of 8 to 1024 characters. The current one again gets
+     * SAME_PASSWORD
+     */
+    val newPassword: String,
+)
+
+@Serializable
 data class Client(
     val id: String,
     /**
@@ -260,6 +274,39 @@ data class CreateServiceRequestInput(
 )
 
 @Serializable
+data class CreateUserRequestInput(
+    /**
+     * What the user signs in with: letters of any script, digits, and . _ - @, with no spaces;
+     * anything else gets VALIDATION_FAILED. The server keeps it in lowercase, and signing in
+     * ignores case. No two users of the workshop share one, deactivated ones included: LOGIN_TAKEN
+     */
+    val login: String,
+    /**
+     * How MotoService names the user, on one line, such as Ivan Petrov: in work orders and logs,
+     * and beside the login in lists. It needn't be unique
+     */
+    val displayName: String,
+    /**
+     * The permission sets the user holds, as GET /permission-sets lists them: 1 to 10, without
+     * repeats, or VALIDATION_FAILED. The user may do whatever any of them allows. An id that names
+     * none of the workshop's sets gets PERMISSION_SET_NOT_FOUND
+     */
+    val permissionSetIds: List<String>,
+    /**
+     * A temporary password, of 8 to 1024 characters: the user signs in with it, and must then
+     * choose their own (POST /auth/change-password). No answer carries it
+     */
+    val password: String,
+    /**
+     * The caller's own password, which confirms a change to who the active owners are, or to an
+     * owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a
+     * wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't
+     * need it ignores it
+     */
+    val callerPassword: String? = null,
+)
+
+@Serializable
 data class CreateVehicleRequestInput(
     /**
      * The active client the vehicle belongs to
@@ -367,9 +414,11 @@ data class ApiError(
          * WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, SAFE_MODE, NOT_FOUND,
          * CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED,
          * BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_EXISTS, WRONG_PASSWORD,
-         * POSSIBLE_DUPLICATE, IDEMPOTENCY_KEY_REUSED, CLIENT_NOT_FOUND, CLIENT_ARCHIVED,
-         * VEHICLE_ARCHIVED, REASON_REQUIRED, READING_DATE_IN_FUTURE, SERVICE_NAME_TAKEN,
-         * SERVICE_ARCHIVED, NOT_IMPLEMENTED, INTERNAL
+         * PASSWORD_CONFIRMATION_REQUIRED, SAME_PASSWORD, SETUP_REQUIRED, LOGIN_TAKEN, LAST_OWNER,
+         * OWN_ACCOUNT, PERMISSION_SET_NOT_FOUND, RESTORE_LEAVES_NO_OWNER, POSSIBLE_DUPLICATE,
+         * IDEMPOTENCY_KEY_REUSED, CLIENT_NOT_FOUND, CLIENT_ARCHIVED, VEHICLE_ARCHIVED,
+         * REASON_REQUIRED, READING_DATE_IN_FUTURE, SERVICE_NAME_TAKEN, SERVICE_ARCHIVED,
+         * NOT_IMPLEMENTED, INTERNAL
          */
         val code: String,
         /**
@@ -481,12 +530,81 @@ data class PairingCodeRequestInput(
 )
 
 @Serializable
+data class PermissionSet(
+    val id: String,
+    /**
+     * The preset the set is, such as owner, receptionist, mechanic, seller, finance, which a client
+     * names from its string catalog; null for a set the workshop made. A client shows a preset it
+     * doesn't know as a permission set in general
+     */
+    val preset: String?,
+    /**
+     * The name of a set the workshop made; null for a preset
+     */
+    val name: String?,
+    /**
+     * The permission codes the set gives, such as clients.read: a preset's as the running release
+     * defines them, so that a release that adds codes extends every holder, and a set the workshop
+     * made those it was given that the running release knows
+     */
+    val permissions: List<String>,
+    /**
+     * The users who hold the set, deactivated ones included, in name order
+     */
+    val holders: List<PermissionSetHolder>,
+    /**
+     * The version to send back with a change to a set the workshop made
+     */
+    val version: Long,
+)
+
+@Serializable
+data class PermissionSetHolder(
+    val id: String,
+    val displayName: String,
+    /**
+     * active or deactivated. A deactivated user can't sign in, and every record that names them
+     * keeps doing so. A client treats a status it doesn't know like deactivated
+     */
+    val status: String,
+)
+
+@Serializable
+data class PermissionSetList(
+    /**
+     * The sets a user can be given: the presets first, in the catalog's order, then those the
+     * workshop made, by name
+     */
+    val sets: List<PermissionSet>,
+)
+
+@Serializable
 data class ReadingHistory(
     /**
      * Every reading of the vehicle, newest first: by date, and by entry within a date, each with
      * its unit
      */
     val readings: List<VehicleReading>,
+)
+
+@Serializable
+data class ResetPasswordRequestInput(
+    /**
+     * The version of the user as the client read it: an older one gets CONFLICT
+     */
+    val version: Long,
+    /**
+     * A temporary password, of 8 to 1024 characters: the user signs in with it, and must then
+     * choose their own (POST /auth/change-password). No answer carries it
+     */
+    val password: String,
+    /**
+     * The caller's own password, which confirms a change to who the active owners are, or to an
+     * owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a
+     * wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't
+     * need it ignores it
+     */
+    val callerPassword: String? = null,
 )
 
 @Serializable
@@ -616,7 +734,7 @@ data class ServicePage(
 
 @Serializable
 data class Session(
-    val user: User,
+    val user: SessionUser,
     /**
      * The workshop signed in to; older servers send none
      */
@@ -631,22 +749,25 @@ data class Session(
      */
     val expiresAt: Long,
     /**
-     * Whether the user must choose a new password before anything else: the owner a new server
-     * makes with the default password, until they finish the setup (POST /setup/finish). Until then
-     * every other route answers PASSWORD_CHANGE_REQUIRED. Older servers send none.
+     * Whether the user must choose a new password before anything else: a user with the temporary
+     * password the owner gave them, as they added them or reset their password, until they choose
+     * their own (POST /auth/change-password); or the owner a new server makes with the default
+     * password, until they finish the setup (POST /setup/finish). Until then every route that is
+     * neither public nor needed to choose one, such as the session and signing out, answers
+     * PASSWORD_CHANGE_REQUIRED. Older servers send none.
      */
     val passwordChangeRequired: Boolean? = null,
-) {
-    @Serializable
-    data class User(
-        val id: String,
-        /**
-         * As the server keeps it: in lowercase
-         */
-        val login: String,
-        val displayName: String,
-    )
-}
+)
+
+@Serializable
+data class SessionUser(
+    val id: String,
+    /**
+     * As the server keeps it: in lowercase
+     */
+    val login: String,
+    val displayName: String,
+)
 
 @Serializable
 data class SessionWorkshop(
@@ -779,7 +900,7 @@ data class SetupRestoreRequestInput(
 
 @Serializable
 data class SetupResult(
-    val user: User,
+    val user: SessionUser,
     /**
      * The workshop signed in to; older servers send none
      */
@@ -794,9 +915,12 @@ data class SetupResult(
      */
     val expiresAt: Long,
     /**
-     * Whether the user must choose a new password before anything else: the owner a new server
-     * makes with the default password, until they finish the setup (POST /setup/finish). Until then
-     * every other route answers PASSWORD_CHANGE_REQUIRED. Older servers send none.
+     * Whether the user must choose a new password before anything else: a user with the temporary
+     * password the owner gave them, as they added them or reset their password, until they choose
+     * their own (POST /auth/change-password); or the owner a new server makes with the default
+     * password, until they finish the setup (POST /setup/finish). Until then every route that is
+     * neither public nor needed to choose one, such as the session and signing out, answers
+     * PASSWORD_CHANGE_REQUIRED. Older servers send none.
      */
     val passwordChangeRequired: Boolean? = null,
     /**
@@ -804,17 +928,7 @@ data class SetupResult(
      * POST /setup, so no answer carries one.
      */
     val recoveryCode: String,
-) {
-    @Serializable
-    data class User(
-        val id: String,
-        /**
-         * As the server keeps it: in lowercase
-         */
-        val login: String,
-        val displayName: String,
-    )
-}
+)
 
 @Serializable
 data class SetupState(
@@ -844,7 +958,7 @@ data class SignInRequestInput(
 
 @Serializable
 data class SignInResult(
-    val user: User,
+    val user: SessionUser,
     /**
      * The workshop signed in to; older servers send none
      */
@@ -859,9 +973,12 @@ data class SignInResult(
      */
     val expiresAt: Long,
     /**
-     * Whether the user must choose a new password before anything else: the owner a new server
-     * makes with the default password, until they finish the setup (POST /setup/finish). Until then
-     * every other route answers PASSWORD_CHANGE_REQUIRED. Older servers send none.
+     * Whether the user must choose a new password before anything else: a user with the temporary
+     * password the owner gave them, as they added them or reset their password, until they choose
+     * their own (POST /auth/change-password); or the owner a new server makes with the default
+     * password, until they finish the setup (POST /setup/finish). Until then every route that is
+     * neither public nor needed to choose one, such as the session and signing out, answers
+     * PASSWORD_CHANGE_REQUIRED. Older servers send none.
      */
     val passwordChangeRequired: Boolean? = null,
     /**
@@ -870,17 +987,7 @@ data class SignInResult(
      * as a cookie instead.
      */
     val token: String? = null,
-) {
-    @Serializable
-    data class User(
-        val id: String,
-        /**
-         * As the server keeps it: in lowercase
-         */
-        val login: String,
-        val displayName: String,
-    )
-}
+)
 
 @Serializable
 data class UpdateClientRequestInput(
@@ -961,6 +1068,38 @@ data class UpdateServiceRequestInput(
 )
 
 @Serializable
+data class UpdateUserRequestInput(
+    /**
+     * The version of the user as the client read it: an older one gets CONFLICT
+     */
+    val version: Long,
+    /**
+     * How MotoService names the user, on one line, such as Ivan Petrov: in work orders and logs,
+     * and beside the login in lists. It needn't be unique
+     */
+    val displayName: String? = null,
+    /**
+     * What the user signs in with: letters of any script, digits, and . _ - @, with no spaces;
+     * anything else gets VALIDATION_FAILED. The server keeps it in lowercase, and signing in
+     * ignores case. No two users of the workshop share one, deactivated ones included: LOGIN_TAKEN
+     */
+    val login: String? = null,
+    /**
+     * The permission sets the user holds, as GET /permission-sets lists them: 1 to 10, without
+     * repeats, or VALIDATION_FAILED. The user may do whatever any of them allows. An id that names
+     * none of the workshop's sets gets PERMISSION_SET_NOT_FOUND
+     */
+    val permissionSetIds: List<String>? = null,
+    /**
+     * The caller's own password, which confirms a change to who the active owners are, or to an
+     * owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a
+     * wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't
+     * need it ignores it
+     */
+    val callerPassword: String? = null,
+)
+
+@Serializable
 data class UpdateVehicleRequestInput(
     /**
      * The version of the vehicle as the client read it: an older one gets CONFLICT
@@ -1034,6 +1173,159 @@ data class UploadedBackup(
      * that made it gave it
      */
     val backup: Backup,
+)
+
+@Serializable
+data class User(
+    val id: String,
+    /**
+     * As the server keeps it: in lowercase
+     */
+    val login: String,
+    val displayName: String,
+    /**
+     * active or deactivated. A deactivated user can't sign in, and every record that names them
+     * keeps doing so. A client treats a status it doesn't know like deactivated
+     */
+    val status: String,
+    /**
+     * The sets the user holds, in the order GET /permission-sets lists them
+     */
+    val permissionSets: List<UserPermissionSet>,
+    /**
+     * Whether the user still has a temporary password, such as the one the owner gave them, which
+     * they must change as they next sign in
+     */
+    val mustChangePassword: Boolean,
+    /**
+     * When the user last signed in, in epoch milliseconds: when their newest session began; null
+     * until they first sign in
+     */
+    val lastSignInAt: Long?,
+    /**
+     * The version to send back with a change
+     */
+    val version: Long,
+    /**
+     * When the user last used MotoService, in epoch milliseconds, to the minute or so; null until
+     * they first sign in
+     */
+    val lastSeenAt: Long?,
+    /**
+     * The user's live sessions, the newest first: those not ended, within their time limits
+     */
+    val sessions: List<UserSession>,
+    /**
+     * When the user was added, in epoch milliseconds
+     */
+    val createdAt: Long,
+    /**
+     * When they last changed, in epoch milliseconds
+     */
+    val updatedAt: Long,
+)
+
+@Serializable
+data class UserList(
+    /**
+     * The active users, or the deactivated ones, in name order: a workshop has tens at most, so the
+     * list comes whole
+     */
+    val users: List<UserSummary>,
+)
+
+@Serializable
+data class UserPermissionSet(
+    val id: String,
+    /**
+     * The preset the set is, such as owner, receptionist, mechanic, seller, finance, which a client
+     * names from its string catalog; null for a set the workshop made. A client shows a preset it
+     * doesn't know as a permission set in general
+     */
+    val preset: String?,
+    /**
+     * The name of a set the workshop made; null for a preset
+     */
+    val name: String?,
+)
+
+@Serializable
+data class UserSession(
+    val id: String,
+    val device: UserSessionDevice,
+    /**
+     * When the user signed in, in epoch milliseconds
+     */
+    val signedInAt: Long,
+    /**
+     * When the session was last used, in epoch milliseconds, to the minute or so
+     */
+    val lastSeenAt: Long,
+    /**
+     * Whether it is the session that sent the request
+     */
+    val current: Boolean,
+)
+
+@Serializable
+data class UserSessionDevice(
+    val id: String,
+    /**
+     * pc or phone
+     */
+    val kind: String,
+    /**
+     * As the devices list names it, such as Chrome · Windows
+     */
+    val name: String,
+)
+
+@Serializable
+data class UserStatusRequestInput(
+    /**
+     * The version of the user as the client read it: an older one gets CONFLICT
+     */
+    val version: Long,
+    /**
+     * The caller's own password, which confirms a change to who the active owners are, or to an
+     * owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a
+     * wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't
+     * need it ignores it
+     */
+    val callerPassword: String? = null,
+)
+
+@Serializable
+data class UserSummary(
+    val id: String,
+    /**
+     * As the server keeps it: in lowercase
+     */
+    val login: String,
+    val displayName: String,
+    /**
+     * active or deactivated. A deactivated user can't sign in, and every record that names them
+     * keeps doing so. A client treats a status it doesn't know like deactivated
+     */
+    val status: String,
+    /**
+     * The sets the user holds, in the order GET /permission-sets lists them
+     */
+    val permissionSets: List<UserPermissionSet>,
+    /**
+     * Whether the user still has a temporary password, such as the one the owner gave them, which
+     * they must change as they next sign in
+     */
+    val mustChangePassword: Boolean,
+    /**
+     * When the user last signed in, in epoch milliseconds: when their newest session began; null
+     * until they first sign in
+     */
+    val lastSignInAt: Long?,
+    /**
+     * The version to send back with a change
+     */
+    val version: Long,
 )
 
 @Serializable

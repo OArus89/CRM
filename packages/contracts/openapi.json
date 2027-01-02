@@ -27,6 +27,27 @@
           "password"
         ]
       },
+      "ChangePasswordRequestInput": {
+        "type": "object",
+        "properties": {
+          "currentPassword": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "The caller's password as it is, such as the temporary one: WRONG_PASSWORD otherwise, and RATE_LIMITED after too many wrong ones"
+          },
+          "newPassword": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 1024,
+            "description": "The password to sign in with from now on, of 8 to 1024 characters. The current one again gets SAME_PASSWORD"
+          }
+        },
+        "required": [
+          "currentPassword",
+          "newPassword"
+        ]
+      },
       "RestoreBackupRequestInput": {
         "type": "object",
         "properties": {
@@ -538,6 +559,142 @@
           "backup"
         ]
       },
+      "CreateUserRequestInput": {
+        "type": "object",
+        "properties": {
+          "login": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "What the user signs in with: letters of any script, digits, and . _ - @, with no spaces; anything else gets VALIDATION_FAILED. The server keeps it in lowercase, and signing in ignores case. No two users of the workshop share one, deactivated ones included: LOGIN_TAKEN"
+          },
+          "displayName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "How MotoService names the user, on one line, such as Ivan Petrov: in work orders and logs, and beside the login in lists. It needn't be unique"
+          },
+          "permissionSetIds": {
+            "minItems": 1,
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "description": "The permission sets the user holds, as GET /permission-sets lists them: 1 to 10, without repeats, or VALIDATION_FAILED. The user may do whatever any of them allows. An id that names none of the workshop's sets gets PERMISSION_SET_NOT_FOUND"
+          },
+          "password": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 1024,
+            "description": "A temporary password, of 8 to 1024 characters: the user signs in with it, and must then choose their own (POST /auth/change-password). No answer carries it"
+          },
+          "callerPassword": {
+            "description": "The caller's own password, which confirms a change to who the active owners are, or to an owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't need it ignores it",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "required": [
+          "login",
+          "displayName",
+          "permissionSetIds",
+          "password"
+        ]
+      },
+      "UpdateUserRequestInput": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The version of the user as the client read it: an older one gets CONFLICT"
+          },
+          "displayName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "How MotoService names the user, on one line, such as Ivan Petrov: in work orders and logs, and beside the login in lists. It needn't be unique"
+          },
+          "login": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "What the user signs in with: letters of any script, digits, and . _ - @, with no spaces; anything else gets VALIDATION_FAILED. The server keeps it in lowercase, and signing in ignores case. No two users of the workshop share one, deactivated ones included: LOGIN_TAKEN"
+          },
+          "permissionSetIds": {
+            "minItems": 1,
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "description": "The permission sets the user holds, as GET /permission-sets lists them: 1 to 10, without repeats, or VALIDATION_FAILED. The user may do whatever any of them allows. An id that names none of the workshop's sets gets PERMISSION_SET_NOT_FOUND"
+          },
+          "callerPassword": {
+            "description": "The caller's own password, which confirms a change to who the active owners are, or to an owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't need it ignores it",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
+      "ResetPasswordRequestInput": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The version of the user as the client read it: an older one gets CONFLICT"
+          },
+          "password": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 1024,
+            "description": "A temporary password, of 8 to 1024 characters: the user signs in with it, and must then choose their own (POST /auth/change-password). No answer carries it"
+          },
+          "callerPassword": {
+            "description": "The caller's own password, which confirms a change to who the active owners are, or to an owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't need it ignores it",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "required": [
+          "version",
+          "password"
+        ]
+      },
+      "UserStatusRequestInput": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The version of the user as the client read it: an older one gets CONFLICT"
+          },
+          "callerPassword": {
+            "description": "The caller's own password, which confirms a change to who the active owners are, or to an owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't need it ignores it",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
       "CreateVehicleRequestInput": {
         "type": "object",
         "properties": {
@@ -779,6 +936,26 @@
           "takenOn"
         ]
       },
+      "SessionUser": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "login": {
+            "type": "string",
+            "description": "As the server keeps it: in lowercase"
+          },
+          "displayName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "login",
+          "displayName"
+        ]
+      },
       "SessionWorkshop": {
         "type": "object",
         "properties": {
@@ -804,24 +981,7 @@
         "type": "object",
         "properties": {
           "user": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "login": {
-                "type": "string",
-                "description": "As the server keeps it: in lowercase"
-              },
-              "displayName": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "id",
-              "login",
-              "displayName"
-            ]
+            "$ref": "#/components/schemas/SessionUser"
           },
           "workshop": {
             "description": "The workshop signed in to; older servers send none",
@@ -845,7 +1005,7 @@
             "description": "When the session ends at the latest, in epoch milliseconds. It also ends after a time unused."
           },
           "passwordChangeRequired": {
-            "description": "Whether the user must choose a new password before anything else: the owner a new server makes with the default password, until they finish the setup (POST /setup/finish). Until then every other route answers PASSWORD_CHANGE_REQUIRED. Older servers send none.",
+            "description": "Whether the user must choose a new password before anything else: a user with the temporary password the owner gave them, as they added them or reset their password, until they choose their own (POST /auth/change-password); or the owner a new server makes with the default password, until they finish the setup (POST /setup/finish). Until then every route that is neither public nor needed to choose one, such as the session and signing out, answers PASSWORD_CHANGE_REQUIRED. Older servers send none.",
             "type": "boolean"
           }
         },
@@ -859,24 +1019,7 @@
         "type": "object",
         "properties": {
           "user": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "login": {
-                "type": "string",
-                "description": "As the server keeps it: in lowercase"
-              },
-              "displayName": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "id",
-              "login",
-              "displayName"
-            ]
+            "$ref": "#/components/schemas/SessionUser"
           },
           "workshop": {
             "description": "The workshop signed in to; older servers send none",
@@ -900,7 +1043,7 @@
             "description": "When the session ends at the latest, in epoch milliseconds. It also ends after a time unused."
           },
           "passwordChangeRequired": {
-            "description": "Whether the user must choose a new password before anything else: the owner a new server makes with the default password, until they finish the setup (POST /setup/finish). Until then every other route answers PASSWORD_CHANGE_REQUIRED. Older servers send none.",
+            "description": "Whether the user must choose a new password before anything else: a user with the temporary password the owner gave them, as they added them or reset their password, until they choose their own (POST /auth/change-password); or the owner a new server makes with the default password, until they finish the setup (POST /setup/finish). Until then every route that is neither public nor needed to choose one, such as the session and signing out, answers PASSWORD_CHANGE_REQUIRED. Older servers send none.",
             "type": "boolean"
           },
           "token": {
@@ -1350,7 +1493,7 @@
             "properties": {
               "code": {
                 "type": "string",
-                "description": "A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, PASSWORD_CHANGE_REQUIRED, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, SAFE_MODE, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_EXISTS, WRONG_PASSWORD, POSSIBLE_DUPLICATE, IDEMPOTENCY_KEY_REUSED, CLIENT_NOT_FOUND, CLIENT_ARCHIVED, VEHICLE_ARCHIVED, REASON_REQUIRED, READING_DATE_IN_FUTURE, SERVICE_NAME_TAKEN, SERVICE_ARCHIVED, NOT_IMPLEMENTED, INTERNAL"
+                "description": "A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, PASSWORD_CHANGE_REQUIRED, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, SAFE_MODE, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_EXISTS, WRONG_PASSWORD, PASSWORD_CONFIRMATION_REQUIRED, SAME_PASSWORD, SETUP_REQUIRED, LOGIN_TAKEN, LAST_OWNER, OWN_ACCOUNT, PERMISSION_SET_NOT_FOUND, RESTORE_LEAVES_NO_OWNER, POSSIBLE_DUPLICATE, IDEMPOTENCY_KEY_REUSED, CLIENT_NOT_FOUND, CLIENT_ARCHIVED, VEHICLE_ARCHIVED, REASON_REQUIRED, READING_DATE_IN_FUTURE, SERVICE_NAME_TAKEN, SERVICE_ARCHIVED, NOT_IMPLEMENTED, INTERNAL"
               },
               "message": {
                 "type": "string",
@@ -1626,24 +1769,7 @@
         "type": "object",
         "properties": {
           "user": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "login": {
-                "type": "string",
-                "description": "As the server keeps it: in lowercase"
-              },
-              "displayName": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "id",
-              "login",
-              "displayName"
-            ]
+            "$ref": "#/components/schemas/SessionUser"
           },
           "workshop": {
             "description": "The workshop signed in to; older servers send none",
@@ -1667,7 +1793,7 @@
             "description": "When the session ends at the latest, in epoch milliseconds. It also ends after a time unused."
           },
           "passwordChangeRequired": {
-            "description": "Whether the user must choose a new password before anything else: the owner a new server makes with the default password, until they finish the setup (POST /setup/finish). Until then every other route answers PASSWORD_CHANGE_REQUIRED. Older servers send none.",
+            "description": "Whether the user must choose a new password before anything else: a user with the temporary password the owner gave them, as they added them or reset their password, until they choose their own (POST /auth/change-password); or the owner a new server makes with the default password, until they finish the setup (POST /setup/finish). Until then every route that is neither public nor needed to choose one, such as the session and signing out, answers PASSWORD_CHANGE_REQUIRED. Older servers send none.",
             "type": "boolean"
           },
           "recoveryCode": {
@@ -1680,6 +1806,316 @@
           "permissions",
           "expiresAt",
           "recoveryCode"
+        ]
+      },
+      "UserPermissionSet": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "preset": {
+            "nullable": true,
+            "description": "The preset the set is, such as owner, receptionist, mechanic, seller, finance, which a client names from its string catalog; null for a set the workshop made. A client shows a preset it doesn't know as a permission set in general",
+            "type": "string"
+          },
+          "name": {
+            "nullable": true,
+            "description": "The name of a set the workshop made; null for a preset",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "preset",
+          "name"
+        ]
+      },
+      "UserSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "login": {
+            "type": "string",
+            "description": "As the server keeps it: in lowercase"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "active or deactivated. A deactivated user can't sign in, and every record that names them keeps doing so. A client treats a status it doesn't know like deactivated"
+          },
+          "permissionSets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserPermissionSet"
+            },
+            "description": "The sets the user holds, in the order GET /permission-sets lists them"
+          },
+          "mustChangePassword": {
+            "type": "boolean",
+            "description": "Whether the user still has a temporary password, such as the one the owner gave them, which they must change as they next sign in"
+          },
+          "lastSignInAt": {
+            "nullable": true,
+            "description": "When the user last signed in, in epoch milliseconds: when their newest session began; null until they first sign in",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The version to send back with a change"
+          }
+        },
+        "required": [
+          "id",
+          "login",
+          "displayName",
+          "status",
+          "permissionSets",
+          "mustChangePassword",
+          "lastSignInAt",
+          "version"
+        ]
+      },
+      "UserSessionDevice": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "pc or phone"
+          },
+          "name": {
+            "type": "string",
+            "description": "As the devices list names it, such as Chrome · Windows"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name"
+        ]
+      },
+      "UserSession": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "device": {
+            "$ref": "#/components/schemas/UserSessionDevice"
+          },
+          "signedInAt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "When the user signed in, in epoch milliseconds"
+          },
+          "lastSeenAt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "When the session was last used, in epoch milliseconds, to the minute or so"
+          },
+          "current": {
+            "type": "boolean",
+            "description": "Whether it is the session that sent the request"
+          }
+        },
+        "required": [
+          "id",
+          "device",
+          "signedInAt",
+          "lastSeenAt",
+          "current"
+        ]
+      },
+      "User": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "login": {
+            "type": "string",
+            "description": "As the server keeps it: in lowercase"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "active or deactivated. A deactivated user can't sign in, and every record that names them keeps doing so. A client treats a status it doesn't know like deactivated"
+          },
+          "permissionSets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserPermissionSet"
+            },
+            "description": "The sets the user holds, in the order GET /permission-sets lists them"
+          },
+          "mustChangePassword": {
+            "type": "boolean",
+            "description": "Whether the user still has a temporary password, such as the one the owner gave them, which they must change as they next sign in"
+          },
+          "lastSignInAt": {
+            "nullable": true,
+            "description": "When the user last signed in, in epoch milliseconds: when their newest session began; null until they first sign in",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The version to send back with a change"
+          },
+          "lastSeenAt": {
+            "nullable": true,
+            "description": "When the user last used MotoService, in epoch milliseconds, to the minute or so; null until they first sign in",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserSession"
+            },
+            "description": "The user's live sessions, the newest first: those not ended, within their time limits"
+          },
+          "createdAt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "When the user was added, in epoch milliseconds"
+          },
+          "updatedAt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "When they last changed, in epoch milliseconds"
+          }
+        },
+        "required": [
+          "id",
+          "login",
+          "displayName",
+          "status",
+          "permissionSets",
+          "mustChangePassword",
+          "lastSignInAt",
+          "version",
+          "lastSeenAt",
+          "sessions",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "UserList": {
+        "type": "object",
+        "properties": {
+          "users": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserSummary"
+            },
+            "description": "The active users, or the deactivated ones, in name order: a workshop has tens at most, so the list comes whole"
+          }
+        },
+        "required": [
+          "users"
+        ]
+      },
+      "PermissionSetHolder": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "active or deactivated. A deactivated user can't sign in, and every record that names them keeps doing so. A client treats a status it doesn't know like deactivated"
+          }
+        },
+        "required": [
+          "id",
+          "displayName",
+          "status"
+        ]
+      },
+      "PermissionSet": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "preset": {
+            "nullable": true,
+            "description": "The preset the set is, such as owner, receptionist, mechanic, seller, finance, which a client names from its string catalog; null for a set the workshop made. A client shows a preset it doesn't know as a permission set in general",
+            "type": "string"
+          },
+          "name": {
+            "nullable": true,
+            "description": "The name of a set the workshop made; null for a preset",
+            "type": "string"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The permission codes the set gives, such as clients.read: a preset's as the running release defines them, so that a release that adds codes extends every holder, and a set the workshop made those it was given that the running release knows"
+          },
+          "holders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PermissionSetHolder"
+            },
+            "description": "The users who hold the set, deactivated ones included, in name order"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The version to send back with a change to a set the workshop made"
+          }
+        },
+        "required": [
+          "id",
+          "preset",
+          "name",
+          "permissions",
+          "holders",
+          "version"
+        ]
+      },
+      "PermissionSetList": {
+        "type": "object",
+        "properties": {
+          "sets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PermissionSet"
+            },
+            "description": "The sets a user can be given: the presets first, in the catalog's order, then those the workshop made, by name"
+          }
+        },
+        "required": [
+          "sets"
         ]
       },
       "VehicleReading": {
@@ -2322,6 +2758,60 @@
         }
       }
     },
+    "/api/v1/auth/change-password": {
+      "post": {
+        "operationId": "changePassword",
+        "summary": "Changes the caller's own password",
+        "tags": [
+          "auth"
+        ],
+        "description": "For any signed-in user, one with a temporary password included: the password as it is and the new one. A wrong current password gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED, counted with those typed to confirm a change to the owners or a restore; the current password again gets SAME_PASSWORD. The user's other sessions end, and this one goes on; no device is unpaired. The answer is the session, which no longer requires a password change. Posts once per Idempotency-Key: a retry after a lost answer gets the session as it is now, whatever the passwords. While the server waits for its setup, the answer is SETUP_REQUIRED: the owner a new server made chooses a password by finishing it (POST /setup/finish). A server in safe mode answers SAFE_MODE.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePasswordRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,100}$"
+            },
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "description": "A new key for each new posting, such as a UUID: 1 to 100 letters, digits, - and _. Send the same key again only to retry the same request, as after a lost answer: the retry gets the first answer, and nothing is posted twice. The same key with another request, or from another device, gets IDEMPOTENCY_KEY_REUSED."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/scan/resolve": {
       "post": {
         "operationId": "resolveScan",
@@ -2533,6 +3023,449 @@
         }
       }
     },
+    "/api/v1/users": {
+      "get": {
+        "operationId": "listUsers",
+        "summary": "The staff, in name order",
+        "tags": [
+          "users"
+        ],
+        "description": "Every active user, or every deactivated one with deactivated=true, with their permission sets, whether they still have a temporary password, and when they last signed in.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "in": "query",
+            "name": "deactivated",
+            "required": false,
+            "description": "true lists the deactivated users alone; false, the default, the active ones"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createUser",
+        "summary": "Adds a user, with a temporary password",
+        "tags": [
+          "users"
+        ],
+        "description": "The user is active, and must choose their own password as they first sign in: until then every route that is neither public nor needed to choose one answers them PASSWORD_CHANGE_REQUIRED. There are no invitations: the owner tells them the login and the temporary password. A login another user has, a deactivated one too, gets LOGIN_TAKEN, and a set that isn't the workshop's PERMISSION_SET_NOT_FOUND; nothing is saved then. Posts once per Idempotency-Key: a retry gets the user the first request added, as they are now, even with another password. Giving the new user the owner preset needs callerPassword, the caller's own: PASSWORD_CONFIRMATION_REQUIRED without it, WRONG_PASSWORD when it is wrong, and RATE_LIMITED after too many wrong ones, which count with those typed to change a password or to confirm a restore.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateUserRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,100}$"
+            },
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "description": "A new key for each new posting, such as a UUID: 1 to 100 letters, digits, - and _. Send the same key again only to retry the same request, as after a lost answer: the retry gets the first answer, and nothing is posted twice. The same key with another request, or from another device, gets IDEMPOTENCY_KEY_REUSED."
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/{userId}": {
+      "get": {
+        "operationId": "getUser",
+        "summary": "A user's card",
+        "tags": [
+          "users"
+        ],
+        "description": "A deactivated user too, with the sessions they have now. Another workshop's user is NOT_FOUND.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "userId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateUser",
+        "summary": "Changes the fields sent of a user: the name, the login and the permission sets",
+        "tags": [
+          "users"
+        ],
+        "description": "A deactivated user too: renaming one frees their login. The version must be the one the client read, or the answer is CONFLICT. A login another user has gets LOGIN_TAKEN, and a set that isn't the workshop's PERMISSION_SET_NOT_FOUND. Taking the owner preset from the last active user who holds it gets LAST_OWNER. Giving the owner preset, taking it, or changing the login of a user who holds it needs callerPassword, the caller's own: PASSWORD_CONFIRMATION_REQUIRED without it, WRONG_PASSWORD when it is wrong, and RATE_LIMITED after too many wrong ones, which count with those typed to change a password or to confirm a restore. An edit that changes nothing answers the user as they are, with the same version. New sets apply from the user's next request, and a new login is the one to sign in with; their sessions go on.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateUserRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "userId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/{userId}/reset-password": {
+      "post": {
+        "operationId": "resetUserPassword",
+        "summary": "Gives a user a new temporary password",
+        "tags": [
+          "users"
+        ],
+        "description": "Every session of the user ends at once, on every device: they sign in with the new password, and must then choose their own. A deactivated user's password can be reset too. The caller's own is OWN_ACCOUNT: they change it with POST /auth/change-password. Resetting the password of a user who holds the owner preset needs callerPassword, the caller's own: PASSWORD_CONFIRMATION_REQUIRED without it, WRONG_PASSWORD when it is wrong, and RATE_LIMITED after too many wrong ones, which count with those typed to change a password or to confirm a restore. The version must be the one the client read, or the answer is CONFLICT; but when the user still has a temporary password and it is the one sent, as when a lost answer is retried, the answer is the user as they are, whatever the version, once any confirmation the reset needs has passed.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetPasswordRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "userId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/{userId}/deactivate": {
+      "post": {
+        "operationId": "deactivateUser",
+        "summary": "Deactivates a user",
+        "tags": [
+          "users"
+        ],
+        "description": "Signing in then fails for them as for a wrong password, every session of theirs ends at once, and the pairing codes they asked for and nobody used expire. Nothing that names them is deleted, and they keep their permission sets, which grant nothing meanwhile. The caller's own account is OWN_ACCOUNT, and the last active user with the owner preset LAST_OWNER. The version must be the one the client read, or the answer is CONFLICT; a deactivated user is answered as they are, whatever the version. Deactivating a user who holds the owner preset needs callerPassword, the caller's own: PASSWORD_CONFIRMATION_REQUIRED without it, WRONG_PASSWORD when it is wrong, and RATE_LIMITED after too many wrong ones, which count with those typed to change a password or to confirm a restore.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserStatusRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "userId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/{userId}/reactivate": {
+      "post": {
+        "operationId": "reactivateUser",
+        "summary": "Reactivates a user",
+        "tags": [
+          "users"
+        ],
+        "description": "They sign in with their old password again; their old sessions stay ended. The version must be the one the client read, or the answer is CONFLICT; an active user is answered as they are, whatever the version. Reactivating a user who holds the owner preset needs callerPassword, the caller's own: PASSWORD_CONFIRMATION_REQUIRED without it, WRONG_PASSWORD when it is wrong, and RATE_LIMITED after too many wrong ones, which count with those typed to change a password or to confirm a restore.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserStatusRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "userId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/{userId}/sessions/{sessionId}/end": {
+      "post": {
+        "operationId": "endUserSession",
+        "summary": "Ends one of a user's sessions, and answers their card",
+        "tags": [
+          "users"
+        ],
+        "description": "The session's next request gets UNAUTHENTICATED. Its device stays paired, and anyone may sign in on it again. A session that has ended already is answered with the card as it is; one that isn't the user's is NOT_FOUND. Ending the caller's own session signs them out.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "userId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "sessionId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/permission-sets": {
+      "get": {
+        "operationId": "listPermissionSets",
+        "summary": "The permission sets a user can be given",
+        "tags": [
+          "users"
+        ],
+        "description": "The presets first, in the catalog's order, with the permissions the running release gives each; then the sets the workshop made, by name. Each lists the users who hold it.",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermissionSetList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/backups": {
       "get": {
         "operationId": "listBackups",
@@ -2650,7 +3583,7 @@
         "tags": [
           "backups"
         ],
-        "description": "Replaces all of the workshop's data with the backup's. The caller confirms with their own password: WRONG_PASSWORD otherwise, and RATE_LIMITED after too many. The server unpacks and checks the backup first, which can take minutes for a large one: BACKUP_DAMAGED when it fails its check, BACKUP_BEFORE_SETUP for one made before the setup, which holds no workshop, BACKUP_TOO_NEW for one a newer version of the server made, whose database this one can't open, and BACKUP_NO_SPACE when the disk has too little room to unpack it. Then it answers, restarts, and restores the backup before it serves again: whatever changed since the backup was made is lost, everyone signs in again, devices revoked and users deactivated since lose their access again, and the device that asked stays paired. GET /backups then says what came of it.",
+        "description": "Replaces all of the workshop's data with the backup's. The caller confirms with their own password: WRONG_PASSWORD otherwise, and RATE_LIMITED after too many, counted with those typed to change a password or to confirm a change to the owners. The server unpacks and checks the backup first, which can take minutes for a large one: BACKUP_DAMAGED when it fails its check, BACKUP_BEFORE_SETUP for one made before the setup, which holds no workshop, BACKUP_TOO_NEW for one a newer version of the server made, whose database this one can't open, and BACKUP_NO_SPACE when the disk has too little room to unpack it. RESTORE_LEAVES_NO_OWNER refuses a backup that would leave no active user with the owner preset once what changed since carries over, as when every owner it knows has been deactivated since: nothing changes, and a newer backup may do. Then it answers, restarts, and restores the backup before it serves again. Whatever changed since the backup was made is lost, but for who may sign in, and how: devices revoked and users deactivated since lose their access again, passwords and logins changed since carry over, and so do the permission sets, and the permissions of sets, taken away since. The user who asked keeps their status and, of their permission sets, those the backup has, and the device that asked stays paired. Everyone signs in again. GET /backups then says what came of it.",
         "requestBody": {
           "required": true,
           "content": {

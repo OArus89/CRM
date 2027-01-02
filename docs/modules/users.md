@@ -290,10 +290,10 @@ With decision 1:
 | `POST /api/v1/permission-sets/{setId}/delete` | `users.manage` | `{ version }`: deletes a set nobody holds. Answers 204 |
 
 - **Shapes:**
-  - **`UserSummary`:** `id`, `login`, `displayName`, `status` (`active` or `deactivated`, a plain string), `permissionSets` (`[{ id, preset, name }]`: `preset` is a preset's code and `name` a set's own name, one of them null), `mustChangePassword`, `lastSignInAt` (null until then) and `version`.
+  - **`UserSummary`:** `id`, `login`, `displayName`, `status` (`active` or `deactivated`, a plain string), `permissionSets` (`[{ id, preset, name }]`, in the order of `GET /permission-sets`: `preset` is a preset's code and `name` a set's own name, one of them null), `mustChangePassword`, `lastSignInAt` (null until then) and `version`.
   - **The card, `User`:** the summary, with `lastSeenAt`, `sessions`, `createdAt` and `updatedAt`.
-    - Each session: `id`, `device` (`{ id, kind, name }`), `signedInAt`, `lastSeenAt`, and `current`, whether it is the caller's.
-  - **`PermissionSet`:** `id`, `preset`, `name`, `permissions` (the codes, a preset's from the code), `holders` (`[{ id, displayName, status }]`) and `version`.
+    - Each session, the newest first: `id`, `device` (`{ id, kind, name }`), `signedInAt`, `lastSeenAt`, and `current`, whether it is the caller's.
+  - **`PermissionSet`:** `id`, `preset`, `name`, `permissions` (the codes, a preset's from the code), `holders` (`[{ id, displayName, status }]`, deactivated users included, in name order) and `version`.
   - Every change to a user answers with the card, and the password change with the session, as sign-in does. Decision 1's routes answer the set, or 204.
 - **No paging:** a workshop has tens of users and sets at most. Each list is a named object, so it can gain a cursor later.
 - **Ids in the path:** an unknown one, or one of another workshop, is 404 `NOT_FOUND`: a user, or a set. So is a session that isn't the user's.
