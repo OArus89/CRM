@@ -1,6 +1,7 @@
 import {
   createUserRequest,
   errorResponse,
+  IDEMPOTENCY_KEY_HEADER,
   idempotencyHeaders,
   permissionSetList,
   resetPasswordRequest,
@@ -14,12 +15,19 @@ import {
 } from '@motoservice/contracts';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { ApiContext } from '../../options.ts';
-import { ApiError } from '../../platform/errors.ts';
-
-/** What a route answers until its use case lands (#153). */
-function notYet(): never {
-  throw new ApiError('NOT_IMPLEMENTED', 501, 'Not implemented yet (#153)');
-}
+import { callerOf } from '../../platform/access.ts';
+import { answer } from './answers.ts';
+import {
+  createUser,
+  endUserSession,
+  getUser,
+  listPermissionSets,
+  listUsers,
+  resetPassword,
+  setUserActive,
+  updateUser,
+  type UsersContext,
+} from './users.ts';
 
 /** How a change to the owners is confirmed (docs/modules/users.md, decision 4). */
 const CONFIRMED =
@@ -32,7 +40,10 @@ const CONFIRMED =
  * user can be given. Only the owner preset holds users.manage, and the workshop always keeps an
  * active user with it.
  */
-export const usersRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
+export const usersRoutes: FastifyPluginAsyncZod<ApiContext> = (app, context) => {
+  const { db, clock } = context;
+  const staff: UsersContext = { db, auth: context.auth, ownPassword: context.ownPassword };
+
   app.route({
     method: 'GET',
     url: '/users',
@@ -46,7 +57,8 @@ export const usersRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       querystring: userListQuery,
       response: { 200: userList, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request) =>
+      listUsers(db, callerOf(request).workshopId, request.query.deactivated === 'true'),
   });
 
   app.route({
@@ -62,7 +74,20 @@ export const usersRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       body: createUserRequest,
       response: { 201: user, default: errorResponse },
     },
-    handler: notYet,
+    handler: async (request, reply) => {
+      const card = answer(
+        await createUser(
+          staff,
+          callerOf(request),
+          request.headers[IDEMPOTENCY_KEY_HEADER],
+          request.body,
+          clock(),
+        ),
+        reply,
+      );
+      void reply.code(201);
+      return card;
+    },
   });
 
   app.route({
@@ -78,7 +103,8 @@ export const usersRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       params: userParams,
       response: { 200: user, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request, reply) =>
+      answer(getUser(staff, callerOf(request), request.params.userId, clock()), reply),
   });
 
   app.route({
@@ -94,7 +120,11 @@ export const usersRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       body: updateUserRequest,
       response: { 200: user, default: errorResponse },
     },
-    handler: notYet,
+    handler: async (request, reply) =>
+      answer(
+        await updateUser(staff, callerOf(request), request.params.userId, request.body, clock()),
+        reply,
+      ),
   });
 
   app.route({
@@ -110,7 +140,11 @@ export const usersRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       body: resetPasswordRequest,
       response: { 200: user, default: errorResponse },
     },
-    handler: notYet,
+    handler: async (request, reply) =>
+      answer(
+        await resetPassword(staff, callerOf(request), request.params.userId, request.body, clock()),
+        reply,
+      ),
   });
 
   app.route({
@@ -126,7 +160,18 @@ export const usersRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       body: userStatusRequest,
       response: { 200: user, default: errorResponse },
     },
-    handler: notYet,
+    handler: async (request, reply) =>
+      answer(
+        await setUserActive(
+          staff,
+          callerOf(request),
+          request.params.userId,
+          false,
+          request.body,
+          clock(),
+        ),
+        reply,
+      ),
   });
 
   app.route({
@@ -142,7 +187,18 @@ export const usersRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       body: userStatusRequest,
       response: { 200: user, default: errorResponse },
     },
-    handler: notYet,
+    handler: async (request, reply) =>
+      answer(
+        await setUserActive(
+          staff,
+          callerOf(request),
+          request.params.userId,
+          true,
+          request.body,
+          clock(),
+        ),
+        reply,
+      ),
   });
 
   app.route({
@@ -158,7 +214,17 @@ export const usersRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       params: userSessionParams,
       response: { 200: user, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request, reply) =>
+      answer(
+        endUserSession(
+          staff,
+          callerOf(request),
+          request.params.userId,
+          request.params.sessionId,
+          clock(),
+        ),
+        reply,
+      ),
   });
 
   app.route({
@@ -173,7 +239,7 @@ export const usersRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       tags: ['users'],
       response: { 200: permissionSetList, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request) => listPermissionSets(db, callerOf(request).workshopId),
   });
 
   return Promise.resolve();

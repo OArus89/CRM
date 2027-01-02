@@ -1,6 +1,7 @@
 import {
   changePasswordRequest,
   errorResponse,
+  IDEMPOTENCY_KEY_HEADER,
   idempotencyHeaders,
   session,
   signInRequest,
@@ -28,16 +29,14 @@ import {
 import { deviceNameOf } from '../../platform/auth/device-name.ts';
 import { addressKeyOf, GuessThrottle } from '../../platform/auth/throttle.ts';
 import { ApiError } from '../../platform/errors.ts';
+import { answer } from '../users/answers.ts';
+import { changeOwnPassword } from '../users/users.ts';
 
 const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
 
-/** What changing one's own password answers until its use case lands (#153). */
-function notYet(): never {
-  throw new ApiError('NOT_IMPLEMENTED', 501, 'Not implemented yet (#153)');
-}
-
 /** Sign-in and sign-out, and changing one's own password (AUTH-001, architecture §10). */
-export const authRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clock, auth }) => {
+export const authRoutes: FastifyPluginAsyncZod<ApiContext> = (app, context) => {
+  const { db, clock, auth } = context;
   // Five wrong passwords a quarter of an hour on one device, twenty from one address.
   const byDevice = new GuessThrottle(5, FIFTEEN_MINUTES_MS);
   const byAddress = new GuessThrottle(20, FIFTEEN_MINUTES_MS);
@@ -164,7 +163,17 @@ export const authRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clock, 
       body: changePasswordRequest,
       response: { 200: session, default: errorResponse },
     },
-    handler: notYet,
+    handler: async (request, reply) =>
+      answer(
+        await changeOwnPassword(
+          { db, auth, ownPassword: context.ownPassword },
+          callerOf(request),
+          request.headers[IDEMPOTENCY_KEY_HEADER],
+          request.body,
+          clock(),
+        ),
+        reply,
+      ),
   });
 
   return Promise.resolve();

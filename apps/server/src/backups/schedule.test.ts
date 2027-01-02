@@ -893,6 +893,34 @@ describe('startBackups', { timeout: 30_000 }, () => {
       expect(logged).toContainEqual(expect.stringMatching(/made before the setup/));
     });
 
+    it('refuses a backup that would leave the workshop no active owner (decision 5)', async () => {
+      db.prepare(
+        "INSERT INTO permission_sets (id, workshop_id, preset, created_at, updated_at) VALUES ('owner-set', 'w1', 'owner', ?, ?)",
+      ).run(NOW, NOW);
+      const holds = db.prepare(
+        "INSERT INTO user_permission_sets (workshop_id, user_id, permission_set_id) VALUES ('w1', ?, 'owner-set')",
+      );
+      holds.run('u1');
+      const running = start();
+      const name = await madeName(running.create());
+      // Since: an owner added after the backup deactivated the one it knows.
+      db.prepare(
+        "INSERT INTO users (id, workshop_id, login, display_name, password_hash, created_at, updated_at) VALUES ('u2', 'w1', 'second', 'Second Owner', 'not a real hash', ?, ?)",
+      ).run(NOW, NOW);
+      holds.run('u2');
+      db.prepare("UPDATE users SET status = 'deactivated' WHERE id = 'u1'").run();
+
+      const asked = await running.requestRestore(name, {
+        requestedBy: { userId: 'u2', deviceId: 'd1' },
+        newDevice: null,
+      });
+
+      expect(asked).toEqual({ kind: 'leaves-no-owner' });
+      expect(logged).toContainEqual(expect.stringMatching(/no active user with the owner preset/));
+      await expect(readFile(path.join(dataDir, RESTORE_FILE))).rejects.toThrow(/ENOENT/);
+      expect(await namesInBackups()).toEqual([name]);
+    });
+
     it('restarts by itself shortly should nothing else restart it, and only once', async () => {
       const restart = vi.fn<() => void>();
       const running = start({ restart, restartFallbackMs: 50 });
@@ -967,6 +995,7 @@ describe('startBackups', { timeout: 30_000 }, () => {
         backup: 'motoservice-2026-12-30T00-00-00.000Z.tar.gz',
         outcome: 'restored',
         reason: null,
+        carryOver: 'carried-over',
       } as const;
 
       expect(start({ lastRestore }).status().lastRestore).toEqual({

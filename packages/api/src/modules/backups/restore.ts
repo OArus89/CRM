@@ -9,6 +9,12 @@ import {
 } from '@motoservice/db';
 import { and, asc, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import type { CarryOver, PairedDevice } from '../../options.ts';
+import {
+  accountsOf,
+  applyCarryOver,
+  planCarryOver,
+  type CarryOverOutcome,
+} from '../users/carry-over.ts';
 
 const { auditLog, devices, pairingCodes, sessions, users, workshops } = schema;
 
@@ -24,8 +30,8 @@ const PAIRED_DEVICE = {
 
 /**
  * What this database, which a restore replaced, knows that the restored one must keep (CarryOver):
- * the devices revoked in it, the users deactivated, and the device REQUESTING_DEVICE_ID that asked
- * for the restore, unless it has been revoked since.
+ * the devices revoked in it, the users deactivated, the staff's accounts, and the device
+ * REQUESTING_DEVICE_ID that asked for the restore, unless it has been revoked since.
  */
 export function carryOverOf(db: Sqlite, requestingDeviceId: string | null): CarryOver {
   const orm = ormOf(db);
@@ -53,6 +59,7 @@ export function carryOverOf(db: Sqlite, requestingDeviceId: string | null): Carr
       .where(ne(users.status, 'active'))
       .all()
       .map(({ id }) => id),
+    accounts: accountsOf(db),
   };
 }
 
@@ -61,14 +68,32 @@ export function carryOverOf(db: Sqlite, requestingDeviceId: string | null): Carr
  * (GoingBackCarryOver).
  */
 export function carryOverOfGoingBack(db: Sqlite): GoingBackCarryOver {
-  const { revokedDevices, deactivatedUsers } = carryOverOf(db, null);
+  const { revokedDevices, deactivatedUsers, accounts } = carryOverOf(db, null);
   const pairedDevices = ormOf(db)
     .select(PAIRED_DEVICE)
     .from(devices)
     .where(isNull(devices.revokedAt))
     .all()
     .map(asPaired);
-  return { revokedDevices, deactivatedUsers, pairedDevices };
+  return { revokedDevices, deactivatedUsers, accounts, pairedDevices };
+}
+
+/**
+ * Whether putting the database RESTORED, such as a backup's before its migrations run, in place of
+ * the one whose CARRY_OVER it is would leave the workshop an active user with the owner preset,
+ * once what changed since carries over and the user REQUESTER_ID who asks keeps their access
+ * (docs/modules/users.md, decision 5). A restore that would leave none is refused as it is asked
+ * for. One that holds no workshop leaves nothing to sign in to either way.
+ */
+export function leavesAnOwner(
+  restored: Sqlite,
+  carryOver: CarryOver,
+  requesterId: string | null,
+): boolean {
+  const accounts = accountsOf(restored);
+  return (
+    accounts === null || planCarryOver(accounts, carryOver, requesterId).outcome !== 'owners-kept'
+  );
 }
 
 function asPaired(device: Omit<PairedDevice, 'kind'> & { readonly kind: string }): PairedDevice {
@@ -88,10 +113,11 @@ export interface RestoredData {
 /**
  * Finishes a restore in the restored database, once it is open and migrated and before the server
  * serves anything (architecture §15): as resetAccess does, and the device that asked stays paired
- * (CarryOver). The restore goes into the audit log, which also tells a second run that it is done:
- * running it again changes nothing.
+ * (CarryOver), and the user who asked keeps their access. The restore goes into the audit log,
+ * which also tells a second run that it is done: running it again changes nothing. Returns what
+ * became of the staff's accounts, for the latest-restore notice.
  */
-export function finishRestore(db: Sqlite, restore: RestoredData): void {
+export function finishRestore(db: Sqlite, restore: RestoredData): CarryOverOutcome {
   const now = restore.restoredAt;
   // The owner a new server made, who asked in place of the setup or in safe mode, is no user of the
   // restored data; the PC they asked from is its device.
@@ -100,7 +126,14 @@ export function finishRestore(db: Sqlite, restore: RestoredData): void {
     deviceId: restore.requestedBy?.deviceId ?? restore.carryOver.requestingDevice?.id,
   };
   const marker = { action: 'backup.restored', entityType: 'backup', entityId: restore.backup };
-  resetAccess(db, { at: now, carryOver: restore.carryOver, actor, marker }, (workshopId) => {
+  const reset = {
+    at: now,
+    carryOver: restore.carryOver,
+    requesterId: restore.requestedBy?.userId ?? null,
+    actor,
+    marker,
+  };
+  return resetAccess(db, reset, (workshopId) => {
     const requesting = restore.carryOver.requestingDevice;
     if (requesting === null) return;
     keepPaired(db, {
@@ -121,7 +154,10 @@ export function finishRestore(db: Sqlite, restore: RestoredData): void {
  * until it went back. They stay paired: a copy from before they were paired, whose own devices have
  * all been revoked since, would otherwise leave no device to sign in on.
  */
-export interface GoingBackCarryOver extends Pick<CarryOver, 'revokedDevices' | 'deactivatedUsers'> {
+export interface GoingBackCarryOver extends Pick<
+  CarryOver,
+  'revokedDevices' | 'deactivatedUsers' | 'accounts'
+> {
   readonly pairedDevices: readonly PairedDevice[];
 }
 
@@ -139,9 +175,11 @@ export interface WentBack {
  * Finishes going back by hand (ADR 0002) in the database put back, once it is open and migrated and
  * before the server serves anything, as resetAccess does: the copy put back belongs to a time since
  * gone. It goes into the audit log as `database.went_back`, which also tells a second run that it
- * is done: running it again changes nothing.
+ * is done: running it again changes nothing. Going back can't be refused, so it keeps the copy's
+ * owners should no other be left (decision 5); it returns what became of the staff's accounts, and
+ * undefined once it had finished.
  */
-export function finishGoingBack(db: Sqlite, wentBack: WentBack): void {
+export function finishGoingBack(db: Sqlite, wentBack: WentBack): CarryOverOutcome | undefined {
   const now = wentBack.at;
   const marker = {
     action: 'database.went_back',
@@ -153,11 +191,12 @@ export function finishGoingBack(db: Sqlite, wentBack: WentBack): void {
   // finish in (resetAccess).
   if (finished(db, marker, now)) {
     foldInWal(db);
-    return;
+    return undefined;
   }
   const carryOver = wentBack.carryOver();
-  // No device asked for it.
-  resetAccess(db, { at: now, carryOver, actor: {}, marker }, (workshopId) => {
+  // No device and no user asked for it.
+  const reset = { at: now, carryOver, requesterId: null, actor: {}, marker };
+  return resetAccess(db, reset, (workshopId) => {
     for (const device of carryOver.pairedDevices) {
       keepPaired(db, { workshopId, at: now, actor: {}, device, action: 'device.carried_over' });
     }
@@ -168,7 +207,9 @@ export function finishGoingBack(db: Sqlite, wentBack: WentBack): void {
 interface AccessReset {
   /** When it took the other's place: the time of what it changes. */
   readonly at: number;
-  readonly carryOver: Pick<CarryOver, 'revokedDevices' | 'deactivatedUsers'>;
+  readonly carryOver: Pick<CarryOver, 'revokedDevices' | 'deactivatedUsers' | 'accounts'>;
+  /** The user who asked for it, who keeps their access; null when no user of the workshop did. */
+  readonly requesterId: string | null;
   /** Who asked for it, as the audit log records each change. */
   readonly actor: Pick<AuditEntry, 'actorId' | 'deviceId'>;
   /** The audit entry that records it, written last. */
@@ -179,27 +220,29 @@ interface AccessReset {
  * What a database put in place of another does before the server serves anything, as a restore and
  * going back by hand both put one there. Every session ends and every pairing code expires, so that
  * everyone signs in again: its sessions and codes belong to a time since gone. The devices revoked
- * and users deactivated in the database it replaced lose their access again. MORE does what the one
- * case needs besides, in the same transaction. The audit entry MARKER tells a second run that it is
- * done. A database from before the setup holds no workshop, and nothing to sign in to.
+ * and users deactivated in the database it replaced lose their access again, and the staff's
+ * passwords, logins and sets carry over (planCarryOver). MORE does what the one case needs besides,
+ * in the same transaction. The audit entry MARKER tells a second run that it is done, which
+ * answers what the first did of the accounts. A database from before the setup holds no workshop,
+ * and nothing to sign in to.
  */
 function resetAccess(
   db: Sqlite,
   reset: AccessReset,
   more: (workshopId: string) => void = () => undefined,
-): void {
+): CarryOverOutcome {
   const orm = ormOf(db);
   const now = reset.at;
   const actor = reset.actor;
-  transaction(db, () => {
+  const outcome = transaction(db, (): CarryOverOutcome => {
     // A database from before the setup holds no workshop, and nothing to sign in to.
     const workshop = orm
       .select({ id: workshops.id })
       .from(workshops)
       .orderBy(asc(workshops.createdAt))
       .get();
-    if (workshop === undefined) return;
-    if (finished(db, reset.marker, now)) return;
+    if (workshop === undefined) return 'not-carried-over';
+    if (finished(db, reset.marker, now)) return outcomeRecorded(db, reset, workshop.id);
 
     orm.update(sessions).set({ endedAt: now }).where(isNull(sessions.endedAt)).run();
     orm
@@ -237,41 +280,43 @@ function resetAccess(
       });
     }
 
-    const deactivated = reset.carryOver.deactivatedUsers;
-    const stillActive =
-      deactivated.length === 0
-        ? []
-        : orm
-            .select({ id: users.id, workshopId: users.workshopId })
-            .from(users)
-            .where(and(inArray(users.id, [...deactivated]), eq(users.status, 'active')))
-            .all();
-    for (const user of stillActive) {
-      orm
-        .update(users)
-        .set({ status: 'deactivated', version: sql`${users.version} + 1`, updatedAt: now })
-        .where(eq(users.id, user.id))
-        .run();
-      recordAudit(db, {
-        workshopId: user.workshopId,
-        at: now,
-        ...actor,
-        action: 'user.deactivated',
-        entityType: 'user',
-        entityId: user.id,
-        changes: { status: ['active', 'deactivated'] },
-      });
-    }
+    const restored = accountsOf(db);
+    const plan =
+      restored === null ? undefined : planCarryOver(restored, reset.carryOver, reset.requesterId);
+    if (plan !== undefined) applyCarryOver(db, plan, { workshopId: workshop.id, at: now, actor });
 
     more(workshop.id);
 
     recordAudit(db, { workshopId: workshop.id, at: now, ...actor, ...reset.marker });
+    return plan?.outcome ?? 'not-carried-over';
   });
   // NORMAL sync leaves the commit to the next checkpoint, so a power loss could take it back after
   // the server reported ready, and no start would run this again: what it takes away would come
   // back. So every run folds the WAL in, also one after a start that stopped between the commit
   // and the fold. Nothing else has the database open yet, so the WAL folds in whole.
   foldInWal(db);
+  return outcome;
+}
+
+/**
+ * What the run of RESET that finished earlier did of the accounts of the workshop WORKSHOP_ID: it
+ * kept the owners if the audit log says so, and otherwise carried them over if the database it
+ * replaced, which stays as it was, is the workshop's and could be read.
+ */
+function outcomeRecorded(db: Sqlite, reset: AccessReset, workshopId: string): CarryOverOutcome {
+  const kept = ormOf(db)
+    .select({ id: auditLog.id })
+    .from(auditLog)
+    .where(
+      and(
+        eq(auditLog.workshopId, workshopId),
+        eq(auditLog.action, 'user.owner_kept'),
+        eq(auditLog.at, reset.at),
+      ),
+    )
+    .get();
+  if (kept !== undefined) return 'owners-kept';
+  return reset.carryOver.accounts?.workshopId === workshopId ? 'carried-over' : 'not-carried-over';
 }
 
 /** Whether MARKER, the audit entry resetAccess writes last, says that it ran AT. */

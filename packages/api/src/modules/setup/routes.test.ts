@@ -326,6 +326,24 @@ describe('isSetUp', () => {
     expect(isSetUp(api.db)).toBe(true);
   });
 
+  it('stays true when every password is temporary since, given the finish or a recovery code (AC 10)', async () => {
+    const api = await freshApi();
+    const cookie = await signedInAsDefaultOwner(api);
+    await finish(api, cookie);
+    // Every password temporary, as after owners reset each other's, or a restore brought resets.
+    api.db.prepare('UPDATE users SET must_change_password = 1').run();
+
+    expect(isSetUp(api.db)).toBe(true);
+    const setup = await api.app.inject({ method: 'GET', url: '/api/v1/setup' });
+    expect(setup.json()).toMatchObject({ needed: false });
+
+    // A server set up before #93 recorded no finish, but gave its owner a recovery code.
+    const older = await freshApi();
+    expect(isSetUp(older.db)).toBe(false);
+    older.db.prepare("UPDATE users SET recovery_code_hash = 'recovery-hash'").run();
+    expect(isSetUp(older.db)).toBe(true);
+  });
+
   it('reads a database from before the default owner as set up once it holds a workshop', () => {
     const db = openDatabase(':memory:');
     const older = loadMigrations(MIGRATIONS_DIR).filter(({ tag }) => tag < '0005');
@@ -378,6 +396,7 @@ describe('restoring a backup in place of a setup', () => {
     backupCreatedAt: OLDER.createdAt,
     outcome: 'failed',
     reason: 'failed',
+    carryOver: null,
   };
 
   /** What a PC uploads, and the backup the server finds it to be. */
@@ -537,6 +556,7 @@ describe('restoring a backup in place of a setup', () => {
         backupCreatedAt: OLDER.createdAt,
         outcome: 'failed',
         reason: 'failed',
+        carryOver: null,
       },
     });
     expect(unknownDevice.json()).toEqual(response.json());

@@ -30,7 +30,7 @@ export interface paths {
         };
         /**
          * Whether the server still waits for its setup, or runs in safe mode
-         * @description needed is true until someone has chosen a password: a new server holds only the owner admin, whose password is admin, until that owner finishes the setup (POST /setup/finish). safeMode is true when the server found its database damaged as it started: it then serves none of the workshop's data, and every route answers SAFE_MODE but this one, GET /meta and GET /setup/backups, and, to a browser, signing in as admin and what restores a backup.
+         * @description needed is true until the setup is finished: a new server holds only the owner admin, whose password is admin, until that owner finishes the setup (POST /setup/finish). Once finished, it stays false, even when every user's password is a temporary one since, as after the owner reset them or a restore brought such passwords back. safeMode is true when the server found its database damaged as it started: it then serves none of the workshop's data, and every route answers SAFE_MODE but this one, GET /meta and GET /setup/backups, and, to a browser, signing in as admin and what restores a backup.
          */
         get: operations["getSetup"];
         put?: never;
@@ -57,7 +57,7 @@ export interface paths {
         put?: never;
         /**
          * Finishes the setup: the owner chooses a password, and names the workshop
-         * @description For the owner a new server made, signed in as admin with the password admin: the new password, in place of that one, and the workshop's name and time zone, the owner's name and the login they keep. The owner stays signed in on this PC, and their other sessions end, since the default password opened them. Once someone has chosen a password, the answer is ALREADY_SET_UP. A login another user has gets CONFLICT. While a backup is being restored in place of the setup (POST /setup/restore), or another request finishes it, the answer is SETUP_IN_PROGRESS. A server in safe mode answers SAFE_MODE: it only restores a backup.
+         * @description For the owner a new server made, signed in as admin with the password admin: the new password, in place of that one, and the workshop's name and time zone, the owner's name and the login they keep. The owner stays signed in on this PC, and their other sessions end, since the default password opened them. Once the setup is finished, the answer is ALREADY_SET_UP, also to a user with a temporary password the owner gave them, who changes it with POST /auth/change-password. A login another user has gets CONFLICT. While a backup is being restored in place of the setup (POST /setup/restore), or another request finishes it, the answer is SETUP_IN_PROGRESS. A server in safe mode answers SAFE_MODE: it only restores a backup.
          */
         post: operations["finishSetup"];
         delete?: never;
@@ -1674,6 +1674,8 @@ export interface components {
             outcome: string;
             /** @description Why it failed: failed, whose details are in the server's log; null once restored. A backup that fails its check is refused as the restore is asked for, so it never gets here. A client treats a reason it doesn't know like failed */
             reason: string | null;
+            /** @description What became of what the staff changed since the backup was made, their passwords, logins and permission sets: carried-over, not-carried-over, owners-kept. carried-over: it carried over. not-carried-over: nothing did, as the database the restore replaced couldn't be read, as in safe mode, or was another workshop's, so the backup's passwords and sets stand. owners-kept: it carried over, but the backup's owners stayed active, with the owner preset, since no owner would otherwise have been left. Null for a restore that failed, or that an older release carried out; older servers send none. A client says nothing of a value it doesn't know */
+            carryOver?: string | null;
         };
         BackupList: {
             /** @description The backups the server keeps, the newest first */
@@ -1846,7 +1848,7 @@ export interface components {
             categories: string[];
         };
         SetupState: {
-            /** @description Whether the server still waits for its owner to finish the setup. A new server sets itself up at its first start, with the owner admin, whose password is admin. Until that owner chooses another (POST /setup/finish), signing in as admin / admin is how to reach it. */
+            /** @description Whether the server still waits for its owner to finish the setup. A new server sets itself up at its first start, with the owner admin, whose password is admin. Until that owner chooses another (POST /setup/finish), signing in as admin / admin is how to reach it. Once finished, the setup stays done, whatever passwords are temporary since. */
             needed: boolean;
             /** @description Whether the server runs in safe mode: it found its database damaged as it started, so it serves none of the workshop's data and offers only to restore a backup (POST /setup/restore), which a PC signed in as admin / admin asks for. It then waits to be set up as well, but refuses to finish a setup. */
             safeMode: boolean;
@@ -1954,7 +1956,7 @@ export interface components {
             preset: string | null;
             /** @description The name of a set the workshop made; null for a preset */
             name: string | null;
-            /** @description The permission codes the set gives, such as clients.read: a preset's as the running release defines them, so that a release that adds codes extends every holder, and a set the workshop made those it was given that the running release knows */
+            /** @description The permission codes the set gives, such as clients.read: a preset's as the running release defines them, so that a release that adds codes extends every holder, and a set the workshop made those it was given that the running release knows. It lists the codes as given, never those they imply: the server adds those as it checks access, such as work_orders.read for work_orders.read_all */
             permissions: string[];
             /** @description The users who hold the set, deactivated ones included, in name order */
             holders: components["schemas"]["PermissionSetHolder"][];

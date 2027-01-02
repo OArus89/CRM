@@ -14,7 +14,7 @@ export const setupState = z
     needed: z
       .boolean()
       .describe(
-        'Whether the server still waits for its owner to finish the setup. A new server sets itself up at its first start, with the owner admin, whose password is admin. Until that owner chooses another (POST /setup/finish), signing in as admin / admin is how to reach it.',
+        'Whether the server still waits for its owner to finish the setup. A new server sets itself up at its first start, with the owner admin, whose password is admin. Until that owner chooses another (POST /setup/finish), signing in as admin / admin is how to reach it. Once finished, the setup stays done, whatever passwords are temporary since.',
       ),
     safeMode: z
       .boolean()

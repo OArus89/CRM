@@ -3,7 +3,7 @@ import { refusals } from './refusals.ts';
 
 type Refusal = { readonly kind: 'not-found' } | { readonly kind: 'too-late'; readonly at: number };
 
-const { refuse, outcomeOf } = refusals<Refusal>();
+const { refuse, outcomeOf, outcomeOfAsync } = refusals<Refusal>();
 
 describe('refusals', () => {
   it('give what the work returns, or the refusal it threw', () => {
@@ -20,6 +20,21 @@ describe('refusals', () => {
         throw new TypeError('A bug');
       }),
     ).toThrow(TypeError);
+  });
+
+  it('give the same of work that awaits first, and let any other error through', async () => {
+    const later = <T>(value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), 1));
+
+    expect(await outcomeOfAsync(() => later(42))).toEqual({ kind: 'done', value: 42 });
+    expect(
+      await outcomeOfAsync(async () => refuse({ kind: 'too-late', at: await later(7) })),
+    ).toEqual({ kind: 'too-late', at: 7 });
+    await expect(
+      outcomeOfAsync(async () => {
+        await later(0);
+        throw new TypeError('A bug');
+      }),
+    ).rejects.toThrow(TypeError);
   });
 
   it("let another module's refusal through as an error, never as one of their own", () => {

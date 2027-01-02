@@ -1,4 +1,4 @@
-import { isSetUp } from '@motoservice/api';
+import { carryOverOf, isSetUp } from '@motoservice/api';
 import type {
   BackupOutcome,
   BackupService,
@@ -430,7 +430,14 @@ export function startBackups(options: BackupsOptions): Backups {
                 requestedBy: request.requestedBy,
                 newDevice: request.newDevice,
               },
-              { migrations: options.migrations, freeBytes, margin: FREE_SPACE_MARGIN },
+              {
+                migrations: options.migrations,
+                freeBytes,
+                margin: FREE_SPACE_MARGIN,
+                // The database the restore would replace: the workshop's, or in safe mode the
+                // empty one, which is no workshop's and passes nothing on.
+                carryOver: () => carryOverOf(options.db, request.requestedBy?.deviceId ?? null),
+              },
             );
           } catch (error) {
             // The last restore stays until the version that carried it out is current.

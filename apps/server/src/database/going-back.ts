@@ -10,8 +10,8 @@ type Log = { readonly warn: (message: string) => void };
 /**
  * Finishes, in DATABASE, open and migrated, each time this VERSION went back by hand that is still
  * tentative (ADR 0002): every session ends, every unused pairing code expires, the devices revoked
- * and users deactivated in the database it replaced stay so, and the devices paired in it stay
- * paired (finishGoingBack). Run it at
+ * and users deactivated in the database it replaced stay so, the staff's passwords, logins and
+ * permission sets carry over, and the devices paired in it stay paired (finishGoingBack). Run it at
  * every start, before the server serves anything: a start can stop after it put the copy back and
  * before it finished, and the launcher then starts the same version again. Once the version is
  * current, it finished before it reported ready.
@@ -24,11 +24,16 @@ export async function finishGoingBackAtStart(options: {
 }): Promise<void> {
   const changes = await readChanges(options.dataDir);
   for (const change of changes.filter((each) => isGoingBackOf(options.version, each))) {
-    finishGoingBack(options.database, {
+    const outcome = finishGoingBack(options.database, {
       replaced: change.copy,
       at: change.at,
       carryOver: () => carryOverFrom(path.join(options.dataDir, change.copy), options.log),
     });
+    if (outcome === 'owners-kept') {
+      options.log.warn(
+        `Once what changed in ${change.copy}, the database going back replaced, carried over, no active owner was left, so the owners of the copy put back stay active, with the owner preset`,
+      );
+    }
   }
 }
 
@@ -57,8 +62,8 @@ function carryOverFrom(file: string, log: Log): GoingBackCarryOver {
     }
   } catch (error) {
     log.warn(
-      `${file}, the database going back replaced, can't be read, so devices revoked and users deactivated since the copy put back was made keep what that copy gives them, and devices paired since pair again: ${error instanceof Error ? error.message : String(error)}`,
+      `${file}, the database going back replaced, can't be read, so devices revoked and users deactivated since the copy put back was made keep what that copy gives them, as do the staff's passwords, logins and permission sets, and devices paired since pair again: ${error instanceof Error ? error.message : String(error)}`,
     );
-    return { revokedDevices: [], deactivatedUsers: [], pairedDevices: [] };
+    return { revokedDevices: [], deactivatedUsers: [], accounts: null, pairedDevices: [] };
   }
 }

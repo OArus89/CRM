@@ -62,6 +62,17 @@ export async function hashPassword(password: string): Promise<string> {
   ].join('$');
 }
 
+/** A hash as hashPassword writes it: scrypt, its three parameters, and base64url salt and key. */
+const PASSWORD_HASH = /^scrypt\$[1-9]\d*\$[1-9]\d*\$[1-9]\d*\$[\w-]+\$[\w-]+$/;
+
+/**
+ * Whether STORED is a well-formed hash from hashPassword, `scrypt$N$r$p$salt$key`: one that a
+ * restore may carry over (docs/modules/users.md, Restores and going back).
+ */
+export function isPasswordHash(stored: string): boolean {
+  return PASSWORD_HASH.test(stored);
+}
+
 /** Whether PASSWORD matches STORED, a hash from hashPassword; it compares in constant time. */
 export async function verifyPassword(password: string, stored: string): Promise<boolean> {
   const [scheme, n, r, p, salt, key] = stored.split('$');
