@@ -7,12 +7,14 @@ package ru.motoservice.buildlogic
 enum class Licence(
     val title: String,
     val texts: Texts,
+    /** Where Google publishes its terms, for a POM that names them without an address. */
+    val address: String? = null,
 ) {
     APACHE_2_0("Apache License 2.0", Texts.SHARED),
     MIT("MIT License", Texts.OWN),
     BSD_3_CLAUSE("BSD 3-Clause License", Texts.OWN),
-    ANDROID_SDK("Android Software Development Kit License", Texts.TERMS),
-    ML_KIT("ML Kit Terms of Service", Texts.TERMS),
+    ANDROID_SDK("Android Software Development Kit License", Texts.TERMS, "https://developer.android.com/studio/terms"),
+    ML_KIT("ML Kit Terms of Service", Texts.TERMS, "https://developers.google.com/ml-kit/terms"),
     ;
 
     enum class Texts {

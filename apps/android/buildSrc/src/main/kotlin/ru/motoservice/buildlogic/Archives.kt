@@ -23,11 +23,25 @@ data class ArchiveTexts(
     val bundled: List<NoticeText>,
 )
 
-/** A licence or notice file: LICENSE, LICENCE, NOTICE or COPYING, with any ending, in any folder. */
-private val TEXT_FILE = Regex("""(?:^|/)(?:licen[cs]e|notice|copying)(?:[-._][^/]*)?$""", RegexOption.IGNORE_CASE)
+/**
+ * A licence file, named as packaging/notices.ts finds them for the server: LICENSE, LICENCE, COPYING
+ * or COPYRIGHT, in the singular or the plural, with any ending.
+ */
+private val LICENCE_FILE = Regex("""^(?:licen[cs]es?|copying|copyright)(?:$|[-._])""", RegexOption.IGNORE_CASE)
+
+/** A notice file: NOTICE, and those of the third-party code a library holds, such as THIRD-PARTY-NOTICES. */
+private val NOTICE_FILE = Regex("""notice|third[-_]?party""", RegexOption.IGNORE_CASE)
+
+/** A folder of licence texts, whatever their names. */
+private val LICENCE_FOLDER = Regex("""(?:^|/)licen[cs]es/""", RegexOption.IGNORE_CASE)
+
+/** Code, resources and data, which no licence text is in, whatever their names. */
+private val NOT_TEXT =
+    Regex("""\.(?:class|dex|so|kt|kts|java|kotlin_module|xml|json|proto|bin|tflite|png|jpe?g|gif|webp|svg|properties)$""", RegexOption.IGNORE_CASE)
 
 private const val GOOGLE_INDEX = "third_party_licenses.json"
 private const val GOOGLE_TEXTS = "third_party_licenses.txt"
+private val GOOGLE_FILES = setOf(GOOGLE_INDEX, GOOGLE_TEXTS)
 
 /** The texts in [archive], an AAR or a JAR, and in the JARs an AAR holds, such as its classes.jar. */
 fun archiveTexts(archive: File): ArchiveTexts {
@@ -42,7 +56,7 @@ fun archiveTexts(archive: File): ArchiveTexts {
             }
         }
     }
-    val own = files.filterKeys { TEXT_FILE.containsMatchIn(it) }.map { (name, bytes) -> NoticeText(name, bytes.decodeToString()) }
+    val own = files.filterKeys { isText(it) }.map { (name, bytes) -> NoticeText(name, bytes.decodeToString()) }
     val bundled =
         files.keys.filter { it.substringAfterLast('/') == GOOGLE_INDEX }.flatMap { index ->
             val folder = index.removeSuffix(GOOGLE_INDEX)
@@ -72,7 +86,15 @@ fun googleNotices(
     }
 }
 
-private fun wanted(name: String): Boolean = TEXT_FILE.containsMatchIn(name) && !name.endsWith(".class") || name.substringAfterLast('/') in setOf(GOOGLE_INDEX, GOOGLE_TEXTS)
+/** Whether the file at [path] in an archive is one the notices take: a licence or notice file, or Google's notices. */
+private fun wanted(path: String): Boolean = isText(path) || path.substringAfterLast('/') in GOOGLE_FILES
+
+/** Whether the file at [path] in an archive is a licence or notice file. */
+private fun isText(path: String): Boolean {
+    val name = path.substringAfterLast('/')
+    if (name in GOOGLE_FILES || NOT_TEXT.containsMatchIn(name)) return false
+    return LICENCE_FILE.containsMatchIn(name) || NOTICE_FILE.containsMatchIn(name) || LICENCE_FOLDER.containsMatchIn(path)
+}
 
 /** The files of a JAR inside an archive that [wanted] keeps, into [files], named with [prefix]. */
 private fun collect(

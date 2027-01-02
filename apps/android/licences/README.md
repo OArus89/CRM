@@ -11,6 +11,8 @@ The app ships the licence texts of every library it is built with (#44). For eac
 - declares a licence the task doesn't know;
 - is under a licence whose text names its copyright holders, such as MIT or BSD, with no copy of that text, neither its own nor one supplied here.
 
+**The release build** also fails on a folder here that names none of its libraries, whose texts would otherwise go nowhere. A library's artifact can have a module name of its own: OkHttp's is `okhttp-android`, not `okhttp`, and the error names it. The debug build has more libraries, and some at other versions, so it takes the folders that match it and no more.
+
 A library under the Apache License 2.0 that ships no copy of it points to `Apache-2.0.txt`, which ends the notices. Google's own terms, the ML Kit Terms of Service and the Android Software Development Kit License, are named with the address their POMs give.
 
 **What is here:**
@@ -19,5 +21,11 @@ A library under the Apache License 2.0 that ships no copy of it points to `Apach
   - camera-core's POM declares that licence beside Apache 2.0, for libyuv, which its native library is built with. camera-core's `build.gradle` names libyuv's `README.chromium` for it.
   - Its AAR holds only the Apache text.
   - The text is libyuv's licence as Google ships it with ML Kit: the `libyuv` entry of `third_party_licenses.txt` in `com.google.mlkit:barcode-scanning` 17.3.0.
+- **`com.squareup.okhttp3/okhttp-android@5.5.1/`:** two data sets that OkHttp's POM, under Apache 2.0, doesn't declare, and its AAR has no notice for:
+  - `PublicSuffixList-NOTICE.txt`: its `assets/PublicSuffixDatabase.list` is compiled from the Public Suffix List, under the Mozilla Public License 2.0. The notice gives the list's source, as MPL-2.0 §3.2 asks, and the MPL's own notice, as the list's header carries it.
+  - `Unicode-LICENSE.txt`: its IDNA mapping table, in `okhttp3/internal/idn`, is generated from Unicode's `IdnaMappingTable.txt`. The Unicode License v3 asks for its notice to go along with copies. The text is https://www.unicode.org/license.txt as Unicode served it on 2027-01-02.
+- **`com.google.guava/guava@33.3.1-android/PublicSuffixList-NOTICE.txt`:** the same notice for the copy of the Public Suffix List that Guava compiles into `com/google/thirdparty/publicsuffix`.
+
+**What the build can't see:** code or data that a library holds without declaring it, such as libyuv in camera-core and the data sets above, which a review of the app's AARs and JARs found. When a library joins the app, or brings native libraries (`jni/`) or assets, check what they hold.
 
 **After an upgrade:** a folder `<group>/<module>@<version>` counts only for that version, and the build fails once the library is at another. Check the new version's licences, then rename the folder with `git mv`, and change the text if the new version's differs.

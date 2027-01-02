@@ -669,7 +669,7 @@ Everything else stays in the web UI on PCs.
   - each library's POM, or its parent's, for its licences;
   - its own licence and notice files;
   - Google's notices for the code its libraries bundle;
-  - the texts `apps/android/licences/` supplies.
+  - the texts `apps/android/licences/` supplies, among them the notices for code and data a library holds without declaring it.
 
   The build fails on a licence it doesn't know, and on a library under MIT or BSD without its own copy of the text.
 

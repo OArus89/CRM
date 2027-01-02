@@ -26,13 +26,17 @@ data class Library(
 /**
  * The libraries of [artifacts], each the `group:module:version` of an artifact with its file, as
  * [poms] and [supplied] (apps/android/licences) describe them. A library may come more than once,
- * with the same file or another. Fails on an artifact that isn't a Maven module's or has no POM, and
- * on a supplied folder for another version of one of the libraries.
+ * with the same file or another. Fails on an artifact that isn't a Maven module's or has no POM.
+ *
+ * With [checksSupplied], for the variant that ships, also fails on a supplied folder that names no
+ * library of [artifacts], since its texts would go nowhere without a word. Another variant may have
+ * other libraries, or other versions of them, so it takes the folders that match and no more.
  */
 fun libraries(
     artifacts: List<Pair<String, File>>,
     poms: Map<String, Pom>,
     supplied: File,
+    checksSupplied: Boolean,
 ): List<Library> {
     val problems = mutableListOf<String>()
     val libraries =
@@ -52,18 +56,40 @@ fun libraries(
                 texts.flatMap { it.bundled }.distinct(),
             )
         }
-    val versions = artifacts.associate { (coordinates, _) -> coordinates.substringBeforeLast(':') to coordinates.substringAfterLast(':') }
-    for (folder in supplied.listFiles().orEmpty().filter { it.isDirectory }.flatMap { it.listFiles().orEmpty().toList() }) {
-        val module = "${folder.parentFile.name}:${folder.name.substringBefore('@')}"
-        val version = versions[module]
-        if (version != null && folder.name != "${folder.name.substringBefore('@')}@$version") {
-            problems +=
-                "apps/android/licences/${folder.parentFile.name}/${folder.name} is for another version of $module, which the app has at $version. " +
-                "Check that version's licences, then rename the folder (apps/android/licences/README.md)."
-        }
-    }
+    if (checksSupplied) problems += suppliedProblems(supplied, artifacts.map { it.first }.toSet())
     if (problems.isNotEmpty()) throw GradleException(problems.joinToString("\n", "The app's licence notices can't be written:\n"))
     return libraries
+}
+
+/**
+ * What is wrong with the folders of [supplied]: each must be `<group>/<module>@<version>`, for a
+ * library at one of [coordinates].
+ */
+private fun suppliedProblems(
+    supplied: File,
+    coordinates: Set<String>,
+): List<String> {
+    val versions = coordinates.groupBy({ it.substringBeforeLast(':') }, { it.substringAfterLast(':') })
+    return supplied.listFiles().orEmpty().filter { it.isDirectory }.flatMap { group ->
+        group.listFiles().orEmpty().mapNotNull { folder ->
+            val path = "apps/android/licences/${group.name}/${folder.name}"
+            val module = "${group.name}:${folder.name.substringBefore('@')}"
+            val version = folder.name.substringAfter('@', "")
+            val others = versions[module]
+            when {
+                !folder.isDirectory || version.isEmpty() -> "$path is not a folder named <group>/<module>@<version>"
+                "$module:$version" in coordinates -> null
+                others != null ->
+                    "$path is for $version, and the app has $module at ${others.joinToString()}. " +
+                        "Check that version's licences, then rename the folder (apps/android/licences/README.md)."
+                else -> {
+                    // A Kotlin Multiplatform library's artifact has a module of its own, such as okhttp-android.
+                    val artifacts = coordinates.filter { it.startsWith("$module-") }.map { it.substringBeforeLast(':').replace(':', '/') }
+                    "$path names no library of the app" + if (artifacts.isEmpty()) "" else ", whose artifacts are ${artifacts.joinToString()}"
+                }
+            }
+        }
+    }
 }
 
 /** The licences [pom] declares, or else its nearest parent that declares any. */
@@ -134,8 +160,8 @@ fun noticesText(
                 add("${display(library.coordinates)} (${known.joinToString { it.title }})")
                 listOfNotNull(library.name, library.url).takeIf { it.isNotEmpty() }?.let { add(it.joinToString(": ")) }
                 for (text in library.texts) add("--- ${text.source}\n\n${textOrReference(text.text)}")
-                for ((declared, licence) in licences.filter { it.second?.texts == Licence.Texts.TERMS }) {
-                    add("--- ${licence?.title}: ${declared.url}")
+                for ((declared, licence) in licences) {
+                    if (licence != null && licence.texts == Licence.Texts.TERMS) add("--- ${licence.title}: ${declared.url ?: licence.address}")
                 }
                 if (Licence.APACHE_2_0 in known && library.texts.none { normalName(it.text).contains("apache license") }) add("--- $atTheEnd")
                 if (library.bundled.isNotEmpty()) add("--- The code it bundles: under \"$BUNDLED_HEADING\", below.")

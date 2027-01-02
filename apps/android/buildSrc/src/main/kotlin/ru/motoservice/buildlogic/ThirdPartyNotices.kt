@@ -1,6 +1,7 @@
 package ru.motoservice.buildlogic
 
 import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
 import org.gradle.api.Project
 import org.gradle.api.artifacts.Configuration
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
@@ -8,9 +9,12 @@ import org.gradle.api.artifacts.dsl.DependencyHandler
 import org.gradle.api.artifacts.result.ResolvedArtifactResult
 import org.gradle.api.artifacts.result.ResolvedComponentResult
 import org.gradle.api.artifacts.result.ResolvedDependencyResult
+import org.gradle.api.artifacts.result.UnresolvedArtifactResult
+import org.gradle.api.artifacts.result.UnresolvedComponentResult
 import org.gradle.api.file.Directory
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.provider.ListProperty
+import org.gradle.api.provider.Property
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputDirectory
@@ -41,12 +45,20 @@ abstract class ThirdPartyNotices : DefaultTask() {
 
     /**
      * The POMs of the classpath's modules, and of their parents. Not an input: [artifactCoordinates]
-     * names them, and a repository never changes a module it has published. As an input, it would
-     * have Gradle resolve the classpath to find the tasks it depends on, while it builds the task
-     * graph, before the build needs it.
+     * names them, and a repository never changes a module it has published. An input's value is
+     * computed while Gradle builds the task graph, to find the tasks it comes from, and computing
+     * this one resolves the classpath: AGP reports that as resolution at configuration time. With
+     * the configuration cache on, it is computed as the cache entry is stored, once the graph is done.
      */
     @get:Internal
     abstract val pomFiles: ListProperty<File>
+
+    /**
+     * Whether each folder of [suppliedTexts] must be for a library of the variant: for the variant
+     * that ships (see [libraries]).
+     */
+    @get:Input
+    abstract val checksSuppliedTexts: Property<Boolean>
 
     /** apps/android/licences. */
     @get:InputDirectory
@@ -60,7 +72,7 @@ abstract class ThirdPartyNotices : DefaultTask() {
     fun write() {
         val poms = pomFiles.get().map { parsePom(it.readBytes()) }.associateBy { it.coordinates }
         val supplied = suppliedTexts.get().asFile
-        val libraries = libraries(artifactCoordinates.get().zip(artifactFiles.get()), poms, supplied)
+        val libraries = libraries(artifactCoordinates.get().zip(artifactFiles.get()), poms, supplied, checksSuppliedTexts.get())
         val text = noticesText(libraries, supplied.resolve(APACHE_TEXT).readText())
         outputDirectory.get().file(NOTICES_FILE).asFile.writeText(text)
     }
@@ -68,12 +80,14 @@ abstract class ThirdPartyNotices : DefaultTask() {
 
 /**
  * Registers [ThirdPartyNotices] as [name], for the variant whose runtime classpath is [runtime], with
- * the texts [supplied] has. The caller adds its output to the variant's assets.
+ * the texts [supplied] has, each of which must be for one of its libraries when [checksSupplied].
+ * The caller adds its output to the variant's assets.
  */
 fun Project.registerThirdPartyNotices(
     name: String,
     runtime: Configuration,
     supplied: Directory,
+    checksSupplied: Boolean,
 ): TaskProvider<ThirdPartyNotices> {
     val artifacts = runtime.incoming.artifacts.resolvedArtifacts
     val handler = dependencies
@@ -82,6 +96,7 @@ fun Project.registerThirdPartyNotices(
         task.artifactFiles.set(artifacts.map { all -> all.map { it.file } })
         task.pomFiles.set(runtime.incoming.resolutionResult.rootComponent.map { pomsOf(handler, it) })
         task.suppliedTexts.set(supplied)
+        task.checksSuppliedTexts.set(checksSupplied)
     }
 }
 
@@ -110,9 +125,18 @@ private fun pomsOf(
             query.forModule(group, module, version)
         }
         val found = query.withArtifacts(MavenModule::class.java, MavenPomArtifact::class.java).execute()
+        // A POM that isn't there would only show later, as a library without a licence.
+        for (component in found.components.filterIsInstance<UnresolvedComponentResult>()) {
+            throw GradleException("Can't resolve ${component.id.displayName}, for its POM", component.failure)
+        }
         val files =
-            found.resolvedComponents.flatMap { component ->
-                component.getArtifacts(MavenPomArtifact::class.java).filterIsInstance<ResolvedArtifactResult>().map { it.file }
+            found.resolvedComponents.map { component ->
+                val artifacts = component.getArtifacts(MavenPomArtifact::class.java)
+                artifacts.filterIsInstance<UnresolvedArtifactResult>().firstOrNull()?.let {
+                    throw GradleException("Can't download the POM of ${component.id.displayName}", it.failure)
+                }
+                artifacts.filterIsInstance<ResolvedArtifactResult>().singleOrNull()?.file
+                    ?: throw GradleException("${component.id.displayName} has no POM")
             }
         poms += files
         wanted = files.mapNotNull { parsePom(it.readBytes()).parent }.filter { seen.add(it) }

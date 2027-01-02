@@ -66,9 +66,11 @@ class NoticesTest {
 
     @Test
     fun googlesTermsAreNamedWithTheirAddress() {
-        val terms = DeclaredLicence("ML Kit Terms of Service", "https://developers.google.com/ml-kit/terms")
+        val terms = DeclaredLicence("ML Kit Terms of Service", "https://developers.google.com/ml-kit/terms/v2")
         val text = noticesText(listOf(library("com.google.mlkit:lib:1.0", terms)), APACHE_TEXT_FIXTURE)
-        assertTrue(text, text.contains("com.google.mlkit:lib 1.0 (ML Kit Terms of Service)\n\n--- ML Kit Terms of Service: https://developers.google.com/ml-kit/terms"))
+        assertTrue(text, text.contains("com.google.mlkit:lib 1.0 (ML Kit Terms of Service)\n\n--- ML Kit Terms of Service: https://developers.google.com/ml-kit/terms/v2"))
+        val nameOnly = noticesText(listOf(library("com.google.mlkit:lib:1.0", DeclaredLicence("ML Kit Terms of Service", null))), APACHE_TEXT_FIXTURE)
+        assertTrue(nameOnly, nameOnly.contains("--- ML Kit Terms of Service: https://developers.google.com/ml-kit/terms\n"))
     }
 
     @Test
@@ -94,7 +96,7 @@ class NoticesTest {
         supplied.resolve("com.example/lib@1.0/extra-LICENSE.txt").writeText(MIT_TEXT)
         val aar = folder.newFile("lib.aar").withBytes(zip(mapOf("META-INF/NOTICE" to "Notice".toByteArray())))
         val poms = mapOf("com.example:lib:1.0" to Pom("com.example:lib:1.0", null, "Lib", "https://example.com", listOf(mit)))
-        val libraries = libraries(listOf("com.example:lib:1.0" to aar, "com.example:lib:1.0" to aar), poms, supplied)
+        val libraries = libraries(listOf("com.example:lib:1.0" to aar, "com.example:lib:1.0" to aar), poms, supplied, checksSupplied = true)
         assertEquals(
             listOf(
                 Library(
@@ -119,21 +121,35 @@ class NoticesTest {
                 Pom("com.example:grandparent:9", null, null, null, listOf(mit)),
             ).associateBy { it.coordinates }
         val jar = folder.newFile("child.jar").withBytes(zip(emptyMap()))
-        assertEquals(listOf(apache), libraries(listOf("com.example:child:1.0" to jar), poms, folder.newFolder("licences")).single().licences)
+        assertEquals(listOf(apache), libraries(listOf("com.example:child:1.0" to jar), poms, folder.newFolder("licences"), true).single().licences)
     }
 
     @Test
-    fun failsOnALibraryWithNoPomAndOnTextsSuppliedForAnotherVersion() {
-        val supplied = folder.newFolder("licences")
-        supplied.resolve("com.example/lib@0.9").mkdirs()
+    fun failsOnALibraryWithNoPom() {
         val jar = folder.newFile("lib.jar").withBytes(zip(emptyMap()))
-        val poms = mapOf("com.example:lib:1.0" to Pom("com.example:lib:1.0", null, null, null, listOf(apache)))
         val message =
             assertThrows(GradleException::class.java) {
-                libraries(listOf("com.example:lib:1.0" to jar, "com.example:other:2.0" to jar), poms, supplied)
+                libraries(listOf("com.example:other:2.0" to jar), emptyMap(), folder.newFolder("licences"), false)
             }.message.orEmpty()
         assertTrue(message, message.contains("com.example:other:2.0: no POM"))
-        assertTrue(message, message.contains("apps/android/licences/com.example/lib@0.9 is for another version of com.example:lib, which the app has at 1.0"))
+    }
+
+    @Test
+    fun theVariantThatShipsFailsOnSuppliedTextsThatGoNowhere() {
+        val supplied = folder.newFolder("licences")
+        for (name in listOf("com.example/lib@0.9", "com.example/kmp@1.0", "com.example/gone@3.0", "com.example/no-version")) {
+            supplied.resolve(name).mkdirs()
+        }
+        val jar = folder.newFile("lib.jar").withBytes(zip(emptyMap()))
+        val artifacts = listOf("com.example:lib:1.0" to jar, "com.example:kmp-android:1.0" to jar)
+        val poms = artifacts.associate { (coordinates, _) -> coordinates to Pom(coordinates, null, null, null, listOf(apache)) }
+        val message = assertThrows(GradleException::class.java) { libraries(artifacts, poms, supplied, true) }.message.orEmpty()
+        assertTrue(message, message.contains("apps/android/licences/com.example/lib@0.9 is for 0.9, and the app has com.example:lib at 1.0"))
+        assertTrue(message, message.contains("apps/android/licences/com.example/kmp@1.0 names no library of the app, whose artifacts are com.example/kmp-android"))
+        assertTrue(message, message.contains("apps/android/licences/com.example/gone@3.0 names no library of the app\n"))
+        assertTrue(message, message.contains("apps/android/licences/com.example/no-version is not a folder named <group>/<module>@<version>"))
+        // Another variant takes the texts that match it, and no more.
+        assertEquals(2, libraries(artifacts, poms, supplied, false).size)
     }
 
     @Test

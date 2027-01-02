@@ -71,6 +71,7 @@ Key points:
 - **Russian:** every user-facing UI string, and only in the string catalogs: `packages/i18n` (web) and `apps/android/app/src/main/res/values/strings.xml` (app).
 - **English:** everything else — code, identifiers, comments, commit messages, PRs, issues and documentation.
 - **Exceptions:** the frozen Russian spec (`docs/spec/source/`), the Russian terms in the spec glossary and the UI copy its translation quotes, the in-app «Что нового» release notes, and Russian UI copy quoted in module docs.
+- **Licence notices:** the `THIRD-PARTY-NOTICES.txt` of the server, the web client and the app stay in English, with English headings around the licences' own texts, though the UI shows them.
 
 ## Product
 
