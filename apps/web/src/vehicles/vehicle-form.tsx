@@ -5,6 +5,7 @@ import {
   isVehicleCategory,
   MILEAGE_UNITS,
   READING_REASON_MAX_LENGTH,
+  singleLine,
   VEHICLE_CATEGORIES,
   VEHICLE_COLOR_MAX_LENGTH,
   VEHICLE_MAKE_MAX_LENGTH,
@@ -20,11 +21,16 @@ import {
   type VehicleCategory,
 } from '@motoservice/domain';
 import { fill, formatInteger, ru } from '@motoservice/i18n';
-import { Alert, Button, Field, Input, Radio, Select, Textarea } from '@motoservice/ui';
-import { useMutation } from '@tanstack/react-query';
-import { useRef, useState, type FormEvent } from 'react';
-import { isRefusal, ServerUnreachableError } from '../api/client.ts';
-import { createVehicle, findVehicleDuplicates, updateVehicle } from '../api/vehicles.ts';
+import { Alert, Button, cn, Field, Input, Radio, Select, Textarea } from '@motoservice/ui';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { isRefusal, isTransient, ServerUnreachableError } from '../api/client.ts';
+import {
+  createVehicle,
+  findVehicleDuplicates,
+  updateVehicle,
+  vehicleQuery,
+} from '../api/vehicles.ts';
 import { useSignedIn } from '../auth/signed-in.ts';
 import { workshopTimeZone } from '../setup/time-zones.ts';
 import { ClientPicker, type PickedClient } from './client-picker.tsx';
@@ -84,38 +90,57 @@ function valuesOf(vehicle: Vehicle): Values {
   };
 }
 
-const blankAsNull = (text: string): string | null => (text.trim() === '' ? null : text);
+/** A one-line field as the server keeps it: without what shows as nothing, or null when blank. */
+function lineOrNull(text: string): string | null {
+  const line = singleLine(text);
+  return line === '' ? null : line;
+}
 
 /** A whole number as typed, which problemsOf has checked, or null when blank. */
 const numberOrNull = (text: string): number | null =>
   text.trim() === '' ? null : Number(text.trim());
 
-/** The fields as the server takes them: trimmed where it trims, and blank as null. */
+/**
+ * The fields as the server keeps them: the one-line ones cleaned as it cleans them, the VIN and the
+ * registration number in capitals, the notes as typed, and blank as null.
+ */
 function fieldsOf(values: Values) {
   return {
     clientId: values.client?.id ?? '',
     category: values.category,
-    make: values.make.trim(),
-    model: blankAsNull(values.model.trim()),
+    make: singleLine(values.make),
+    model: lineOrNull(values.model),
     year: numberOrNull(values.year),
-    vin: blankAsNull(values.vin.trim()),
-    registration: blankAsNull(values.registration.trim()),
+    vin: lineOrNull(values.vin)?.toUpperCase() ?? null,
+    registration: lineOrNull(values.registration)?.toUpperCase() ?? null,
     engineCc: numberOrNull(values.engineCc),
-    color: blankAsNull(values.color.trim()),
+    color: lineOrNull(values.color),
     mileageUnit: values.mileageUnit,
-    notes: blankAsNull(values.notes),
+    notes: singleLine(values.notes) === '' ? null : values.notes,
   };
 }
 
 type Fields = ReturnType<typeof fieldsOf>;
 
+const FIELD_NAMES = Object.keys(fieldsOf(newValues(null, ''))) as (keyof Fields)[];
+
+function sameFields(one: Fields, other: Fields): boolean {
+  return FIELD_NAMES.every((name) => one[name] === other[name]);
+}
+
 /** The fields AFTER changes from BEFORE: an edit sends only those. */
 function changesOf(before: Fields, after: Fields): Partial<Fields> {
   const changes: Partial<Record<keyof Fields, unknown>> = {};
-  for (const name of Object.keys(after) as (keyof Fields)[]) {
+  for (const name of FIELD_NAMES) {
     if (after[name] !== before[name]) changes[name] = after[name];
   }
   return changes as Partial<Fields>;
+}
+
+/** Whether VEHICLE, as the server has it, holds CHANGES. */
+function holds(vehicle: Vehicle, changes: Partial<Fields>): boolean {
+  const now = fieldsOf(valuesOf(vehicle));
+  return FIELD_NAMES.every((name) => !(name in changes) || changes[name] === now[name]);
 }
 
 const WHOLE = /^\d+$/;
@@ -143,7 +168,7 @@ function problemsOf(values: Values, maxYear: number, reasonNeeded: boolean): Pro
   const text = ru.app.vehicles.form;
   return {
     ...(values.client === null && { client: text.clientRequired }),
-    ...(values.make.trim() === '' && { make: ru.app.form.required }),
+    ...(singleLine(values.make) === '' && { make: ru.app.form.required }),
     ...(values.year.trim() !== '' &&
       !wholeWithin(values.year, VEHICLE_YEAR_MIN, maxYear) && {
         year: fill(text.yearInvalid, { min: VEHICLE_YEAR_MIN, max: maxYear }),
@@ -155,12 +180,12 @@ function problemsOf(values: Values, maxYear: number, reasonNeeded: boolean): Pro
           max: formatInteger(ENGINE_CC_MAX),
         }),
       }),
-    ...(reasonNeeded && values.reason.trim() === '' && { reason: ru.app.form.required }),
+    ...(reasonNeeded && singleLine(values.reason) === '' && { reason: ru.app.form.required }),
   };
 }
 
 /** What the form says about the VIN typed: a warning, which never keeps it from being saved. */
-function vinHint(vin: string): string | undefined {
+function vinWarningText(vin: string): string | undefined {
   const warning = vinWarning(vin);
   if (warning === 'forbidden_letters') return ru.app.vehicles.form.vinForbiddenLetters;
   if (warning === 'check_digit') return ru.app.vehicles.form.vinCheckDigit;
@@ -168,24 +193,27 @@ function vinHint(vin: string): string | undefined {
 }
 
 /**
- * One try at saving the input as it stands. Its Idempotency-Key lets the server answer a retry
- * after a lost answer with the vehicle the first try made, so it lasts until the input changes
- * (docs/modules/vehicles.md, Retries of a create).
+ * One try at saving FIELDS. Its Idempotency-Key lets the server answer a retry after a lost answer
+ * with the vehicle the first try made, so it goes with these fields and no others: other input is
+ * another request, and the same input again, even typed anew, is a retry of it
+ * (docs/modules/vehicles.md, Retries).
  */
 interface Attempt {
+  readonly fields: Fields;
   readonly key: string;
   /** The user chose to save despite a duplicate VIN: every retry says so, as the first did. */
   readonly confirmed: boolean;
   /**
-   * A save got no answer, and may have gone through: a retry goes straight to the server, whose
-   * answer is then the vehicle already made, rather than to the duplicate check, which would find
-   * that vehicle and warn about it.
+   * A save got no answer, or a server error that a proxy may give after the server saved, so it
+   * may have gone through: a retry goes straight to the server, whose answer is then the vehicle
+   * already made, rather than to the duplicate check, which would find that vehicle and warn about
+   * it. An edit's retry takes the vehicle as it is then for its own save, if it holds the change.
    */
   readonly uncertain: boolean;
 }
 
-function newAttempt(): Attempt {
-  return { key: crypto.randomUUID(), confirmed: false, uncertain: false };
+function newAttempt(fields: Fields): Attempt {
+  return { fields, key: crypto.randomUUID(), confirmed: false, uncertain: false };
 }
 
 type Outcome =
@@ -232,10 +260,14 @@ export function VehicleForm({
   readonly initialVin?: string;
   readonly onSaved: (vehicle: Vehicle) => void;
   readonly onCancel: () => void;
-  /** Reads the vehicle again and starts over from it, after someone else changed it. */
-  readonly onReload?: () => void;
+  /**
+   * Reads the vehicle again and starts the form over from it, after someone else changed it:
+   * false when it couldn't be read, and the form stays as it is.
+   */
+  readonly onReload?: () => Promise<boolean>;
 }) {
   const { session } = useSignedIn();
+  const queryClient = useQueryClient();
   const canCheck = session.permissions.includes('vehicles.read');
   const canSearchClients = session.permissions.includes('clients.read');
   const canLower = session.permissions.includes('readings.lower');
@@ -255,19 +287,15 @@ export function VehicleForm({
   const [reasonDemanded, setReasonDemanded] = useState(false);
   const [found, setFound] = useState<FoundDuplicates | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
-  const [firstAttempt] = useState(newAttempt);
-  const attempt = useRef(firstAttempt);
+  const [reloading, setReloading] = useState<'no' | 'yes' | 'failed'>('no');
+  const attempt = useRef<Attempt | null>(null);
   const text = ru.app.vehicles.form;
 
   const unitChanged = base !== undefined && values.mileageUnit !== initial.mileageUnit;
   const unitNeedsReason = unitChanged && (base.hasMileageReadings || reasonDemanded);
   const unitForbidden = unitNeedsReason && !canLower;
 
-  const change = (patch: Partial<Values>) => {
-    setValues((previous) => ({ ...previous, ...patch }));
-    // Other input is another request, which the server must not take for the last one.
-    attempt.current = newAttempt();
-  };
+  const change = (patch: Partial<Values>) => setValues((previous) => ({ ...previous, ...patch }));
 
   /** What the duplicate check is asked: an edit asks only about a VIN it changed. */
   const duplicateRequest = (fields: Fields): VehicleDuplicatesRequest | null => {
@@ -288,37 +316,47 @@ export function VehicleForm({
     }
   };
 
-  const save = (fields: Fields, confirmed: boolean): Promise<Vehicle> => {
+  const save = async ({ fields, key, confirmed, uncertain }: Attempt): Promise<Vehicle> => {
     const confirmation = confirmed ? { confirmDuplicate: true } : {};
-    if (base === undefined) {
-      return createVehicle({ ...fields, ...confirmation }, attempt.current.key);
-    }
+    if (base === undefined) return createVehicle({ ...fields, ...confirmation }, key);
     const changes = changesOf(fieldsOf(initial), fields);
-    if (Object.keys(changes).length === 0) return Promise.resolve(base);
-    return updateVehicle(base.id, {
-      version: base.version,
-      ...changes,
-      ...(unitNeedsReason && { reason: values.reason.trim() }),
-      ...confirmation,
-    });
+    if (Object.keys(changes).length === 0) return base;
+    try {
+      return await updateVehicle(base.id, {
+        version: base.version,
+        ...changes,
+        ...(unitNeedsReason && { reason: values.reason.trim() }),
+        ...confirmation,
+      });
+    } catch (error) {
+      // A retry after a lost answer: if the first try saved, the version moved on, and the vehicle
+      // as it is now holds the change, the user's own rather than someone else's.
+      if (uncertain && isRefusal(error, 'CONFLICT')) {
+        const now = await queryClient.fetchQuery({ ...vehicleQuery(base.id), staleTime: 0 });
+        if (holds(now, changes)) return now;
+      }
+      throw error;
+    }
   };
 
   const saving = useMutation({
     mutationFn: async (confirm: boolean): Promise<Outcome> => {
-      if (confirm) attempt.current = { ...attempt.current, confirmed: true };
-      const { confirmed, uncertain } = attempt.current;
       const fields = fieldsOf(values);
+      const previous = attempt.current;
+      let current =
+        previous !== null && sameFields(previous.fields, fields) ? previous : newAttempt(fields);
+      if (confirm) current = { ...current, confirmed: true };
+      attempt.current = current;
       const request = duplicateRequest(fields);
-      if (!confirmed && !uncertain && canCheck && request !== null) {
+      if (!current.confirmed && !current.uncertain && canCheck && request !== null) {
         const matches = await findVehicleDuplicates(request);
         if (matches.length > 0) return { kind: 'duplicates', found: { matches } };
       }
       try {
-        return { kind: 'saved', vehicle: await save(fields, confirmed) };
+        return { kind: 'saved', vehicle: await save(current) };
       } catch (error) {
-        if (error instanceof ServerUnreachableError) {
-          attempt.current = { ...attempt.current, uncertain: true };
-        }
+        // The inputs can't change while it saves, so this is still the attempt of the input.
+        if (isTransient(error)) attempt.current = { ...current, uncertain: true };
         // The save's own check: a match made meanwhile, or one the check route couldn't show.
         if (isRefusal(error, 'POSSIBLE_DUPLICATE')) {
           return { kind: 'duplicates', found: await listAgain(request) };
@@ -326,7 +364,10 @@ export function VehicleForm({
         throw error;
       }
     },
-    onMutate: () => setFailure(null),
+    onMutate: () => {
+      setFailure(null);
+      setReloading('no');
+    },
     onSuccess: (outcome) => {
       if (outcome.kind === 'duplicates') {
         setFound(outcome.found);
@@ -347,6 +388,22 @@ export function VehicleForm({
   });
 
   const problems = checked ? problemsOf(values, maxYear, unitNeedsReason && canLower) : {};
+  // The input stays as it was sent until the server answers.
+  const busy = saving.isPending;
+  const vinWarning = vinWarningText(values.vin);
+
+  const reload = (reloadVehicle: () => Promise<boolean>) => {
+    setReloading('yes');
+    void reloadVehicle().then((reloaded) => {
+      // Read again, the form starts over; else it stays as it is, with what was typed.
+      if (!reloaded) setReloading('failed');
+    });
+  };
+
+  // A scanner ends a VIN with Enter, which must not save the form half filled.
+  const keepEnter = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter') event.preventDefault();
+  };
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -381,6 +438,7 @@ export function VehicleForm({
           value={values.client}
           onChange={(client) => change({ client })}
           canSearch={canSearchClients}
+          disabled={busy}
           error={problems.client}
         />
         <Field label={text.category}>
@@ -388,6 +446,7 @@ export function VehicleForm({
             <Select
               {...control}
               value={values.category}
+              disabled={busy}
               onChange={(event) => {
                 const category = event.target.value;
                 if (isVehicleCategory(category)) change({ category });
@@ -407,6 +466,8 @@ export function VehicleForm({
               {...control}
               value={values.make}
               maxLength={VEHICLE_MAKE_MAX_LENGTH}
+              aria-required="true"
+              readOnly={busy}
               autoComplete="off"
               onChange={(event) => change({ make: event.target.value })}
             />
@@ -418,6 +479,7 @@ export function VehicleForm({
               {...control}
               value={values.model}
               maxLength={VEHICLE_MODEL_MAX_LENGTH}
+              readOnly={busy}
               autoComplete="off"
               onChange={(event) => change({ model: event.target.value })}
             />
@@ -430,22 +492,36 @@ export function VehicleForm({
               inputMode="numeric"
               value={values.year}
               maxLength={4}
+              readOnly={busy}
               autoComplete="off"
               onChange={(event) => change({ year: event.target.value })}
             />
           )}
         </Field>
-        <Field label={text.vin} hint={vinHint(values.vin)}>
+        <Field label={text.vin}>
           {(control) => (
-            <Input
-              {...control}
-              value={values.vin}
-              maxLength={VEHICLE_VIN_MAX_LENGTH}
-              autoComplete="off"
-              spellCheck={false}
-              className="font-mono"
-              onChange={(event) => change({ vin: event.target.value })}
-            />
+            <div>
+              <Input
+                {...control}
+                aria-describedby={`${control.id}-warning`}
+                value={values.vin}
+                maxLength={VEHICLE_VIN_MAX_LENGTH}
+                readOnly={busy}
+                autoComplete="off"
+                spellCheck={false}
+                className="font-mono"
+                onKeyDown={keepEnter}
+                onChange={(event) => change({ vin: event.target.value })}
+              />
+              {/* Always there, so that screen readers announce the warning as it appears. */}
+              <p
+                id={`${control.id}-warning`}
+                role="status"
+                className={cn('text-sm text-muted-foreground', vinWarning !== undefined && 'mt-2')}
+              >
+                {vinWarning}
+              </p>
+            </div>
           )}
         </Field>
         <Field label={text.registration}>
@@ -454,6 +530,7 @@ export function VehicleForm({
               {...control}
               value={values.registration}
               maxLength={VEHICLE_REGISTRATION_MAX_LENGTH}
+              readOnly={busy}
               autoComplete="off"
               onChange={(event) => change({ registration: event.target.value })}
             />
@@ -466,6 +543,7 @@ export function VehicleForm({
               inputMode="numeric"
               value={values.engineCc}
               maxLength={5}
+              readOnly={busy}
               autoComplete="off"
               onChange={(event) => change({ engineCc: event.target.value })}
             />
@@ -477,6 +555,7 @@ export function VehicleForm({
               {...control}
               value={values.color}
               maxLength={VEHICLE_COLOR_MAX_LENGTH}
+              readOnly={busy}
               autoComplete="off"
               onChange={(event) => change({ color: event.target.value })}
             />
@@ -491,6 +570,7 @@ export function VehicleForm({
                   name="mileage-unit"
                   value={unit}
                   checked={values.mileageUnit === unit}
+                  disabled={busy}
                   onChange={() => change({ mileageUnit: unit })}
                 />
                 {unitName(unit)}
@@ -510,6 +590,7 @@ export function VehicleForm({
                 {...control}
                 value={values.reason}
                 maxLength={READING_REASON_MAX_LENGTH}
+                readOnly={busy}
                 onChange={(event) => change({ reason: event.target.value })}
               />
             )}
@@ -521,6 +602,7 @@ export function VehicleForm({
               {...control}
               value={values.notes}
               maxLength={VEHICLE_NOTES_MAX_LENGTH}
+              readOnly={busy}
               onChange={(event) => change({ notes: event.target.value })}
             />
           )}
@@ -528,8 +610,13 @@ export function VehicleForm({
         {failure === 'conflict' ? (
           <Alert variant="destructive" className="space-y-3">
             <p>{text.conflict}</p>
+            {reloading === 'failed' && <p>{ru.app.vehicles.card.loadFailed}</p>}
             {onReload !== undefined && (
-              <Button variant="outline" onClick={onReload}>
+              <Button
+                variant="outline"
+                disabled={reloading === 'yes'}
+                onClick={() => reload(onReload)}
+              >
                 {text.reload}
               </Button>
             )}
@@ -538,17 +625,17 @@ export function VehicleForm({
           failure !== null && <Alert variant="destructive">{failureText(failure)}</Alert>
         )}
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={saving.isPending}>
-            {saving.isPending ? text.saving : text.save}
+          <Button type="submit" disabled={busy}>
+            {busy ? text.saving : text.save}
           </Button>
-          <Button variant="outline" disabled={saving.isPending} onClick={onCancel}>
+          <Button variant="outline" disabled={busy} onClick={onCancel}>
             {text.cancel}
           </Button>
         </div>
       </form>
       <DuplicatesDialog
         found={found}
-        saving={saving.isPending}
+        saving={busy}
         onSaveAnyway={() => saving.mutate(true)}
         onBack={() => setFound(null)}
       />

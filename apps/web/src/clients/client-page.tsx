@@ -256,7 +256,7 @@ function VehicleRows({ vehicles }: { readonly vehicles: readonly Vehicle[] }) {
           <Link
             to="/vehicles/$vehicleId"
             params={{ vehicleId: vehicle.id }}
-            className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+            className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2"
           >
             <span className="min-w-0 flex-1 basis-48 font-medium break-words">
               {vehicleTitle(vehicle)}

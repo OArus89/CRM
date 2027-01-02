@@ -2,6 +2,7 @@ import type { VehicleDuplicate } from '@motoservice/contracts';
 import { ru } from '@motoservice/i18n';
 import { Button, buttonClasses, Dialog } from '@motoservice/ui';
 import { Link } from '@tanstack/react-router';
+import { useRef } from 'react';
 
 /**
  * What the duplicate VIN check found: the matches, or null when they can't be listed, such as for
@@ -28,8 +29,10 @@ export function DuplicatesDialog({
   readonly onBack: () => void;
 }) {
   const text = ru.app.vehicles.duplicates;
+  // Back to the form, which keeps what was typed: Enter pressed again opens no card.
+  const back = useRef<HTMLButtonElement>(null);
   return (
-    <Dialog open={found !== null} label={text.heading}>
+    <Dialog open={found !== null} label={text.heading} initialFocus={back}>
       {found !== null && (
         <div className="space-y-4 p-6">
           <h2 className="text-lg font-semibold">{text.heading}</h2>
@@ -53,20 +56,30 @@ export function DuplicatesDialog({
                         {match.archived && <span>{text.archived}</span>}
                       </p>
                     </div>
-                    <Link
-                      to="/vehicles/$vehicleId"
-                      params={{ vehicleId: match.id }}
-                      className={buttonClasses('outline')}
-                    >
-                      {text.open}
-                    </Link>
+                    {saving ? (
+                      // The save's answer would open the new vehicle's card over this one.
+                      <span
+                        aria-disabled="true"
+                        className={buttonClasses('outline', 'pointer-events-none opacity-50')}
+                      >
+                        {text.open}
+                      </span>
+                    ) : (
+                      <Link
+                        to="/vehicles/$vehicleId"
+                        params={{ vehicleId: match.id }}
+                        className={buttonClasses('outline')}
+                      >
+                        {text.open}
+                      </Link>
+                    )}
                   </li>
                 ))}
               </ul>
             </>
           )}
           <div className="flex flex-wrap justify-end gap-2">
-            <Button variant="outline" disabled={saving} onClick={onBack}>
+            <Button ref={back} variant="outline" disabled={saving} onClick={onBack}>
               {text.back}
             </Button>
             <Button disabled={saving} onClick={onSaveAnyway}>

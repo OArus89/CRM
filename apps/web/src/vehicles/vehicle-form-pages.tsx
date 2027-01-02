@@ -4,7 +4,7 @@ import { Alert, Button } from '@motoservice/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useState, type ReactNode } from 'react';
-import { isRefusal } from '../api/client.ts';
+import { isRefusal, isTransient } from '../api/client.ts';
 import { clientQuery } from '../api/clients.ts';
 import { vehicleQuery } from '../api/vehicles.ts';
 import { useSignedIn } from '../auth/signed-in.ts';
@@ -81,6 +81,18 @@ function NewForm({
   const client = useQuery({ ...clientQuery(clientId ?? ''), enabled: reading });
   if (reading && client.isPending) {
     return <p className="text-sm text-muted-foreground">{ru.app.loading}</p>;
+  }
+  // The client the form was opened for, unread for now: never a form that quietly has none. One
+  // the server refuses, such as one it doesn't have, leaves the choice to the user.
+  if (reading && client.isError && isTransient(client.error)) {
+    return (
+      <Alert variant="destructive" className="max-w-xl space-y-3">
+        <p>{ru.app.vehicles.form.clientLoadFailed}</p>
+        <Button variant="outline" onClick={() => void client.refetch()}>
+          {ru.app.vehicles.retry}
+        </Button>
+      </Alert>
+    );
   }
   // Only an active client takes a new vehicle: one archived or gone leaves the choice to the user.
   const picked: PickedClient | null =
@@ -170,8 +182,11 @@ function EditForm({ vehicleId }: { readonly vehicleId: string }) {
         toCard();
       }}
       onCancel={toCard}
-      onReload={() => {
-        void vehicle.refetch().then(() => setGeneration((previous) => previous + 1));
+      onReload={async () => {
+        const reloaded = await vehicle.refetch();
+        if (!reloaded.isSuccess) return false;
+        setGeneration((previous) => previous + 1);
+        return true;
       }}
     />
   );

@@ -126,7 +126,7 @@ function Card({
         )}
       </div>
       {changed && <Alert variant="destructive">{text.changed}</Alert>}
-      {restoring.isError && !isRefusal(restoring.error, 'CONFLICT') && (
+      {archived && restoring.isError && !isRefusal(restoring.error, 'CONFLICT') && (
         <Alert variant="destructive">{text.restoreFailed}</Alert>
       )}
       <div className="flex flex-wrap gap-2">

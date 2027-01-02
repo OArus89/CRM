@@ -1,6 +1,7 @@
 import type { Vehicle, VehicleReading } from '@motoservice/contracts';
+import { VEHICLE_MAKE_MAX_LENGTH } from '@motoservice/domain';
 import { formatReading, ru } from '@motoservice/i18n';
-import { Alert, Button, buttonClasses, Checkbox, Input } from '@motoservice/ui';
+import { Alert, Button, buttonClasses, Checkbox, cn, Input } from '@motoservice/ui';
 import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Plus, Search } from 'lucide-react';
@@ -112,6 +113,8 @@ function VehicleList() {
             aria-label={text.search}
             placeholder={text.search}
             value={typed}
+            // The longest query the server takes (packages/contracts, vehicles.ts).
+            maxLength={VEHICLE_MAKE_MAX_LENGTH}
             onChange={(event) => type(event.target.value)}
             className="pl-9"
           />
@@ -134,7 +137,10 @@ function VehicleList() {
       </div>
       {vehicles.data !== undefined ? (
         <>
-          <Rows vehicles={vehicles.data.pages.flatMap((page) => page.items)}>
+          <Rows
+            vehicles={vehicles.data.pages.flatMap((page) => page.items)}
+            stale={vehicles.isPlaceholderData}
+          >
             {asked !== '' ? text.notFound : archived ? text.emptyArchive : text.empty}
           </Rows>
           {vehicles.isFetchNextPageError && <Alert variant="destructive">{text.loadFailed}</Alert>}
@@ -163,20 +169,29 @@ function VehicleList() {
 }
 
 /**
- * The vehicles found, or EMPTY's text when there are none. A row shows the make, model and year,
- * the registration number, the VIN, the client and the newest readings; at 360 px its parts
+ * The vehicles found, or EMPTY's text when there are none. STALE ones were found for the search
+ * before, and stay, dimmed, until the server answers this one. A row shows the make, model and
+ * year, the registration number, the VIN, the client and the newest readings; at 360 px its parts
  * wrap into a card.
  */
 function Rows({
   vehicles,
+  stale,
   children: empty,
 }: {
   readonly vehicles: readonly Vehicle[];
+  readonly stale: boolean;
   readonly children: string;
 }) {
-  if (vehicles.length === 0) return <p className="text-sm text-muted-foreground">{empty}</p>;
+  if (vehicles.length === 0) {
+    return <p className="text-sm text-muted-foreground">{stale ? ru.app.loading : empty}</p>;
+  }
   return (
-    <ul aria-label={ru.app.vehicles.listLabel} className="divide-y rounded-lg border bg-card">
+    <ul
+      aria-label={ru.app.vehicles.listLabel}
+      aria-busy={stale}
+      className={cn('divide-y rounded-lg border bg-card transition-opacity', stale && 'opacity-60')}
+    >
       {vehicles.map((vehicle) => {
         const latest = [vehicle.lastMileage, vehicle.lastEngineHours].filter(
           (reading): reading is VehicleReading => reading !== null,
@@ -186,7 +201,7 @@ function Rows({
             <Link
               to="/vehicles/$vehicleId"
               params={{ vehicleId: vehicle.id }}
-              className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+              className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2"
             >
               <span className="min-w-0 flex-1 basis-56 font-medium break-words">
                 {vehicleTitle(vehicle)}

@@ -2,9 +2,9 @@ import type { ScanResolveResponse } from '@motoservice/contracts';
 import { ru } from '@motoservice/i18n';
 import { buttonClasses } from '@motoservice/ui';
 import { useMutation, type UseMutationResult } from '@tanstack/react-query';
-import { Link, useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate, useRouter } from '@tanstack/react-router';
 import { Plus, ScanBarcode, X } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { ServerResponseError, ServerUnreachableError } from '../api/client.ts';
 import { resolveScan } from '../api/scan.ts';
 import { useSignedIn } from '../auth/signed-in.ts';
@@ -16,12 +16,17 @@ type ScanMatch = ScanResolveResponse['matches'][number];
 /** The kind of record a vehicle is in a scan's matches (packages/contracts, scan.ts). */
 const VEHICLE = 'vehicle';
 
+/** Pages whose input leaving them would drop: the forms that create and edit records. */
+const FORM_PAGE = /\/(?:new|edit)$/;
+
 /**
  * The last code scanned on the page, and what the server says it refers to. A code that names one
- * vehicle, by its workshop label or its VIN, opens it (docs/modules/vehicles.md, Scanning).
+ * vehicle, by its workshop label or its VIN, opens it (docs/modules/vehicles.md, Scanning), unless
+ * that would drop what the user is typing: on a form, or with a dialog open, the banner offers it.
  */
 export function useScanResolution() {
   const navigate = useNavigate();
+  const router = useRouter();
   const [code, setCode] = useState<string | null>(null);
   const resolution = useMutation({ mutationFn: resolveScan });
   const dismiss = () => {
@@ -38,6 +43,10 @@ export function useScanResolution() {
         onSuccess: ({ matches }) => {
           const [only, ...others] = matches;
           if (only?.entity !== VEHICLE || others.length > 0) return;
+          const typing =
+            FORM_PAGE.test(router.state.location.pathname) ||
+            document.querySelector('dialog[open]') !== null;
+          if (typing) return;
           dismiss();
           void navigate({ to: '/vehicles/$vehicleId', params: { vehicleId: only.id } });
         },
@@ -125,28 +134,35 @@ function Outcome({
     );
   }
   return (
-    <ul className="list-inside list-disc">
+    <ul className="space-y-2">
       {resolution.data.matches.map((match) => (
         <li key={`${match.entity}:${match.id}`}>
-          <MatchTitle match={match} onOpen={onDismiss} />
+          <Match match={match} onOpen={onDismiss} />
         </li>
       ))}
     </ul>
   );
 }
 
-/** A match, as a link to it where the page has one: a vehicle's card. */
-function MatchTitle({ match, onOpen }: { readonly match: ScanMatch; readonly onOpen: () => void }) {
-  if (match.entity !== VEHICLE) return match.title;
+/** A match, with «Open» where the page has a card for it: a vehicle's. */
+function Match({ match, onOpen }: { readonly match: ScanMatch; readonly onOpen: () => void }) {
+  const titleId = useId();
+  if (match.entity !== VEHICLE) return <span className="break-words">{match.title}</span>;
   return (
-    <Link
-      to="/vehicles/$vehicleId"
-      params={{ vehicleId: match.id }}
-      onClick={onOpen}
-      className="text-link underline-offset-4 hover:underline"
-    >
-      {match.title}
-    </Link>
+    <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <span id={titleId} className="break-words">
+        {match.title}
+      </span>
+      <Link
+        to="/vehicles/$vehicleId"
+        params={{ vehicleId: match.id }}
+        aria-describedby={titleId}
+        onClick={onOpen}
+        className={buttonClasses('outline')}
+      >
+        {ru.app.scan.open}
+      </Link>
+    </span>
   );
 }
 

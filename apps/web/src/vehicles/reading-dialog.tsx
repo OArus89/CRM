@@ -1,10 +1,11 @@
-import type { Vehicle, VehicleReading } from '@motoservice/contracts';
+import type { AddReadingRequest, Vehicle, VehicleReading } from '@motoservice/contracts';
 import {
   ENGINE_HOURS_UNIT,
   READING_REASON_MAX_LENGTH,
   READING_TYPES,
   readingNeighbours,
   readingPlace,
+  singleLine,
   VEHICLE_YEAR_MIN,
   wallClock,
   type ReadingType,
@@ -76,6 +77,39 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 /** The earliest date the server takes for a reading: the first day of the earliest model year. */
 const EARLIEST_DATE = `${VEHICLE_YEAR_MIN}-01-01`;
 
+/**
+ * What a save sends: the input alone, never what the history shown makes of it, which a refetch
+ * may change between a try and its retry. A reason goes whenever one is typed: the server keeps it
+ * only for a reading out of order, and finds one with nothing to see in it blank, as this does.
+ */
+function bodyOf(values: Values, value: number): AddReadingRequest {
+  return {
+    type: values.type,
+    value,
+    takenOn: values.takenOn,
+    ...(singleLine(values.reason) !== '' && { reason: values.reason.trim() }),
+  };
+}
+
+function sameBody(one: AddReadingRequest, other: AddReadingRequest): boolean {
+  return (
+    one.type === other.type &&
+    one.value === other.value &&
+    one.takenOn === other.takenOn &&
+    one.reason === other.reason
+  );
+}
+
+/**
+ * One try at adding BODY. Its Idempotency-Key lets the server answer a retry after a lost answer
+ * with the reading the first try added, so it goes with this body and no other: other input is
+ * another request, and the same input again, even typed anew, is a retry of it.
+ */
+interface Attempt {
+  readonly body: AddReadingRequest;
+  readonly key: string;
+}
+
 type Failure = 'unreachable' | 'failed' | 'forbidden' | 'archived' | 'future';
 
 function failureOf(error: unknown): Failure {
@@ -112,10 +146,7 @@ function ReadingForm({
   const [failure, setFailure] = useState<Failure | null>(null);
   // The server wants a reason the history shown here didn't call for: it holds more readings.
   const [reasonDemanded, setReasonDemanded] = useState(false);
-  // The Idempotency-Key of the input as it stands: a retry after a lost answer sends it again,
-  // and gets the reading the first try made, never a second one.
-  const [firstKey] = useState(() => crypto.randomUUID());
-  const key = useRef(firstKey);
+  const attempt = useRef<Attempt | null>(null);
   const text = ru.app.vehicles.readingDialog;
 
   const change = (patch: Partial<Values>) => {
@@ -123,10 +154,15 @@ function ReadingForm({
     if (patch.type !== undefined || patch.value !== undefined || patch.takenOn !== undefined) {
       setReasonDemanded(false);
     }
-    // The server's word on the date stands only for the date it was given.
-    if (patch.takenOn !== undefined) setFailure((shown) => (shown === 'future' ? null : shown));
-    // Other input is another request, which the server must not take for the last one.
-    key.current = crypto.randomUUID();
+    // The server's word stands only for what it was sent: the date in the future for that date,
+    // the missing permission and the archived vehicle for that input.
+    setFailure((shown) =>
+      shown === 'forbidden' ||
+      shown === 'archived' ||
+      (shown === 'future' && patch.takenOn !== undefined)
+        ? null
+        : shown,
+    );
   };
 
   // Mileage is in the vehicle's unit now, and compared within it (docs/modules/vehicles.md,
@@ -168,20 +204,18 @@ function ReadingForm({
   const dateShown =
     (checked ? dateProblem : undefined) ?? (failure === 'future' ? text.dateInFuture : undefined);
   const reasonProblem =
-    outOfOrder && canLower && values.reason.trim() === '' ? ru.app.form.required : undefined;
+    outOfOrder && canLower && singleLine(values.reason) === '' ? ru.app.form.required : undefined;
 
   const saving = useMutation({
-    mutationFn: (value: number) =>
-      addReading(
-        vehicle.id,
-        {
-          type: values.type,
-          value,
-          takenOn: values.takenOn,
-          ...(outOfOrder && { reason: values.reason.trim() }),
-        },
-        key.current,
-      ),
+    mutationFn: (body: AddReadingRequest) => {
+      const previous = attempt.current;
+      const current =
+        previous !== null && sameBody(previous.body, body)
+          ? previous
+          : { body, key: crypto.randomUUID() };
+      attempt.current = current;
+      return addReading(vehicle.id, current.body, current.key);
+    },
     onMutate: () => setFailure(null),
     onSuccess: (reading) => onClose({ kind: 'saved', reading }),
     onError: (error) => {
@@ -191,20 +225,29 @@ function ReadingForm({
         onStale();
         return;
       }
-      if (isRefusal(error, 'IDEMPOTENCY_KEY_REUSED')) key.current = crypto.randomUUID();
       const shown = failureOf(error);
-      // The server holds another history, or vehicle, than the card shows.
-      if (shown === 'forbidden' || shown === 'archived') onStale();
+      // The server holds another history, or vehicle, than the card shows. A key it took for
+      // another reading, which keys tied to their input rule out, gets the history read again too,
+      // and never a new key: that could add the reading twice.
+      if (
+        shown === 'forbidden' ||
+        shown === 'archived' ||
+        isRefusal(error, 'IDEMPOTENCY_KEY_REUSED')
+      ) {
+        onStale();
+      }
       setFailure(shown);
     },
   });
+  // The input stays as it was sent until the server answers.
+  const busy = saving.isPending;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setChecked(true);
     if (parsed.kind !== 'value' || dateProblem !== undefined || reasonProblem !== undefined) return;
     if (outOfOrder && !canLower) return;
-    saving.mutate(parsed.value);
+    saving.mutate(bodyOf(values, parsed.value));
   };
 
   // The reading out of order beside it, in the words of the spec's prompts.
@@ -217,6 +260,8 @@ function ReadingForm({
         })
       : text.outOfOrder;
   const showPlace = checked && outOfOrder;
+  // Said once: beside the prompt, when it shows, or else as the server's answer.
+  const forbiddenShown = showPlace && !canLower;
 
   return (
     <form noValidate onSubmit={submit} className="space-y-4 p-6">
@@ -230,6 +275,7 @@ function ReadingForm({
                 name="reading-type"
                 value={type}
                 checked={values.type === type}
+                disabled={busy}
                 onChange={() => change({ type })}
               />
               {readingTypeName(type)}
@@ -246,6 +292,7 @@ function ReadingForm({
             {...control}
             inputMode={values.type === 'mileage' ? 'numeric' : 'decimal'}
             value={values.value}
+            readOnly={busy}
             autoComplete="off"
             onChange={(event) => change({ value: event.target.value })}
           />
@@ -259,6 +306,7 @@ function ReadingForm({
             min={EARLIEST_DATE}
             max={today}
             value={values.takenOn}
+            readOnly={busy}
             onChange={(event) => change({ takenOn: event.target.value })}
           />
         )}
@@ -266,7 +314,7 @@ function ReadingForm({
       {showPlace && (
         <Alert className="space-y-1">
           <p>{placeText}</p>
-          {!canLower && <p className="text-destructive">{text.forbidden}</p>}
+          {forbiddenShown && <p className="text-destructive">{text.forbidden}</p>}
         </Alert>
       )}
       {showPlace && canLower && (
@@ -276,12 +324,13 @@ function ReadingForm({
               {...control}
               value={values.reason}
               maxLength={READING_REASON_MAX_LENGTH}
+              readOnly={busy}
               onChange={(event) => change({ reason: event.target.value })}
             />
           )}
         </Field>
       )}
-      {failure !== null && failure !== 'future' && (
+      {failure !== null && failure !== 'future' && !(failure === 'forbidden' && forbiddenShown) && (
         <Alert variant="destructive">
           {failure === 'unreachable'
             ? text.unreachable
@@ -293,15 +342,11 @@ function ReadingForm({
         </Alert>
       )}
       <div className="flex flex-wrap justify-end gap-2">
-        <Button
-          variant="outline"
-          disabled={saving.isPending}
-          onClick={() => onClose({ kind: 'cancelled' })}
-        >
+        <Button variant="outline" disabled={busy} onClick={() => onClose({ kind: 'cancelled' })}>
           {text.cancel}
         </Button>
-        <Button type="submit" disabled={saving.isPending}>
-          {saving.isPending ? text.saving : text.save}
+        <Button type="submit" disabled={busy}>
+          {busy ? text.saving : text.save}
         </Button>
       </div>
     </form>

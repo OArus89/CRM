@@ -10,14 +10,33 @@ const text = ru.app.vehicles;
 const form = ru.app.vehicles.form;
 const dialog = ru.app.vehicles.readingDialog;
 
-/** A tag no other test, or run, puts in a name. */
-function uniqueTag(testInfo: TestInfo): string {
-  return `${testInfo.project.name} ${Date.now().toString(36)} ${Math.random().toString(36).slice(2, 6)}`;
+/** N in base 26, written with the letters a to z. */
+function letters(n: number): string {
+  let written = '';
+  let rest = n;
+  do {
+    written = String.fromCharCode(97 + (rest % 26)) + written;
+    rest = Math.floor(rest / 26);
+  } while (rest > 0);
+  return written;
 }
 
-/** A make no other test, or run, gives a vehicle: one word, for the search by make. */
+/** Four letters at random. */
+const fourLetters = () => letters(26 ** 3 + Math.floor(Math.random() * (26 ** 4 - 26 ** 3)));
+
+/**
+ * A client's name no other test, or run, gives one. Its tags are letters alone: the server looks
+ * for 3 digits or more of a query in phones, VINs and plates too, where another test's must never
+ * match.
+ */
+function uniqueName(testInfo: TestInfo, label: string): string {
+  const tag = `${testInfo.project.name} ${letters(Date.now())} ${fourLetters()}`;
+  return `E2E ${label} ${tag}`;
+}
+
+/** A make no other test, or run, gives a vehicle: one word of letters, for the search by make. */
 function uniqueMake(): string {
-  return `E2E${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`.toUpperCase();
+  return `Moto${letters(Date.now())}${fourLetters()}`.toUpperCase();
 }
 
 /** The characters of a VIN: digits and Latin capitals without I, O and Q. */
@@ -81,7 +100,7 @@ async function addClient(page: Page, name: string): Promise<string> {
 /** Adds a vehicle through the API, as the signed-in owner: its id. */
 async function addVehicle(
   page: Page,
-  vehicle: { clientId: string; make: string; model?: string; year?: number; vin?: string },
+  vehicle: { clientId: string; make: string; model?: string; vin?: string; color?: string },
 ): Promise<string> {
   const response = await page.request.post('/api/v1/vehicles', {
     headers: { 'idempotency-key': crypto.randomUUID() },
@@ -89,6 +108,13 @@ async function addVehicle(
   });
   expect(response.status()).toBe(201);
   return ((await response.json()) as { id: string }).id;
+}
+
+/** The vehicle VEHICLE_ID as the server has it. */
+async function vehicleOf(page: Page, vehicleId: string): Promise<{ version: number }> {
+  const response = await page.request.get(`/api/v1/vehicles/${vehicleId}`);
+  expect(response.status()).toBe(200);
+  return (await response.json()) as { version: number };
 }
 
 /** Adds a mileage reading through the API, as the signed-in owner. */
@@ -100,6 +126,13 @@ async function addMileage(page: Page, vehicleId: string, value: number, takenOn:
   expect(response.status()).toBe(201);
 }
 
+/** The readings of the vehicle VEHICLE_ID as the server has them, newest first. */
+async function readingsOf(page: Page, vehicleId: string): Promise<{ value: number }[]> {
+  const response = await page.request.get(`/api/v1/vehicles/${vehicleId}/readings`);
+  expect(response.status()).toBe(200);
+  return ((await response.json()) as { readings: { value: number }[] }).readings;
+}
+
 /** The vehicles the list's search finds for QUERY, through the API. */
 async function searched(page: Page, query: string): Promise<unknown[]> {
   const response = await page.request.get(`/api/v1/vehicles?query=${encodeURIComponent(query)}`);
@@ -107,8 +140,31 @@ async function searched(page: Page, query: string): Promise<unknown[]> {
   return ((await response.json()) as { items: unknown[] }).items;
 }
 
+/**
+ * Loses the answers to the requests of METHOD to the addresses MATCHES picks, as a dropped
+ * connection loses them: the server gets each and acts on it, and the page hears nothing back
+ * until the returned function is called, then the connection fails. Undo it with page.unroute.
+ */
+async function loseAnswers(
+  page: Page,
+  matches: (url: URL) => boolean,
+  method: string,
+): Promise<() => void> {
+  let answer!: () => void;
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route(matches, async (route) => {
+    if (route.request().method() !== method) return route.continue();
+    await route.fetch();
+    await answered;
+    return route.abort('failed');
+  });
+  return answer;
+}
+
 /** The reading dialog's value, labelled with the unit the reading takes. */
-const valueLabel = (unit: 'km' | 'h') => fill(dialog.value, { unit: text.unitNames[unit] });
+const valueLabel = (unit: 'km' | 'mi' | 'h') => fill(dialog.value, { unit: text.unitNames[unit] });
 
 /** What the card says of the newest reading of a type. */
 function latest(type: 'mileage' | 'engine_hours', value: number, unit: string, date: string) {
@@ -122,11 +178,11 @@ function latest(type: 'mileage' | 'engine_hours', value: number, unit: string, d
 test('a vehicle is added from its client’s card, and found by its VIN, plate or make', async ({
   page,
 }, testInfo) => {
-  const owner = `E2E Vehicle owner ${uniqueTag(testInfo)}`;
+  const owner = uniqueName(testInfo, 'Vehicle owner');
   const clientId = await addClient(page, owner);
   const make = uniqueMake();
   const vin = uniqueVin();
-  const plate = `${String(Math.floor(Math.random() * 1e6)).padStart(6, '0')} AB 77`;
+  const plate = `${fourLetters()} 777`.toUpperCase();
 
   await page.goto(`/clients/${clientId}`);
   await expect(heading(page, owner)).toBeVisible();
@@ -144,11 +200,15 @@ test('a vehicle is added from its client’s card, and found by its VIN, plate o
   await page.getByLabel(form.make).fill(make);
   await page.getByLabel(form.model).fill('CB500X');
   await page.getByLabel(form.year).fill('2021');
-  // A wrong check digit is a warning, which goes once the VIN is right; neither keeps it unsaved.
+  // A wrong check digit is a warning, announced, which goes once the VIN is right; neither keeps
+  // it unsaved.
   await page.getByLabel(form.vin).fill(withWrongCheckDigit(vin).toLowerCase());
-  await expect(page.getByText(form.vinCheckDigit)).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: form.vinCheckDigit })).toBeVisible();
   await page.getByLabel(form.vin).fill(`${vin.slice(0, 8)} ${vin.slice(8)}`.toLowerCase());
   await expect(page.getByText(form.vinCheckDigit)).toBeHidden();
+  // A scanner ends a VIN with Enter, which saves nothing.
+  await page.getByLabel(form.vin).press('Enter');
+  await expect(page.getByRole('button', { name: form.save })).toBeEnabled();
   await page.getByLabel(form.registration).fill(plate);
   await page.getByLabel(form.engineCc).fill('471');
   await page.getByRole('button', { name: form.save }).click();
@@ -172,7 +232,8 @@ test('a vehicle is added from its client’s card, and found by its VIN, plate o
   await page.getByRole('link', { name: text.card.back }).click();
   const search = page.getByRole('searchbox', { name: text.search });
   const list = page.getByRole('list', { name: text.listLabel });
-  // The rows found so far stay while a search runs: wait for the server's answer to this one.
+  // The rows found so far stay, dimmed and busy, while a search runs: wait for the server's
+  // answer to this one, and for the rows it found.
   const found = async (query: string) => {
     const answered = page.waitForResponse((response) => {
       const url = new URL(response.url());
@@ -180,6 +241,7 @@ test('a vehicle is added from its client’s card, and found by its VIN, plate o
     });
     await search.fill(query);
     await answered;
+    await expect(list).toHaveAttribute('aria-busy', 'false');
     await expect(list.getByRole('listitem')).toHaveCount(1);
     await expect(list.getByRole('link', { name: new RegExp(make) })).toBeVisible();
   };
@@ -192,14 +254,21 @@ test('a vehicle is added from its client’s card, and found by its VIN, plate o
 });
 
 test('a VIN another vehicle has is a warning, saved only if chosen', async ({ page }, testInfo) => {
-  const first = `E2E First owner ${uniqueTag(testInfo)}`;
-  const second = `E2E Second owner ${uniqueTag(testInfo)}`;
+  const first = uniqueName(testInfo, 'First owner');
+  const second = uniqueName(testInfo, 'Second owner');
   const vin = uniqueVin();
   const make = uniqueMake();
   await addVehicle(page, { clientId: await addClient(page, first), make, vin });
   const secondId = await addClient(page, second);
 
+  // The client the form is opened for can't be read at first: the form says so, rather than
+  // opening without one.
+  const client = (url: URL) => url.pathname === `/api/v1/clients/${secondId}`;
+  await page.route(client, (route) => route.abort('failed'));
   await page.goto(`/vehicles/new?clientId=${secondId}`);
+  await expect(page.getByText(form.clientLoadFailed)).toBeVisible();
+  await page.unroute(client);
+  await page.getByRole('button', { name: text.retry }).click();
   await expect(page.getByLabel(form.client, { exact: true })).toHaveText(second);
   await page.getByLabel(form.make).fill(make);
   await page.getByLabel(form.vin).fill(vin);
@@ -210,13 +279,33 @@ test('a VIN another vehicle has is a warning, saved only if chosen', async ({ pa
   await expect(duplicates).toContainText(first);
   expect(await scrollsSideways(page)).toBe(false);
 
-  // Back to the form, nothing saved and nothing lost; then saved anyway.
-  await duplicates.getByRole('button', { name: text.duplicates.back }).click();
+  // Back to the form, nothing saved and nothing lost. Back has the focus, so that Enter pressed
+  // again opens no card.
+  const back = duplicates.getByRole('button', { name: text.duplicates.back });
+  await expect(back).toBeFocused();
+  await back.click();
   await expect(duplicates).toBeHidden();
   await expect(page.getByLabel(form.vin)).toHaveValue(vin);
+  expect(await searched(page, vin)).toHaveLength(1);
+
+  // Saved anyway. While it saves, the match can't be opened over the card the save opens.
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const createVehicle = (url: URL) => url.pathname === '/api/v1/vehicles';
+  await page.route(createVehicle, async (route) => {
+    if (route.request().method() === 'POST') await released;
+    return route.continue();
+  });
   await page.getByRole('button', { name: form.save }).click();
   await duplicates.getByRole('button', { name: text.duplicates.saveAnyway }).click();
+  await expect(duplicates.getByRole('link', { name: text.duplicates.open })).toHaveCount(0);
+  await expect(duplicates.getByText(text.duplicates.open)).toHaveAttribute('aria-disabled', 'true');
+  release();
+
   await expect(heading(page, make)).toBeVisible();
+  await page.unroute(createVehicle);
   await expect(page.getByRole('link', { name: second })).toBeVisible();
   expect(await searched(page, vin)).toHaveLength(2);
 });
@@ -226,12 +315,11 @@ test('readings go in order without a reason, and out of order only with one', as
 }, testInfo) => {
   const make = uniqueMake();
   const vehicleId = await addVehicle(page, {
-    clientId: await addClient(page, `E2E Readings ${uniqueTag(testInfo)}`),
+    clientId: await addClient(page, uniqueName(testInfo, 'Readings')),
     make,
   });
   await addMileage(page, vehicleId, 10_000, '2026-11-01');
   await addMileage(page, vehicleId, 12_345, '2026-12-01');
-  const today = workshopToday();
 
   await page.goto(`/vehicles/${vehicleId}`);
   await expect(heading(page, make)).toBeVisible();
@@ -242,7 +330,7 @@ test('readings go in order without a reason, and out of order only with one', as
     await page.getByRole('button', { name: text.readings.add }).click();
     await expect(reading).toBeVisible();
     // Today in the workshop's time zone, unless the user says otherwise.
-    await expect(reading.getByLabel(dialog.date)).toHaveValue(today);
+    await expect(reading.getByLabel(dialog.date)).toHaveValue(workshopToday());
   };
 
   // Between the two it fits, so it needs no reason.
@@ -277,7 +365,7 @@ test('readings go in order without a reason, and out of order only with one', as
   await expect(history).toContainText(
     fill(text.readings.reason, { reason: 'The odometer was replaced' }),
   );
-  await expect(page.getByText(latest('mileage', 12_000, 'km', today))).toBeVisible();
+  await expect(page.getByText(latest('mileage', 12_000, 'km', workshopToday()))).toBeVisible();
 
   // Engine hours are a history of their own, in tenths of an hour.
   await open();
@@ -285,7 +373,7 @@ test('readings go in order without a reason, and out of order only with one', as
   await reading.getByLabel(valueLabel('h')).fill('50');
   await reading.getByRole('button', { name: dialog.save }).click();
   await expect(reading).toBeHidden();
-  await expect(page.getByText(latest('engine_hours', 500, 'h', today))).toBeVisible();
+  await expect(page.getByText(latest('engine_hours', 500, 'h', workshopToday()))).toBeVisible();
 
   // A date after today is refused before it is sent.
   await open();
@@ -303,10 +391,10 @@ test('readings go in order without a reason, and out of order only with one', as
   await expect(history.getByRole('listitem')).toHaveCount(5);
 });
 
-test('a save that never reaches the server keeps the input and says nothing was saved', async ({
+test('a save whose answer is lost keeps the input, says so, and saves once', async ({
   page,
 }, testInfo) => {
-  const owner = `E2E Offline owner ${uniqueTag(testInfo)}`;
+  const owner = uniqueName(testInfo, 'Offline owner');
   await addClient(page, owner);
   const make = uniqueMake();
   const vin = uniqueVin();
@@ -326,12 +414,18 @@ test('a save that never reaches the server keeps the input and says nothing was 
   await page.getByLabel(form.vin).fill(vin);
   await page.getByLabel(form.notes).fill('Synthetic notes');
 
-  // The create fails as a dropped connection does; the duplicate check still answers.
+  // The server makes the vehicle, and its answer is lost; the duplicate check still answers.
   const createVehicle = (url: URL) => url.pathname === '/api/v1/vehicles';
-  await page.route(createVehicle, (route) =>
-    route.request().method() === 'POST' ? route.abort('failed') : route.continue(),
-  );
+  const answer = await loseAnswers(page, createVehicle, 'POST');
   await page.getByRole('button', { name: form.save }).click();
+
+  // While it saves, what was sent can't change under it.
+  await expect(page.getByRole('button', { name: form.saving })).toBeDisabled();
+  await expect(page.getByLabel(form.make)).not.toBeEditable();
+  await expect(page.getByLabel(form.vin)).not.toBeEditable();
+  await expect(page.getByLabel(form.category)).toBeDisabled();
+  await expect(page.getByRole('button', { name: form.clientChange })).toBeDisabled();
+  answer();
 
   await expect(page.getByText(form.unreachable)).toBeVisible();
   await expect(heading(page, form.createHeading)).toBeVisible();
@@ -339,42 +433,217 @@ test('a save that never reaches the server keeps the input and says nothing was 
   await expect(page.getByLabel(form.make)).toHaveValue(make);
   await expect(page.getByLabel(form.notes)).toHaveValue('Synthetic notes');
 
-  // With the connection back, the same input saves, once.
+  // The same input, even typed anew, sent again with the connection back, is the vehicle the
+  // first try made: no second one, and no warning about itself.
+  await page.getByLabel(form.notes).fill('Other notes');
+  await page.getByLabel(form.notes).fill('Synthetic notes');
   await page.unroute(createVehicle);
   await page.getByRole('button', { name: form.save }).click();
   await expect(heading(page, make)).toBeVisible();
   expect(await searched(page, vin)).toHaveLength(1);
+});
 
-  // The reading dialog, likewise.
-  const readings = (url: URL) => url.pathname.endsWith('/readings');
-  await page.route(readings, (route) =>
-    route.request().method() === 'POST' ? route.abort('failed') : route.continue(),
-  );
+test('an edit whose answer is lost, sent again, is the edit it made', async ({
+  page,
+}, testInfo) => {
+  const make = uniqueMake();
+  const vehicleId = await addVehicle(page, {
+    clientId: await addClient(page, uniqueName(testInfo, 'Lost edit')),
+    make,
+    color: 'Red',
+  });
+  await page.goto(`/vehicles/${vehicleId}/edit`);
+  await expect(page.getByLabel(form.color)).toHaveValue('Red');
+  await page.getByLabel(form.color).fill('Green');
+
+  const card = (url: URL) => url.pathname === `/api/v1/vehicles/${vehicleId}`;
+  const answer = await loseAnswers(page, card, 'PATCH');
+  await page.getByRole('button', { name: form.save }).click();
+  await expect(page.getByLabel(form.color)).not.toBeEditable();
+  answer();
+  await expect(page.getByText(form.unreachable)).toBeVisible();
+
+  // The first try saved, so the version moved on: the retry is no conflict with itself.
+  await page.unroute(card);
+  await page.getByRole('button', { name: form.save }).click();
+  await expect(heading(page, make)).toBeVisible();
+  await expect(page.getByText('Green')).toBeVisible();
+});
+
+test('a reading whose answer is lost, sent again, is added once', async ({ page }, testInfo) => {
+  const make = uniqueMake();
+  const vehicleId = await addVehicle(page, {
+    clientId: await addClient(page, uniqueName(testInfo, 'Lost reading')),
+    make,
+  });
+  await addMileage(page, vehicleId, 10_000, '2026-11-01');
+  await addMileage(page, vehicleId, 12_345, '2026-12-01');
+  await page.goto(`/vehicles/${vehicleId}`);
+  await expect(heading(page, make)).toBeVisible();
+
+  // A reading lower than the one before it, with its reason.
   await page.getByRole('button', { name: text.readings.add }).click();
   const reading = page.getByRole('dialog', { name: dialog.heading });
-  await reading.getByLabel(valueLabel('km')).fill('2500');
+  await reading.getByLabel(valueLabel('km')).fill('12000');
   await reading.getByRole('button', { name: dialog.save }).click();
-  await expect(reading.getByText(dialog.unreachable)).toBeVisible();
-  await expect(reading.getByLabel(valueLabel('km'))).toHaveValue('2500');
+  await reading.getByLabel(dialog.reason).fill('The odometer was replaced');
 
+  // The server adds it, and its answer is lost.
+  const readings = (url: URL) => url.pathname === `/api/v1/vehicles/${vehicleId}/readings`;
+  const answer = await loseAnswers(page, readings, 'POST');
+  await reading.getByRole('button', { name: dialog.save }).click();
+  await expect(reading.getByRole('button', { name: dialog.saving })).toBeDisabled();
+  await expect(reading.getByLabel(valueLabel('km'))).not.toBeEditable();
+  await expect(reading.getByLabel(dialog.date)).not.toBeEditable();
+  await expect(reading.getByLabel(dialog.reason)).not.toBeEditable();
+  await expect(reading.getByLabel(text.readingTypes.engine_hours)).toBeDisabled();
+  answer();
+  await expect(reading.getByText(dialog.unreachable)).toBeVisible();
+  await expect(reading.getByLabel(valueLabel('km'))).toHaveValue('12000');
+
+  // The page reads the history again, as on coming back to the window: it now holds the reading,
+  // which is in order beside itself, and the same input, sent again, is still that reading.
   await page.unroute(readings);
+  const reread = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === `/api/v1/vehicles/${vehicleId}/readings` &&
+      response.request().method() === 'GET',
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  await reread;
   await reading.getByRole('button', { name: dialog.save }).click();
   await expect(reading).toBeHidden();
   const history = page.getByRole('list', { name: text.readings.history });
-  await expect(history.getByRole('listitem')).toHaveCount(1);
-  await expect(page.getByText(latest('mileage', 2500, 'km', workshopToday()))).toBeVisible();
+  await expect(history.getByRole('listitem')).toHaveCount(3);
+  expect((await readingsOf(page, vehicleId)).map((each) => each.value)).toEqual([
+    12_000, 12_345, 10_000,
+  ]);
+});
+
+test('an edit over someone else’s change is refused, and the form reads the vehicle again', async ({
+  page,
+}, testInfo) => {
+  const make = uniqueMake();
+  const vehicleId = await addVehicle(page, {
+    clientId: await addClient(page, uniqueName(testInfo, 'Conflict')),
+    make,
+    color: 'Red',
+  });
+  await page.goto(`/vehicles/${vehicleId}/edit`);
+  await expect(page.getByLabel(form.color)).toHaveValue('Red');
+  await page.getByLabel(form.color).fill('Blue');
+
+  // Someone else changes the vehicle meanwhile.
+  const { version } = await vehicleOf(page, vehicleId);
+  const elsewhere = await page.request.patch(`/api/v1/vehicles/${vehicleId}`, {
+    data: { version, notes: 'Changed elsewhere' },
+  });
+  expect(elsewhere.status()).toBe(200);
+
+  await page.getByRole('button', { name: form.save }).click();
+  await expect(page.getByText(form.conflict)).toBeVisible();
+
+  // Reading it again fails: the form stays as it is, with what was typed.
+  const card = (url: URL) => url.pathname === `/api/v1/vehicles/${vehicleId}`;
+  await page.route(card, (route) =>
+    route.request().method() === 'GET' ? route.abort('failed') : route.continue(),
+  );
+  await page.getByRole('button', { name: form.reload }).click();
+  await expect(page.getByText(text.card.loadFailed)).toBeVisible();
+  await expect(page.getByLabel(form.color)).toHaveValue('Blue');
+
+  // Read again, the form starts over from the vehicle as it is now.
+  await page.unroute(card);
+  await page.getByRole('button', { name: form.reload }).click();
+  await expect(page.getByLabel(form.notes)).toHaveValue('Changed elsewhere');
+  await expect(page.getByLabel(form.color)).toHaveValue('Red');
+  await expect(page.getByText(form.conflict)).toBeHidden();
+  await page.getByLabel(form.color).fill('Blue');
+  await page.getByRole('button', { name: form.save }).click();
+  await expect(heading(page, make)).toBeVisible();
+  await expect(page.getByText('Changed elsewhere')).toBeVisible();
+  await expect(page.getByText('Blue')).toBeVisible();
+});
+
+test('the mileage unit changes after mileage readings only with a reason', async ({
+  page,
+}, testInfo) => {
+  const make = uniqueMake();
+  const vehicleId = await addVehicle(page, {
+    clientId: await addClient(page, uniqueName(testInfo, 'Unit')),
+    make,
+  });
+  await addMileage(page, vehicleId, 10_000, '2026-11-01');
+  await page.goto(`/vehicles/${vehicleId}/edit`);
+  await expect(page.getByLabel(form.make)).toHaveValue(make);
+
+  // The reason is asked for once the unit changes, and is needed.
+  await expect(page.getByLabel(form.unitReason)).toHaveCount(0);
+  await page.getByLabel(text.unitNames.mi, { exact: true }).check();
+  await expect(page.getByText(form.unitReasonHint)).toBeVisible();
+  await page.getByRole('button', { name: form.save }).click();
+  await expect(page.getByText(ru.app.form.required)).toBeVisible();
+  await page.getByLabel(form.unitReason).fill('Bought in the USA');
+  await page.getByRole('button', { name: form.save }).click();
+
+  // The reading before stays in kilometres; a new one is in miles, a history of its own.
+  await expect(heading(page, make)).toBeVisible();
+  const history = page.getByRole('list', { name: text.readings.history });
+  await expect(history).toContainText(formatReading(10_000, 'km'));
+  await page.getByRole('button', { name: text.readings.add }).click();
+  const reading = page.getByRole('dialog', { name: dialog.heading });
+  await reading.getByLabel(valueLabel('mi')).fill('7000');
+  await reading.getByRole('button', { name: dialog.save }).click();
+  await expect(reading).toBeHidden();
+  await expect(page.getByText(latest('mileage', 7000, 'mi', workshopToday()))).toBeVisible();
+});
+
+test('an archived vehicle leaves the list and search, and comes back when restored', async ({
+  page,
+}, testInfo) => {
+  const make = uniqueMake();
+  const vehicleId = await addVehicle(page, {
+    clientId: await addClient(page, uniqueName(testInfo, 'Archived')),
+    make,
+  });
+  await page.goto(`/vehicles/${vehicleId}`);
+  await expect(heading(page, make)).toBeVisible();
+
+  await page.getByRole('button', { name: text.card.archive }).click();
+  const confirm = page.getByRole('dialog', { name: text.archiveDialog.heading });
+  await expect(confirm).toContainText(text.archiveDialog.body);
+  await confirm.getByRole('button', { name: text.archiveDialog.confirm }).click();
+
+  // Archived, the card offers only restoring it, and takes no readings.
+  await expect(page.getByText(text.card.archived)).toBeVisible();
+  await expect(page.getByRole('link', { name: text.card.edit })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: text.readings.add })).toHaveCount(0);
+  const restore = page.getByRole('button', { name: text.card.restore });
+  await expect(restore).toBeVisible();
+
+  // Search leaves it out; the archive has it.
+  await page.getByRole('link', { name: text.card.back }).click();
+  await page.getByRole('searchbox', { name: text.search }).fill(make);
+  await expect(page.getByText(text.notFound)).toBeVisible();
+  await page.getByLabel(text.archive, { exact: true }).check();
+  await page
+    .getByRole('list', { name: text.listLabel })
+    .getByRole('link', { name: new RegExp(make) })
+    .click();
+
+  await restore.click();
+  await expect(page.getByText(text.card.archived)).toBeHidden();
+  await expect(page.getByRole('link', { name: text.card.edit })).toBeVisible();
+  await expect(page.getByRole('button', { name: text.readings.add })).toBeVisible();
 });
 
 test('a scanned VIN or label opens its vehicle, and an unknown VIN offers a new one', async ({
   page,
 }, testInfo) => {
+  const owner = await addClient(page, uniqueName(testInfo, 'Scanned'));
   const make = uniqueMake();
   const vin = uniqueVin();
-  const vehicleId = await addVehicle(page, {
-    clientId: await addClient(page, `E2E Scanned ${uniqueTag(testInfo)}`),
-    make,
-    vin,
-  });
+  const vehicleId = await addVehicle(page, { clientId: owner, make, vin });
 
   await page.goto('/vehicles');
   await expect(heading(page, text.heading)).toBeVisible();
@@ -387,12 +656,43 @@ test('a scanned VIN or label opens its vehicle, and an unknown VIN offers a new 
   await scan(page, `MS1:vehicle:${vehicleId}`);
   await expect(heading(page, make)).toBeVisible();
 
+  // On a form, a scan never drops what was typed: the match is offered instead.
+  const result = page.getByRole('status', { name: ru.app.scan.heading });
+  await page.goto('/vehicles/new');
+  await expect(heading(page, form.createHeading)).toBeVisible();
+  await page.getByLabel(form.make).fill('Typed make');
+  await page.getByLabel(form.make).blur();
+  await scan(page, vin);
+  await expect(result).toContainText(make);
+  await expect(heading(page, form.createHeading)).toBeVisible();
+  await expect(page.getByLabel(form.make)).toHaveValue('Typed make');
+  await result.getByRole('link', { name: ru.app.scan.open }).click();
+  await expect(heading(page, make)).toBeVisible();
+
+  // Nor over a dialog, such as a reading half entered on another vehicle's card. The banner is
+  // behind the dialog, which keeps it from assistive technology until the dialog closes.
+  const other = uniqueMake();
+  await page.goto(`/vehicles/${await addVehicle(page, { clientId: owner, make: other })}`);
+  await expect(heading(page, other)).toBeVisible();
+  await page.getByRole('button', { name: text.readings.add }).click();
+  const reading = page.getByRole('dialog', { name: dialog.heading });
+  await reading.getByLabel(valueLabel('km')).fill('2500');
+  await reading.getByLabel(text.readingTypes.mileage).focus();
+  await scan(page, `MS1:vehicle:${vehicleId}`);
+  const behind = page.getByRole('status', { name: ru.app.scan.heading, includeHidden: true });
+  await expect(behind).toContainText(make);
+  await expect(heading(page, other)).toBeVisible();
+  await expect(reading).toBeVisible();
+  await expect(reading.getByLabel(valueLabel('km'))).toHaveValue('2500');
+  await reading.getByRole('button', { name: dialog.cancel }).click();
+  await result.getByRole('link', { name: ru.app.scan.open }).click();
+  await expect(heading(page, make)).toBeVisible();
+
   // A VIN no vehicle has: the page offers a new vehicle with it.
   const unknown = uniqueVin();
   await page.goto('/');
   await expect(heading(page, ru.app.sections.home)).toBeVisible();
   await scan(page, unknown);
-  const result = page.getByRole('status', { name: ru.app.scan.heading });
   await expect(result).toContainText(ru.app.scan.noMatches);
   await result.getByRole('link', { name: ru.app.scan.addVehicle }).click();
   await expect(heading(page, form.createHeading)).toBeVisible();

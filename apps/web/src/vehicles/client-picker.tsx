@@ -19,17 +19,20 @@ export interface PickedClient {
 /**
  * The vehicle form's client field (docs/modules/vehicles.md, Web): the client chosen, or a search
  * by name or phone among the active clients, which needs clients.read. ERROR says what is wrong
- * with the choice, such as a client archived meanwhile.
+ * with the choice, such as a client archived meanwhile. DISABLED keeps the choice as it is, such
+ * as while the form saves.
  */
 export function ClientPicker({
   value,
   onChange,
   canSearch,
+  disabled = false,
   error,
 }: {
   readonly value: PickedClient | null;
   readonly onChange: (client: PickedClient | null) => void;
   readonly canSearch: boolean;
+  readonly disabled?: boolean;
   readonly error?: string;
 }) {
   const text = ru.app.vehicles.form;
@@ -69,6 +72,21 @@ export function ClientPicker({
     if (first !== undefined) pick(first);
   };
 
+  if (value === null && !canSearch) {
+    // Nothing to choose with, so no control for a label to name: the field says why.
+    return (
+      <div className="grid gap-2">
+        <p className="text-sm font-medium">{text.client}</p>
+        <p className="text-sm text-muted-foreground">{text.clientNoPermission}</p>
+        {error !== undefined && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
+      </div>
+    );
+  }
+
   return (
     <Field label={text.client} error={error}>
       {(control) =>
@@ -86,6 +104,7 @@ export function ClientPicker({
             {canSearch && (
               <Button
                 variant="outline"
+                disabled={disabled}
                 onClick={() => {
                   focusSearch.current = true;
                   onChange(null);
@@ -95,7 +114,7 @@ export function ClientPicker({
               </Button>
             )}
           </div>
-        ) : canSearch ? (
+        ) : (
           <div className="space-y-2">
             <Input
               {...control}
@@ -103,6 +122,7 @@ export function ClientPicker({
               type="search"
               placeholder={text.clientSearch}
               value={typed}
+              readOnly={disabled}
               autoComplete="off"
               onChange={(event) => setTyped(event.target.value)}
               onKeyDown={enter}
@@ -121,8 +141,9 @@ export function ClientPicker({
                         <li key={client.id}>
                           <button
                             type="button"
+                            disabled={disabled}
                             onClick={() => pick(client)}
-                            className="flex min-h-11 w-full flex-wrap items-baseline gap-x-3 px-3 py-2 text-left transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                            className="flex min-h-11 w-full flex-wrap items-baseline gap-x-3 px-3 py-2 text-left transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2"
                           >
                             <span className="font-medium break-words">{client.name}</span>
                             {client.phone !== null && (
@@ -145,10 +166,6 @@ export function ClientPicker({
                 <p className="text-sm text-muted-foreground">{ru.app.loading}</p>
               ))}
           </div>
-        ) : (
-          <p id={control.id} className="text-sm text-muted-foreground">
-            {text.clientNoPermission}
-          </p>
         )
       }
     </Field>

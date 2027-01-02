@@ -217,6 +217,8 @@ export const ru = {
         barcode: 'Штрихкод',
       },
       noMatches: 'По этому коду ничего не найдено.',
+      /** Opens a match, where the page didn't open it by itself, such as over a form. */
+      open: 'Открыть',
       /** Offered for a VIN that matches no vehicle: a new one, with that VIN. */
       addVehicle: 'Добавить технику',
       unpaired:
@@ -444,6 +446,7 @@ export const ru = {
         clientRequired: 'Выберите клиента.',
         clientNoPermission: 'Чтобы выбрать клиента, нужно право просматривать клиентов.',
         clientHidden: 'Клиент скрыт: нет права просматривать клиентов.',
+        clientLoadFailed: 'Не удалось загрузить клиента, для которого добавляется техника.',
         category: 'Категория',
         make: 'Марка',
         model: 'Модель',
