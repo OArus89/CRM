@@ -374,6 +374,25 @@ jobs:
           target: google_apis
           working-directory: apps/android
           script: ./gradlew connectedDebugAndroidTest
+      # Gradle passes a run in which no test ran, as when the emulator's system dies before the
+      # first (#104); one that stops partway through already fails.
+      - name: Check that the tests ran
+        shell: bash
+        env:
+          API_LEVEL: ${{ matrix.api-level }}
+        run: |
+          shopt -s nullglob
+          results=(apps/android/app/build/outputs/androidTest-results/connected/debug/TEST-*.xml)
+          if [ ${#results[@]} -eq 0 ]; then
+            echo "The emulator left no test results" >&2
+            exit 1
+          fi
+          tests=$(grep -ho '<testsuites tests="[0-9]*"' "${results[@]}" | grep -o '[0-9]*' | awk '{ n += $1 } END { print n + 0 }')
+          echo "$tests instrumented tests ran on API $API_LEVEL" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$tests" -eq 0 ]; then
+            echo "The emulator ran no tests" >&2
+            exit 1
+          fi
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
