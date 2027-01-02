@@ -168,7 +168,8 @@ class MotoServiceApi(
      * What a scanned code refers to: a workshop label, a VIN or a barcode
      *
      * A workshop label names one record, a VIN may match vehicles, and a barcode may match products
-     * (architecture §11). Until those records exist, every code resolves to no matches.
+     * (architecture §11). A vehicle label, or a VIN or barcode equal to an active vehicle's VIN,
+     * resolves to that vehicle for a caller with vehicles.read; products follow in R2.
      *
      * `POST /api/v1/scan/resolve`
      */
