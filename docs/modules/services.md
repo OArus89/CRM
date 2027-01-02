@@ -150,7 +150,7 @@ New catalog codes in `packages/domain/src/permissions.ts`:
   - A price that isn't one, under «Цена»: «Цена — это рубли и копейки, например 1 500,50.»; a negative one: «Цена не может быть меньше нуля.»; one above the maximum: «Цена не может быть больше 99 999 999,99 ₽.»
   - A name taken, under «Название»: «Такая услуга уже есть в этой категории.»
   - A restore into a clash: «Не удалось вернуть из архива: в этой категории уже есть действующая услуга с таким названием. Переименуйте её или перенесите в архив.»
-  - A network error keeps what was typed: «Не удалось сохранить: нет связи с сервером. Попробуйте снова.» (spec §15 case 11).
+  - A network error keeps what was typed, and says it can't tell whether the change was saved, with the clients' words: «Нет связи с сервером: неизвестно, сохранилось ли. Нажмите «Сохранить» ещё раз, ничего не меняя, — копии не будет.» Sent again unchanged, the input is a retry (Rules → Retries), so nothing is saved twice (spec §15 case 11).
   - A conflict: «Услугу уже изменили. Загрузите её заново и повторите правку.», with the button «Загрузить заново».
   - An archived service: «Услуга в архиве. Верните её из архива, чтобы изменить.»
 - **The picker for work order lines** belongs to work orders. It searches `GET /api/v1/services` and shows each service's name, category and price.
@@ -189,7 +189,7 @@ None in R1: the app shows a work order's lines with what they copied. If work or
 12. **Paging:** Given 120 services, when the list is read 50 at a time, then three pages hold each service once, in name order. A cursor sent with another query or category gets 400 `BAD_REQUEST`.
 13. **Permissions:** Given a user without `services.read`, when they ask for the list, the categories or a service, then they get 403 `FORBIDDEN`. Without `services.edit`, an edit gets 403. The permission matrix covers every route.
 14. **The currency:** Given a workshop whose currency is RUB, then the session's `workshop.currency` is RUB.
-15. **Network error:** Given the server is unreachable when the form is saved, then the form keeps its input and says nothing was saved (spec §15 case 11).
+15. **Network error:** Given the server is unreachable when the form is saved, then the form keeps its input, never says it saved, and says it can't tell whether the change was saved (spec §15 case 11).
 16. **Another workshop:** Given a service of another workshop in the database, when a route names it in its path, then the answer is 404 `NOT_FOUND`, and it is never in a list or among the categories (spec §15 case 2).
 
 ## Later
