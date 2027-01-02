@@ -472,18 +472,33 @@ test('a new service saved after the user left the form leaves them where they we
   await expect(page.getByRole('button', { name: form.saving })).toBeDisabled();
   await page.goBack();
   await expect(heading(page, text.heading)).toBeVisible();
-  release();
 
-  // Saved, it joins the list, which stays where the user is.
+  // ...and has started another new service by the time the first is saved.
+  await page.getByRole('link', { name: text.create }).click();
+  await expect(heading(page, form.createHeading)).toBeVisible();
+  const next = `E2E Next ${word}`;
+  await page.getByLabel(form.name).fill(next);
+  // A save reads the categories again, once it has taken the new service in.
+  const categoriesRead = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === '/api/v1/services/categories',
+  );
+  release();
+  await categoriesRead;
+
+  // Saved, the first service exists, and the user stays on the form they started, input and all.
+  expect(await servicesNamed(page, name)).toEqual([null]);
+  await expect(heading(page, form.createHeading)).toBeVisible();
+  await expect(page.getByLabel(form.name)).toHaveValue(next);
+
+  // Back on the list, the first service is in it.
+  await page.goBack();
   const list = page.getByRole('list', { name: text.listLabel });
   await expect(list.getByRole('link', { name: new RegExp(name) })).toBeVisible();
-  await expect(heading(page, text.heading)).toBeVisible();
-  expect(await servicesNamed(page, name)).toEqual([null]);
 
-  // One who stays on the form goes to the new service, even at its address typed with a slash at
-  // the end.
+  // One who stays on the form goes to the new service, even at an address typed in another case
+  // with a slash at the end.
   const stayed = `E2E Stayed ${word}`;
-  await page.goto('/settings/services/new/');
+  await page.goto('/Settings/Services/New/');
   await page.getByLabel(form.name).fill(stayed);
   await page.getByLabel(form.price).fill('100');
   await page.getByRole('button', { name: form.save }).click();

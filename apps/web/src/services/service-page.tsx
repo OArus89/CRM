@@ -2,9 +2,9 @@ import type { Service } from '@motoservice/contracts';
 import { ru } from '@motoservice/i18n';
 import { Alert, Button } from '@motoservice/ui';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { Link, useNavigate, useRouter } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { Archive, ArchiveRestore, ArrowLeft } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { isRefusal } from '../api/client.ts';
 import { restoreService, SERVICES_KEY, serviceQuery } from '../api/services.ts';
 import { useSignedIn } from '../auth/signed-in.ts';
@@ -12,9 +12,6 @@ import { usePathParam } from '../routes/route-params.ts';
 import { ArchiveDialog, type ArchiveOutcome } from './archive-dialog.tsx';
 import { ServiceDetails, ServiceForm } from './service-form.tsx';
 import { workshopCurrency } from './service-text.ts';
-
-/** The address of the form for a new service. */
-const NEW_SERVICE_PATH = '/settings/services/new';
 
 /**
  * What changing a service leaves: its page as the server answered, and the list and the
@@ -30,12 +27,19 @@ export function serviceChanged(queryClient: QueryClient, service: Service): void
 export function NewServicePage() {
   const { session } = useSignedIn();
   const navigate = useNavigate();
-  const router = useRouter();
   const queryClient = useQueryClient();
+  // Whether this form is still shown. A save that ends after the user left it leaves them where
+  // they went, even on another new service's form, whatever its address.
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
   const saved = (service: Service) => {
     serviceChanged(queryClient, service);
-    // A save that ends after the user left the form leaves them where they went.
-    if (router.state.location.pathname.replace(/\/+$/, '') !== NEW_SERVICE_PATH) return;
+    if (!shown.current) return;
     // In place of the form, so that Back leads to the list rather than to the form, emptied.
     void navigate({
       to: '/settings/services/$serviceId',
