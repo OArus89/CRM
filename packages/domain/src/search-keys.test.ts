@@ -6,6 +6,7 @@ import {
   registrationKey,
   searchWords,
   singleLine,
+  textKey,
   titleKey,
   vinKey,
 } from './search-keys.ts';
@@ -71,8 +72,17 @@ describe('singleLine', () => {
   it('keeps what the user saw, without unseen characters, on one line, trimmed', () => {
     expect(singleLine(' Honda\u200b CB500X\u00ad ')).toBe('Honda CB500X');
     expect(singleLine('Ivanov\tPetr\r\n')).toBe('Ivanov Petr');
+    // The Unicode line and paragraph separators break a line too (#139).
+    expect(singleLine('Line\u2028break\u2029here')).toBe('Line break here');
     // Case, spacing and compatibility characters stay as typed: only the keys fold them.
     expect(singleLine('\uff2dOTO  Club')).toBe('\uff2dOTO  Club');
+  });
+});
+
+describe('textKey', () => {
+  it('folds the Unicode line and paragraph separators as spaces, as singleLine keeps them', () => {
+    expect(textKey('Line\u2028break\u2029here')).toBe('line break here');
+    expect(textKey(singleLine('Line\u2028break'))).toBe(textKey('Line\u2028break'));
   });
 });
 
