@@ -161,7 +161,7 @@ Record any later decision in `docs/adr/NNNN-title.md`.
   - public-domain certificates (need DNS infrastructure we run; possible later, §18).
 
 **D8. Supported platforms:**
-- **Server:** Linux x64 with systemd. Ubuntu LTS and Debian stable are tested in CI. linux-arm64 follows after the Phase 0 spike (O6).
+- **Server:** Linux x64 with systemd. Ubuntu LTS and Debian stable are tested in CI. linux-arm64 builds and passes the same CI jobs (ADR 0003); releases ship it once the owner decides to (O6, #107).
 - **PC clients:** Chrome and Edge on Windows 10/11.
 - **Phones:** Android 8.0+ (O10).
 - The Windows server is deferred (§18).
@@ -230,7 +230,7 @@ systemd: motoservice.service
 | Logs | journald (`journalctl -u motoservice`) |
 | Runs as | system user `motoservice`, under systemd sandboxing (`ProtectSystem=strict`, `ReadWritePaths` limited to data and `versions/`) |
 | Start | at boot, `Restart=always` |
-| First install | `sudo ./install.sh` from the tarball: checks the distro, systemd and free ports; installs libatomic1 with apt if it is missing, because the bundled Node.js needs it and a minimal Ubuntu lacks it; creates the user and directories; opens the ports in ufw/firewalld only with `--open-firewall`, and only once the install went through; prints the addresses, and the first sign-in while the setup isn't finished (First run, below). It never prompts: every answer is a flag (`--listen`, `--https-port`, `--bootstrap-port`, `--channel`, `--feed-token-file`), so it runs unattended over ssh. `--listen all` goes back to every interface, for instance when a kept address is gone. `--no-start` enables the unit for the next boot without starting it, for the production image; it is refused where MotoService is already installed, because nothing would be tried first |
+| First install | `sudo ./install.sh` from the tarball: checks the distro, systemd, free ports, and that the machine is of the release's architecture (ADR 0003); installs libatomic1 with apt if it is missing, because the bundled Node.js needs it and a minimal Ubuntu lacks it; creates the user and directories; opens the ports in ufw/firewalld only with `--open-firewall`, and only once the install went through; prints the addresses, and the first sign-in while the setup isn't finished (First run, below). It never prompts: every answer is a flag (`--listen`, `--https-port`, `--bootstrap-port`, `--channel`, `--feed-token-file`), so it runs unattended over ssh. `--listen all` goes back to every interface, for instance when a kept address is gone. `--no-start` enables the unit for the next boot without starting it, for the production image; it is refused where MotoService is already installed, because nothing would be tried first |
 | Upgrade by hand | `sudo ./install.sh` from a newer tarball: adds the version, asks the launcher for it in `pending.json`, restarts the service and reports whether the version got ready or was rolled back. Settings from the earlier install are kept unless a flag changes them. New network settings are first tried with the current version and taken back if it can't start with them, so a release is never blamed for them. Then the release's launcher, runtime and unit are tried together with its version. If that fails, or `install.sh` stops partway (a failed command, a signal, a lost ssh session), what the upgrade changed comes back: settings, feed token, launcher, runtime and unit. The request is withdrawn, and the previous version starts again. A version the launcher already made current stays: going back is the owner's call (§8, step 7). The version folder is always copied afresh, which also repairs a damaged one. Before an upgrade changes anything, it keeps what it will replace in `/opt/motoservice/.upgrade/`, so that putting back restores exactly that. An install that dies partway (power loss) leaves the folder, and the next one first finishes from it: kept if the launcher made the new version current, put back otherwise. It refuses a version that failed before, and a release older than the installed one unless `--downgrade` is given, after a warning (§8, step 7) |
 
 **First run** (#93, as the owner decided on 2027-01-01)
@@ -820,7 +820,7 @@ docs/                 English documentation: spec, architecture, ADRs, module do
 | `pnpm db:generate` | generate a new migration from the Drizzle schema |
 | `pnpm api:generate` | export `openapi.json` from the routes and regenerate the TypeScript and Kotlin clients |
 | `pnpm bundle` | the Linux server bundle in `dist/bundle/` (Node runtime + server + web assets, and the APK when `MOTOSERVICE_APK_DIR` names a release build; later the addon) and the launcher in `dist/launcher/` |
-| `pnpm package:linux` | the release tarball `dist/motoservice-<version>-linux-x64.tar.gz`: `install.sh`, the systemd unit, the launcher and the bundle |
+| `pnpm package:linux` | the release tarball `dist/motoservice-<version>-<platform>.tar.gz`: `install.sh`, the systemd unit, the launcher and the bundle, for `MOTOSERVICE_PLATFORM` (`linux-x64` by default, or `linux-arm64`) |
 | `./gradlew test` (in `apps/android`; `gradlew.bat` on Windows) | Android unit tests |
 | `./gradlew connectedCheck` | instrumented tests on a running emulator or device |
 | `./gradlew assembleDebug` | a debug APK |
@@ -881,7 +881,7 @@ docs/                 English documentation: spec, architecture, ADRs, module do
 | O3 | Customer update feed | **Decided (2026-12-30):** the repository is public, so every server reads its Releases anonymously through the same `github` feed, and no image carries a token. Before that, the plan was one read-only token in every image, which could also read the source |
 | O4 | Distribute the app through Google Play or RuStore too? | No: the APK comes from GitHub Releases and from the workshop server |
 | O5 | Encryption at rest | Off; recommend LUKS full-disk encryption on the server |
-| O6 | Linux distributions, architectures and reference hardware | Ubuntu LTS and Debian stable, x64; arm64 after the spike; an x64 mini PC with an SSD as the reference box |
+| O6 | Linux distributions, architectures and reference hardware | Ubuntu LTS and Debian stable, x64; an x64 mini PC with an SSD as the reference box. linux-arm64 builds and passes CI (ADR 0003); shipping it waits for the owner (#107) |
 | O7 | Label printing: A4 sticker sheets or a dedicated label printer? | A4 sticker sheets through the browser print dialog |
 | O8 | Access from outside the workshop? | None; LAN only |
 | O9 | A Docker image for Linux and NAS boxes? | After R1, optional, alongside `install.sh` |
