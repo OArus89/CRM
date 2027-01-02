@@ -312,7 +312,8 @@ describe.skipIf(process.platform === 'win32')('launcher bundle', () => {
  * How long the launcher gives each server it starts to get ready, in place of its two minutes. A
  * version made to hang uses up all of it three times over, before the current version starts in
  * its place; but the current version, started on a new data folder, makes its database, its owner
- * and its CA first, which a busy CI runner took over a second to do.
+ * and its CA first, which a busy CI runner took over a second to do. Three times this, and then a
+ * start, must stay well within the 30 s that eventually waits for the rollback test's CA.
  */
 const READY_TIMEOUT_MS = 5_000;
 
