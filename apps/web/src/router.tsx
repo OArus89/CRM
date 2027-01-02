@@ -21,6 +21,7 @@ import {
 } from './vehicles/vehicle-form-pages.tsx';
 import { VehiclePage } from './vehicles/vehicle-page.tsx';
 import { VehiclesPage, vehiclesSearch } from './vehicles/vehicles-page.tsx';
+import { PrintDetailsPage } from './workshop/print-details-page.tsx';
 
 type RouterContext = { queryClient: QueryClient };
 
@@ -108,6 +109,11 @@ const routeTree = rootRoute.addChildren([
     getParentRoute: () => rootRoute,
     path: '/settings/services/$serviceId',
     component: ServicePage,
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/settings/print-details',
+    component: PrintDetailsPage,
   }),
   createRoute({
     getParentRoute: () => rootRoute,
