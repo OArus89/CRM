@@ -2,6 +2,13 @@
 // docs/modules/work-orders.md 12 (an edit of a cancelled order), 21, 30, 32, 37, 42 and 43, and
 // the review of #172: a closed or cancelled order, and a due date, are answered, never a 500.
 import { errorResponse, workOrder, type WorkOrder } from '@motoservice/contracts';
+import {
+  WORK_ORDER_COMPLAINT_MAX_LENGTH,
+  WORK_ORDER_CONDITION_MAX_LENGTH,
+  WORK_ORDER_DIAGNOSTICS_MAX_LENGTH,
+  WORK_ORDER_RECOMMENDATIONS_MAX_LENGTH,
+  WORK_ORDER_RESULT_MAX_LENGTH,
+} from '@motoservice/domain';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   addClient,
@@ -189,6 +196,28 @@ describe('an edit', () => {
     const order = await edited(orderId, { version: 2 });
     expect(order).toMatchObject({ complaint: 'Noise', version: 2 });
     expect(order.items.map((item) => item.name)).toEqual(['Chain']);
+  });
+
+  it('refuses texts over their limits, and changes nothing', async () => {
+    const orderId = addOrder({ status: 'draft', complaint: 'Noise' });
+    const over = (max: number) => 'x'.repeat(max + 1);
+
+    const answers = [
+      await edit(orderId, { version: 1, complaint: over(WORK_ORDER_COMPLAINT_MAX_LENGTH) }),
+      await edit(orderId, { version: 1, condition: over(WORK_ORDER_CONDITION_MAX_LENGTH) }),
+      await edit(orderId, { version: 1, diagnostics: over(WORK_ORDER_DIAGNOSTICS_MAX_LENGTH) }),
+      await edit(orderId, { version: 1, result: over(WORK_ORDER_RESULT_MAX_LENGTH) }),
+      await edit(orderId, {
+        version: 1,
+        recommendations: over(WORK_ORDER_RECOMMENDATIONS_MAX_LENGTH),
+      }),
+    ];
+
+    expect(answers.map((response) => [response.statusCode, errorCode(response)])).toEqual(
+      Array.from({ length: 5 }, () => [400, 'VALIDATION_FAILED']),
+    );
+    expect(await edited(orderId, { version: 1 })).toMatchObject({ complaint: 'Noise', version: 1 });
+    expect(auditOf(orderId)).toEqual([]);
   });
 
   it('refuses a due date that is not a day of the calendar, on the field', async () => {

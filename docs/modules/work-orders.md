@@ -737,7 +737,7 @@ Each changes data or a flow. The owner took every recommended default on 2027-01
    - **Options:** (a) free-text material lines (name, quantity, unit, and a price from a holder of `work_orders.prices`), with no stock, which R2 links to products; (b) labor lines only until R2.
    - **Decided, as recommended:** (a). A bill without its parts is incomplete: spec §21 wants materials recorded, and scenario A ends with payment or debt for the whole job.
 5. **Which work orders mechanics see.**
-   - **Options:** (a) those assigned to them or created by them, plus, to read and comment on, the closed orders of the vehicles of their open ones; (b) all of them.
+   - **Options:** (a) those assigned to them or created by them, plus, to read and comment on, the closed orders of a vehicle with an open order assigned to them; (b) all of them.
    - **Decided, as recommended:** (a). Spec §2 gives the mechanic their assigned orders, and the clients spec keeps the client list from them, while an order shows its client's name and phone. The exception shows them the history of the vehicle in front of them; decision 15 says what it shows of the client.
 6. **The quality check.**
    - **Options:** (a) required before `ready`; (b) optional: a work stage may go straight to `ready`.

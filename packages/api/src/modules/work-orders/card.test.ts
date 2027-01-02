@@ -437,6 +437,18 @@ describe('the scope (decisions 5 and 15, criterion 21)', () => {
     expect((await getCard(history, mechanic)).statusCode).toBe(404);
   });
 
+  it('keeps the history from a user whose open order of the vehicle they only created', async () => {
+    const creator = await signedInAs(api, {
+      login: 'creator',
+      permissions: ['work_orders.read', 'work_orders.create'],
+    });
+    const history = addOrder({ status: 'closed' });
+    const theirs = addOrder({ createdBy: userId('creator') });
+
+    expect((await card(theirs, creator)).client?.id).toBe(clientId);
+    expect((await getCard(history, creator)).statusCode).toBe(404);
+  });
+
   it('lets a user who holds work_orders.read_all read every order, with its client', async () => {
     const finance = await signedInAs(api, { login: 'finance', presets: ['finance'] });
     const orderId = addOrder({ status: 'closed' });

@@ -224,6 +224,10 @@ describe('the search (criterion 27)', () => {
     expect(await numbers({ query: '# 13' })).toEqual([]);
     // A number that long is no order's.
     expect(await numbers({ query: '#1234567890123456789' })).toEqual([]);
+    // Full-width digits and a full-width #, as a phone's keyboard may type them.
+    expect(await numbers({ query: '\uff03\uff11\uff12' })).toEqual([12]);
+    expect(await numbers({ query: '\u2116\uff11\uff12' })).toEqual([12]);
+    expect(await numbers({ query: '\uff11\uff12' })).toEqual([12]);
   });
 
   it('puts the order with the number of a query of digits first, on the first page only, then the rest', async () => {
@@ -338,6 +342,56 @@ describe('the pages (criterion 27)', () => {
     expect(seen).toEqual(Array.from({ length: 120 }, (_, n) => 120 - n));
   });
 
+  it('pages on past the orders added between its pages, each order once', async () => {
+    for (let n = 0; n < 5; n += 1) addOrder();
+
+    const first = await page({ limit: '2' });
+    addOrder();
+    addOrder();
+    const second = await page({ limit: '2', cursor: first.nextCursor ?? '' });
+    const third = await page({ limit: '2', cursor: second.nextCursor ?? '' });
+
+    expect([first, second, third].map(({ items }) => items.map((item) => item.number))).toEqual([
+      [5, 4],
+      [3, 2],
+      [1],
+    ]);
+    expect(third.nextCursor).toBeNull();
+    expect(await numbers({ limit: '2' })).toEqual([7, 6]);
+  });
+
+  it('pages on with a cursor of the same search typed another way', async () => {
+    const otherClient = addClient(api.db, api.workshopId, { name: 'Boris Test' });
+    addOrder();
+    addOrder();
+    addOrder({ clientId: otherClient, vehicleId: addVehicle(api.db, api.workshopId, otherClient) });
+
+    const first = await page({ query: 'Anna  Test', limit: '1' });
+    const second = await page({ query: 'anna test', limit: '1', cursor: first.nextCursor ?? '' });
+
+    expect([first, second].map(({ items }) => items.map((item) => item.number))).toEqual([
+      [2],
+      [1],
+    ]);
+    // #125 and the numero sign with 125 are one search; 125 alone is another.
+    const byNumber = encodeCursor(
+      { key: '200', id: 'x' },
+      {
+        list: 'work-orders',
+        query: '#125',
+        status: 'open',
+        type: undefined,
+        assigneeId: undefined,
+        clientId: undefined,
+        vehicleId: undefined,
+      },
+    );
+    expect((await listOrders({ query: '\u2116 125', cursor: byNumber })).statusCode).toBe(200);
+    expect((await listOrders({ query: '#0125', cursor: byNumber })).statusCode).toBe(200);
+    const digits = await listOrders({ query: '125', cursor: byNumber });
+    expect([digits.statusCode, errorCode(digits)]).toEqual([400, 'BAD_REQUEST']);
+  });
+
   it("refuses a cursor of other filters, another list's, or one it never gave", async () => {
     addOrder();
     addOrder();
@@ -400,6 +454,23 @@ describe('the scope (decisions 5 and 15, criterion 21)', () => {
 
     // The owner, with work_orders.read_all, lists every order with its client.
     expect(await numbers({ status: 'all' })).toEqual([6, 5, 4, 3, 2, 1]);
+  });
+
+  it("doesn't tell a mechanic, by the client filter, whose a vehicle's history was", async () => {
+    const mechanic = await signedInAs(api, { login: 'mechanic', presets: ['mechanic'] });
+    addOrder({ status: 'closed' });
+    addOrder({ performerIds: [userId('mechanic')] });
+
+    // The history shows without the filter, and its number finds it first.
+    expect(await numbers({ status: 'all', vehicleId }, mechanic)).toEqual([2, 1]);
+    expect(await numbers({ status: 'all', query: '1' }, mechanic)).toEqual([1]);
+    // With the client's id, only the order they see with its client.
+    expect(await numbers({ status: 'closed', vehicleId, clientId }, mechanic)).toEqual([]);
+    expect(await numbers({ status: 'all', clientId }, mechanic)).toEqual([2]);
+    expect(await numbers({ status: 'all', clientId, query: '1' }, mechanic)).toEqual([]);
+    // The owner, who sees every order in full, finds both.
+    expect(await numbers({ status: 'all', clientId, vehicleId })).toEqual([2, 1]);
+    expect(await numbers({ status: 'all', clientId, query: '1' })).toEqual([1]);
   });
 
   it('lists no order of another workshop (criterion 32)', async () => {

@@ -1,10 +1,11 @@
-import type {
-  WorkOrder,
-  WorkOrderAssignee,
-  WorkOrderDecision,
-  WorkOrderItem,
-  WorkOrderListItem,
-  WorkOrderStatusChange,
+import {
+  workOrderApprovalItem,
+  type WorkOrder,
+  type WorkOrderAssignee,
+  type WorkOrderDecision,
+  type WorkOrderItem,
+  type WorkOrderListItem,
+  type WorkOrderStatusChange,
 } from '@motoservice/contracts';
 import { ormOf, schema, type Sqlite } from '@motoservice/db';
 import {
@@ -223,10 +224,10 @@ export function decisionOf(
 }
 
 /**
- * What the card needs of a version's lines, `work_order_approvals.items`: each line's id and its
- * amount then. The lines are stored as the approvals route gives them (WorkOrderApprovalItem).
+ * A version's lines, as `work_order_approvals.items` keeps them: as the approvals route gives them
+ * (WorkOrderApprovalItem), of which the card needs each line's id and its amount then.
  */
-const approvedLines = z.array(z.object({ id: z.string(), amount: z.number().int() }));
+const approvedLines = z.array(workOrderApprovalItem);
 
 /** The estimate decisions of an order, as its card shows them (WO-009). */
 interface Decisions {

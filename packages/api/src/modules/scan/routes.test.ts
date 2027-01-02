@@ -102,6 +102,26 @@ describe('scanning a work order (docs/modules/work-orders.md, criteria 21, 32 an
     ]);
   });
 
+  it('opens, for a mechanic, the history of a vehicle with an open order assigned to them', async () => {
+    const vehicleId = addVehicle(db, workshopId, clientId);
+    const history = addWorkOrder(db, workshopId, {
+      clientId,
+      vehicleId,
+      createdBy: ownerId,
+      status: 'closed',
+    });
+    addWorkOrder(db, workshopId, {
+      clientId,
+      vehicleId,
+      createdBy: ownerId,
+      performerIds: [mechanicId],
+    });
+
+    expect((await resolve(`MS1:work_order:${history}`)).matches).toMatchObject([
+      { entity: 'work_order', id: history },
+    ]);
+  });
+
   it("matches no order outside the caller's scope, of another workshop, or none", async () => {
     const notTheirs = addOrder();
     const otherWorkshop = addWorkshop(db, 'Other workshop');

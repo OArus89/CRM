@@ -1,7 +1,13 @@
 // Intake, create_work_order, through its route: the acceptance criteria of
 // docs/modules/work-orders.md 1, 2, 3, 5, 7, 8 and 45, and 32 for a create.
 import { errorResponse, workOrder, type WorkOrder } from '@motoservice/contracts';
-import { nextStatuses, presetPermissions, withImpliedPermissions } from '@motoservice/domain';
+import {
+  nextStatuses,
+  presetPermissions,
+  withImpliedPermissions,
+  WORK_ORDER_COMPLAINT_MAX_LENGTH,
+  WORK_ORDER_CONDITION_MAX_LENGTH,
+} from '@motoservice/domain';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   addClient,
@@ -257,6 +263,35 @@ describe('intake (criterion 1)', () => {
     });
     const log = api.db.prepare<[], { changes: string }>('SELECT changes FROM audit_log').all();
     expect(JSON.stringify(log)).not.toMatch(/Noise|Scratch/);
+  });
+
+  it("dates the readings today in the workshop's time zone, whatever the date in UTC", async () => {
+    // 00:30 on 31 December in Moscow is still 30 December in UTC.
+    const now = Date.UTC(2026, 11, 30, 21, 30);
+    api.clock.now = now;
+
+    const order = await created({
+      readings: { mileage: { value: 100 }, engineHours: { value: 10 } },
+    });
+
+    expect(order.readings.map((reading) => reading.takenOn)).toEqual(['2026-12-31', '2026-12-31']);
+    expect(order).toMatchObject({ acceptedAt: now, createdAt: now });
+  });
+
+  it('refuses texts over their limits, and keeps one at its limit once trimmed', async () => {
+    const answers = [
+      await create(intake({ complaint: 'x'.repeat(WORK_ORDER_COMPLAINT_MAX_LENGTH + 1) })),
+      await create(intake({ condition: 'x'.repeat(WORK_ORDER_CONDITION_MAX_LENGTH + 1) })),
+    ];
+
+    expect(answers.map((response) => [response.statusCode, errorCode(response)])).toEqual(
+      Array.from({ length: 2 }, () => [400, 'VALIDATION_FAILED']),
+    );
+    expectNothingKept();
+    const atLimit = await created({
+      complaint: ` ${'x'.repeat(WORK_ORDER_COMPLAINT_MAX_LENGTH)} `,
+    });
+    expect(atLimit.complaint).toHaveLength(WORK_ORDER_COMPLAINT_MAX_LENGTH);
   });
 
   it('keeps texts trimmed, a blank one as none, and takes engine hours in h', async () => {
