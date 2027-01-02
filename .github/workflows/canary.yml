@@ -57,9 +57,13 @@ jobs:
       #   the attempt, that made it stopped partway: this one finishes it;
       # - skip: a release already contains it. Releasing it again, after a re-run of an older CI run or
       #   an older merge whose CI finished after a newer one's, would put older code out under a newer
-      #   version, and the servers would take it. Every step after this one is then passed over.
+      #   version, and the servers would take it.
+      # Every step after this one runs only on release=true, which new and resume set: a path that
+      # says nothing releases nothing.
       - name: Check
         id: check
+        # As long as the job of its own it once was gave it: a stalled API holds up the release group.
+        timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
@@ -80,6 +84,7 @@ jobs:
           containing=$(git tag --list 'v*' --contains "$SHA")
           if [ -z "$containing" ]; then
             echo "mode=new" >>"$GITHUB_OUTPUT"
+            echo "release=true" >>"$GITHUB_OUTPUT"
             exit 0
           fi
           own=$(git tag --list 'v*-canary.*' --points-at "$SHA" --sort=-v:refname | sed -n 1p)
@@ -108,22 +113,23 @@ jobs:
           else
             echo "$own was made from $SHA, but canary.json names ${published:-nothing}: finishing it"
             echo "mode=resume" >>"$GITHUB_OUTPUT"
+            echo "release=true" >>"$GITHUB_OUTPUT"
             echo "version=${own#v}" >>"$GITHUB_OUTPUT"
           fi
       - name: The commit to release
-        if: steps.check.outputs.mode != 'skip'
+        if: steps.check.outputs.release == 'true'
         run: git checkout --quiet --detach "$SHA"
       - uses: pnpm/action-setup@v4
-        if: steps.check.outputs.mode != 'skip'
+        if: steps.check.outputs.release == 'true'
       - uses: actions/setup-node@v5
-        if: steps.check.outputs.mode != 'skip'
+        if: steps.check.outputs.release == 'true'
         with:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-        if: steps.check.outputs.mode != 'skip'
+        if: steps.check.outputs.release == 'true'
       - name: Version
-        if: steps.check.outputs.mode != 'skip'
+        if: steps.check.outputs.release == 'true'
         id: version
         env:
           UNFINISHED: ${{ steps.check.outputs.version }}
@@ -134,15 +140,15 @@ jobs:
             node packaging/next-version.ts | tee -a "$GITHUB_OUTPUT"
           fi
       - uses: actions/setup-java@v5
-        if: steps.check.outputs.mode != 'skip'
+        if: steps.check.outputs.release == 'true'
         with:
           distribution: temurin
           java-version: '21'
       # Also verifies the Gradle wrapper's checksum.
       - uses: gradle/actions/setup-gradle@v5
-        if: steps.check.outputs.mode != 'skip'
+        if: steps.check.outputs.release == 'true'
       - name: App
-        if: steps.check.outputs.mode != 'skip'
+        if: steps.check.outputs.release == 'true'
         working-directory: apps/android
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -152,7 +158,7 @@ jobs:
           ./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process assembleRelease \
             -PappVersion="$VERSION"
       - name: Sign the app
-        if: steps.check.outputs.mode != 'skip'
+        if: steps.check.outputs.release == 'true'
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -173,7 +179,7 @@ jobs:
           # The APK that ships.
           "$build_tools/zipalign" -c -P 16 4 "$apk"
       - name: The app's signing key
-        if: steps.check.outputs.mode != 'skip'
+        if: steps.check.outputs.release == 'true'
         # A phone installs an update only if it is signed with the key of the app it has. So a release
         # never ships an APK signed with any certificate but the one in packaging/app-signing.json.
         run: |
@@ -191,7 +197,7 @@ jobs:
             exit 1
           fi
       - name: Build
-        if: steps.check.outputs.mode != 'skip'
+        if: steps.check.outputs.release == 'true'
         env:
           MOTOSERVICE_VERSION: ${{ steps.version.outputs.version }}
           MOTOSERVICE_APK_DIR: apps/android/app/build/outputs/apk/release
@@ -200,7 +206,7 @@ jobs:
           pnpm package:linux
           cp dist/bundle/app/motoservice.apk "dist/motoservice-app-$MOTOSERVICE_VERSION.apk"
       - name: The release to update from
-        if: steps.check.outputs.mode != 'skip'
+        if: steps.check.outputs.release == 'true'
         id: old
         env:
           GH_TOKEN: ${{ github.token }}
@@ -237,13 +243,13 @@ jobs:
             echo "tarball=dist/motoservice-0.0.0-dev-linux-x64.tar.gz" >>"$GITHUB_OUTPUT"
           fi
       - name: A local feed with this build and a broken one
-        if: steps.check.outputs.mode != 'skip'
+        if: steps.check.outputs.release == 'true'
         env:
           MANIFEST_KEY: ${{ secrets.CANARY_MANIFEST_KEY }}
           VERSION: ${{ steps.version.outputs.version }}
         run: packaging/linux/make-feed.sh "dist/motoservice-$VERSION-linux-x64.tar.gz" dist/feed
       - name: Update path and rollback on systemd
-        if: steps.check.outputs.mode != 'skip'
+        if: steps.check.outputs.release == 'true'
         env:
           OLD: ${{ steps.old.outputs.tarball }}
         run: sudo packaging/linux/test-update.sh "$OLD" dist/feed
@@ -252,7 +258,7 @@ jobs:
           sudo journalctl -u motoservice --no-pager -n 300
           cat dist/feed/requests.log || true
       - name: Publish
-        if: steps.check.outputs.mode != 'skip'
+        if: steps.check.outputs.release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           MANIFEST_KEY: ${{ secrets.CANARY_MANIFEST_KEY }}
