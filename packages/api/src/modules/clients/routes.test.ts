@@ -354,6 +354,31 @@ describe('creating a client', () => {
     expect(clientCount()).toBe(1);
   });
 
+  it('counts an archived client as a possible duplicate, on a create and on an edit', async () => {
+    addClient(api.db, api.workshopId, {
+      name: 'Anna Smirnova',
+      phone: PHONE,
+      archivedAt: TEST_NOW,
+    });
+    const boris = addClient(api.db, api.workshopId, { name: 'Boris Smirnov' });
+
+    const byName = await create({ type: 'individual', name: 'anna smirnova' });
+    const byPhone = await create({ type: 'individual', name: 'Vera Smirnova', phone: SAME_PHONE });
+    const renamed = await edit(boris, { version: 1, name: 'Anna  Smirnova' });
+    const rephoned = await edit(boris, { version: 1, phone: SAME_PHONE });
+
+    for (const response of [byName, byPhone, renamed, rephoned]) {
+      expect(response.statusCode).toBe(409);
+      expect(code(response)).toBe('POSSIBLE_DUPLICATE');
+    }
+    expect(clientCount()).toBe(2);
+    expect((await card(boris)).json()).toMatchObject({
+      name: 'Boris Smirnov',
+      phone: null,
+      version: 1,
+    });
+  });
+
   it('gives a retry the client it made, though the client is a duplicate of it now', async () => {
     const key = newKey();
     const payload = { type: 'individual', name: 'Anna Smirnova', phone: PHONE };
@@ -392,6 +417,21 @@ describe('creating a client', () => {
     const edited = await edit(client.id, { version: 1, name: `Anna${SOFT_HYPHEN} Petrova` });
     expect(edited.json()).toMatchObject({ name: 'Anna Petrova', version: 2 });
     expect(await found({ query: 'anna petrova' })).toEqual([client.id]);
+  });
+
+  it('finds a name with an unseen character before an accent, as the save finds it', async () => {
+    // A soft hyphen between an e and its combining acute. The name is kept without it, and its
+    // key joins the accent to its letter; the keys of the name as sent must do the same.
+    const name = `Jose${SOFT_HYPHEN}\u0301 Test`;
+    const client = await created({ type: 'individual', name });
+
+    expect(client.name).toBe('Jose\u0301 Test');
+    expect((await matches({ name })).map((match) => match.id)).toEqual([client.id]);
+    expect(await found({ query: name })).toEqual([client.id]);
+    expect(await found({ query: 'JOS\u00c9' })).toEqual([client.id]);
+    const again = await create({ type: 'individual', name });
+    expect(again.statusCode).toBe(409);
+    expect(code(again)).toBe('POSSIBLE_DUPLICATE');
   });
 
   it('refuses a name that shows nothing, or an email that a control character breaks', async () => {
@@ -457,9 +497,12 @@ describe('the duplicate check', () => {
     const anna = addClient(api.db, api.workshopId, { name: 'Anna Smirnova', phone: PHONE });
     const boris = addClient(api.db, api.workshopId, { name: 'Boris Smirnov', phone: PHONE });
 
-    expect((await matches({ phone: PHONE, exceptClientId: anna })).map((m) => m.id)).toEqual([
-      boris,
-    ]);
+    // Anna's own phone, sent with a name she doesn't have, finds the name's client alone.
+    expect(
+      (await matches({ name: 'Boris Smirnov', phone: PHONE, exceptClientId: anna })).map(
+        (match) => match.id,
+      ),
+    ).toEqual([boris]);
     expect((await matches({ name: 'Anna Smirnova' })).map((m) => m.id)).toEqual([anna]);
     expect(
       (await matches({ name: 'Boris Smirnov', phone: PHONE })).map((match) => match.id),
@@ -467,6 +510,36 @@ describe('the duplicate check', () => {
     expect(await matches({})).toEqual([]);
     expect(await matches({ name: '  ', phone: '' })).toEqual([]);
     expect(await matches({ phone: 'no phone' })).toEqual([]);
+  });
+
+  it("ignores, for an edit, a name or phone whose key is its client's own, as the save does", async () => {
+    // Boris shares a phone with Anna, and his name with a namesake: both were accepted.
+    const anna = addClient(api.db, api.workshopId, { name: 'Anna Smirnova', phone: PHONE });
+    const boris = addClient(api.db, api.workshopId, { name: 'Boris Smirnov', phone: PHONE });
+    const namesake = addClient(api.db, api.workshopId, { name: 'Boris Smirnov' });
+    const vera = addClient(api.db, api.workshopId, { name: 'Vera Smirnova' });
+    const ids = (matched: ClientDuplicates['matches']) => matched.map((match) => match.id).sort();
+
+    // His name in another case, and his phone written another way, change nothing.
+    const unchanged = { name: 'BORIS  smirnov', phone: SAME_PHONE };
+    expect(await matches({ ...unchanged, exceptClientId: boris })).toEqual([]);
+    expect((await edit(boris, { version: 1, ...unchanged })).statusCode).toBe(200);
+
+    // What an edit changes is still checked, and only that.
+    const renamed = { name: 'Vera Smirnova', phone: SAME_PHONE };
+    expect(ids(await matches({ ...renamed, exceptClientId: boris }))).toEqual([vera]);
+    expect(code(await edit(boris, { version: 2, ...renamed }))).toBe('POSSIBLE_DUPLICATE');
+
+    // Without a client of this workshop to edit, every key sent is checked.
+    const theirs = addClient(api.db, addWorkshop(api.db, 'Other workshop'), {
+      name: 'Boris Smirnov',
+      phone: PHONE,
+    });
+    for (const exceptClientId of [undefined, theirs]) {
+      expect(ids(await matches({ ...unchanged, exceptClientId }))).toEqual(
+        [anna, boris, namesake].sort(),
+      );
+    }
   });
 });
 
@@ -498,6 +571,31 @@ describe('the list', () => {
     });
 
     expect(await found({ query: '+7 926 123' })).toEqual([anna, vera]);
+  });
+
+  it('finds a client by letters and digits together only where its name has the letters', async () => {
+    const anna = addClient(api.db, api.workshopId, {
+      name: 'Anna Smirnova',
+      phone: '+7 903 111-22-33',
+    });
+    const vera = addClient(api.db, api.workshopId, {
+      name: 'Vera Kozlova',
+      phone: '+7 903 444-55-66',
+    });
+    const gleb = addClient(api.db, api.workshopId, { name: 'Gleb 903 Motors' });
+    addClient(api.db, api.workshopId, { name: 'Boris Smirnov', phone: PHONE });
+
+    // By phone, each word with a letter in it must be in the name as well.
+    expect(await found({ query: 'Smirnova 903' })).toEqual([anna]);
+    expect(await found({ query: '903 SMIRNOVA' })).toEqual([anna]);
+    expect(await found({ query: 'Smirnova 8 903' })).toEqual([anna]);
+    expect(await found({ query: 'Kozlova 903-444' })).toEqual([vera]);
+    expect(await found({ query: 'Petrova 903' })).toEqual([]);
+    // By name, every word counts, one of digits too.
+    expect(await found({ query: 'motors 903' })).toEqual([gleb]);
+    // Digits alone search the phones, and the names, as before.
+    expect(await found({ query: '903' })).toEqual([anna, gleb, vera]);
+    expect(await found({ query: '+7 903' })).toEqual([anna, vera]);
   });
 
   it('lists the active clients, or the archived ones alone', async () => {
@@ -667,6 +765,7 @@ describe('editing a client', () => {
 
   it('keeps the version of an edit that changes nothing, and records nothing', async () => {
     const anna = addClient(api.db, api.workshopId, { name: 'Anna Smirnova', phone: PHONE });
+    api.clock.now += 60_000;
 
     const response = await edit(anna, {
       version: 1,
@@ -767,9 +866,21 @@ describe('archiving a client', () => {
     expect(restored.statusCode).toBe(200);
     expect(restored.json()).toMatchObject({ archivedAt: null, version: 3, vehicleCount: 1 });
     expect(await found({ query: 'anna' })).toEqual([anna]);
-    expect(clientAudit().map(({ action, changes }) => ({ action, changes }))).toEqual([
-      { action: 'client.archived', changes: { archived: [false, true] } },
-      { action: 'client.restored', changes: { archived: [true, false] } },
+    const { userId, deviceId } = whoIs('front');
+    const entry = { at: api.clock.now, actorId: userId, deviceId, entityType: 'client' };
+    expect(clientAudit()).toEqual([
+      {
+        ...entry,
+        action: 'client.archived',
+        entityId: anna,
+        changes: { archived: [false, true] },
+      },
+      {
+        ...entry,
+        action: 'client.restored',
+        entityId: anna,
+        changes: { archived: [true, false] },
+      },
     ]);
   });
 

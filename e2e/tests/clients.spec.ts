@@ -6,10 +6,32 @@ import { heading, scrollsSideways } from '../helpers.ts';
 // The clients screens (docs/modules/clients.md, Web) on the shared server, which both widths use
 // at once: every test names its clients apart, and finds them by that name.
 
-/** A name no other test, or run, gives a client. */
+/** N in base 26, written with the letters a to z. */
+function letters(n: number): string {
+  let text = '';
+  let rest = n;
+  do {
+    text = String.fromCharCode(97 + (rest % 26)) + text;
+    rest = Math.floor(rest / 26);
+  } while (rest > 0);
+  return text;
+}
+
+/**
+ * A name no other test, or run, gives a client. Its tags are letters alone: the server looks for 3
+ * digits or more of a query in phones too, and another test's phone must never match.
+ */
 function uniqueName(testInfo: TestInfo, label: string): string {
-  const tag = `${testInfo.project.name} ${Date.now().toString(36)} ${Math.random().toString(36).slice(2, 6)}`;
+  const tag = `${testInfo.project.name} ${letters(Date.now())} ${letters(Math.floor(Math.random() * 26 ** 4))}`;
   return `E2E ${label} ${tag}`;
+}
+
+/** How many clients, active ones, have exactly this NAME. */
+async function clientsNamed(page: Page, name: string): Promise<number> {
+  const response = await page.request.get(`/api/v1/clients?query=${encodeURIComponent(name)}`);
+  expect(response.status()).toBe(200);
+  const { items } = (await response.json()) as { items: { name: string }[] };
+  return items.filter((item) => item.name === name).length;
 }
 
 /** A Russian mobile number no other test, or run, gives a client: its ten digits after +7. */
@@ -113,9 +135,13 @@ test('a client with a phone already known is a possible duplicate, saved only if
   expect(await scrollsSideways(page)).toBe(false);
 
   // Back to the form, nothing saved and nothing lost; then saved, as a family shares a phone.
-  await dialog.getByRole('button', { name: ru.app.clients.duplicates.back }).click();
+  // Back has the focus, so that Enter pressed again opens no card.
+  const back = dialog.getByRole('button', { name: ru.app.clients.duplicates.back });
+  await expect(back).toBeFocused();
+  await back.click();
   await expect(dialog).toBeHidden();
   await expect(page.getByLabel(form.name)).toHaveValue(relative);
+  expect(await clientsNamed(page, relative)).toBe(0);
   await page.getByRole('button', { name: form.save }).click();
   await dialog.getByRole('button', { name: ru.app.clients.duplicates.saveAnyway }).click();
   await expect(heading(page, relative)).toBeVisible();
@@ -169,7 +195,7 @@ test('an edit is saved, and the card shows it', async ({ page }, testInfo) => {
   await expect(page.getByText('Synthetic street 1')).toBeVisible();
 });
 
-test('a save that never reaches the server keeps the input and says nothing was saved', async ({
+test('a save whose answer is lost keeps the input, says it may not have saved, and saves once', async ({
   page,
 }, testInfo) => {
   const name = uniqueName(testInfo, 'Offline');
@@ -177,22 +203,33 @@ test('a save that never reaches the server keeps the input and says nothing was 
   await page.getByLabel(form.name).fill(name);
   await page.getByLabel(form.notes).fill('Synthetic notes');
 
-  // The create fails as a dropped connection does; the duplicate check still answers.
+  // The server saves the client, and its answer is lost as a dropped connection loses it.
+  let answer!: () => void;
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
   const createClient = (url: URL) => url.pathname === '/api/v1/clients';
-  await page.route(createClient, (route) =>
-    route.request().method() === 'POST' ? route.abort('failed') : route.continue(),
-  );
+  await page.route(createClient, async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    await route.fetch();
+    await answered;
+    return route.abort('failed');
+  });
   await page.getByRole('button', { name: form.save }).click();
+
+  // While it saves, what was sent can't change under it.
+  await expect(page.getByRole('button', { name: form.saving })).toBeDisabled();
+  await expect(page.getByLabel(form.name)).not.toBeEditable();
+  answer();
 
   await expect(page.getByText(form.unreachable)).toBeVisible();
   await expect(heading(page, form.createHeading)).toBeVisible();
   await expect(page.getByLabel(form.name)).toHaveValue(name);
   await expect(page.getByLabel(form.notes)).toHaveValue('Synthetic notes');
 
-  // With the connection back, the same input saves, once.
+  // With the connection back, the same input, sent again, is the client the first try made.
   await page.unroute(createClient);
   await page.getByRole('button', { name: form.save }).click();
   await expect(heading(page, name)).toBeVisible();
-  const found = await page.request.get(`/api/v1/clients?query=${encodeURIComponent(name)}`);
-  expect(((await found.json()) as { items: unknown[] }).items).toHaveLength(1);
+  expect(await clientsNamed(page, name)).toBe(1);
 });

@@ -10,7 +10,9 @@ export function Input({ className, type = 'text', ...props }: ComponentProps<'in
 
 /** Text of several lines, such as an address or notes. */
 export function Textarea({ className, rows = 3, ...props }: ComponentProps<'textarea'>) {
-  return <textarea rows={rows} className={cn('min-h-20 py-2', CONTROL, className)} {...props} />;
+  return (
+    <textarea rows={rows} className={cn('min-h-20 resize-y py-2', CONTROL, className)} {...props} />
+  );
 }
 
 /** A choice from a list: the browser's own, which works with any keyboard and screen reader. */

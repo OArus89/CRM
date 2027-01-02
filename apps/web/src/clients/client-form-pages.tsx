@@ -117,8 +117,11 @@ function EditForm({ clientId }: { readonly clientId: string }) {
         toCard();
       }}
       onCancel={toCard}
-      onReload={() => {
-        void client.refetch().then(() => setGeneration((previous) => previous + 1));
+      onReload={async () => {
+        const reloaded = await client.refetch();
+        if (!reloaded.isSuccess) return false;
+        setGeneration((previous) => previous + 1);
+        return true;
       }}
     />
   );
