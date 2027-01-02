@@ -34,7 +34,6 @@ import {
   type PermissionCode,
   type Preset,
   type ReadingType,
-  type ServiceUnit,
   type VehicleCategory,
 } from '@motoservice/domain';
 
@@ -236,7 +235,8 @@ export interface TestService {
   readonly description?: string | null;
   /** In minor units: 1 500,00 unless given. */
   readonly price?: number;
-  readonly unit?: ServiceUnit;
+  /** A code of SERVICE_UNITS, or any other, as a newer release might store. */
+  readonly unit?: string;
   readonly archivedAt?: number | null;
   readonly createdAt?: number;
 }
@@ -251,10 +251,27 @@ let servicesNamed = 0;
 export function addService(db: Sqlite, workshopId: string, service: TestService = {}): string {
   const id = newId(service.createdAt ?? TEST_NOW);
   if (service.name === undefined) servicesNamed += 1;
-  // As the server stores them: the name and the category on one line, a blank category as none.
+  // As the server stores them: the name and the category on one line, a category that folds to
+  // nothing as none, the spelling of another service with the same category key, and a blank
+  // description as none.
   const name = singleLine(service.name ?? `Test service ${servicesNamed}`);
-  const category =
+  const typed =
     service.category === undefined || service.category === null ? '' : singleLine(service.category);
+  const categoryKey = nameKey(typed);
+  const category =
+    categoryKey === ''
+      ? null
+      : (db
+          .prepare<[string, string], { category: string }>(
+            'SELECT category FROM services WHERE workshop_id = ? AND category_key = ? LIMIT 1',
+          )
+          .get(workshopId, categoryKey)?.category ?? typed);
+  const description =
+    service.description === undefined ||
+    service.description === null ||
+    service.description.trim() === ''
+      ? null
+      : service.description;
   ormOf(db)
     .insert(schema.services)
     .values({
@@ -262,9 +279,9 @@ export function addService(db: Sqlite, workshopId: string, service: TestService 
       workshopId,
       name,
       nameKey: nameKey(name),
-      category: category === '' ? null : category,
-      categoryKey: nameKey(category),
-      description: service.description ?? null,
+      category,
+      categoryKey,
+      description,
       price: service.price ?? 150_000,
       unit: service.unit ?? 'service',
       archivedAt: service.archivedAt ?? null,

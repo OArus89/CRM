@@ -10,7 +10,7 @@ import { archivedQuery, nextCursor, pageQuery } from './common.ts';
 
 const ID = z.string().min(1).max(64);
 
-const CLEARS = 'An empty string or null clears it. In an edit, leave it out to keep it as it is.';
+const CLEARS = 'A blank string or null clears it. In an edit, leave it out to keep it as it is.';
 
 /** The fields a service is created with, and an edit may change (docs/modules/services.md). */
 const serviceFields = {

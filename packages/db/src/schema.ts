@@ -512,6 +512,8 @@ export const services = sqliteTable(
     unique('services_workshop_id').on(table.workshopId, table.id),
     check('services_name', sql`name <> ''`),
     check('services_price', sql`price >= 0`),
+    // A category and its key come and go together; a category is never ''.
+    check('services_category', sql`(category IS NULL) = (category_key = '')`),
     index('services_name_key').on(table.workshopId, table.nameKey, table.id),
     // Two active services never share a name in a category; an archived one never clashes.
     uniqueIndex('services_active_name')

@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "4a1a22bb-7eb6-4411-8ff5-f004e133c860",
+  "id": "96eeae6f-9305-4999-8c4c-0cf40028f13a",
   "prevId": "6df88921-4011-4767-aec7-674ce9c08500",
   "tables": {
     "audit_log": {
@@ -948,6 +948,10 @@
         "services_price": {
           "name": "services_price",
           "value": "price >= 0"
+        },
+        "services_category": {
+          "name": "services_category",
+          "value": "(category IS NULL) = (category_key = '')"
         }
       }
     },

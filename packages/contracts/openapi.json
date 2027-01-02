@@ -281,13 +281,13 @@
             "description": "The name, on one line. Two active services in one category never have the same name, whatever its case and spacing: SERVICE_NAME_TAKEN"
           },
           "category": {
-            "description": "Free text on one line, such as a kind of work. When another service, active or archived, has the same category in another case or spacing, the category keeps that service's spelling. An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "description": "Free text on one line, such as a kind of work. When another service, active or archived, has the same category in another case or spacing, the category keeps that service's spelling. A blank string or null clears it. In an edit, leave it out to keep it as it is.",
             "nullable": true,
             "type": "string",
             "maxLength": 100
           },
           "description": {
-            "description": "An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "description": "A blank string or null clears it. In an edit, leave it out to keep it as it is.",
             "nullable": true,
             "type": "string",
             "maxLength": 2000
@@ -331,13 +331,13 @@
             "description": "The name, on one line. Two active services in one category never have the same name, whatever its case and spacing: SERVICE_NAME_TAKEN"
           },
           "category": {
-            "description": "Free text on one line, such as a kind of work. When another service, active or archived, has the same category in another case or spacing, the category keeps that service's spelling. An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "description": "Free text on one line, such as a kind of work. When another service, active or archived, has the same category in another case or spacing, the category keeps that service's spelling. A blank string or null clears it. In an edit, leave it out to keep it as it is.",
             "nullable": true,
             "type": "string",
             "maxLength": 100
           },
           "description": {
-            "description": "An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "description": "A blank string or null clears it. In an edit, leave it out to keep it as it is.",
             "nullable": true,
             "type": "string",
             "maxLength": 2000
