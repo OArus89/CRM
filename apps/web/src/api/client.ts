@@ -16,9 +16,30 @@ export const REQUEST_TIMEOUT_MS = 30_000;
  * test passes the time without waiting for it.
  */
 function fetchWithTimeout(request: Request): Promise<Response> {
+  // The request's body goes with it, read once: a middleware that wants it later clones it first.
   return fetch(request, {
-    signal: AbortSignal.any([request.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
+    signal: eitherSignal(request.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)),
   });
+}
+
+/**
+ * A signal that aborts with the first of FIRST and SECOND, with its reason: AbortSignal.any's, or
+ * one made from both where the browser lacks it, as Chrome and Edge do before version 116.
+ */
+export function eitherSignal(first: AbortSignal, second: AbortSignal): AbortSignal {
+  const any = (
+    AbortSignal as { any?: (this: typeof AbortSignal, signals: AbortSignal[]) => AbortSignal }
+  ).any;
+  if (any !== undefined) return any.call(AbortSignal, [first, second]);
+  const either = new AbortController();
+  for (const signal of [first, second]) {
+    if (signal.aborted) {
+      either.abort(signal.reason);
+      break;
+    }
+    signal.addEventListener('abort', () => either.abort(signal.reason), { once: true });
+  }
+  return either.signal;
 }
 
 /**
@@ -33,7 +54,7 @@ export const api = createClient<paths>({
 /**
  * As `api`, with no timeout, for the calls the server answers only once a long job is done, which
  * takes as long as the data is big: making a backup, and restoring one, which the server checks
- * before it answers (architecture §15).
+ * before it answers (architecture §15). A middleware added to `api` belongs here too.
  */
 export const untimedApi = createClient<paths>({ baseUrl: window.location.origin });
 

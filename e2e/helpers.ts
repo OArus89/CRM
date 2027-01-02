@@ -81,8 +81,8 @@ export async function holdAnswers(
   });
   await page.route(matches, async (route) => {
     if (route.request().method() !== method) return route.continue();
-    await route.fetch();
-    answered();
+    // The server's answer, or its failure, ends the wait, so that a failure fails the test there.
+    await route.fetch().finally(answered);
   });
   return () => answeredOnce;
 }

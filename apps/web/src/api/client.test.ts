@@ -20,6 +20,7 @@ import {
   api,
   call,
   callForNothing,
+  eitherSignal,
   isTransient,
   REQUEST_TIMEOUT_MS,
   ServerUnreachableError,
@@ -216,6 +217,55 @@ describe('the timeout of API calls', () => {
     expect(timeouts.map(({ ms }) => ms)).toEqual([REQUEST_TIMEOUT_MS]);
     timeUp();
     expect(await rejection(saving)).toBeInstanceOf(ServerUnreachableError);
+  });
+});
+
+describe('where the browser lacks AbortSignal.any, as Chrome and Edge before 116 do', () => {
+  let any: PropertyDescriptor | undefined;
+  beforeEach(() => {
+    any = Object.getOwnPropertyDescriptor(AbortSignal, 'any');
+    Object.defineProperty(AbortSignal, 'any', { value: undefined, configurable: true });
+  });
+  afterEach(() => {
+    if (any !== undefined) Object.defineProperty(AbortSignal, 'any', any);
+  });
+
+  it('the signal aborts with the first of the two, and its reason', () => {
+    const first = new AbortController();
+    const second = new AbortController();
+    const either = eitherSignal(first.signal, second.signal);
+    expect(either.aborted).toBe(false);
+
+    second.abort(new DOMException('signal timed out', 'TimeoutError'));
+    expect(either.aborted).toBe(true);
+    expect((either.reason as DOMException).name).toBe('TimeoutError');
+    first.abort();
+    expect((either.reason as DOMException).name).toBe('TimeoutError');
+  });
+
+  it('the signal is aborted at once when one of the two is already', () => {
+    const first = new AbortController();
+    first.abort();
+    const either = eitherSignal(first.signal, new AbortController().signal);
+    expect(either.aborted).toBe(true);
+    expect((either.reason as DOMException).name).toBe('AbortError');
+  });
+
+  it('a save still times out, as on a lost connection', async () => {
+    const held = holdRequests();
+    const saving = updateClient('c1', { version: 1, notes: 'Synthetic notes' });
+    timeUp();
+    expect(await rejection(saving)).toBeInstanceOf(ServerUnreachableError);
+    expect(held[0]?.request.signal.aborted).toBe(true);
+  });
+
+  it("a caller's abort is still an abort", async () => {
+    holdRequests();
+    const caller = new AbortController();
+    const reading = call(() => api.GET('/api/v1/meta', { signal: caller.signal }));
+    caller.abort();
+    const error = await rejection(reading);
+    expect((error as DOMException).name).toBe('AbortError');
   });
 });
 
