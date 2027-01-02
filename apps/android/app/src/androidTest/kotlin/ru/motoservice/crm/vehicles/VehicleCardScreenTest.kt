@@ -140,7 +140,7 @@ class VehicleCardScreenTest {
 
         shows(context.getString(R.string.vehicle_loading))
         compose.onNodeWithText(context.getString(R.string.vehicle_vin)).assertDoesNotExist()
-        compose.onNodeWithText(context.getString(R.string.vehicle_retry)).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.retry)).assertDoesNotExist()
     }
 
     /** A network error never shows as a card, stale or blank (spec §15, case 11), and the person can try again. */
@@ -150,7 +150,7 @@ class VehicleCardScreenTest {
 
         shows(context.getString(R.string.vehicle_unreachable))
         compose.onNodeWithText(context.getString(R.string.vehicle_vin)).assertDoesNotExist()
-        compose.onNodeWithText(context.getString(R.string.vehicle_retry)).performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.retry)).performScrollTo().performClick()
         assertEquals(1, retries)
     }
 
@@ -159,7 +159,7 @@ class VehicleCardScreenTest {
         show(VehicleCardState.Failed("INTERNAL"))
 
         shows(context.getString(R.string.vehicle_failed, "INTERNAL"))
-        shows(context.getString(R.string.vehicle_retry))
+        shows(context.getString(R.string.retry))
     }
 
     @Test
@@ -167,7 +167,7 @@ class VehicleCardScreenTest {
         show(VehicleCardState.Forbidden)
 
         shows(context.getString(R.string.vehicle_forbidden))
-        compose.onNodeWithText(context.getString(R.string.vehicle_retry)).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.retry)).assertDoesNotExist()
     }
 
     @Test

@@ -1,19 +1,27 @@
+import {
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_READ_MAX_LENGTH,
+} from '@motoservice/domain';
 import { z } from 'zod';
 
 export const signInRequest = z
   .object({
     login: z.string().min(1).max(128).describe('The login, in any case'),
-    password: z.string().min(1).max(1024),
+    password: z.string().min(1).max(PASSWORD_READ_MAX_LENGTH),
   })
   .meta({ id: 'SignInRequest' });
 
 export const session = z
   .object({
-    user: z.object({
-      id: z.string(),
-      login: z.string().describe('As the server keeps it: in lowercase'),
-      displayName: z.string(),
-    }),
+    user: z
+      .object({
+        id: z.string(),
+        login: z.string().describe('As the server keeps it: in lowercase'),
+        displayName: z.string(),
+      })
+      // Named, since User is a user's card (users.ts).
+      .meta({ id: 'SessionUser' }),
     workshop: z
       .object({
         name: z.string(),
@@ -63,7 +71,7 @@ export const session = z
       // answer, which has none.
       .optional()
       .describe(
-        'Whether the user must choose a new password before anything else: the owner a new server makes with the default password, until they finish the setup (POST /setup/finish). Until then every other route answers PASSWORD_CHANGE_REQUIRED. Older servers send none.',
+        'Whether the user must choose a new password before anything else: a user with the temporary password the owner gave them, as they added them or reset their password, until they choose their own (POST /auth/change-password); or the owner a new server makes with the default password, until they finish the setup (POST /setup/finish). Until then every route that is neither public nor needed to choose one, such as the session and signing out, answers PASSWORD_CHANGE_REQUIRED. Older servers send none.',
       ),
   })
   .meta({ id: 'Session' });
@@ -79,6 +87,27 @@ export const signInResult = session
   })
   .meta({ id: 'SignInResult' });
 
+export const changePasswordRequest = z
+  .object({
+    // As signing in: any password an account may have, whatever the rule for new ones becomes.
+    currentPassword: z
+      .string()
+      .min(1)
+      .max(PASSWORD_READ_MAX_LENGTH)
+      .describe(
+        "The caller's password as it is, such as the temporary one: WRONG_PASSWORD otherwise, and RATE_LIMITED after too many wrong ones",
+      ),
+    newPassword: z
+      .string()
+      .min(PASSWORD_MIN_LENGTH)
+      .max(PASSWORD_MAX_LENGTH)
+      .describe(
+        `The password to sign in with from now on, of ${PASSWORD_MIN_LENGTH} to ${PASSWORD_MAX_LENGTH} characters. The current one again gets SAME_PASSWORD`,
+      ),
+  })
+  .meta({ id: 'ChangePasswordRequest' });
+
 export type SignInRequest = z.infer<typeof signInRequest>;
 export type Session = z.infer<typeof session>;
 export type SignInResult = z.infer<typeof signInResult>;
+export type ChangePasswordRequest = z.infer<typeof changePasswordRequest>;

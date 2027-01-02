@@ -107,7 +107,7 @@ private fun LoadFailure(
     onRetry: () -> Unit,
 ) {
     Text(message, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error)
-    WideButton(R.string.vehicle_retry, onRetry)
+    WideButton(R.string.retry, onRetry)
 }
 
 /** A value of the card under its [label], which a screen reader reads with it; a dash when there is none. */

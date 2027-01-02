@@ -1,4 +1,11 @@
-import { errorResponse, session, signInRequest, signInResult } from '@motoservice/contracts';
+import {
+  changePasswordRequest,
+  errorResponse,
+  idempotencyHeaders,
+  session,
+  signInRequest,
+  signInResult,
+} from '@motoservice/contracts';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { ApiContext } from '../../options.ts';
@@ -24,7 +31,12 @@ import { ApiError } from '../../platform/errors.ts';
 
 const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
 
-/** Sign-in and sign-out (AUTH-001, architecture §10). */
+/** What changing one's own password answers until its use case lands (#153). */
+function notYet(): never {
+  throw new ApiError('NOT_IMPLEMENTED', 501, 'Not implemented yet (#153)');
+}
+
+/** Sign-in and sign-out, and changing one's own password (AUTH-001, architecture §10). */
 export const authRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clock, auth }) => {
   // Five wrong passwords a quarter of an hour on one device, twenty from one address.
   const byDevice = new GuessThrottle(5, FIFTEEN_MINUTES_MS);
@@ -134,6 +146,25 @@ export const authRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clock, 
       response: { 200: session, default: errorResponse },
     },
     handler: (request) => sessionOf(db, callerOf(request)),
+  });
+
+  app.route({
+    method: 'POST',
+    url: '/auth/change-password',
+    // For every signed-in user, above all one with a temporary password, who must change it first.
+    // Not in safe mode, whose empty database holds only the owner it made.
+    config: { access: { signedIn: true }, servedBeforePasswordChange: true },
+    schema: {
+      operationId: 'changePassword',
+      summary: "Changes the caller's own password",
+      description:
+        "For any signed-in user, one with a temporary password included: the password as it is and the new one. A wrong current password gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED, counted with those typed to confirm a change to the owners or a restore; the current password again gets SAME_PASSWORD. The user's other sessions end, and this one goes on; no device is unpaired. The answer is the session, which no longer requires a password change. Posts once per Idempotency-Key: a retry after a lost answer gets the session as it is now, whatever the passwords. While the server waits for its setup, the answer is SETUP_REQUIRED: the owner a new server made chooses a password by finishing it (POST /setup/finish). A server in safe mode answers SAFE_MODE.",
+      tags: ['auth'],
+      headers: idempotencyHeaders,
+      body: changePasswordRequest,
+      response: { 200: session, default: errorResponse },
+    },
+    handler: notYet,
   });
 
   return Promise.resolve();

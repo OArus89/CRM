@@ -165,6 +165,30 @@ class MotoServiceApi(
         )
 
     /**
+     * Changes the caller's own password
+     *
+     * For any signed-in user, one with a temporary password included: the password as it is and the
+     * new one. A wrong current password gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED,
+     * counted with those typed to confirm a change to the owners or a restore; the current password
+     * again gets SAME_PASSWORD. The user's other sessions end, and this one goes on; no device is
+     * unpaired. The answer is the session, which no longer requires a password change. Posts once
+     * per Idempotency-Key: a retry after a lost answer gets the session as it is now, whatever the
+     * passwords. While the server waits for its setup, the answer is SETUP_REQUIRED: the owner a
+     * new server made chooses a password by finishing it (POST /setup/finish). A server in safe
+     * mode answers SAFE_MODE.
+     *
+     * `POST /api/v1/auth/change-password`
+     */
+    suspend fun changePassword(idempotencyKey: String, body: ChangePasswordRequestInput): Session =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "auth", "change-password"),
+            requestHeaders = listOf("idempotency-key" to idempotencyKey),
+            body = ApiBody(body, ChangePasswordRequestInput.serializer()),
+            response = Session.serializer(),
+        )
+
+    /**
      * What a scanned code refers to: a workshop label, a VIN or a barcode
      *
      * A workshop label names one record, a VIN may match vehicles, and a barcode may match products
@@ -249,6 +273,184 @@ class MotoServiceApi(
         )
 
     /**
+     * The staff, in name order
+     *
+     * Every active user, or every deactivated one with deactivated=true, with their permission
+     * sets, whether they still have a temporary password, and when they last signed in.
+     *
+     * `GET /api/v1/users`
+     */
+    suspend fun listUsers(deactivated: String? = null): UserList =
+        transport.call(
+            method = "GET",
+            path = listOf("api", "v1", "users"),
+            query = listOf("deactivated" to deactivated),
+            response = UserList.serializer(),
+        )
+
+    /**
+     * Adds a user, with a temporary password
+     *
+     * The user is active, and must choose their own password as they first sign in: until then
+     * every route that is neither public nor needed to choose one answers them
+     * PASSWORD_CHANGE_REQUIRED. There are no invitations: the owner tells them the login and the
+     * temporary password. A login another user has, a deactivated one too, gets LOGIN_TAKEN, and a
+     * set that isn't the workshop's PERMISSION_SET_NOT_FOUND; nothing is saved then. Posts once per
+     * Idempotency-Key: a retry gets the user the first request added, as they are now, even with
+     * another password. Giving the new user the owner preset needs callerPassword, the caller's
+     * own: PASSWORD_CONFIRMATION_REQUIRED without it, WRONG_PASSWORD when it is wrong, and
+     * RATE_LIMITED after too many wrong ones, which count with those typed to change a password or
+     * to confirm a restore.
+     *
+     * `POST /api/v1/users`
+     */
+    suspend fun createUser(idempotencyKey: String, body: CreateUserRequestInput): User =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "users"),
+            requestHeaders = listOf("idempotency-key" to idempotencyKey),
+            body = ApiBody(body, CreateUserRequestInput.serializer()),
+            response = User.serializer(),
+        )
+
+    /**
+     * A user's card
+     *
+     * A deactivated user too, with the sessions they have now. Another workshop's user is
+     * NOT_FOUND.
+     *
+     * `GET /api/v1/users/{userId}`
+     */
+    suspend fun getUser(userId: String): User =
+        transport.call(
+            method = "GET",
+            path = listOf("api", "v1", "users", userId),
+            response = User.serializer(),
+        )
+
+    /**
+     * Changes the fields sent of a user: the name, the login and the permission sets
+     *
+     * A deactivated user too: renaming one frees their login. The version must be the one the
+     * client read, or the answer is CONFLICT. A login another user has gets LOGIN_TAKEN, and a set
+     * that isn't the workshop's PERMISSION_SET_NOT_FOUND. Taking the owner preset from the last
+     * active user who holds it gets LAST_OWNER. Giving the owner preset, taking it, or changing the
+     * login of a user who holds it needs callerPassword, the caller's own:
+     * PASSWORD_CONFIRMATION_REQUIRED without it, WRONG_PASSWORD when it is wrong, and RATE_LIMITED
+     * after too many wrong ones, which count with those typed to change a password or to confirm a
+     * restore. An edit that changes nothing answers the user as they are, with the same version.
+     * New sets apply from the user's next request, and a new login is the one to sign in with;
+     * their sessions go on.
+     *
+     * `PATCH /api/v1/users/{userId}`
+     */
+    suspend fun updateUser(userId: String, body: UpdateUserRequestInput): User =
+        transport.call(
+            method = "PATCH",
+            path = listOf("api", "v1", "users", userId),
+            body = ApiBody(body, UpdateUserRequestInput.serializer()),
+            response = User.serializer(),
+        )
+
+    /**
+     * Gives a user a new temporary password
+     *
+     * Every session of the user ends at once, on every device: they sign in with the new password,
+     * and must then choose their own. A deactivated user's password can be reset too. The caller's
+     * own is OWN_ACCOUNT: they change it with POST /auth/change-password. Resetting the password of
+     * a user who holds the owner preset needs callerPassword, the caller's own:
+     * PASSWORD_CONFIRMATION_REQUIRED without it, WRONG_PASSWORD when it is wrong, and RATE_LIMITED
+     * after too many wrong ones, which count with those typed to change a password or to confirm a
+     * restore. The version must be the one the client read, or the answer is CONFLICT; but when the
+     * user still has a temporary password and it is the one sent, as when a lost answer is retried,
+     * the answer is the user as they are, whatever the version, once any confirmation the reset
+     * needs has passed.
+     *
+     * `POST /api/v1/users/{userId}/reset-password`
+     */
+    suspend fun resetUserPassword(userId: String, body: ResetPasswordRequestInput): User =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "users", userId, "reset-password"),
+            body = ApiBody(body, ResetPasswordRequestInput.serializer()),
+            response = User.serializer(),
+        )
+
+    /**
+     * Deactivates a user
+     *
+     * Signing in then fails for them as for a wrong password, every session of theirs ends at once,
+     * and the pairing codes they asked for and nobody used expire. Nothing that names them is
+     * deleted, and they keep their permission sets, which grant nothing meanwhile. The caller's own
+     * account is OWN_ACCOUNT, and the last active user with the owner preset LAST_OWNER. The
+     * version must be the one the client read, or the answer is CONFLICT; a deactivated user is
+     * answered as they are, whatever the version. Deactivating a user who holds the owner preset
+     * needs callerPassword, the caller's own: PASSWORD_CONFIRMATION_REQUIRED without it,
+     * WRONG_PASSWORD when it is wrong, and RATE_LIMITED after too many wrong ones, which count with
+     * those typed to change a password or to confirm a restore.
+     *
+     * `POST /api/v1/users/{userId}/deactivate`
+     */
+    suspend fun deactivateUser(userId: String, body: UserStatusRequestInput): User =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "users", userId, "deactivate"),
+            body = ApiBody(body, UserStatusRequestInput.serializer()),
+            response = User.serializer(),
+        )
+
+    /**
+     * Reactivates a user
+     *
+     * They sign in with their old password again; their old sessions stay ended. The version must
+     * be the one the client read, or the answer is CONFLICT; an active user is answered as they
+     * are, whatever the version. Reactivating a user who holds the owner preset needs
+     * callerPassword, the caller's own: PASSWORD_CONFIRMATION_REQUIRED without it, WRONG_PASSWORD
+     * when it is wrong, and RATE_LIMITED after too many wrong ones, which count with those typed to
+     * change a password or to confirm a restore.
+     *
+     * `POST /api/v1/users/{userId}/reactivate`
+     */
+    suspend fun reactivateUser(userId: String, body: UserStatusRequestInput): User =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "users", userId, "reactivate"),
+            body = ApiBody(body, UserStatusRequestInput.serializer()),
+            response = User.serializer(),
+        )
+
+    /**
+     * Ends one of a user's sessions, and answers their card
+     *
+     * The session's next request gets UNAUTHENTICATED. Its device stays paired, and anyone may sign
+     * in on it again. A session that has ended already is answered with the card as it is; one that
+     * isn't the user's is NOT_FOUND. Ending the caller's own session signs them out.
+     *
+     * `POST /api/v1/users/{userId}/sessions/{sessionId}/end`
+     */
+    suspend fun endUserSession(userId: String, sessionId: String): User =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "users", userId, "sessions", sessionId, "end"),
+            response = User.serializer(),
+        )
+
+    /**
+     * The permission sets a user can be given
+     *
+     * The presets first, in the catalog's order, with the permissions the running release gives
+     * each; then the sets the workshop made, by name. Each lists the users who hold it.
+     *
+     * `GET /api/v1/permission-sets`
+     */
+    suspend fun listPermissionSets(): PermissionSetList =
+        transport.call(
+            method = "GET",
+            path = listOf("api", "v1", "permission-sets"),
+            response = PermissionSetList.serializer(),
+        )
+
+    /**
      * The backups the server keeps, and how the latest one fared
      *
      * The server makes a backup every day from dailyHour on the workshop's clock, and keeps the
@@ -300,15 +502,21 @@ class MotoServiceApi(
      * Restores a backup
      *
      * Replaces all of the workshop's data with the backup's. The caller confirms with their own
-     * password: WRONG_PASSWORD otherwise, and RATE_LIMITED after too many. The server unpacks and
-     * checks the backup first, which can take minutes for a large one: BACKUP_DAMAGED when it fails
-     * its check, BACKUP_BEFORE_SETUP for one made before the setup, which holds no workshop,
-     * BACKUP_TOO_NEW for one a newer version of the server made, whose database this one can't
-     * open, and BACKUP_NO_SPACE when the disk has too little room to unpack it. Then it answers,
-     * restarts, and restores the backup before it serves again: whatever changed since the backup
-     * was made is lost, everyone signs in again, devices revoked and users deactivated since lose
-     * their access again, and the device that asked stays paired. GET /backups then says what came
-     * of it.
+     * password: WRONG_PASSWORD otherwise, and RATE_LIMITED after too many, counted with those typed
+     * to change a password or to confirm a change to the owners. The server unpacks and checks the
+     * backup first, which can take minutes for a large one: BACKUP_DAMAGED when it fails its check,
+     * BACKUP_BEFORE_SETUP for one made before the setup, which holds no workshop, BACKUP_TOO_NEW
+     * for one a newer version of the server made, whose database this one can't open, and
+     * BACKUP_NO_SPACE when the disk has too little room to unpack it. RESTORE_LEAVES_NO_OWNER
+     * refuses a backup that would leave no active user with the owner preset once what changed
+     * since carries over, as when every owner it knows has been deactivated since: nothing changes,
+     * and a newer backup may do. Then it answers, restarts, and restores the backup before it
+     * serves again. Whatever changed since the backup was made is lost, but for who may sign in,
+     * and how: devices revoked and users deactivated since lose their access again, passwords and
+     * logins changed since carry over, and so do the permission sets, and the permissions of sets,
+     * taken away since. The user who asked keeps their status and, of their permission sets, those
+     * the backup has, and the device that asked stays paired. Everyone signs in again. GET /backups
+     * then says what came of it.
      *
      * `POST /api/v1/backups/{name}/restore`
      */

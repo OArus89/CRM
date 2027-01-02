@@ -8,6 +8,7 @@ export * from './meta.ts';
 export * from './scan.ts';
 export * from './services.ts';
 export * from './setup.ts';
+export * from './users.ts';
 export * from './vehicles.ts';
 export * from './work-orders.ts';
 export * from './workshop.ts';

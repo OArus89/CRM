@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ru.motoservice.crm.BuildConfig
 import ru.motoservice.crm.R
+import ru.motoservice.crm.account.ACCOUNT_KEY_ALIAS
 import ru.motoservice.crm.account.Account
 import ru.motoservice.crm.account.AccountOutcome
 import ru.motoservice.crm.account.AccountState
@@ -168,7 +169,7 @@ fun UiState.withAccount(account: AccountState): UiState {
         when (account) {
             is AccountState.Unpaired -> copy(account = account, server = null, status = ServerStatus.Checking)
             is AccountState.SignedIn -> copy(account = account, notice = null)
-            is AccountState.SignedOut -> copy(account = account)
+            is AccountState.SignedOut, AccountState.SecretsUnavailable -> copy(account = account)
         }
     val notice = accountNotice(account)
     val scanning = next.screen is Screen.CodeScanner || next.screen is Screen.ScanResult || next.screen is Screen.VehicleCard
@@ -203,7 +204,7 @@ class AppViewModel(
     private val account =
         Account(
             servers = PairedServerStore(application),
-            secrets = DeviceSecrets(PreferenceSlots(application), KeystoreCipher()),
+            secrets = DeviceSecrets(PreferenceSlots(application), KeystoreCipher(ACCOUNT_KEY_ALIAS)),
             wipeCache = { wipeCache(application.cacheDir, keep = setOf(AppUpdates.DOWNLOAD_DIRECTORY)) },
         )
     private var connection: ServerConnection? = null
@@ -222,8 +223,9 @@ class AppViewModel(
             onServerChanged = { refreshStatus(quietly = true) },
         )
 
-    /** Signing in and out. */
-    val session = SessionControls(viewModelScope, account, connection = { connection })
+    /** Signing in and out, and reading the phone's secrets again; once they open, the phone connects as after a start. */
+    val session =
+        SessionControls(viewModelScope, account, connection = { connection }, onSecretsRead = { connect(it, ServerStatus.Checking) })
 
     /** The cards of scanned vehicles. */
     val vehicles = VehicleCards(viewModelScope, account, connection = { connection }, mutableState)

@@ -116,6 +116,20 @@ fun SignedInPanel(
     WideButton(R.string.sign_out_button, onSignOut, primary = false, enabled = !session.working)
 }
 
+/**
+ * What Home shows of a paired phone whose Keystore failed to open its secrets (#69): what happened,
+ * and retrying, which shows that it works and what it ended with, as signing in does.
+ */
+@Composable
+fun SecretsUnavailablePanel(
+    session: SessionState,
+    onRetry: () -> Unit,
+) {
+    Text(stringResource(R.string.account_secrets_unavailable), style = MaterialTheme.typography.titleMedium)
+    Progress(session.working, session.notice)
+    WideButton(R.string.retry, onRetry, enabled = !session.working)
+}
+
 /** A request under way, while [working], or what the last one ended with: [notice]. */
 @Composable
 private fun Progress(

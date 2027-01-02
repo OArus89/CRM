@@ -29,6 +29,7 @@ import {
   normalizeLogin,
   orderSums,
   phoneKey,
+  PRESETS,
   registrationKey,
   singleLine,
   titleKey,
@@ -38,6 +39,7 @@ import {
   type PermissionCode,
   type Preset,
   type ReadingType,
+  type UserStatus,
   type VehicleCategory,
   type WorkOrderItemKind,
   type WorkOrderStatus,
@@ -89,7 +91,12 @@ export interface TestDevice {
 export function addDevice(
   db: Sqlite,
   workshopId: string,
-  device: { readonly kind?: 'pc' | 'phone'; readonly revokedAt?: number } = {},
+  device: {
+    readonly kind?: 'pc' | 'phone';
+    /** As the devices list shows it: Test pc or Test phone unless given. */
+    readonly name?: string;
+    readonly revokedAt?: number;
+  } = {},
 ): TestDevice {
   const id = newId(TEST_NOW);
   const credential = newToken();
@@ -99,7 +106,7 @@ export function addDevice(
       id,
       workshopId,
       kind: device.kind ?? 'pc',
-      name: `Test ${device.kind ?? 'pc'}`,
+      name: device.name ?? `Test ${device.kind ?? 'pc'}`,
       credentialHash: hashToken(credential),
       revokedAt: device.revokedAt ?? null,
       createdAt: TEST_NOW,
@@ -523,88 +530,158 @@ export function addWorkOrderItem(
 /** scrypt is slow on purpose, so the test password is hashed once. */
 let testPasswordHash: Promise<string> | undefined;
 
+/** What a test user may set; the rest gets synthetic values. */
+export interface TestUser {
+  readonly login: string;
+  /** How the lists name them: the login as typed unless given. */
+  readonly displayName?: string;
+  /** TEST_PASSWORD unless given. */
+  readonly password?: string;
+  readonly presets?: readonly Preset[];
+  /**
+   * The codes of a set the workshop made for this user alone, any string, as a newer release
+   * might store: none unless given.
+   */
+  readonly permissions?: readonly string[];
+  /** Other sets of the workshop the user holds, such as addPermissionSet adds. */
+  readonly permissionSetIds?: readonly string[];
+  readonly status?: UserStatus;
+  /** Whether their password is a temporary one, as after a create or a reset: no unless given. */
+  readonly mustChangePassword?: boolean;
+  readonly createdAt?: number;
+}
+
 /**
- * Adds a user who holds the given presets, plus a set the workshop made with the given
- * permissions, if any.
+ * Adds a user, normalized as the server stores them, who holds the given presets, a set the workshop made
+ * with the given permissions, if any, and the other sets given. Returns their ID.
  */
-export async function addUser(
-  db: Sqlite,
-  workshopId: string,
-  user: {
-    readonly login: string;
-    readonly password?: string;
-    readonly presets?: readonly Preset[];
-    readonly permissions?: readonly string[];
-    readonly status?: 'active' | 'deactivated';
-  },
-): Promise<string> {
+export async function addUser(db: Sqlite, workshopId: string, user: TestUser): Promise<string> {
   const passwordHash =
     user.password === undefined
       ? await (testPasswordHash ??= hashPassword(TEST_PASSWORD))
       : await hashPassword(user.password);
-  const orm = ormOf(db);
-  const id = newId(TEST_NOW);
-  const stamps = { createdAt: TEST_NOW, updatedAt: TEST_NOW };
-  orm
+  const at = user.createdAt ?? TEST_NOW;
+  const id = newId(at);
+  ormOf(db)
     .insert(schema.users)
     .values({
       id,
       workshopId,
       login: normalizeLogin(user.login),
-      displayName: user.login,
+      displayName: singleLine(user.displayName ?? user.login),
       passwordHash,
       status: user.status ?? 'active',
-      ...stamps,
+      mustChangePassword: user.mustChangePassword ?? false,
+      createdAt: at,
+      updatedAt: at,
     })
     .run();
-  const sets: string[] = [];
-  for (const preset of user.presets ?? []) {
-    let setId = presetSetId(db, workshopId, preset);
-    if (setId === undefined) {
-      setId = newId(TEST_NOW);
-      orm
-        .insert(schema.permissionSets)
-        .values({ id: setId, workshopId, preset, ...stamps })
-        .run();
-    }
-    sets.push(setId);
-  }
+  const sets = (user.presets ?? []).map((preset) => presetSet(db, workshopId, preset));
   if (user.permissions !== undefined) {
-    const setId = newId(TEST_NOW);
-    orm
-      .insert(schema.permissionSets)
-      .values({ id: setId, workshopId, name: `Set of ${user.login}`, ...stamps })
-      .run();
-    for (const permission of user.permissions) {
-      orm
-        .insert(schema.permissionSetPermissions)
-        .values({ workshopId, permissionSetId: setId, permission })
-        .run();
-    }
-    sets.push(setId);
+    sets.push(
+      addPermissionSet(db, workshopId, {
+        name: `Set of ${user.login}`,
+        permissions: user.permissions,
+        createdAt: at,
+      }),
+    );
   }
+  sets.push(...(user.permissionSetIds ?? []));
   for (const permissionSetId of sets) {
-    orm.insert(schema.userPermissionSets).values({ workshopId, userId: id, permissionSetId }).run();
+    ormOf(db)
+      .insert(schema.userPermissionSets)
+      .values({ workshopId, userId: id, permissionSetId })
+      .run();
   }
   return id;
 }
 
-function presetSetId(db: Sqlite, workshopId: string, preset: Preset): string | undefined {
-  return db
+/** What a test set the workshop made may set; the rest gets synthetic values. */
+export interface TestPermissionSet {
+  /** A name of its own unless given. */
+  readonly name?: string;
+  /**
+   * Its codes, any string, as a newer release might store one this one doesn't know: scan.resolve
+   * unless given.
+   */
+  readonly permissions?: readonly string[];
+  readonly createdAt?: number;
+}
+
+/** How many sets the factory has named itself. */
+let permissionSetsNamed = 0;
+
+/**
+ * Adds a permission set the workshop made (docs/modules/users.md, decision 1), with its codes, and
+ * returns its ID. Without a name, it gets one of its own: no two sets of a workshop share one.
+ */
+export function addPermissionSet(
+  db: Sqlite,
+  workshopId: string,
+  set: TestPermissionSet = {},
+): string {
+  const at = set.createdAt ?? TEST_NOW;
+  const id = newId(at);
+  if (set.name === undefined) permissionSetsNamed += 1;
+  ormOf(db)
+    .insert(schema.permissionSets)
+    .values({
+      id,
+      workshopId,
+      name: singleLine(set.name ?? `Test set ${permissionSetsNamed}`),
+      createdAt: at,
+      updatedAt: at,
+    })
+    .run();
+  for (const permission of set.permissions ?? ['scan.resolve']) {
+    ormOf(db)
+      .insert(schema.permissionSetPermissions)
+      .values({ workshopId, permissionSetId: id, permission })
+      .run();
+  }
+  return id;
+}
+
+/**
+ * The rows of the workshop's presets, one per preset, as the setup makes them (createDefaultSetup):
+ * those it lacks are added. Returns the ID of each preset's set.
+ */
+export function addPresetSets(db: Sqlite, workshopId: string): Readonly<Record<Preset, string>> {
+  const ids = PRESETS.map((preset) => [preset, presetSet(db, workshopId, preset)] as const);
+  return Object.fromEntries(ids) as Record<Preset, string>;
+}
+
+/** The ID of the row of PRESET in the workshop's permission sets, added if it has none yet. */
+function presetSet(db: Sqlite, workshopId: string, preset: Preset): string {
+  const found = db
     .prepare<[string, string], { id: string }>(
       'SELECT id FROM permission_sets WHERE workshop_id = ? AND preset = ?',
     )
     .get(workshopId, preset)?.id;
+  if (found !== undefined) return found;
+  const id = newId(TEST_NOW);
+  ormOf(db)
+    .insert(schema.permissionSets)
+    .values({ id, workshopId, preset, createdAt: TEST_NOW, updatedAt: TEST_NOW })
+    .run();
+  return id;
 }
 
-/** Opens a session for a user on a device, as signing in would, and returns its token. */
+/**
+ * Opens a session for a user on a device, as signing in would, and returns its token. It was last
+ * used as it began, unless given, and is live unless it ended.
+ */
 export function openSession(
   db: Sqlite,
   session: {
     readonly workshopId: string;
     readonly userId: string;
     readonly deviceId: string;
+    /** When the user signed in: TEST_NOW unless given. */
     readonly at?: number;
+    readonly lastSeenAt?: number;
+    /** When it was ended, as by signing out. */
+    readonly endedAt?: number;
   },
   settings: AuthSettings = DEFAULT_AUTH_SETTINGS,
 ): string {
@@ -619,8 +696,9 @@ export function openSession(
       deviceId: session.deviceId,
       tokenHash: hashToken(token),
       createdAt: at,
-      lastSeenAt: at,
+      lastSeenAt: session.lastSeenAt ?? at,
       expiresAt: at + settings.sessionMaxMs,
+      endedAt: session.endedAt ?? null,
     })
     .run();
   return token;
@@ -752,14 +830,10 @@ export function cookieHeaderOf(response: { readonly headers: Record<string, unkn
     .join('; ');
 }
 
-/** A user who holds PRESETS, signed in on a new device: the headers their requests carry. */
+/** A user, as addUser adds them, signed in on a new device: the headers their requests carry. */
 export async function signedInAs(
   api: TestApi,
-  user: {
-    readonly login: string;
-    readonly presets?: readonly Preset[];
-    readonly permissions?: readonly PermissionCode[];
-  },
+  user: Omit<TestUser, 'permissions'> & { readonly permissions?: readonly PermissionCode[] },
 ): Promise<Record<string, string>> {
   const userId = await addUser(api.db, api.workshopId, user);
   const device = addDevice(api.db, api.workshopId);

@@ -32,6 +32,16 @@ const DOCUMENTED: readonly (readonly [method: string, url: string, codes: readon
   ['PATCH', '/api/v1/services/:serviceId', ['services.edit']],
   ['POST', '/api/v1/services/:serviceId/archive', ['services.archive']],
   ['POST', '/api/v1/services/:serviceId/restore', ['services.archive']],
+  // docs/modules/users.md, API.
+  ['GET', '/api/v1/users', ['users.manage']],
+  ['POST', '/api/v1/users', ['users.manage']],
+  ['GET', '/api/v1/users/:userId', ['users.manage']],
+  ['PATCH', '/api/v1/users/:userId', ['users.manage']],
+  ['POST', '/api/v1/users/:userId/reset-password', ['users.manage']],
+  ['POST', '/api/v1/users/:userId/deactivate', ['users.manage']],
+  ['POST', '/api/v1/users/:userId/reactivate', ['users.manage']],
+  ['POST', '/api/v1/users/:userId/sessions/:sessionId/end', ['users.manage']],
+  ['GET', '/api/v1/permission-sets', ['users.manage']],
   // docs/modules/work-orders.md, API: the codes before the semicolon. The use cases check the
   // others when a request needs them.
   ['GET', '/api/v1/work-orders', ['work_orders.read']],
@@ -88,11 +98,21 @@ describe('the routes of the R1 modules', () => {
     const modules = routes.filter(
       ({ method, url }) =>
         method !== 'HEAD' &&
-        /^\/api\/v1\/(clients|vehicles|services|work-orders|workshop)\b/.test(url),
+        /^\/api\/v1\/(clients|vehicles|services|users|permission-sets|work-orders|workshop)\b/.test(
+          url,
+        ),
     );
 
     expect(modules.map(({ method, url }) => `${method} ${url}`).sort()).toEqual(
       DOCUMENTED.map(([method, url]) => `${method} ${url}`).sort(),
     );
+  });
+
+  it('let any signed-in user change their own password', () => {
+    const route = routes.find(
+      (each) => each.method === 'POST' && each.url === '/api/v1/auth/change-password',
+    );
+
+    expect(route?.access).toEqual({ signedIn: true });
   });
 });
