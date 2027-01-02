@@ -359,12 +359,15 @@ jobs:
           java-version: '21'
       # Also verifies the Gradle wrapper's checksum.
       - uses: gradle/actions/setup-gradle@v5
-      - run: ./gradlew lint testDebugUnitTest assembleDebug ktlintCheck detekt
+      # The release variant's licence notices too: a library only it has would stop the canary.
+      - run: ./gradlew lint testDebugUnitTest assembleDebug ktlintCheck detekt :buildSrc:test releaseThirdPartyNotices
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: android-reports
-          path: apps/android/app/build/reports/
+          path: |
+            apps/android/app/build/reports/
+            apps/android/buildSrc/build/reports/
           retention-days: 7
 
   # Instrumented tests on an emulator (architecture §13, Testing): ML Kit decoding on the barcode

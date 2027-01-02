@@ -69,7 +69,7 @@ The Android app builds with the Gradle wrapper, JDK 21 and the Android SDK:
 
 ```sh
 cd apps/android
-./gradlew lint testDebugUnitTest assembleDebug ktlintCheck detekt
+./gradlew lint testDebugUnitTest assembleDebug ktlintCheck detekt :buildSrc:test releaseThirdPartyNotices
 ```
 
 The UI text lives only in the string catalogs: `packages/i18n` for the web client and `strings.xml` for the app. Code, comments and documentation are in English.
