@@ -24,6 +24,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import ru.motoservice.crm.MainActivity
 import ru.motoservice.crm.R
+import ru.motoservice.crm.account.ACCOUNT_KEY_ALIAS
 import ru.motoservice.crm.account.DeviceSecrets
 import ru.motoservice.crm.account.KeystoreCipher
 import ru.motoservice.crm.account.PreferenceSlots
@@ -83,7 +84,7 @@ class HomeScreenTest {
     /**
      * A paired phone whose Keystore fails to open the credential, though its key is there and the
      * credential unchanged, stays paired: Home says so, offers to retry and to disconnect, and the
-     * phone keeps all it had (#69).
+     * phone keeps all it had (#69). A retry that fails too says so.
      */
     @Test
     fun aPhoneWhoseKeystoreFailsStaysPairedAndOffersToRetry() {
@@ -97,6 +98,8 @@ class HomeScreenTest {
             compose.onNodeWithText(context.getString(R.string.retry)).performScrollTo().assertIsDisplayed()
             compose.onNodeWithText(context.getString(R.string.home_forget)).performScrollTo().assertIsDisplayed()
             compose.onNodeWithText(context.getString(R.string.sign_in_title)).assertDoesNotExist()
+            compose.onNodeWithText(context.getString(R.string.retry)).performScrollTo().performClick()
+            waitFor(context.getString(R.string.account_secrets_not_read))
         }
         assertEquals(kept, storedSecrets())
         assertNotNull(PairedServerStore(context).load())
@@ -139,7 +142,7 @@ class HomeScreenTest {
                 .certificateAuthority(0)
                 .build()
         PairedServerStore(context).save(PairedServer(ca.certificate.encoded, 8443, listOf("nowhere.invalid")))
-        DeviceSecrets(PreferenceSlots(context), KeystoreCipher()).saveCredential(CREDENTIAL)
+        DeviceSecrets(PreferenceSlots(context), KeystoreCipher(ACCOUNT_KEY_ALIAS)).saveCredential(CREDENTIAL)
     }
 
     /**
@@ -148,11 +151,11 @@ class HomeScreenTest {
      * for a moment does.
      */
     private fun failKeystore() {
-        keyStore().deleteEntry(KeystoreCipher.DEFAULT_ALIAS)
+        keyStore().deleteEntry(ACCOUNT_KEY_ALIAS)
         KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE).run {
             init(
                 KeyGenParameterSpec
-                    .Builder(KeystoreCipher.DEFAULT_ALIAS, KeyProperties.PURPOSE_ENCRYPT)
+                    .Builder(ACCOUNT_KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT)
                     .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                     .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                     .build(),
@@ -163,8 +166,8 @@ class HomeScreenTest {
 
     /** Seals the credential again with a key that works, as if the Keystore had recovered. */
     private fun repairKeystore() {
-        keyStore().deleteEntry(KeystoreCipher.DEFAULT_ALIAS)
-        DeviceSecrets(PreferenceSlots(context), KeystoreCipher()).saveCredential(CREDENTIAL)
+        keyStore().deleteEntry(ACCOUNT_KEY_ALIAS)
+        DeviceSecrets(PreferenceSlots(context), KeystoreCipher(ACCOUNT_KEY_ALIAS)).saveCredential(CREDENTIAL)
     }
 
     private fun storedSecrets(): Map<String, *> = context.getSharedPreferences(SECRETS, Context.MODE_PRIVATE).all
@@ -174,7 +177,7 @@ class HomeScreenTest {
     private fun forgetAll() {
         PairedServerStore(context).clear()
         PreferenceSlots(context).clear()
-        keyStore().deleteEntry(KeystoreCipher.DEFAULT_ALIAS)
+        keyStore().deleteEntry(ACCOUNT_KEY_ALIAS)
     }
 
     private fun waitFor(text: String) {

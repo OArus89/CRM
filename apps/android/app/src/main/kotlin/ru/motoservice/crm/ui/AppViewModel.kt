@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ru.motoservice.crm.BuildConfig
 import ru.motoservice.crm.R
+import ru.motoservice.crm.account.ACCOUNT_KEY_ALIAS
 import ru.motoservice.crm.account.Account
 import ru.motoservice.crm.account.AccountOutcome
 import ru.motoservice.crm.account.AccountState
@@ -203,7 +204,7 @@ class AppViewModel(
     private val account =
         Account(
             servers = PairedServerStore(application),
-            secrets = DeviceSecrets(PreferenceSlots(application), KeystoreCipher()),
+            secrets = DeviceSecrets(PreferenceSlots(application), KeystoreCipher(ACCOUNT_KEY_ALIAS)),
             wipeCache = { wipeCache(application.cacheDir, keep = setOf(AppUpdates.DOWNLOAD_DIRECTORY)) },
         )
     private var connection: ServerConnection? = null

@@ -79,14 +79,14 @@ class DeviceSecretsTest {
     }
 
     @Test
-    fun `an IllegalArgumentException from the Keystore isn't read as text that isn't Base64, and the secret stays`() {
+    fun `an IllegalArgumentException from the Keystore isn't read as text that isn't Base64, but as a failure that may pass`() {
         secrets.saveCredential(CREDENTIAL)
         val stored = slots.values.toMap()
         // keystore2's answer to an operation used at once from two threads.
         cipher.failure = { IllegalThreadStateException("Cannot update the same operation concurrently.") }
         cipher.failingOnce += "device_credential"
 
-        assertThrows(IllegalThreadStateException::class.java) { secrets.credential }
+        assertThrows(GeneralSecurityException::class.java) { secrets.credential }
         assertEquals(stored, slots.values)
         assertEquals(CREDENTIAL, secrets.credential)
     }
@@ -108,8 +108,10 @@ class DeviceSecretsTest {
     }
 
     @Test
-    fun `a key the Keystore fails to delete still leaves no slot behind`() {
-        for (failure in listOf(KeyStoreException("Failed to delete entry"), ProviderException("Keystore operation failed"))) {
+    fun `a key the Keystore fails to delete, a runtime error too, still leaves no slot behind`() {
+        val failures =
+            listOf(KeyStoreException("Failed to delete entry"), ProviderException("Keystore operation failed"), DAEMON_RESTARTING)
+        for (failure in failures) {
             secrets.saveCredential(CREDENTIAL)
             secrets.saveSessionToken(TOKEN)
             cipher.deleteFailure = { failure }
@@ -121,16 +123,25 @@ class DeviceSecretsTest {
     }
 
     @Test
-    fun `a Keystore that refuses to seal is a security failure, and keeps nothing`() {
-        cipher.refusing = true
+    fun `a Keystore that refuses to seal, with a runtime error too, is a security failure, and keeps nothing`() {
+        for (failure in listOf(ProviderException("The Keystore is busy"), DAEMON_RESTARTING)) {
+            cipher.sealFailure = { failure }
 
-        assertThrows(GeneralSecurityException::class.java) { secrets.saveCredential(CREDENTIAL) }
-        assertEquals(emptyMap<String, String>(), slots.values)
+            assertThrows("$failure", GeneralSecurityException::class.java) { secrets.saveCredential(CREDENTIAL) }
+            assertThrows("$failure", GeneralSecurityException::class.java) { secrets.saveSessionToken(TOKEN) }
+            assertEquals("$failure", emptyMap<String, String>(), slots.values)
+        }
     }
 
     private companion object {
         const val CREDENTIAL = "device-credential-1"
         const val TOKEN = "session-token-1"
+
+        /** What Android's Keystore throws while its daemon restarts and the daemon's binder is null. */
+        val DAEMON_RESTARTING =
+            NullPointerException(
+                "Attempt to invoke interface method 'android.os.IBinder android.os.IInterface.asBinder()' on a null object reference",
+            )
 
         /** How the Android Keystore reports failures of its own, which may pass. */
         val PASSING_FAILURES =
@@ -140,6 +151,7 @@ class DeviceSecretsTest {
                 UnrecoverableKeyException("Failed to obtain information about key"),
                 InvalidKeyException("Keystore operation failed"),
                 IllegalBlockSizeException(),
+                DAEMON_RESTARTING,
             )
     }
 }

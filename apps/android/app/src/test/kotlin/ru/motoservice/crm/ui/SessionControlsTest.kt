@@ -7,6 +7,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Before
 import org.junit.Test
+import ru.motoservice.crm.R
 import ru.motoservice.crm.account.Account
 import ru.motoservice.crm.account.AccountState
 import ru.motoservice.crm.account.DeviceSecrets
@@ -27,6 +28,9 @@ class SessionControlsTest {
         SessionControls(CoroutineScope(Dispatchers.Unconfined), account, connection = { null }, onSecretsRead = { read += it })
     private val server = PairedServer(byteArrayOf(1, 2, 3), 8443, listOf("192.168.1.10"))
 
+    /** What the session showed as each open began, while the Keystore worked. */
+    private val whileReading = mutableListOf<SessionState>()
+
     @Before
     fun start() {
         servers.server = server
@@ -35,12 +39,15 @@ class SessionControlsTest {
         cipher.failingOnce += "device_credential"
         runBlocking { account.load() }
         assertEquals(AccountState.SecretsUnavailable, account.state.value)
+        cipher.onOpen = { whileReading += session.state.value }
     }
 
     @Test
-    fun `once the Keystore works again, reading the secrets again signs the phone in, and it connects to its server`() {
+    fun `once the Keystore works again, a retry signs the phone in, and it connects to its server`() {
         session.readSecretsAgain()
 
+        assertEquals(setOf(SessionState(working = true)), whileReading.toSet())
+        assertEquals(SessionState(), session.state.value)
         assertEquals(AccountState.SignedIn(user = null), account.state.value)
         assertSame(server, read.single())
         // Read, they have nothing more to give.
@@ -49,14 +56,35 @@ class SessionControlsTest {
     }
 
     @Test
-    fun `while the Keystore still fails, reading the secrets again keeps them all, and connects nowhere`() {
+    fun `while the Keystore still fails, a retry works meanwhile, then says so, keeps the secrets and connects nowhere`() {
         val stored = slots.values.toMap()
         cipher.failingOnce += "device_credential"
 
         session.readSecretsAgain()
 
+        assertEquals(listOf(SessionState(working = true)), whileReading)
+        assertEquals(SessionState(notice = Notice.Text(R.string.account_secrets_not_read)), session.state.value)
         assertEquals(AccountState.SecretsUnavailable, account.state.value)
         assertEquals(stored, slots.values)
         assertEquals(emptyList<PairedServer>(), read)
+    }
+
+    @Test
+    fun `reading again as the app comes back shows nothing while it fails, and once it works what a retry said goes`() {
+        cipher.failingOnce += "device_credential"
+        session.readSecretsAgain()
+        val failed = session.state.value
+        assertEquals(SessionState(notice = Notice.Text(R.string.account_secrets_not_read)), failed)
+        whileReading.clear()
+
+        cipher.failingOnce += "device_credential"
+        session.readSecretsAgain(quietly = true)
+        assertEquals(listOf(failed), whileReading)
+        assertEquals(failed, session.state.value)
+
+        session.readSecretsAgain(quietly = true)
+        assertEquals(SessionState(), session.state.value)
+        assertEquals(AccountState.SignedIn(user = null), account.state.value)
+        assertSame(server, read.single())
     }
 }

@@ -17,12 +17,14 @@ import javax.crypto.AEADBadTagException
 /**
  * Seals by reversing the bytes behind the slot's name: no secret at all, but what it seals doesn't
  * read as typed, and opens only for its slot. [lostKey] makes it fail as a Keystore that lost its
- * key; [refusing], as one that refuses to seal; [failingOnce], as one that fails for a moment;
+ * key; [sealFailure], as one that refuses to seal; [failingOnce], as one that fails for a moment;
  * [brokenKey], as one whose key no longer works.
  */
 class FakeCipher : SecretCipher {
     var lostKey = false
-    var refusing = false
+
+    /** What sealing throws, if it fails. */
+    var sealFailure: (() -> Exception)? = null
 
     /** The slots whose next open fails with [failure], as the Keystore does now and then; the one after works. */
     val failingOnce = mutableSetOf<String>()
@@ -39,11 +41,14 @@ class FakeCipher : SecretCipher {
     /** How many times the key was deleted. */
     var keyDeletions = 0
 
+    /** Called as each open begins, with its slot: a test sees there what shows while the Keystore works. */
+    var onOpen: (String) -> Unit = {}
+
     override fun seal(
         plain: ByteArray,
         slot: String,
     ): ByteArray {
-        if (refusing) throw ProviderException("The Keystore is busy")
+        sealFailure?.let { throw it() }
         if (brokenKey) throw InvalidKeyException("Keystore operation failed")
         return prefix(slot) + plain.reversedArray()
     }
@@ -52,6 +57,7 @@ class FakeCipher : SecretCipher {
         sealed: ByteArray,
         slot: String,
     ): ByteArray {
+        onOpen(slot)
         if (lostKey) throw LostKeyException("The key is gone")
         if (brokenKey) throw InvalidKeyException("Keystore operation failed")
         if (failingOnce.remove(slot)) throw failure()

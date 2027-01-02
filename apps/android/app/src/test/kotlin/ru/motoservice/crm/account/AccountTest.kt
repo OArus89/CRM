@@ -334,6 +334,56 @@ class AccountTest {
     }
 
     @Test
+    fun `a runtime error from a restarting keystore daemon at a start keeps everything too, and never crashes the app`() {
+        signIn()
+        val stored = slots.values.toMap()
+        cipher.failure = { daemonRestarting() }
+        cipher.failingOnce += "device_credential"
+        val failed = newAccount()
+
+        assertArrayEquals(paired.caCertificateDer, runBlocking { failed.load() }?.caCertificateDer)
+
+        assertEquals(AccountState.SecretsUnavailable, failed.state.value)
+        assertEquals(stored, slots.values)
+        assertEquals(0, cacheWipes)
+        // Read again once the daemon is back, everything opens.
+        assertArrayEquals(paired.caCertificateDer, runBlocking { failed.load(again = true) }?.caCertificateDer)
+        assertEquals(AccountState.SignedIn(user = null), failed.state.value)
+    }
+
+    @Test
+    fun `a runtime error from the Keystore while pairing or signing in isn't kept, and never crashes the app`() {
+        cipher.sealFailure = { daemonRestarting() }
+        answer(200, PAIRED)
+
+        assertEquals(AccountOutcome.NotKept, runBlocking { account.pair(server, paired, "ABCD-EFGH", "Pixel 7") })
+        assertNothingKept()
+
+        mock.takeRequest()
+        cipher.sealFailure = null
+        pair()
+        cipher.sealFailure = { daemonRestarting() }
+        answer(200, SIGNED_IN)
+        assertEquals(AccountOutcome.NotKept, runBlocking { account.signIn(server, "anna", "secret") })
+        assertNull(secrets.sessionToken)
+        assertEquals(CREDENTIAL, secrets.credential)
+    }
+
+    @Test
+    fun `a runtime error from the Keystore while it deletes the key still disconnects the phone, for good`() {
+        signIn()
+        cipher.deleteFailure = { daemonRestarting() }
+
+        runBlocking { account.forget(null) }
+
+        assertEquals(AccountState.Unpaired(), account.state.value)
+        assertNothingKept()
+        assertEquals(emptyMap<String, String>(), slots.values)
+        assertEquals(1, cacheWipes)
+        assertNull(runBlocking { newAccount().load() })
+    }
+
+    @Test
     fun `a phone that failed to read its secrets can still be disconnected, which forgets them all`() {
         signIn()
         cipher.failingOnce += "device_credential"
@@ -497,6 +547,12 @@ class AccountTest {
     }
 
     private fun newAccount() = Account(servers, secrets, wipeCache = { cacheWipes++ }, io = Dispatchers.Unconfined)
+
+    /** What Android's Keystore throws while its daemon restarts and the daemon's binder is null. */
+    private fun daemonRestarting() =
+        NullPointerException(
+            "Attempt to invoke interface method 'android.os.IBinder android.os.IInterface.asBinder()' on a null object reference",
+        )
 
     private fun pair() {
         answer(200, PAIRED)

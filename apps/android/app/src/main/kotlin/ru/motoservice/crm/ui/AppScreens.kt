@@ -62,7 +62,7 @@ fun MotoServiceApp(viewModel: AppViewModel) {
     LifecycleResumeEffect(viewModel) {
         viewModel.refreshStatus(quietly = true)
         viewModel.updates.onResume()
-        viewModel.session.readSecretsAgain()
+        viewModel.session.readSecretsAgain(quietly = true)
         onPauseOrDispose { }
     }
     // Android's confirmation for an update, opened once, whichever screen shows.
@@ -175,10 +175,7 @@ private fun PairedServerPanel(
             )
         // Retrying, or coming back to the app, reads the secrets again. Disconnecting, below, deletes
         // the key with them, for a failure that doesn't pass.
-        AccountState.SecretsUnavailable -> {
-            Text(stringResource(R.string.account_secrets_unavailable), style = MaterialTheme.typography.titleMedium)
-            WideButton(R.string.retry, viewModel.session::readSecretsAgain)
-        }
+        AccountState.SecretsUnavailable -> SecretsUnavailablePanel(session, viewModel.session::readSecretsAgain)
         // Only until the account's state catches up with the server just read or paired.
         is AccountState.Unpaired -> Unit
     }

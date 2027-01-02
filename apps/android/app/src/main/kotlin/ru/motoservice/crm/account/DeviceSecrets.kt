@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import java.io.IOException
 import java.security.GeneralSecurityException
-import java.security.ProviderException
 import java.util.Base64
 import javax.crypto.AEADBadTagException
 
@@ -51,14 +50,23 @@ class PreferenceSlots(
 }
 
 /**
+ * The alias of the Keystore key that seals the account's secrets, and nothing else: forgetting them
+ * deletes it ([DeviceSecrets.forgetAll]), so anything else the app seals needs a key of its own. The
+ * name is the one paired phones already keep their key under.
+ */
+const val ACCOUNT_KEY_ALIAS = "device_secrets"
+
+/**
  * The phone's device credential and session token, sealed by [cipher] (CLAUDE.md, Android app):
  * - the credential comes from pairing, and goes when the phone is revoked or forgets its server;
  * - the session token comes from signing in, and goes when the session ends.
  *
  * A secret that will never open reads as none and is removed, and the phone then pairs or signs in
  * again: its key is gone, its tag check fails, or what is stored isn't Base64. Any other failure of
- * the Keystore may pass, as it does now and then on some phones: reading then throws, and the secret
- * stays for the next try (#69). Reading and writing block: call them off the main thread.
+ * the Keystore may pass, as it does now and then on some phones, a runtime error too: reading then
+ * throws a [GeneralSecurityException], and the secret stays for the next try (#69). A runtime error
+ * from the Keystore goes no further than here, reading, writing or forgetting, so it never crashes
+ * the app. Reading and writing block: call them off the main thread.
  */
 class DeviceSecrets(
     private val slots: SecretSlots,
@@ -81,21 +89,26 @@ class DeviceSecrets(
     /**
      * Removes every slot, and deletes the key as far as the Keystore lets it, so that the next secret
      * is sealed with a new key: a key the Keystore can no longer use goes with what it sealed, and
-     * pairing again works (#69).
+     * pairing again works (#69). Whatever deleting the key throws, a runtime error too, the slots go,
+     * so that a phone disconnected while its keystore daemon restarts isn't left paired.
      *
      * @throws IOException when it can't remove the slots.
      */
+    @Suppress("TooGenericExceptionCaught")
     fun forgetAll() {
         try {
             cipher.deleteKey()
         } catch (ignored: GeneralSecurityException) {
             // The slots go all the same; a key that stays seals the next secret, if it still can.
-        } catch (ignored: ProviderException) {
-            // Likewise.
+        } catch (ignored: RuntimeException) {
+            // Likewise: a ProviderException, or the NullPointerException of a restarting keystore daemon.
         }
         slots.clear()
     }
 
+    // A runtime error from the Keystore, such as a ProviderException or the NullPointerException of a
+    // restarting keystore daemon, fails the write as any other failure does, and not the app with it.
+    @Suppress("TooGenericExceptionCaught")
     private fun write(
         slot: String,
         value: String,
@@ -103,8 +116,8 @@ class DeviceSecrets(
         val sealed =
             try {
                 cipher.seal(value.toByteArray(Charsets.UTF_8), slot)
-            } catch (error: ProviderException) {
-                // How some Keystores report a failure; the caller handles GeneralSecurityException.
+            } catch (error: RuntimeException) {
+                // The caller handles GeneralSecurityException: the write isn't kept.
                 throw GeneralSecurityException("The Keystore refused to seal the $slot", error)
             }
         slots.write(slot, Base64.getEncoder().encodeToString(sealed))
@@ -134,8 +147,12 @@ class DeviceSecrets(
     /**
      * What [cipher] opens of [sealed], or null if it never will.
      *
-     * @throws GeneralSecurityException when the Keystore fails otherwise, which may pass.
+     * @throws GeneralSecurityException when the Keystore fails otherwise, which may pass. A runtime
+     *   error is one too, rather than a crash: a [java.security.ProviderException], the
+     *   NullPointerException of a restarting keystore daemon, or keystore2's
+     *   IllegalThreadStateException.
      */
+    @Suppress("TooGenericExceptionCaught")
     private fun open(
         sealed: ByteArray,
         slot: String,
@@ -147,9 +164,8 @@ class DeviceSecrets(
             null
         } catch (ignored: LostKeyException) {
             null
-        } catch (error: ProviderException) {
-            // How some Keystores report a failure, which may pass like any other; the caller
-            // handles GeneralSecurityException.
+        } catch (error: RuntimeException) {
+            // The caller handles GeneralSecurityException: the secret stays for the next try.
             throw GeneralSecurityException("The Keystore failed to open the $slot", error)
         }
 

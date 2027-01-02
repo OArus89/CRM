@@ -63,12 +63,22 @@ class SessionControls(
 
     /**
      * Reads the phone's secrets again while the Keystore fails to open them
-     * ([AccountState.SecretsUnavailable]): whenever the app comes back to the front, and when the
-     * person asks to.
+     * ([AccountState.SecretsUnavailable]), when the person asks to: it works meanwhile, and says so
+     * if they still don't open. Done [quietly], whenever the app comes back to the front, it shows
+     * neither; what it said last goes once they open.
      */
-    fun readSecretsAgain() {
+    fun readSecretsAgain(quietly: Boolean = false) {
         if (account.state.value != AccountState.SecretsUnavailable || job?.isActive == true) return
-        job = scope.launch { account.load(again = true)?.let(onSecretsRead) }
+        if (!quietly) mutableState.value = SessionState(working = true)
+        job =
+            scope.launch {
+                val server = account.load(again = true)
+                val unread = account.state.value == AccountState.SecretsUnavailable
+                if (!quietly || !unread) {
+                    mutableState.value = SessionState(notice = Notice.Text(R.string.account_secrets_not_read).takeIf { unread })
+                }
+                server?.let(onSecretsRead)
+            }
     }
 
     /** Forgets what the last request ended with, as once the phone is unpaired. */
