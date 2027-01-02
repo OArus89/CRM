@@ -29,16 +29,16 @@ R1 has no way to delete a vehicle; archiving hides one.
 | `workshop_id` | TEXT | FK to `workshops`. `UNIQUE (workshop_id, id)` |
 | `client_id` | TEXT, not null | the current client: FK `(workshop_id, client_id)` to `clients (workshop_id, id)` |
 | `category` | TEXT, not null | a code from the list of categories (see below): `motorcycle`, `scooter`, `atv`, `snowmobile` or `other` |
-| `make` | TEXT | as typed, trimmed: Honda. See Rules for what is required |
-| `model` | TEXT | CB500X |
+| `make` | TEXT | as typed, trimmed, at most 100 characters: Honda. See Rules for what is required |
+| `model` | TEXT | CB500X; at most 100 characters |
 | `title_key` | TEXT, not null | make and model for search and order: lowercased, ё as е, spaces collapsed. The server computes it, since SQLite's `lower()` and `LIKE` fold only ASCII |
 | `year` | INTEGER | from 1900 to next year |
-| `vin` | TEXT | the VIN or frame number as typed, uppercased |
+| `vin` | TEXT | the VIN or frame number as typed, uppercased, at most 50 characters |
 | `vin_key` | TEXT | `vin` for search and duplicates: only its letters and digits, with the 12 Cyrillic letters that look like Latin ones (А В Е К М Н О Р С Т У Х) made Latin, since a VIN has only Latin letters. Null when it has none |
-| `registration` | TEXT | the registration number as typed, uppercased |
+| `registration` | TEXT | the registration number as typed, uppercased, at most 20 characters |
 | `registration_key` | TEXT | `registration` for search: only its letters and digits, with the Latin letters that look like the 12 Cyrillic letters of Russian plates made Cyrillic, so a plate typed in either script matches. Null when it has none |
 | `engine_cc` | INTEGER | engine displacement in cm³, 1 to 10,000 |
-| `color` | TEXT | |
+| `color` | TEXT | at most 50 characters |
 | `mileage_unit` | TEXT, not null | `km` (the default) or `mi`: the unit of the vehicle's odometer (CHECK) |
 | `notes` | TEXT | at most 2,000 characters |
 | `archived_at` | INTEGER | when it was archived; null while active |
@@ -64,7 +64,7 @@ Append-only: triggers refuse UPDATE and DELETE (spec §6: "their history is not 
 | `vehicle_id` | TEXT, not null | FK `(workshop_id, vehicle_id)` to `vehicles` |
 | `type` | TEXT, not null | `mileage` or `engine_hours` (CHECK) |
 | `value` | INTEGER, not null | mileage in whole units of `unit`; engine hours in tenths of an hour (123.4 h is 1234). Not negative |
-| `unit` | TEXT, not null | `km` or `mi` for mileage, `h` for engine hours (CHECK on the pair). The server sets it: the vehicle's `mileage_unit` for mileage, `h` for engine hours |
+| `unit` | TEXT, not null | `km` or `mi` for mileage, `h` for engine hours (CHECK on the pair). The server sets it: the vehicle's `mileage_unit` at the time of entry for mileage, `h` for engine hours |
 | `taken_on` | TEXT, not null | the date of the reading, `YYYY-MM-DD`, in the workshop's timezone |
 | `source_type` | TEXT, not null | `manual` in R1. Work orders and storage contracts add their own |
 | `source_id` | TEXT | the document the reading came from, once there are such sources. No foreign key, as in `audit_log`, so that adding a source never rebuilds the table and drops its triggers |
@@ -92,7 +92,7 @@ Append-only: triggers refuse UPDATE and DELETE (spec §6: "their history is not 
   - **By make and model:** every word of the query, normalized as `title_key` is, is found in `title_key`. So «cb500», «honda cb» and «урал» find a Honda CB500X and an Урал.
   - The list is in `title_key` order, and paged as for clients.
 - **VIN check:**
-  - A value of 17 characters is checked as a VIN (architecture §14). If it has I, O or Q, or a wrong check digit, the form warns, and never refuses: the check digit is mandatory only for North American VINs.
+  - A value whose letters and digits, as `vin_key` keeps them, are 17 characters is checked as a VIN (architecture §14), so spaces typed inside it don't skip the check. If it has I, O or Q, or a wrong check digit, the form warns, and never refuses: the check digit is mandatory only for North American VINs.
   - Any other length is a frame number, and gets no check.
   - The check is a pure function in `packages/domain`.
 - **Duplicate VIN (CLAUDE.md, Uniqueness: a warning):**
@@ -112,8 +112,10 @@ Append-only: triggers refuse UPDATE and DELETE (spec §6: "their history is not 
   - **Retries:** adding a reading takes an `Idempotency-Key`, so the app's upload queue (later in R1) can retry it.
 - **Mileage unit:**
   - While a vehicle has no mileage reading, `vehicles.edit` changes its `mileage_unit` freely.
-  - After that, a change needs `readings.lower` and a reason, like a reading out of order. It fixes a unit chosen wrongly, or follows a replaced instrument cluster.
+  - After that, a change needs `readings.lower` and a reason, like a reading out of order. It fixes a unit chosen wrongly, or follows a replaced instrument cluster. The reason goes into the audit entry of the change.
   - Readings keep their own `unit`. A history is compared within one unit, so the new unit starts a history of its own.
+  - A new reading is in the vehicle's current unit. An older one taken in the former unit is entered converted.
+  - The newest mileage reading, on the card and in the list, is the newest in the current unit. The history shows every reading with its unit.
 - **Archiving:**
   - An archived vehicle drops out of the default list, search, scanning and pickers. Its card and history stay, and restoring brings it back.
   - It can't be edited (422 `VEHICLE_ARCHIVED`); it is restored first.
@@ -122,7 +124,7 @@ Append-only: triggers refuse UPDATE and DELETE (spec §6: "their history is not 
 - **Retries of a create:** as for [clients](clients.md): a required `Idempotency-Key`, the duplicate check inside `postOnce`, and only the new id kept in `operations`.
 - **Audit:**
   - Each change writes an `audit_log` entry in its transaction, with the author and the time.
-  - `client_id`, `category`, `make`, `model`, `year`, `engine_cc`, `color`, `mileage_unit` and the archive state are recorded with their values.
+  - `client_id`, `category`, `make`, `model`, `year`, `engine_cc`, `color`, `mileage_unit` and the archive state are recorded with their values, and a change of the unit with its reason.
   - `vin`, `registration` and `notes` are recorded by name only, as `[null, null]`, since a VIN or a plate leads to a person.
   - A reading's entry holds its type, value, unit, date and whether it came with a reason.
 
@@ -166,7 +168,7 @@ New catalog codes:
 
 - **Scanning (`POST /api/v1/scan/resolve`):**
   - It resolves a workshop label `MS1:vehicle:<id>` to its vehicle.
-  - It also looks up any other scanned code by `vin_key`, since a frame number is seldom 17 characters long and comes back as a barcode. Duplicate VINs are allowed, so a code can match several vehicles, and the clients list them to choose from.
+  - It also looks up any other scanned code by an exact match of its `vin_key`, since a frame number is seldom 17 characters long and comes back as a barcode. Duplicate VINs are allowed, so a code can match several vehicles, and the web and the app list them to choose from.
   - Each match's title is the make, model and year.
   - It leaves out archived vehicles, and every vehicle for a caller without `vehicles.read`.
 - **Errors:** an unknown id, or a vehicle of another workshop, is 404 `NOT_FOUND`. New error codes: `CLIENT_NOT_FOUND`, `VEHICLE_ARCHIVED`, `REASON_REQUIRED` and `READING_DATE_IN_FUTURE`, all 422, with `POSSIBLE_DUPLICATE`, `CLIENT_ARCHIVED` and `IDEMPOTENCY_KEY_REUSED` from [clients](clients.md).
@@ -184,7 +186,7 @@ New catalog codes:
   - **«Показания»:**
     - the newest of each type: «Пробег: 12 345 км, 01.12.2026», «Моточасы: 123,4 ч, 01.12.2026»;
     - the button «Внести показание»;
-    - the history, with the date, the value, who entered it and any reason.
+    - the history, with the date, the value and its unit, who entered it and any reason.
   - «История обслуживания», once work orders exist.
   - The actions «Изменить» and «В архив», or «Вернуть из архива».
   - An archived vehicle's card says «Техника в архиве» and offers only «Вернуть из архива».
@@ -195,15 +197,17 @@ New catalog codes:
     - a 17-character value with I, O or Q: «В VIN не бывает букв I, O и Q. Проверьте номер»;
     - a wrong check digit: «Контрольная цифра VIN не сходится. Для техники не из Северной Америки это нормально»;
   - «Госномер», «Объём двигателя, см³», «Цвет», «Единицы пробега» («км» or «мили») and «Заметки».
-  - Changing «Единицы пробега» after mileage readings asks for «Причина», and says «Прежние показания останутся в своих единицах».
+  - Changing «Единицы пробега» after mileage readings asks for «Причина», and says «Прежние показания останутся в своих единицах». Without the permission: «Нет права менять единицы пробега, когда уже есть показания. Обратитесь к владельцу».
+  - A client archived while the form is open: «Клиента перенесли в архив. Выберите другого или верните его из архива».
   - It works at 360 px, in one column.
 - **The reading dialog:**
   - «Показание»: «Пробег» or «Моточасы»;
   - «Значение»;
-  - «Дата», today by default.
+  - «Дата», today in the workshop's timezone by default. A later date: «Дата показания не может быть позже сегодняшней».
   - A lower value: «Это меньше предыдущего показания (12 345 км, 01.12.2026). Укажите причину», with the field «Причина».
   - A higher value than a later one: «Это больше следующего показания (12 345 км, 01.12.2026). Укажите причину».
   - Without the permission: «Нет права вносить такое показание. Обратитесь к владельцу».
+  - A vehicle archived while the dialog is open: «Технику перенесли в архив. Сначала верните её».
 - **Duplicate VIN:** «Техника с таким VIN уже есть», listing the matches with their clients and «в архиве» beside an archived one, «Открыть» on each, and «Всё равно сохранить».
 - **Scanning with a USB scanner:**
   - A scanned `MS1:vehicle:` label or VIN opens the vehicle, or lists the matches.
@@ -217,7 +221,7 @@ New catalog codes:
 
 - **Scanning:** in R1 a scanned VIN label or `MS1:vehicle:` label opens the vehicle, read-only, with its client when the user holds `clients.read`, and its newest readings. Several matches are listed to choose from.
 - **A VIN that matches nothing:** the app says «Техника с таким VIN не найдена». Creating vehicles stays in the browser in R1.
-- **Readings:** the app adds them within work orders, with the mobile workspace later in R1. That needs the Kotlin client to send an `Idempotency-Key` header, which its generator can't yet.
+- **Readings:** the app adds them within work orders, with the mobile workspace later in R1. The generated Kotlin client sends the `Idempotency-Key` as a header parameter, which the contracts PR teaches its generator.
 
 ## Labels
 
@@ -263,7 +267,7 @@ Nothing in R1 prints a vehicle's `MS1:vehicle:` label yet. Labels print on A4 st
 11. **Tenancy:**
     - Given a client of another workshop, when a vehicle is created naming it, then the answer is 422 `CLIENT_NOT_FOUND`; the composite foreign key would refuse it anyway.
     - Given a vehicle of another workshop, when any route names it, then the answer is 404 `NOT_FOUND`, and it is never in a list, a scan or among duplicates.
-12. **Permissions:** Given a user without `vehicles.read`, when they call any route that reads vehicles, then they get 403 `FORBIDDEN`. The permission matrix covers every route.
+12. **Permissions:** Given a user without `vehicles.read`, when they call `GET /api/v1/vehicles`, a vehicle's card, its readings or the duplicate check, then they get 403 `FORBIDDEN`; `scan/resolve` answers them with no vehicle matches. The permission matrix covers every route.
 13. **Conflict:** Given two users who opened the same vehicle at one version, when both save, then the second gets 409 `CONFLICT`, and the first's change stays.
 14. **Network error:** Given the server is unreachable when the vehicle form or the reading dialog is saved, then it keeps its input and says nothing was saved (spec §15 case 11).
 

@@ -51,7 +51,7 @@ A new table, `clients`. R1 has no way to delete a client; archiving hides one. E
 - **Possible duplicates (CLI-005):**
   - **What counts:** another client, active or archived, with the same `phone_key` or the same `name_key`. An archived one is the likeliest: a client who has come back.
   - **Not an error:** a family may share a phone.
-  - **The check route:** the form asks it before saving and shows what it finds. The user opens a match, restores an archived one from its card, or saves anyway.
+  - **The check route:** the form asks it before saving and shows what it finds. The user opens a match, restores an archived one from its card, or saves anyway. An edit sends it only the name or the phone it changed.
   - **The backstop:** a save still checks, inside its transaction. Without `confirmDuplicate: true`, a match there answers 409 `POSSIBLE_DUPLICATE`, with no list, and saves nothing. This covers a match made meanwhile, or a client that skipped the check; the form then asks the check route again.
   - **Edits:** only the fields an edit changes are checked, so fixing a name doesn't raise again a shared phone the user accepted before.
 - **Archiving (CLI-001, spec §15 case 6):**
@@ -93,10 +93,10 @@ New catalog codes in `packages/domain/src/permissions.ts`:
 
 | Route | Requires | Does |
 |---|---|---|
-| `GET /api/v1/clients` | `clients.read` | The list. Query parameters: `query`, `archived` (`false` by default; `true` lists the archive alone), `limit` (50 by default, at most 200) and `cursor` |
-| `POST /api/v1/clients/duplicates` | `clients.read` | The possible duplicates of a `name` and a `phone`, with an optional `exceptClientId` for an edit: `{ matches: [{ id, name, phone, archived }] }` |
+| `GET /api/v1/clients` | `clients.read` | The list. Query parameters: `query`, `archived` (`false` by default; `true` lists the archive alone), `limit` (50 by default, at most 200) and `cursor`. Each row has the client's number of active vehicles |
+| `POST /api/v1/clients/duplicates` | `clients.read` | The possible duplicates of a `name`, a `phone` or both, each optional, with an optional `exceptClientId` for an edit: `{ matches: [{ id, name, phone, archived }] }` |
 | `POST /api/v1/clients` | `clients.create` | Creates a client. Requires an `Idempotency-Key`; 409 `POSSIBLE_DUPLICATE` unless `confirmDuplicate` |
-| `GET /api/v1/clients/{clientId}` | `clients.read` | The card, with the client's vehicles (their summaries, when the caller also holds `vehicles.read`) |
+| `GET /api/v1/clients/{clientId}` | `clients.read` | The client. Its vehicles come from `GET /api/v1/vehicles?clientId=…`, for a caller who also holds `vehicles.read` |
 | `PATCH /api/v1/clients/{clientId}` | `clients.edit` | Changes the fields sent, with `version`, and `confirmDuplicate` as on create |
 | `POST /api/v1/clients/{clientId}/archive` | `clients.archive` | Archives, with `version` |
 | `POST /api/v1/clients/{clientId}/restore` | `clients.archive` | Restores, with `version` |
@@ -106,7 +106,7 @@ New catalog codes in `packages/domain/src/permissions.ts`:
   - The cursor is opaque. It holds the last row's sort key and id, and the query and filter it was made for.
   - A cursor sent with another query or filter answers 400 `BAD_REQUEST`, and the client starts again from the first page.
 - **`Idempotency-Key`:** this is the first route that takes one, and it sets the pattern.
-  - The header is required: 1–100 characters of letters, digits, `-` and `_`, such as a UUID. Missing or malformed, it answers 400 `BAD_REQUEST`.
+  - The header is required: 1–100 characters of letters, digits, `-` and `_`, such as a UUID. Missing or malformed, it answers 400 `VALIDATION_FAILED`, as any request that doesn't match the route's schema does.
   - The same key with another request, or from another device, answers 422 `IDEMPOTENCY_KEY_REUSED`, a new error code for `IdempotencyKeyReusedError`.
 - **Errors:** an unknown id, or a client of another workshop, is 404 `NOT_FOUND`.
 
@@ -168,7 +168,7 @@ In R1 the app reaches clients only through work orders. A work order carries its
 12. **Paging:** Given 120 clients, when the list is read 50 at a time, then three pages hold each client once, in name order, and the third has no `nextCursor`. A cursor sent with another query gets 400 `BAD_REQUEST`.
 13. **Permissions:** Given a user without `clients.read`, when they call `GET /api/v1/clients` or the duplicate check, then they get 403 `FORBIDDEN`. The permission matrix covers every route.
 14. **Network error:** Given the server is unreachable when the form is saved, then the form keeps its input and says nothing was saved (spec §15 case 11).
-15. **Another workshop:** Given a client of another workshop in the database, when any route names it, then the answer is 404 `NOT_FOUND`, and it is never in a list or among duplicates (spec §15 case 2).
+15. **Another workshop:** Given a client of another workshop in the database, when a route names it in its path, then the answer is 404 `NOT_FOUND`, and it is never in a list or among duplicates (spec §15 case 2). A vehicle naming it in a body gets 422 `CLIENT_NOT_FOUND` ([vehicles](vehicles.md)).
 16. **The request log:** Given a search for a phone number, then the server's log records the request's path without the number.
 
 ## Later
