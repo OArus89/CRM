@@ -2,9 +2,9 @@
 
 The feature spec for spec §9.4 ([spec/modules/work-orders.md](../spec/modules/work-orders.md)) in release R1, with what work orders carry of §9.5 price list, §9.6 maintenance and §9.7 tuning and tire service. Agent-workflow §3 says what a feature spec covers; the owner may revise any choice here, and the PR that changes one updates this file.
 
-Where the spec leaves a choice open, the rule here is the recommended default, marked "(decision N)". [Decisions for the owner](#decisions-for-the-owner) lists them with their options.
+Where the spec leaves a choice open, the rule here is the owner's decision, marked "(decision N)": on 2027-01-02 the owner took every recommended default. [Decisions for the owner](#decisions-for-the-owner) lists them with their options.
 
-Work orders build on [clients](clients.md), [vehicles](vehicles.md), the price list ([services](services.md)) and [users](users.md) (PR #143), who are assigned to orders. Payments, the next module, and photos and documents (spec §9.14) come later in R1; this file says where they connect.
+Work orders build on [clients](clients.md), [vehicles](vehicles.md), the price list ([services](services.md)) and [users](users.md), who are assigned to orders. Payments, the next module, and photos and documents (spec §9.14) come later in R1; this file says where they connect.
 
 ## Scope
 
@@ -16,7 +16,7 @@ Work orders build on [clients](clients.md), [vehicles](vehicles.md), the price l
 | WO-004 | Type, status, intake date and planned due date | P0 | Yes |
 | WO-005 | Complaint, diagnostics and result | P0 | Yes, as text |
 | WO-006 | Labor lines with quantity and price | P0 | Yes: labor lines, and material lines without stock (decision 4) |
-| WO-007 | Responsible person and performers | P0 | Yes, once users can be created ([users](users.md), PR #143) |
+| WO-007 | Responsible person and performers | P0 | Yes, once users can be created ([users](users.md)) |
 | WO-008 | History of statuses and changes | P0 | Yes: the status history, and a change log from `audit_log` |
 | WO-009 | Estimate versioning and recording of the approval | P1 | Yes: `approve_estimate` is a spec §11 operation, and CLAUDE.md keeps the approved estimate apart from the actual total |
 | WO-010 | Actual total separate from the estimate | P0 | Yes |
@@ -28,7 +28,7 @@ Work orders build on [clients](clients.md), [vehicles](vehicles.md), the price l
 Also in R1: price-list lines with snapshots, quantity, price, discount and comment (spec §9.5); the maintenance history built from closed work orders (§9.6, P0); tuning and tire service as basic types (§9.7, P0). Their specialized fields are P1, under Later.
 
 **Prerequisites:**
-- **Users (AUTH-002, AUTH-003):** today only the first-run `admin` exists, so nobody else can be assigned, and no mechanic can sign in. User management, specified in [users](users.md) (PR #143), ships first. Its `activeUsersHolding(db, workshopId, 'work_orders.read')`, which counts implied codes, lists the assignees and checks them (`ASSIGNEE_NOT_ALLOWED`). Until then the server's tests make users with factories.
+- **Users (AUTH-002, AUTH-003):** today only the first-run `admin` exists, so nobody else can be assigned, and no mechanic can sign in. User management, specified in [users](users.md), ships first. Its `activeUsersHolding(db, workshopId, 'work_orders.read')`, which counts implied codes, lists the assignees and checks them (`ASSIGNEE_NOT_ALLOWED`). Until then the server's tests make users with factories.
 - **The price list:** the services server (#128, merged in #136) and its web screens (#129, PR #138).
 - **The app's upload queue** (see App), before the mobile workspace.
 
@@ -298,7 +298,7 @@ The statuses show as «Черновик», «Принят», «Диагност�
 ### Assignments (WO-007)
 
 - **Who:** one responsible person, and up to 10 performers. `performerIds` holds at most 10 ids, duplicates included (400 `VALIDATION_FAILED` otherwise); a duplicate then counts once, and their order doesn't matter. One user can be both.
-- **Who can be assigned:** an active user who holds `work_orders.read`, so that they see the order. [Users](users.md) (PR #143) gives them: `activeUsersHolding(db, workshopId, 'work_orders.read')`, which counts implied codes, so `work_orders.read_all` qualifies too.
+- **Who can be assigned:** an active user who holds `work_orders.read`, so that they see the order. [Users](users.md) gives them: `activeUsersHolding(db, workshopId, 'work_orders.read')`, which counts implied codes, so `work_orders.read_all` qualifies too.
   - Anyone else is 422 `ASSIGNEE_NOT_ALLOWED`.
   - Only the users a request adds are checked: someone assigned earlier, since deactivated or without the permission, stays while requests keep them.
 - **Setting them:** one request replaces the responsible person and the performers, with the order's `version`.
@@ -401,7 +401,7 @@ New catalog codes in `packages/domain/src/permissions.ts`:
 | `workshop.edit` | change the workshop's print details (decision 9) |
 | `audit.read` | see the audit log: here, a work order's change log. Spec §12 keeps audit under its own permission; spec §2 gives it to the owner, and decision 13 to the receptionist as well |
 
-**Names,** in [users](users.md)' format (PR #143). The contracts PR adds them to `packages/i18n`, whose test fails on a code without one:
+**Names,** in [users](users.md)' format. The contracts PR adds them to `packages/i18n`, whose test fails on a code without one:
 
 | Area | Code | Name |
 |---|---|---|
@@ -708,15 +708,15 @@ The mobile workspace (architecture §13, O1), for users with `work_orders.read`:
 
 ## Decisions for the owner
 
-Each changes data or a flow. The rules above follow the recommended default until the owner decides.
+Each changes data or a flow. The owner took every recommended default on 2027-01-02, and the rules above follow them.
 
 1. **The number format.**
    - **Options:** (a) one sequence per workshop, from 1, shown as «№ 125»; (b) a sequence that restarts each year, «2027-15»; (c) a prefix and padding, «ЗН-000125».
-   - **Recommended:** (a). It never repeats, a search needs no year, and the printed documents carry the date anyway. A workshop moving from paper may want to start at, say, 1001: a setting for the first number can come when one asks.
+   - **Decided, as recommended:** (a). It never repeats, a search needs no year, and the printed documents carry the date anyway. A workshop moving from paper may want to start at, say, 1001: a setting for the first number can come when one asks.
    - (b) and (c) change `number`'s type and uniqueness, the scan's title and the search by digits, so they must be chosen before the contracts PR.
 2. **An approved estimate before work.**
    - **Options:** (a) not required: the card warns when the total exceeds the newest approved estimate, or none was recorded; (b) required before `awaiting_parts` and `in_progress`; (c) required above an amount the owner sets.
-   - **Recommended:** (a). Maintenance and tire service at list prices are agreed at intake, and a record for each adds a step to every order. The warning, the versions and the approved amount on the print keep the estimate and the total apart (spec §1.1).
+   - **Decided, as recommended:** (a). Maintenance and tire service at list prices are agreed at intake, and a record for each adds a step to every order. The warning, the versions and the approved amount on the print keep the estimate and the total apart (spec §1.1).
    - Under (a), an order may close with no recorded decision, so with no stored proposed estimate: the printed «Заказ-наряд» is then its only record.
 3. **Mechanics, lines and prices.**
    - **Options:**
@@ -726,48 +726,48 @@ Each changes data or a flow. The rules above follow the recommended default unti
      - (d) as (b), and mechanics see no money at all;
      - (e) the loose form: mechanics price the free-text lines they add, and only a price other than the list's, and discounts, need `work_orders.prices`;
      - (f) as (b), and once a line has a price, changing its quantity, renaming it and removing it need `work_orders.prices` too.
-   - **Recommended:** (b). Spec §2 gives the mechanic labor and materials, and the receptionist quotes the money.
+   - **Decided, as recommended:** (b). Spec §2 gives the mechanic labor and materials, and the receptionist quotes the money.
      - Hand-typed prices and discounts are where money leaks most. Under (e), a mechanic can remove «Замена масла» at 1,500 ₽ and add a free-text line for the same work at 500 ₽; under (b), that line has no price until the receptionist sets one.
      - But (b) still lets a user without `work_orders.prices` change a priced line's quantity (1,500 ₽ × 0.333 h is 499.50 ₽), rename a priced free-text line, and remove any line. Only the change log records it.
      - If that is too loose, (f) closes those paths. Its cost: the receptionist enters the hours a mechanic actually spent, and every change a mechanic finds waits for them.
      - (d) makes every money field of the contract nullable, so it must be chosen before the contracts PR.
 4. **Material lines in R1, without stock.**
    - **Options:** (a) free-text material lines (name, quantity, unit, and a price from a holder of `work_orders.prices`), with no stock, which R2 links to products; (b) labor lines only until R2.
-   - **Recommended:** (a). A bill without its parts is incomplete: spec §21 wants materials recorded, and scenario A ends with payment or debt for the whole job.
+   - **Decided, as recommended:** (a). A bill without its parts is incomplete: spec §21 wants materials recorded, and scenario A ends with payment or debt for the whole job.
 5. **Which work orders mechanics see.**
    - **Options:** (a) those assigned to them or created by them, plus, to read and comment on, the closed orders of the vehicles of their open ones; (b) all of them.
-   - **Recommended:** (a). Spec §2 gives the mechanic their assigned orders, and the clients spec keeps the client list from them, while an order shows its client's name and phone. The exception shows them the history of the vehicle in front of them; decision 15 says what it shows of the client.
+   - **Decided, as recommended:** (a). Spec §2 gives the mechanic their assigned orders, and the clients spec keeps the client list from them, while an order shows its client's name and phone. The exception shows them the history of the vehicle in front of them; decision 15 says what it shows of the client.
 6. **The quality check.**
    - **Options:** (a) required before `ready`; (b) optional: a work stage may go straight to `ready`.
-   - **Recommended:** (a), as WO-013 asks. It costs one tap and records who checked the work, including the reassembly after diagnostics when the client declines the repair.
-   - **Who may pass it:** (i) anyone with `work_orders.status`, the mechanic who did the work included; (ii) someone other than the order's performers. Recommended: (i). In a workshop of 2–5 the mechanic is often alone with the job, and the history records who passed the check; (ii) would need a second person at every handover.
+   - **Decided, as recommended:** (a), as WO-013 asks. It costs one tap and records who checked the work, including the reassembly after diagnostics when the client declines the repair.
+   - **Who may pass it:** (i) anyone with `work_orders.status`, the mechanic who did the work included; (ii) someone other than the order's performers. Decided, as recommended: (i). In a workshop of 2–5 the mechanic is often alone with the job, and the history records who passed the check; (ii) would need a second person at every handover.
 7. **Reopening a closed order.**
    - **Options:** (a) never; (b) with a `work_orders.reopen` of the owner's, with a reason, back to `ready`, in the history.
-   - **Recommended:** (a). A closed order is a document the client signed, with payments against its total: reopening would let it change under them. Rework is a new order, and money is corrected by a refund. (b) would need the trigger on closed orders to allow it.
+   - **Decided, as recommended:** (a). A closed order is a document the client signed, with payments against its total: reopening would let it change under them. Rework is a new order, and money is corrected by a refund. (b) would need the trigger on closed orders to allow it.
 8. **Who may cancel.**
    - **Options:** (a) a permission of its own, `work_orders.cancel`, for the owner and the receptionist; (b) anyone who may change statuses; (c) the owner alone.
-   - **Recommended:** (a): cancelling ends an order, which a mechanic doesn't decide. A reason is always required.
+   - **Decided, as recommended:** (a): cancelling ends an order, which a mechanic doesn't decide. A reason is always required.
 9. **What the printed documents carry.**
    - **Options:** (a) the workshop's name and a free-text block of details the owner types in «Настройки» → «Реквизиты для печати» (address, phone, legal details), as they are when printed, with signature lines and no legal terms; (b) templates the owner edits; (c) country-specific forms (spec §19 Q9).
-   - **Recommended:** (a): one column, `workshops.print_details`, and one owner-only route, which serve until Q9 is answered. A reprint of an old order shows today's details; keeping each order's would need a copy per order, which can come if a workshop asks.
+   - **Decided, as recommended:** (a): one column, `workshops.print_details`, and one owner-only route, which serve until Q9 is answered. A reprint of an old order shows today's details; keeping each order's would need a copy per order, which can come if a workshop asks.
 10. **Signing estimates and certificates (spec §19 Q10).**
     - **Options:** (a) on paper: the printed work order and certificate have signature lines, and approvals record their method; (b) a signature drawn on a phone or tablet, kept with the approval.
-    - **Recommended:** (a) for R1. (b) adds a method and a file to approvals, which their schema allows later.
+    - **Decided, as recommended:** (a) for R1. (b) adds a method and a file to approvals, which their schema allows later.
 11. **Going back to `accepted`.**
     - **Options:** (a) never, but «Возобновить» of an order put on hold from it; (b) from any work stage, as «Вернуть в очередь».
-    - **Recommended:** (a). `accepted` means the vehicle was taken in, and on hold covers both the undo of a mis-tap and an order that waits its turn again. (b) adds a button to every work stage, and a second meaning to «Принят».
+    - **Decided, as recommended:** (a). `accepted` means the vehicle was taken in, and on hold covers both the undo of a mis-tap and an order that waits its turn again. (b) adds a button to every work stage, and a second meaning to «Принят».
 12. **The receptionist's prices.**
     - **Options:** (a) no cap: the receptionist preset holds `work_orders.prices`, for any price and discounts up to 100 %; (b) a cap on discounts, such as 20 %, above which the owner must price.
-    - **Recommended:** (a). [Services](services.md) leaves the price list to the owner, but quoting each order is the receptionist's job (spec §2). A workshop that wants a limit gives staff a set of its own without `work_orders.prices` ([users](users.md) decision 1); (b) adds a setting and a new refusal.
+    - **Decided, as recommended:** (a). [Services](services.md) leaves the price list to the owner, but quoting each order is the receptionist's job (spec §2). A workshop that wants a limit gives staff a set of its own without `work_orders.prices` ([users](users.md) decision 1); (b) adds a setting and a new refusal.
 13. **Who sees an order's «Журнал изменений».**
     - **Options:** (a) the receptionist preset holds `audit.read`, as the owner's does; (b) the owner alone, as spec §2 says; (c) a narrower `work_orders.changes`, for this log alone.
-    - **Recommended:** (a). The receptionist runs the orders, and WO-008 wants their changes visible; the change log holds no personal data. But `audit.read` may later open other modules' logs too: if the owner wants those kept to themselves, (c) is the way.
+    - **Decided, as recommended:** (a). The receptionist runs the orders, and WO-008 wants their changes visible; the change log holds no personal data. But `audit.read` may later open other modules' logs too: if the owner wants those kept to themselves, (c) is the way.
 14. **The condition at intake.**
     - **Options:** (a) fixed once the order is accepted: a later remark is a comment, and a draft's can still change; (b) editable while the order is open, with the old and new text kept in the audit, since it describes the vehicle, not the client.
-    - **Recommended:** (a). The condition at intake protects the workshop in a dispute (spec §1.1) only if nobody can rewrite it afterwards, and the audit log keeps only «изменено» for text fields.
+    - **Decided, as recommended:** (a). The condition at intake protects the workshop in a dispute (spec §1.1) only if nobody can rewrite it afterwards, and the audit log keeps only «изменено» for text fields.
 15. **The client on orders seen only as the vehicle's history.**
     - **Options:** (a) hidden: `client` is null, and the search by the client leaves those orders out; (b) the name shown, without the phone.
-    - **Recommended:** (a). The client of an old order may be a previous owner, whom a mechanic has no need to know. Either way the card's `client` is nullable from the contracts PR on, so the choice changes nothing in the contract; but it is best settled before the web and the app show it.
+    - **Decided, as recommended:** (a). The client of an old order may be a previous owner, whom a mechanic has no need to know. Either way the card's `client` is nullable from the contracts PR on, so the choice changes nothing in the contract; but it is best settled before the web and the app show it.
 16. **The label sheet.**
     - **Options:** (a) A4 sheets of 3 × 8 stickers, 70 × 37 mm each, with «Начать с ячейки»; (b) another sheet the workshop already buys; (c) a dedicated label printer (architecture O7).
-    - **Recommended:** (a), a common sheet that architecture O7's A4 default fits. Which sheets does the workshop buy? Another size changes only the print view.
+    - **Decided, as recommended:** (a), a common sheet that architecture O7's A4 default fits. Another size changes only the print view.
