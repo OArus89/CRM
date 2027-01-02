@@ -12,10 +12,12 @@ import {
 
 /**
  * What can go wrong with one call: `fails` does nothing, `lost` does it but loses the answer,
- * `partial` (uploads only) leaves an unfinished asset, `throttled` is a rate limit that asks for a
- * minute, and `refused` is an error no retry changes. `null` lets the call through.
+ * `partial` (uploads only) leaves an unfinished asset, `stale` (listings only) leaves out the newest
+ * asset, as a listing that lags behind a write does, `throttled` is a rate limit that asks for 45
+ * seconds, `flooded` one that asks for ten minutes, and `refused` is an error no retry changes.
+ * `null` lets the call through.
  */
-type Fault = 'fails' | 'lost' | 'partial' | 'throttled' | 'refused' | null;
+type Fault = 'fails' | 'lost' | 'partial' | 'stale' | 'throttled' | 'flooded' | 'refused' | null;
 type Operation = 'list' | 'upload' | 'remove' | 'rename';
 
 const encoder = new TextEncoder();
@@ -45,7 +47,10 @@ function fakeRelease(initial: Readonly<Record<string, string>>) {
     if (fault === 'fails') return Promise.reject(new HttpError(500, `${operation} failed`));
     if (fault === 'refused') return Promise.reject(new HttpError(403, `${operation} refused`));
     if (fault === 'throttled') {
-      return Promise.reject(new HttpError(429, `${operation} throttled`, 60_000));
+      return Promise.reject(new HttpError(429, `${operation} throttled`, 45_000));
+    }
+    if (fault === 'flooded') {
+      return Promise.reject(new HttpError(403, `${operation} flooded`, 600_000));
     }
     try {
       const result = effect(fault);
@@ -63,7 +68,12 @@ function fakeRelease(initial: Readonly<Record<string, string>>) {
     [...assets].some(([id, asset]) => id !== except && asset.name === name);
 
   const release: ReleaseAssets = {
-    list: () => run('list', () => [...assets].map(([id, { name }]) => ({ id, name }))),
+    list: () =>
+      run('list', (fault) =>
+        [...assets]
+          .filter(([id]) => fault !== 'stale' || id !== lastId)
+          .map(([id, { name }]) => ({ id, name })),
+      ),
     upload: (name, body) =>
       run('upload', (fault) => {
         if (taken(name)) throw new HttpError(422, `${name} already_exists`);
@@ -157,8 +167,11 @@ describe('publishManifest', () => {
     const fake = fakeRelease({ 'canary.json': OLD });
     fake.faults.rename.push(null, 'fails', 'fails', 'fails');
 
-    await expect(publish(fake.release, NO_PAUSES)).rejects.toThrow('rename failed');
+    const failure = await publish(fake.release, NO_PAUSES).catch((error: unknown) => error);
 
+    expect(failure).toBeInstanceOf(PublishError);
+    expect((failure as Error).message).toContain('rename failed');
+    expect((failure as Error).message).toContain('rename canary.json.prev back to canary.json');
     expect(fake.state()).toEqual([`canary.json.next=${NEW}`, `canary.json=${OLD}`].sort());
   });
 
@@ -205,6 +218,22 @@ describe('publishManifest', () => {
     expect(sleep.mock.calls).toEqual([[5], [20], [60]]);
   });
 
+  it('keeps trying as long to put the previous manifest back', async () => {
+    const fake = fakeRelease({ 'canary.json': OLD });
+    // Each try of the swap fails to step the old one aside. The listings: putting back, uploading,
+    // the swap's four, then the first three of putting the old one back, which fail.
+    fake.faults.rename.push('fails', 'fails', 'fails', 'fails');
+    fake.faults.list.push(null, null, null, null, null, null, 'fails', 'fails', 'fails');
+    const sleep = vi.fn(async () => {});
+
+    await expect(
+      publish(fake.release, { pauses: [10], urgentPauses: [5, 20, 60], sleep }),
+    ).rejects.toThrow('rename canary.json.prev back to canary.json');
+
+    expect(sleep.mock.calls).toEqual([[5], [20], [60], [5], [20], [60]]);
+    expect(fake.state()).toEqual([`canary.json.next=${NEW}`, `canary.json=${OLD}`].sort());
+  });
+
   it('gives up after its last pause, and leaves the old manifest as it was', async () => {
     const fake = fakeRelease({ 'canary.json': OLD });
     fake.faults.upload.push('fails', 'fails', 'fails');
@@ -222,14 +251,24 @@ describe('publishManifest', () => {
     expect(fake.state()).toEqual([`canary.json=${OLD}`]);
   });
 
-  it('waits as long as a rate limit asks', async () => {
+  it('waits as long as a rate limit asks, up to a minute', async () => {
     const fake = fakeRelease({ 'canary.json': OLD });
-    fake.faults.upload.push('throttled');
+    fake.faults.upload.push('throttled', 'flooded');
     const sleep = vi.fn(async () => {});
 
     await publish(fake.release, { pauses: [10, 30], sleep });
 
-    expect(sleep.mock.calls).toEqual([[60_000]]);
+    expect(sleep.mock.calls).toEqual([[45_000], [60_000]]);
+    expect(fake.state()).toEqual([`canary.json=${NEW}`]);
+  });
+
+  it('retries while the new manifest is not listed yet', async () => {
+    const fake = fakeRelease({ 'canary.json': OLD });
+    // The listings: putting back, uploading, then the swap's first, which lags behind the upload.
+    fake.faults.list.push(null, null, 'stale');
+
+    await publish(fake.release, NO_PAUSES);
+
     expect(fake.state()).toEqual([`canary.json=${NEW}`]);
   });
 
@@ -263,6 +302,17 @@ describe('publishManifest', () => {
     await expect(publish(fake.release, NO_PAUSES)).rejects.toThrow('upload refused');
 
     expect(fake.state()).toEqual([`canary.json=${OLD}`]);
+  });
+
+  it('says how to mend the release when it cannot mend what a stopped run left', async () => {
+    const fake = fakeRelease({ 'canary.json.prev': OLD, 'canary.json.next': 'stale' });
+    fake.faults.rename.push('fails', 'fails', 'fails');
+
+    const failure = await publish(fake.release, NO_PAUSES).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(PublishError);
+    expect((failure as Error).message).toContain('rename canary.json.prev back to canary.json');
+    expect(count(fake.calls, 'upload')).toBe(0);
   });
 
   it('publishes over what a run stopping between the renames left', async () => {
@@ -411,6 +461,42 @@ describe('githubRelease', () => {
 
     expect((failure as HttpError).retryAfterMs).toBe(60_000);
     expect(mayPass(failure)).toBe(true);
+  });
+
+  it('reads how long a used-up hour of requests asks to wait', async () => {
+    const reset = Math.ceil(Date.now() / 1000) + 30;
+    const github = fakeGitHub(
+      () =>
+        new Response('API rate limit exceeded', {
+          status: 403,
+          headers: { 'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': String(reset) },
+        }),
+    );
+
+    const failure = await releaseOn(github)
+      .list()
+      .catch((error: unknown) => error);
+
+    expect((failure as HttpError).retryAfterMs).toBeGreaterThan(28_000);
+    expect((failure as HttpError).retryAfterMs).toBeLessThanOrEqual(31_000);
+    expect(mayPass(failure)).toBe(true);
+  });
+
+  it('asks no wait of a refusal that is not a rate limit, though it used up the hour', async () => {
+    const github = fakeGitHub(
+      () =>
+        new Response('Validation Failed', {
+          status: 422,
+          headers: { 'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': '4102444800' },
+        }),
+    );
+
+    const failure = await releaseOn(github)
+      .list()
+      .catch((error: unknown) => error);
+
+    expect((failure as HttpError).retryAfterMs).toBeUndefined();
+    expect(mayPass(failure)).toBe(false);
   });
 
   it('counts an asset already gone as removed', async () => {

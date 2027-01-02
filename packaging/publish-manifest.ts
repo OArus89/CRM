@@ -73,13 +73,15 @@ export function mayPass(error: unknown): boolean {
 /** The pauses canary.yml waits between tries: three tries over about 40 seconds. */
 export const PAUSES_MS: readonly number[] = [10_000, 30_000];
 
-/** The pauses while the channel may have no manifest: seven tries over about eight minutes. */
-export const URGENT_PAUSES_MS: readonly number[] = [
-  5_000, 10_000, 30_000, 60_000, 120_000, 240_000,
-];
+/**
+ * The pauses while the channel may have no manifest: six tries over about four minutes. With every
+ * call at its time limit, a failed swap and the restore after it still end well within the canary
+ * job's time limit.
+ */
+export const URGENT_PAUSES_MS: readonly number[] = [5_000, 15_000, 30_000, 60_000, 120_000];
 
 /** The longest wait a rate limit's answer can impose on one try. */
-const MAX_RETRY_AFTER_MS = 300_000;
+const MAX_RETRY_AFTER_MS = 60_000;
 
 /**
  * Puts BODY on RELEASE as its asset NAME, in place of the one there, if any: uploaded as
@@ -98,9 +100,16 @@ export async function publishManifest(
   const urgent: Retries = { ...retries, pauses: retries.urgentPauses ?? retries.pauses };
   const warn = retries.warn ?? (() => {});
 
+  const mend = `If the release has no ${name}, rename ${previous} back to ${name} on it, or run the workflow again.`;
+
   // A run that stopped between the renames left the channel without a manifest: the previous one
-  // takes its name back first, so that the channel has one while this run uploads.
-  await retried(() => restore(release, name, previous), urgent, `putting ${previous} back`);
+  // takes its name back first, so that the channel has one while this run uploads. Usually the
+  // channel has one, and nothing is at risk: normal pauses.
+  await retried(() => restore(release, name, previous), retries, `putting ${previous} back`).catch(
+    (error: unknown) => {
+      throw new PublishError(`${describe(error)}. ${mend}`);
+    },
+  );
 
   // Each try starts with none under the new name, so that one left by a stopped run, by a failed
   // upload or by a try whose answer was lost never gets in the way, and never counts as whole.
@@ -135,25 +144,27 @@ export async function publishManifest(
     );
   } catch (error) {
     // The last rename may have gone through with its answer lost: then the new one has the name.
-    const placed = await retried(
-      async () => (await release.list()).some(({ id, name: at }) => id === uploaded && at === name),
+    // Otherwise the previous one gets it back, if nothing has it: better that than none.
+    const outcome = await retried(
+      async () => {
+        const assets = await release.list();
+        if (assets.some(({ id, name: at }) => id === uploaded && at === name)) return 'placed';
+        if (named(assets, name).length === 0) {
+          const [aside] = named(assets, previous);
+          if (aside !== undefined) await release.rename(aside.id, name);
+        }
+        return 'restored';
+      },
       urgent,
-      'checking the release',
-    ).catch(() => false);
-    if (!placed) {
-      // Better the previous manifest than none.
-      await retried(
-        () => restore(release, name, previous),
-        urgent,
-        `putting ${previous} back`,
-      ).catch((restoring: unknown) => {
-        throw new PublishError(
-          `The release may have no ${name}: rename ${previous} back to ${name} on it, or run the ` +
-            `workflow again. Publishing failed: ${describe(error)}. Putting ${previous} back ` +
-            `failed: ${describe(restoring)}`,
-        );
-      });
-      throw error;
+      `putting ${previous} back`,
+    ).catch((restoring: unknown) => {
+      throw new PublishError(
+        `Publishing failed: ${describe(error)}. Putting ${previous} back failed: ` +
+          `${describe(restoring)}. ${mend}`,
+      );
+    });
+    if (outcome === 'restored') {
+      throw new PublishError(`Publishing failed: ${describe(error)}. ${mend}`);
     }
   }
 
@@ -199,7 +210,9 @@ async function retried<T>(act: () => Promise<T>, retries: Retries, what: string)
       if (pause === undefined || !mayPass(error)) throw error;
       const asked = error instanceof HttpError ? (error.retryAfterMs ?? 0) : 0;
       const wait = Math.max(pause, Math.min(asked, MAX_RETRY_AFTER_MS));
-      retries.log?.(`${what}: ${describe(error)}; trying again in ${Math.ceil(wait / 1000)} s`);
+      retries.log?.(
+        commandText(`${what}: ${describe(error)}; trying again in ${Math.ceil(wait / 1000)} s`),
+      );
       await sleep(wait);
     }
   }
@@ -264,7 +277,8 @@ export function githubRelease(options: {
       throw new HttpError(
         response.status,
         `${method} ${url}: HTTP ${response.status} ${text.slice(0, 200)}`.trim(),
-        retryAfterOf(response),
+        // A rate limit asks for a wait; another refusal never passes, however long it waits.
+        response.status === 403 || response.status === 429 ? retryAfterOf(response) : undefined,
       );
     }
     return response;
