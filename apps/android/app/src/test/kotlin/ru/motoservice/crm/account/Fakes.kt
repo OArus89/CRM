@@ -10,18 +10,23 @@ import ru.motoservice.crm.pairing.PairedServer
 import ru.motoservice.crm.pairing.ServerStore
 import ru.motoservice.crm.server.ServerApi
 import java.io.IOException
-import java.security.GeneralSecurityException
 import java.security.ProviderException
 import javax.crypto.AEADBadTagException
 
 /**
  * Seals by reversing the bytes behind the slot's name: no secret at all, but what it seals doesn't
  * read as typed, and opens only for its slot. [lostKey] makes it fail as a Keystore that lost its
- * key; [refusing], as one that refuses to seal.
+ * key; [refusing], as one that refuses to seal; [failingOnce], as one that fails for a moment.
  */
 class FakeCipher : SecretCipher {
     var lostKey = false
     var refusing = false
+
+    /** The slots whose next open fails with [failure], as the Keystore does now and then; the one after works. */
+    val failingOnce = mutableSetOf<String>()
+
+    /** How the Keystore reports such a failure. */
+    var failure: () -> Exception = { ProviderException("The Keystore is busy") }
 
     override fun seal(
         plain: ByteArray,
@@ -35,7 +40,8 @@ class FakeCipher : SecretCipher {
         sealed: ByteArray,
         slot: String,
     ): ByteArray {
-        if (lostKey) throw GeneralSecurityException("The key is gone")
+        if (lostKey) throw LostKeyException("The key is gone")
+        if (failingOnce.remove(slot)) throw failure()
         val prefix = prefix(slot)
         if (sealed.size < prefix.size || !sealed.copyOfRange(0, prefix.size).contentEquals(prefix)) {
             throw AEADBadTagException("Sealed for another slot")

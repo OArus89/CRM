@@ -171,6 +171,9 @@ private fun PairedServerPanel(
                 { viewModel.open(Screen.CodeScanner) },
                 viewModel.session::signOut,
             )
+        // A restart reads the secrets again; disconnecting, below, stays for a failure that doesn't pass.
+        AccountState.SecretsUnavailable ->
+            Text(stringResource(R.string.account_secrets_unavailable), style = MaterialTheme.typography.titleMedium)
         // Only until the account's state catches up with the server just read or paired.
         is AccountState.Unpaired -> Unit
     }

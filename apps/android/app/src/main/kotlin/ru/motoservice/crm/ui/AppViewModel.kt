@@ -168,7 +168,7 @@ fun UiState.withAccount(account: AccountState): UiState {
         when (account) {
             is AccountState.Unpaired -> copy(account = account, server = null, status = ServerStatus.Checking)
             is AccountState.SignedIn -> copy(account = account, notice = null)
-            is AccountState.SignedOut -> copy(account = account)
+            is AccountState.SignedOut, AccountState.SecretsUnavailable -> copy(account = account)
         }
     val notice = accountNotice(account)
     val scanning = next.screen is Screen.CodeScanner || next.screen is Screen.ScanResult || next.screen is Screen.VehicleCard

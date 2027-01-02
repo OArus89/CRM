@@ -6,6 +6,7 @@ import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.ProviderException
 import java.util.Base64
+import javax.crypto.AEADBadTagException
 
 /** Where sealed secrets are kept: a string for each slot. */
 interface SecretSlots {
@@ -54,15 +55,19 @@ class PreferenceSlots(
  * - the credential comes from pairing, and goes when the phone is revoked or forgets its server;
  * - the session token comes from signing in, and goes when the session ends.
  *
- * A secret that won't open, as after the Keystore lost its key, reads as none and is removed: the
- * phone then pairs or signs in again. Reading and writing block: call them off the main thread.
+ * A secret that will never open reads as none and is removed, and the phone then pairs or signs in
+ * again: its key is gone, its tag check fails, or what is stored isn't Base64. Any other failure of
+ * the Keystore may pass, as it does now and then on some phones: reading then throws, and the secret
+ * stays for the next try (#69). Reading and writing block: call them off the main thread.
  */
 class DeviceSecrets(
     private val slots: SecretSlots,
     private val cipher: SecretCipher,
 ) {
+    /** @throws GeneralSecurityException when the Keystore fails to open it for now; it stays. */
     val credential: String? get() = read(CREDENTIAL)
 
+    /** @throws GeneralSecurityException when the Keystore fails to open it for now; it stays. */
     val sessionToken: String? get() = read(SESSION)
 
     /** @throws IOException or [GeneralSecurityException] when it can't keep it. */
@@ -97,10 +102,15 @@ class DeviceSecrets(
             } catch (ignored: IllegalArgumentException) {
                 // Not Base64: written by something else.
                 null
-            } catch (ignored: GeneralSecurityException) {
+            } catch (ignored: AEADBadTagException) {
+                // Changed, cut short, or sealed for another slot or with another key.
                 null
-            } catch (ignored: ProviderException) {
+            } catch (ignored: LostKeyException) {
                 null
+            } catch (error: ProviderException) {
+                // How some Keystores report a failure, which may pass like any other; the caller
+                // handles GeneralSecurityException.
+                throw GeneralSecurityException("The Keystore failed to open the $slot", error)
             }
         if (opened == null) {
             try {

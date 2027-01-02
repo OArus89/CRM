@@ -24,13 +24,22 @@ interface SecretCipher {
     /**
      * What [seal] sealed for [slot].
      *
-     * @throws GeneralSecurityException when [sealed] isn't that, or the key is gone.
+     * @throws AEADBadTagException when [sealed] isn't that: changed, cut short, or sealed for another
+     *   slot or with another key.
+     * @throws LostKeyException when the key is gone, so nothing it sealed opens again.
+     * @throws GeneralSecurityException or [java.security.ProviderException] when the Keystore fails
+     *   otherwise, which may pass.
      */
     fun open(
         sealed: ByteArray,
         slot: String,
     ): ByteArray
 }
+
+/** The key that sealed the phone's secrets is gone, so nothing it sealed opens again. */
+class LostKeyException(
+    message: String,
+) : GeneralSecurityException(message)
 
 /**
  * AES-256-GCM with a key in the Android Keystore, made on first use. The key needs no user
@@ -61,8 +70,9 @@ class KeystoreCipher(
         sealed: ByteArray,
         slot: String,
     ): ByteArray {
-        if (sealed.size <= IV_BYTES) throw AEADBadTagException("Too short to be sealed")
-        val key = existingKey() ?: throw GeneralSecurityException("The key is gone")
+        // Too short to hold an IV and a tag: the Keystore would report it as a failure of its own, not as a bad tag.
+        if (sealed.size < IV_BYTES + TAG_BITS / Byte.SIZE_BITS) throw AEADBadTagException("Too short to be sealed")
+        val key = existingKey() ?: throw LostKeyException("The key is gone")
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, sealed, 0, IV_BYTES))
         cipher.updateAAD(slot.toByteArray(Charsets.UTF_8))

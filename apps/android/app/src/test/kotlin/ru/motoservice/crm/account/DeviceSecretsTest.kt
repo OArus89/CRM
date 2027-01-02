@@ -6,6 +6,11 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.security.GeneralSecurityException
+import java.security.InvalidKeyException
+import java.security.KeyStoreException
+import java.security.ProviderException
+import java.security.UnrecoverableKeyException
+import javax.crypto.IllegalBlockSizeException
 
 class DeviceSecretsTest {
     private val slots = MemorySlots()
@@ -26,7 +31,7 @@ class DeviceSecretsTest {
     }
 
     @Test
-    fun `a secret moved to another slot doesn't open there, and goes`() {
+    fun `a secret moved to another slot fails the tag check there, so it reads as none and goes`() {
         secrets.saveCredential(CREDENTIAL)
         slots.values["session_token"] = slots.values.getValue("device_credential")
 
@@ -36,14 +41,41 @@ class DeviceSecretsTest {
     }
 
     @Test
-    fun `a secret that won't open, or isn't Base64, reads as none and goes`() {
+    fun `a secret that isn't Base64 reads as none, and goes`() {
         secrets.saveCredential(CREDENTIAL)
         slots.values["session_token"] = "not base64!"
 
         assertNull(secrets.sessionToken)
+        assertEquals(setOf("device_credential"), slots.values.keys)
+    }
+
+    @Test
+    fun `once the key is gone, every secret reads as none, and goes`() {
+        secrets.saveCredential(CREDENTIAL)
+        secrets.saveSessionToken(TOKEN)
         cipher.lostKey = true
+
         assertNull(secrets.credential)
+        assertNull(secrets.sessionToken)
         assertEquals(emptyMap<String, String>(), slots.values)
+    }
+
+    @Test
+    fun `a Keystore that fails for a moment keeps the secret, which opens at the next read`() {
+        secrets.saveCredential(CREDENTIAL)
+        secrets.saveSessionToken(TOKEN)
+        val stored = slots.values.toMap()
+
+        for (failure in PASSING_FAILURES) {
+            cipher.failure = { failure }
+            cipher.failingOnce += stored.keys
+
+            assertThrows("$failure", GeneralSecurityException::class.java) { secrets.credential }
+            assertThrows("$failure", GeneralSecurityException::class.java) { secrets.sessionToken }
+            assertEquals("$failure", stored, slots.values)
+            assertEquals("$failure", CREDENTIAL, secrets.credential)
+            assertEquals("$failure", TOKEN, secrets.sessionToken)
+        }
     }
 
     @Test
@@ -71,5 +103,15 @@ class DeviceSecretsTest {
     private companion object {
         const val CREDENTIAL = "device-credential-1"
         const val TOKEN = "session-token-1"
+
+        /** How the Android Keystore reports failures of its own, which may pass. */
+        val PASSING_FAILURES =
+            listOf(
+                ProviderException("Keystore operation failed"),
+                KeyStoreException("System error"),
+                UnrecoverableKeyException("Failed to obtain information about key"),
+                InvalidKeyException("Keystore operation failed"),
+                IllegalBlockSizeException(),
+            )
     }
 }

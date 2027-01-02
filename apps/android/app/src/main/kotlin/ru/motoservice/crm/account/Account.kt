@@ -44,6 +44,13 @@ sealed interface AccountState {
          */
         val mayScan: Boolean get() = permissions?.contains(SCAN_RESOLVE) == true
     }
+
+    /**
+     * Paired, but at the start the Keystore failed to open the credential or the session token, as
+     * it does now and then for a moment on some phones. The phone keeps everything as it was, the
+     * local cache too, for the next start to read; disconnecting still forgets it all (#69).
+     */
+    data object SecretsUnavailable : AccountState
 }
 
 /** The user signed in on this phone, as the server described them. */
@@ -99,22 +106,33 @@ class Account(
 
     /**
      * Reads what the phone keeps, and returns the paired server, if it is paired: that takes both the
-     * server and its credential. A server pinned before devices (R0), or a credential that no longer
-     * opens, is forgotten, and the phone pairs anew.
+     * server and its credential. A server pinned before devices (R0), or a credential that will never
+     * open, is forgotten, and the phone pairs anew. When the Keystore fails to open the credential or
+     * the session token for now, the phone keeps everything and returns the server all the same:
+     * [AccountState.SecretsUnavailable].
      */
     suspend fun load(): PairedServer? =
         changes.withLock {
-            val (server, credential, token) =
-                withContext(io) {
-                    val server = servers.load()
-                    Triple(server, server?.let { secrets.credential }, secrets.sessionToken)
+            val server = withContext(io) { servers.load() }
+            val (credential, token) =
+                try {
+                    withContext(io) {
+                        // Without a server or a credential the phone is unpaired: the rest goes
+                        // unread, and is forgotten below.
+                        val credential = server?.let { secrets.credential }
+                        credential to credential?.let { secrets.sessionToken }
+                    }
+                } catch (ignored: GeneralSecurityException) {
+                    // It may pass: everything stays as it is, the cache too, for the next start.
+                    mutableState.value = AccountState.SecretsUnavailable
+                    return@withLock server
                 }
             if (server == null || credential == null) {
                 forgetEach(io, secrets::forgetAll, servers::clear, wipeCache)
                 return@withLock null
             }
-            // Signed out, the phone holds no cache, whatever ended the session: a token that no
-            // longer opens did too.
+            // Signed out, the phone holds no cache, whatever ended the session: a token that will
+            // never open did too.
             if (token == null) forgetEach(io, wipeCache)
             this.credential = credential
             this.token = token

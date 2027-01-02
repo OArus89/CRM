@@ -292,7 +292,7 @@ class AccountTest {
     }
 
     @Test
-    fun `a credential the Keystore can no longer open leaves the phone unpaired`() {
+    fun `a credential whose key is gone leaves the phone unpaired`() {
         signIn()
         cipher.lostKey = true
 
@@ -302,6 +302,64 @@ class AccountTest {
         assertEquals(AccountState.Unpaired(), restarted.state.value)
         assertNull(servers.server)
         assertEquals(emptyMap<String, String>(), slots.values)
+    }
+
+    @Test
+    fun `a Keystore that fails for a moment at a start keeps everything, and the next start reads it`() {
+        signIn()
+        val stored = slots.values.toMap()
+
+        for (slot in stored.keys) {
+            cipher.failingOnce += slot
+            val failed = newAccount()
+            assertArrayEquals(slot, paired.caCertificateDer, runBlocking { failed.load() }?.caCertificateDer)
+            assertEquals(slot, AccountState.SecretsUnavailable, failed.state.value)
+            assertEquals(slot, stored, slots.values)
+            assertArrayEquals(slot, paired.caCertificateDer, servers.server?.caCertificateDer)
+            assertEquals(slot, 0, cacheWipes)
+
+            val next = newAccount()
+            assertArrayEquals(slot, paired.caCertificateDer, runBlocking { next.load() }?.caCertificateDer)
+            assertEquals(slot, AccountState.SignedIn(user = null), next.state.value)
+        }
+
+        // Its requests carry both again.
+        val next = newAccount()
+        runBlocking { next.load() }
+        answer(200, SESSION)
+        runBlocking { next.checkSession(server) }
+        val request = mock.takeRequest()
+        assertEquals(CREDENTIAL, request.headers[DEVICE_HEADER])
+        assertEquals(TOKEN, request.headers[SESSION_HEADER])
+    }
+
+    @Test
+    fun `a phone that failed to read its secrets can still be disconnected, which forgets them all`() {
+        signIn()
+        cipher.failingOnce += "device_credential"
+        val failed = newAccount()
+        runBlocking { failed.load() }
+
+        runBlocking { failed.forget(server) }
+
+        assertEquals(AccountState.Unpaired(), failed.state.value)
+        assertNothingKept()
+        assertEquals(emptyMap<String, String>(), slots.values)
+        assertEquals(1, cacheWipes)
+    }
+
+    @Test
+    fun `a credential that will never open unpairs the phone, though the Keystore failed to open the token`() {
+        signIn()
+        slots.values["device_credential"] = "not base64!"
+        cipher.failingOnce += "session_token"
+        val restarted = newAccount()
+
+        assertNull(runBlocking { restarted.load() })
+        assertEquals(AccountState.Unpaired(), restarted.state.value)
+        assertNull(servers.server)
+        assertEquals(emptyMap<String, String>(), slots.values)
+        assertEquals(1, cacheWipes)
     }
 
     @Test

@@ -657,7 +657,8 @@ Everything else stays in the web UI on PCs.
   - **Secrets:**
     - The device credential and the session token are sealed with an AES-256-GCM key in the Android Keystore, with the slot's name as the associated data, so one can't stand in for the other.
     - They are kept in the app's private preferences, which backups leave out (`allowBackup="false"` and the data extraction rules).
-    - A secret that no longer opens, such as after the key was lost, is forgotten, and the phone pairs or signs in again.
+    - A secret that will never open is forgotten, and the phone pairs or signs in again: the key is gone, the tag check fails (a changed byte, or a secret moved to another slot), or what is stored isn't Base64.
+    - Any other Keystore failure may pass, as it does now and then on some budget phones (#69). The phone then keeps everything: the pairing, both secrets and the local cache. Home says that the phone can't read its keys and to restart the app, and «Отключить от сервера» stays, for a failure that doesn't pass.
   - **Requests:** every request carries both, in `X-Motoservice-Device` and `X-Motoservice-Session`.
   - **What the server's answer ends:**
     - `DEVICE_NOT_PAIRED`: the phone forgets the credential, the session token, the pinned server and the local cache, and says that the owner disconnected it.
