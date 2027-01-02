@@ -1,6 +1,8 @@
 package ru.motoservice.crm.account
 
 import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
@@ -26,6 +28,7 @@ import ru.motoservice.crm.server.ServerConnection
 import java.net.InetAddress
 import java.security.KeyStore
 import java.util.UUID
+import javax.crypto.KeyGenerator
 import javax.net.ssl.X509TrustManager
 
 /**
@@ -77,7 +80,7 @@ class AccountDeviceTest {
     fun stop() {
         mock.close()
         forgetAll()
-        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(alias)
+        keyStore().deleteEntry(alias)
     }
 
     @Test
@@ -114,9 +117,91 @@ class AccountDeviceTest {
         assertEquals(AccountState.Unpaired(revoked = true), restarted.state.value)
         assertNull(PairedServerStore(context).load())
         assertEquals(emptyMap<String, Any?>(), context.getSharedPreferences(SECRETS, Context.MODE_PRIVATE).all)
+        // The key went with what it sealed.
+        assertFalse(keyStore().containsAlias(alias))
         assertEquals(1, cacheWipes)
         assertNull(runBlocking { newAccount().load() })
     }
+
+    /**
+     * A key the Keystore no longer seals with goes when the phone is disconnected, so that the next
+     * pairing seals with a new key (#69). A key made only to decrypt stands in for it.
+     */
+    @Test
+    fun disconnectingDeletesAKeyThatNoLongerSealsSoThatThePhonePairsAgain() {
+        val server = pairedServer()
+        replaceKey(KeyProperties.PURPOSE_DECRYPT, KeyProperties.BLOCK_MODE_GCM, KeyProperties.ENCRYPTION_PADDING_NONE)
+        val account = newAccount()
+
+        runBlocking { account.forget(null) }
+
+        assertPairsAgain(account, server)
+    }
+
+    /**
+     * A key the Keystore can neither open nor seal with keeps the phone from reading its secrets at
+     * every start; disconnecting, which Home still offers, deletes it, and the phone pairs again
+     * (#69). A key made for another block mode stands in for it.
+     */
+    @Test
+    fun aPhoneThatCanNeverReadItsSecretsPairsAgainOnceDisconnected() {
+        val server = pairedServer()
+        val bothWays = KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        replaceKey(bothWays, KeyProperties.BLOCK_MODE_CBC, KeyProperties.ENCRYPTION_PADDING_PKCS7)
+        val account = newAccount()
+        runBlocking { account.load() }
+        assertEquals(AccountState.SecretsUnavailable, account.state.value)
+        assertNull(runBlocking { account.load(again = true) })
+
+        runBlocking { account.forget(null) }
+
+        assertPairsAgain(account, server)
+    }
+
+    /** Pairs the phone with the mock server, which it then reaches as the pinned server. */
+    private fun pairedServer(): PairedServer {
+        val server = PairedServer(workshopCa.certificate.encoded, mock.port, listOf(HOST))
+        val connection = ServerConnection(server, clientFor)
+        answer(200, """{"device":$DEVICE,"credential":"$CREDENTIAL"}""")
+        assertEquals(AccountOutcome.Done, runBlocking { newAccount().pair(connection, server, "ABCD-EFGH", "Pixel 7") })
+        mock.takeRequest()
+        return server
+    }
+
+    /** Puts a key made for [purposes], [blockMode] and [padding] in place of the one that sealed the credential. */
+    private fun replaceKey(
+        purposes: Int,
+        blockMode: String,
+        padding: String,
+    ) {
+        keyStore().deleteEntry(alias)
+        KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE).run {
+            init(
+                KeyGenParameterSpec
+                    .Builder(alias, purposes)
+                    .setBlockModes(blockMode)
+                    .setEncryptionPaddings(padding)
+                    .build(),
+            )
+            generateKey()
+        }
+    }
+
+    /** The [account] pairs with the [server] again, and a restart opens the new credential. */
+    private fun assertPairsAgain(
+        account: Account,
+        server: PairedServer,
+    ) {
+        val connection = ServerConnection(server, clientFor)
+        answer(200, """{"device":$DEVICE,"credential":"device-credential-2"}""")
+        assertEquals(AccountOutcome.Done, runBlocking { account.pair(connection, server, "WXYZ-2345", "Pixel 7") })
+        val restarted = newAccount()
+        assertArrayEquals(workshopCa.certificate.encoded, runBlocking { restarted.load() }?.caCertificateDer)
+        assertEquals(AccountState.SignedOut(), restarted.state.value)
+        assertEquals("device-credential-2", DeviceSecrets(PreferenceSlots(context), KeystoreCipher(alias)).credential)
+    }
+
+    private fun keyStore() = KeyStore.getInstance(KEYSTORE).apply { load(null) }
 
     private fun newAccount() =
         Account(
@@ -146,6 +231,7 @@ class AccountDeviceTest {
 
     private companion object {
         const val HOST = "workshop.test"
+        const val KEYSTORE = "AndroidKeyStore"
         const val SECRETS = "device_secrets"
         const val CREDENTIAL = "device-credential-1"
         const val TOKEN = "session-token-1"

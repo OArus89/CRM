@@ -15,7 +15,12 @@ import javax.crypto.spec.GCMParameterSpec
  * useless without a key that never leaves the phone (architecture §7.4; CLAUDE.md, Android app).
  */
 interface SecretCipher {
-    /** [plain], sealed for [slot]: it opens for that slot only, so one secret can't stand in for another. */
+    /**
+     * [plain], sealed for [slot]: it opens for that slot only, so one secret can't stand in for another.
+     *
+     * @throws GeneralSecurityException or a RuntimeException, such as [java.security.ProviderException],
+     *   when the Keystore fails.
+     */
     fun seal(
         plain: ByteArray,
         slot: String,
@@ -24,24 +29,42 @@ interface SecretCipher {
     /**
      * What [seal] sealed for [slot].
      *
-     * @throws GeneralSecurityException when [sealed] isn't that, or the key is gone.
+     * @throws AEADBadTagException when [sealed] isn't that: changed, cut short, or sealed for another
+     *   slot or with another key.
+     * @throws LostKeyException when the key is gone, so nothing it sealed opens again.
+     * @throws GeneralSecurityException or a RuntimeException, such as [java.security.ProviderException],
+     *   when the Keystore fails otherwise, which may pass.
      */
     fun open(
         sealed: ByteArray,
         slot: String,
     ): ByteArray
+
+    /**
+     * Deletes the key, so the next [seal] makes a new one and nothing sealed before opens again.
+     *
+     * @throws GeneralSecurityException or a RuntimeException, such as [java.security.ProviderException],
+     *   when the Keystore can't.
+     */
+    fun deleteKey()
 }
 
+/** The key that sealed the phone's secrets is gone, so nothing it sealed opens again. */
+class LostKeyException(
+    message: String,
+) : GeneralSecurityException(message)
+
 /**
- * AES-256-GCM with a key in the Android Keystore, made on first use. The key needs no user
- * authentication: every request carries the credential, and unlocking with a PIN or a fingerprint
- * comes later (architecture §13).
+ * AES-256-GCM with a key in the Android Keystore under [alias], made on first use. The key needs no
+ * user authentication: every request carries the credential, and unlocking with a PIN or a
+ * fingerprint comes later (architecture §13). [deleteKey] deletes it, so each user of a cipher needs
+ * an alias of its own, such as [ACCOUNT_KEY_ALIAS].
  *
  * What it seals is the 12-byte IV the Keystore chose, then the ciphertext and its tag. The slot's
  * name is the associated data.
  */
 class KeystoreCipher(
-    private val alias: String = DEFAULT_ALIAS,
+    private val alias: String,
 ) : SecretCipher {
     override fun seal(
         plain: ByteArray,
@@ -61,18 +84,20 @@ class KeystoreCipher(
         sealed: ByteArray,
         slot: String,
     ): ByteArray {
-        if (sealed.size <= IV_BYTES) throw AEADBadTagException("Too short to be sealed")
-        val key = existingKey() ?: throw GeneralSecurityException("The key is gone")
+        // Too short to hold an IV and a tag: the Keystore would report it as a failure of its own, not as a bad tag.
+        if (sealed.size < IV_BYTES + TAG_BITS / Byte.SIZE_BITS) throw AEADBadTagException("Too short to be sealed")
+        val key = existingKey() ?: throw LostKeyException("The key is gone")
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, sealed, 0, IV_BYTES))
         cipher.updateAAD(slot.toByteArray(Charsets.UTF_8))
         return cipher.doFinal(sealed, IV_BYTES, sealed.size - IV_BYTES)
     }
 
-    private fun existingKey(): SecretKey? {
-        val keyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
-        return keyStore.getKey(alias, null) as? SecretKey
-    }
+    override fun deleteKey() = keyStore().deleteEntry(alias)
+
+    private fun existingKey(): SecretKey? = keyStore().getKey(alias, null) as? SecretKey
+
+    private fun keyStore(): KeyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
 
     private fun newKey(): SecretKey {
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
@@ -87,12 +112,11 @@ class KeystoreCipher(
         return generator.generateKey()
     }
 
-    companion object {
-        const val DEFAULT_ALIAS = "device_secrets"
-        private const val KEYSTORE = "AndroidKeyStore"
-        private const val TRANSFORMATION = "AES/GCM/NoPadding"
-        private const val IV_BYTES = 12
-        private const val TAG_BITS = 128
-        private const val KEY_BITS = 256
+    private companion object {
+        const val KEYSTORE = "AndroidKeyStore"
+        const val TRANSFORMATION = "AES/GCM/NoPadding"
+        const val IV_BYTES = 12
+        const val TAG_BITS = 128
+        const val KEY_BITS = 256
     }
 }

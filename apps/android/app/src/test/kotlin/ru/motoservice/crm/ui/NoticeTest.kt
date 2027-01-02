@@ -97,6 +97,21 @@ class NoticeTest {
     }
 
     @Test
+    fun `a phone that failed to read its secrets shows Home with its server, to restart or to disconnect`() {
+        val starting = UiState(server = server)
+
+        val unreadable = starting.withAccount(AccountState.SecretsUnavailable)
+
+        assertEquals(Screen.Home, unreadable.screen)
+        assertEquals(AccountState.SecretsUnavailable, unreadable.account)
+        assertSame(server, unreadable.server)
+        assertNull(unreadable.notice)
+        assertNull(unreadable.permissions)
+        // Disconnecting forgets the server.
+        assertNull(unreadable.withAccount(AccountState.Unpaired()).server)
+    }
+
+    @Test
     fun `signing in clears what Home said, and signing out or forgetting the server stays where it is`() {
         val paired =
             UiState(loaded = true, account = AccountState.SignedOut(), server = server, notice = Notice.Text(R.string.pairing_done))

@@ -292,7 +292,7 @@ class AccountTest {
     }
 
     @Test
-    fun `a credential the Keystore can no longer open leaves the phone unpaired`() {
+    fun `a credential whose key is gone leaves the phone unpaired`() {
         signIn()
         cipher.lostKey = true
 
@@ -302,6 +302,176 @@ class AccountTest {
         assertEquals(AccountState.Unpaired(), restarted.state.value)
         assertNull(servers.server)
         assertEquals(emptyMap<String, String>(), slots.values)
+    }
+
+    @Test
+    fun `a Keystore that fails for a moment at a start keeps everything, and the next start reads it`() {
+        signIn()
+        val stored = slots.values.toMap()
+
+        for (slot in stored.keys) {
+            cipher.failingOnce += slot
+            val failed = newAccount()
+            assertArrayEquals(slot, paired.caCertificateDer, runBlocking { failed.load() }?.caCertificateDer)
+            assertEquals(slot, AccountState.SecretsUnavailable, failed.state.value)
+            assertEquals(slot, stored, slots.values)
+            assertArrayEquals(slot, paired.caCertificateDer, servers.server?.caCertificateDer)
+            assertEquals(slot, 0, cacheWipes)
+
+            val next = newAccount()
+            assertArrayEquals(slot, paired.caCertificateDer, runBlocking { next.load() }?.caCertificateDer)
+            assertEquals(slot, AccountState.SignedIn(user = null), next.state.value)
+        }
+
+        // Its requests carry both again.
+        val next = newAccount()
+        runBlocking { next.load() }
+        answer(200, SESSION)
+        runBlocking { next.checkSession(server) }
+        val request = mock.takeRequest()
+        assertEquals(CREDENTIAL, request.headers[DEVICE_HEADER])
+        assertEquals(TOKEN, request.headers[SESSION_HEADER])
+    }
+
+    @Test
+    fun `a runtime error from a restarting keystore daemon at a start keeps everything too, and never crashes the app`() {
+        signIn()
+        val stored = slots.values.toMap()
+        cipher.failure = { daemonRestarting() }
+        cipher.failingOnce += "device_credential"
+        val failed = newAccount()
+
+        assertArrayEquals(paired.caCertificateDer, runBlocking { failed.load() }?.caCertificateDer)
+
+        assertEquals(AccountState.SecretsUnavailable, failed.state.value)
+        assertEquals(stored, slots.values)
+        assertEquals(0, cacheWipes)
+        // Read again once the daemon is back, everything opens.
+        assertArrayEquals(paired.caCertificateDer, runBlocking { failed.load(again = true) }?.caCertificateDer)
+        assertEquals(AccountState.SignedIn(user = null), failed.state.value)
+    }
+
+    @Test
+    fun `a runtime error from the Keystore while pairing or signing in isn't kept, and never crashes the app`() {
+        cipher.sealFailure = { daemonRestarting() }
+        answer(200, PAIRED)
+
+        assertEquals(AccountOutcome.NotKept, runBlocking { account.pair(server, paired, "ABCD-EFGH", "Pixel 7") })
+        assertNothingKept()
+
+        mock.takeRequest()
+        cipher.sealFailure = null
+        pair()
+        cipher.sealFailure = { daemonRestarting() }
+        answer(200, SIGNED_IN)
+        assertEquals(AccountOutcome.NotKept, runBlocking { account.signIn(server, "anna", "secret") })
+        assertNull(secrets.sessionToken)
+        assertEquals(CREDENTIAL, secrets.credential)
+    }
+
+    @Test
+    fun `a runtime error from the Keystore while it deletes the key still disconnects the phone, for good`() {
+        signIn()
+        cipher.deleteFailure = { daemonRestarting() }
+
+        runBlocking { account.forget(null) }
+
+        assertEquals(AccountState.Unpaired(), account.state.value)
+        assertNothingKept()
+        assertEquals(emptyMap<String, String>(), slots.values)
+        assertEquals(1, cacheWipes)
+        assertNull(runBlocking { newAccount().load() })
+    }
+
+    @Test
+    fun `a phone that failed to read its secrets can still be disconnected, which forgets them all`() {
+        signIn()
+        cipher.failingOnce += "device_credential"
+        val failed = newAccount()
+        runBlocking { failed.load() }
+
+        runBlocking { failed.forget(server) }
+
+        assertEquals(AccountState.Unpaired(), failed.state.value)
+        assertNothingKept()
+        assertEquals(emptyMap<String, String>(), slots.values)
+        assertEquals(1, cacheWipes)
+    }
+
+    @Test
+    fun `a retry reads the secrets again once the Keystore works, and the same account is signed in`() {
+        signIn()
+        cipher.failingOnce += "device_credential"
+        val restarted = newAccount()
+        runBlocking { restarted.load() }
+        assertEquals(AccountState.SecretsUnavailable, restarted.state.value)
+
+        assertArrayEquals(paired.caCertificateDer, runBlocking { restarted.load(again = true) }?.caCertificateDer)
+
+        assertEquals(AccountState.SignedIn(user = null), restarted.state.value)
+        assertEquals(0, cacheWipes)
+        answer(200, SESSION)
+        runBlocking { restarted.checkSession(server) }
+        val request = mock.takeRequest()
+        assertEquals(CREDENTIAL, request.headers[DEVICE_HEADER])
+        assertEquals(TOKEN, request.headers[SESSION_HEADER])
+        // Read, it has nothing to read again.
+        assertNull(runBlocking { restarted.load(again = true) })
+    }
+
+    @Test
+    fun `a retry that fails again changes nothing, and one that finds the key gone unpairs the phone`() {
+        signIn()
+        val stored = slots.values.toMap()
+        cipher.failingOnce += "device_credential"
+        val restarted = newAccount()
+        runBlocking { restarted.load() }
+
+        cipher.failingOnce += "device_credential"
+        assertNull(runBlocking { restarted.load(again = true) })
+        assertEquals(AccountState.SecretsUnavailable, restarted.state.value)
+        assertEquals(stored, slots.values)
+
+        cipher.lostKey = true
+        assertNull(runBlocking { restarted.load(again = true) })
+        assertEquals(AccountState.Unpaired(), restarted.state.value)
+        assertNull(servers.server)
+        assertEquals(emptyMap<String, String>(), slots.values)
+        assertEquals(1, cacheWipes)
+    }
+
+    @Test
+    fun `a key the Keystore can't use at all goes when the phone is disconnected, and the next pairing seals with a new one`() {
+        signIn()
+        cipher.brokenKey = true
+        val broken = newAccount()
+        runBlocking { broken.load() }
+        assertEquals(AccountState.SecretsUnavailable, broken.state.value)
+        // Retrying doesn't help.
+        assertNull(runBlocking { broken.load(again = true) })
+
+        runBlocking { broken.forget(null) }
+        answer(200, PAIRED.replace(CREDENTIAL, "device-credential-2"))
+
+        assertEquals(AccountOutcome.Done, runBlocking { broken.pair(server, paired, "WXYZ-2345", "Pixel 7") })
+        assertEquals("device-credential-2", secrets.credential)
+        val restarted = newAccount()
+        assertArrayEquals(paired.caCertificateDer, runBlocking { restarted.load() }?.caCertificateDer)
+        assertEquals(AccountState.SignedOut(), restarted.state.value)
+    }
+
+    @Test
+    fun `a credential that will never open unpairs the phone, though the Keystore failed to open the token`() {
+        signIn()
+        slots.values["device_credential"] = "not base64!"
+        cipher.failingOnce += "session_token"
+        val restarted = newAccount()
+
+        assertNull(runBlocking { restarted.load() })
+        assertEquals(AccountState.Unpaired(), restarted.state.value)
+        assertNull(servers.server)
+        assertEquals(emptyMap<String, String>(), slots.values)
+        assertEquals(1, cacheWipes)
     }
 
     @Test
@@ -377,6 +547,12 @@ class AccountTest {
     }
 
     private fun newAccount() = Account(servers, secrets, wipeCache = { cacheWipes++ }, io = Dispatchers.Unconfined)
+
+    /** What Android's Keystore throws while its daemon restarts and the daemon's binder is null. */
+    private fun daemonRestarting() =
+        NullPointerException(
+            "Attempt to invoke interface method 'android.os.IBinder android.os.IInterface.asBinder()' on a null object reference",
+        )
 
     private fun pair() {
         answer(200, PAIRED)
