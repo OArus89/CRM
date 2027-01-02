@@ -6,9 +6,11 @@ import {
   formatDate,
   formatDateTime,
   formatFileSize,
+  formatInteger,
   formatMoney,
   formatPercent,
   formatQuantity,
+  formatReading,
   formatTime,
   formatUtcOffset,
   plural,
@@ -151,5 +153,38 @@ describe('formatFileSize', () => {
     expect(formatFileSize(12.3 * 1024 * 1024)).toBe(`12${NBSP}МБ`);
     expect(formatFileSize(1.25 * 1024 ** 3)).toBe(`1,3${NBSP}ГБ`);
     expect(formatFileSize(5 * 1024 ** 5)).toBe(`5${NBSP}120${NBSP}ТБ`);
+  });
+});
+
+describe('formatInteger', () => {
+  it('groups the digits', () => {
+    expect(formatInteger(12_345)).toBe(`12${NBSP}345`);
+    expect(formatInteger(999)).toBe('999');
+    expect(formatInteger(0)).toBe('0');
+  });
+
+  it('refuses what is not a whole number', () => {
+    expect(() => formatInteger(1.5)).toThrow(RangeError);
+  });
+});
+
+describe('formatReading', () => {
+  it('shows mileage in whole units of its unit', () => {
+    expect(formatReading(12_345, 'km')).toBe(`12${NBSP}345${NBSP}км`);
+    expect(formatReading(0, 'km')).toBe(`0${NBSP}км`);
+    expect(formatReading(1, 'mi')).toBe(`1${NBSP}миля`);
+    expect(formatReading(3, 'mi')).toBe(`3${NBSP}мили`);
+    expect(formatReading(12_345, 'mi')).toBe(`12${NBSP}345${NBSP}миль`);
+  });
+
+  it('shows engine hours, held in tenths, with their tenth', () => {
+    expect(formatReading(1234, 'h')).toBe(`123,4${NBSP}ч`);
+    expect(formatReading(500, 'h')).toBe(`50,0${NBSP}ч`);
+    expect(formatReading(5, 'h')).toBe(`0,5${NBSP}ч`);
+    expect(formatReading(1_234_567, 'h')).toBe(`123${NBSP}456,7${NBSP}ч`);
+  });
+
+  it('shows a unit it does not know by its code', () => {
+    expect(formatReading(12_345, 'nm')).toBe(`12${NBSP}345 nm`);
   });
 });

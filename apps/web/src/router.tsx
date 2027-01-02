@@ -12,6 +12,13 @@ import { NotFoundPage } from './routes/not-found-page.tsx';
 import { PlaceholderPage } from './routes/placeholder-page.tsx';
 import { RootLayout } from './routes/root-layout.tsx';
 import { SettingsPage } from './routes/settings-page.tsx';
+import {
+  EditVehiclePage,
+  NewVehiclePage,
+  newVehicleSearch,
+} from './vehicles/vehicle-form-pages.tsx';
+import { VehiclePage } from './vehicles/vehicle-page.tsx';
+import { VehiclesPage, vehiclesSearch } from './vehicles/vehicles-page.tsx';
 
 type RouterContext = { queryClient: QueryClient };
 
@@ -55,7 +62,28 @@ const routeTree = rootRoute.addChildren([
     path: '/clients/$clientId/edit',
     component: EditClientPage,
   }),
-  placeholderRoute('/vehicles', ru.app.sections.vehicles),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/vehicles',
+    validateSearch: vehiclesSearch,
+    component: VehiclesPage,
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/vehicles/new',
+    validateSearch: newVehicleSearch,
+    component: NewVehiclePage,
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/vehicles/$vehicleId',
+    component: VehiclePage,
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/vehicles/$vehicleId/edit',
+    component: EditVehiclePage,
+  }),
   placeholderRoute('/inventory', ru.app.sections.inventory),
   placeholderRoute('/sales', ru.app.sections.sales),
   placeholderRoute('/storage', ru.app.sections.storage),
