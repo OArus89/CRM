@@ -29,9 +29,11 @@ declare module 'fastify' {
      */
     servedInSafeMode?: boolean | 'browsers';
     /**
-     * Whether a protected route answers a user who must choose a new password first, such as the
-     * owner a new server makes (architecture §6, First run): only what finishing the setup, or
-     * restoring a backup in its place, needs. The others answer PASSWORD_CHANGE_REQUIRED.
+     * Whether a protected route answers a user who must choose a new password first: one with the
+     * temporary password the owner gave them (docs/modules/users.md), or the owner a new server
+     * makes (architecture §6, First run). Only what choosing one needs: the session, signing out,
+     * changing the password, and finishing the setup or restoring a backup in its place. The others
+     * answer PASSWORD_CHANGE_REQUIRED.
      */
     servedBeforePasswordChange?: boolean;
   }
@@ -134,7 +136,7 @@ export function enforceRouteAccess(
         new ApiError(
           'PASSWORD_CHANGE_REQUIRED',
           403,
-          'Choose a new password first, in place of the default one (POST /setup/finish)',
+          'Choose a password of your own first: in place of a temporary one with POST /auth/change-password, or of the default one of a new server by finishing its setup (POST /setup/finish)',
         ),
       );
       return;

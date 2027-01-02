@@ -10,8 +10,26 @@ export const LOGIN_MAX_LENGTH = 64;
 export const PASSWORD_MIN_LENGTH = 8;
 export const PASSWORD_MAX_LENGTH = 1024;
 
+/**
+ * The longest password the server reads where it checks one rather than sets it: signing in, and
+ * confirming with one's own. Never below PASSWORD_MAX_LENGTH, so that any password an account may
+ * have still opens it, whatever the rule for new ones becomes.
+ */
+export const PASSWORD_READ_MAX_LENGTH = 1024;
+
 /** The longest name of a workshop or a person. */
 export const NAME_MAX_LENGTH = 120;
+
+/**
+ * What a user's status can be (AUTH-003): active, or deactivated, which keeps them from signing in
+ * and keeps every record that names them. The database checks the same (users_status).
+ */
+export const USER_STATUSES = ['active', 'deactivated'] as const;
+
+export type UserStatus = (typeof USER_STATUSES)[number];
+
+/** The most permission sets one user may hold; each holds one at least (docs/modules/users.md). */
+export const USER_PERMISSION_SETS_MAX = 10;
 
 /**
  * The owner a new server makes at its first start (architecture §6, First run), who signs in with

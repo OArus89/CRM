@@ -164,6 +164,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/change-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Changes the caller's own password
+         * @description For any signed-in user, one with a temporary password included: the password as it is and the new one. A wrong current password gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED, counted with those typed to confirm a change to the owners or a restore; the current password again gets SAME_PASSWORD. The user's other sessions end, and this one goes on; no device is unpaired. The answer is the session, which no longer requires a password change. Posts once per Idempotency-Key: a retry after a lost answer gets the session as it is now, whatever the passwords. While the server waits for its setup, the answer is SETUP_REQUIRED: the owner a new server made chooses a password by finishing it (POST /setup/finish). A server in safe mode answers SAFE_MODE.
+         */
+        post: operations["changePassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/scan/resolve": {
         parameters: {
             query?: never;
@@ -261,6 +281,154 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The staff, in name order
+         * @description Every active user, or every deactivated one with deactivated=true, with their permission sets, whether they still have a temporary password, and when they last signed in.
+         */
+        get: operations["listUsers"];
+        put?: never;
+        /**
+         * Adds a user, with a temporary password
+         * @description The user is active, and must choose their own password as they first sign in: until then every route that is neither public nor needed to choose one answers them PASSWORD_CHANGE_REQUIRED. There are no invitations: the owner tells them the login and the temporary password. A login another user has, a deactivated one too, gets LOGIN_TAKEN, and a set that isn't the workshop's PERMISSION_SET_NOT_FOUND; nothing is saved then. Posts once per Idempotency-Key: a retry gets the user the first request added, as they are now, even with another password. Giving the new user the owner preset needs callerPassword, the caller's own: PASSWORD_CONFIRMATION_REQUIRED without it, WRONG_PASSWORD when it is wrong, and RATE_LIMITED after too many wrong ones, which count with those typed to change a password or to confirm a restore.
+         */
+        post: operations["createUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A user's card
+         * @description A deactivated user too, with the sessions they have now. Another workshop's user is NOT_FOUND.
+         */
+        get: operations["getUser"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Changes the fields sent of a user: the name, the login and the permission sets
+         * @description A deactivated user too: renaming one frees their login. The version must be the one the client read, or the answer is CONFLICT. A login another user has gets LOGIN_TAKEN, and a set that isn't the workshop's PERMISSION_SET_NOT_FOUND. Taking the owner preset from the last active user who holds it gets LAST_OWNER. Giving the owner preset, taking it, or changing the login of a user who holds it needs callerPassword, the caller's own: PASSWORD_CONFIRMATION_REQUIRED without it, WRONG_PASSWORD when it is wrong, and RATE_LIMITED after too many wrong ones, which count with those typed to change a password or to confirm a restore. An edit that changes nothing answers the user as they are, with the same version. New sets apply from the user's next request, and a new login is the one to sign in with; their sessions go on.
+         */
+        patch: operations["updateUser"];
+        trace?: never;
+    };
+    "/api/v1/users/{userId}/reset-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Gives a user a new temporary password
+         * @description Every session of the user ends at once, on every device: they sign in with the new password, and must then choose their own. A deactivated user's password can be reset too. The caller's own is OWN_ACCOUNT: they change it with POST /auth/change-password. Resetting the password of a user who holds the owner preset needs callerPassword, the caller's own: PASSWORD_CONFIRMATION_REQUIRED without it, WRONG_PASSWORD when it is wrong, and RATE_LIMITED after too many wrong ones, which count with those typed to change a password or to confirm a restore. The version must be the one the client read, or the answer is CONFLICT; but when the user still has a temporary password and it is the one sent, as when a lost answer is retried, the answer is the user as they are, whatever the version, once any confirmation the reset needs has passed.
+         */
+        post: operations["resetUserPassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/{userId}/deactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Deactivates a user
+         * @description Signing in then fails for them as for a wrong password, every session of theirs ends at once, and the pairing codes they asked for and nobody used expire. Nothing that names them is deleted, and they keep their permission sets, which grant nothing meanwhile. The caller's own account is OWN_ACCOUNT, and the last active user with the owner preset LAST_OWNER. The version must be the one the client read, or the answer is CONFLICT; a deactivated user is answered as they are, whatever the version. Deactivating a user who holds the owner preset needs callerPassword, the caller's own: PASSWORD_CONFIRMATION_REQUIRED without it, WRONG_PASSWORD when it is wrong, and RATE_LIMITED after too many wrong ones, which count with those typed to change a password or to confirm a restore.
+         */
+        post: operations["deactivateUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/{userId}/reactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reactivates a user
+         * @description They sign in with their old password again; their old sessions stay ended. The version must be the one the client read, or the answer is CONFLICT; an active user is answered as they are, whatever the version. Reactivating a user who holds the owner preset needs callerPassword, the caller's own: PASSWORD_CONFIRMATION_REQUIRED without it, WRONG_PASSWORD when it is wrong, and RATE_LIMITED after too many wrong ones, which count with those typed to change a password or to confirm a restore.
+         */
+        post: operations["reactivateUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/{userId}/sessions/{sessionId}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ends one of a user's sessions, and answers their card
+         * @description The session's next request gets UNAUTHENTICATED. Its device stays paired, and anyone may sign in on it again. A session that has ended already is answered with the card as it is; one that isn't the user's is NOT_FOUND. Ending the caller's own session signs them out.
+         */
+        post: operations["endUserSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/permission-sets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The permission sets a user can be given
+         * @description The presets first, in the catalog's order, with the permissions the running release gives each; then the sets the workshop made, by name. Each lists the users who hold it.
+         */
+        get: operations["listPermissionSets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/backups": {
         parameters: {
             query?: never;
@@ -316,7 +484,7 @@ export interface paths {
         put?: never;
         /**
          * Restores a backup
-         * @description Replaces all of the workshop's data with the backup's. The caller confirms with their own password: WRONG_PASSWORD otherwise, and RATE_LIMITED after too many. The server unpacks and checks the backup first, which can take minutes for a large one: BACKUP_DAMAGED when it fails its check, BACKUP_BEFORE_SETUP for one made before the setup, which holds no workshop, BACKUP_TOO_NEW for one a newer version of the server made, whose database this one can't open, and BACKUP_NO_SPACE when the disk has too little room to unpack it. Then it answers, restarts, and restores the backup before it serves again: whatever changed since the backup was made is lost, everyone signs in again, devices revoked and users deactivated since lose their access again, and the device that asked stays paired. GET /backups then says what came of it.
+         * @description Replaces all of the workshop's data with the backup's. The caller confirms with their own password: WRONG_PASSWORD otherwise, and RATE_LIMITED after too many, counted with those typed to change a password or to confirm a change to the owners. The server unpacks and checks the backup first, which can take minutes for a large one: BACKUP_DAMAGED when it fails its check, BACKUP_BEFORE_SETUP for one made before the setup, which holds no workshop, BACKUP_TOO_NEW for one a newer version of the server made, whose database this one can't open, and BACKUP_NO_SPACE when the disk has too little room to unpack it. RESTORE_LEAVES_NO_OWNER refuses a backup that would leave no active user with the owner preset once what changed since carries over, as when every owner it knows has been deactivated since: nothing changes, and a newer backup may do. Then it answers, restarts, and restores the backup before it serves again. Whatever changed since the backup was made is lost, but for who may sign in, and how: devices revoked and users deactivated since lose their access again, passwords and logins changed since carry over, and so do the permission sets, and the permissions of sets, taken away since. The user who asked keeps their status and, of their permission sets, those the backup has, and the device that asked stays paired. Everyone signs in again. GET /backups then says what came of it.
          */
         post: operations["restoreBackup"];
         delete?: never;
@@ -682,6 +850,12 @@ export interface components {
             login: string;
             password: string;
         };
+        ChangePasswordRequestInput: {
+            /** @description The caller's password as it is, such as the temporary one: WRONG_PASSWORD otherwise, and RATE_LIMITED after too many wrong ones */
+            currentPassword: string;
+            /** @description The password to sign in with from now on, of 8 to 1024 characters. The current one again gets SAME_PASSWORD */
+            newPassword: string;
+        };
         RestoreBackupRequestInput: {
             /** @description The caller's own password, which confirms that all data since the backup goes */
             password: string;
@@ -847,6 +1021,44 @@ export interface components {
             backup: string;
             device?: components["schemas"]["SetupRestoreDeviceInput"];
         };
+        CreateUserRequestInput: {
+            /** @description What the user signs in with: letters of any script, digits, and . _ - @, with no spaces; anything else gets VALIDATION_FAILED. The server keeps it in lowercase, and signing in ignores case. No two users of the workshop share one, deactivated ones included: LOGIN_TAKEN */
+            login: string;
+            /** @description How MotoService names the user, on one line, such as Ivan Petrov: in work orders and logs, and beside the login in lists. It needn't be unique */
+            displayName: string;
+            /** @description The permission sets the user holds, as GET /permission-sets lists them: 1 to 10, without repeats, or VALIDATION_FAILED. The user may do whatever any of them allows. An id that names none of the workshop's sets gets PERMISSION_SET_NOT_FOUND */
+            permissionSetIds: string[];
+            /** @description A temporary password, of 8 to 1024 characters: the user signs in with it, and must then choose their own (POST /auth/change-password). No answer carries it */
+            password: string;
+            /** @description The caller's own password, which confirms a change to who the active owners are, or to an owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't need it ignores it, and an empty one counts as none */
+            callerPassword?: string;
+        };
+        UpdateUserRequestInput: {
+            /** @description The version of the user as the client read it: an older one gets CONFLICT */
+            version: number;
+            /** @description How MotoService names the user, on one line, such as Ivan Petrov: in work orders and logs, and beside the login in lists. It needn't be unique */
+            displayName?: string;
+            /** @description What the user signs in with: letters of any script, digits, and . _ - @, with no spaces; anything else gets VALIDATION_FAILED. The server keeps it in lowercase, and signing in ignores case. No two users of the workshop share one, deactivated ones included: LOGIN_TAKEN */
+            login?: string;
+            /** @description The permission sets the user holds, as GET /permission-sets lists them: 1 to 10, without repeats, or VALIDATION_FAILED. The user may do whatever any of them allows. An id that names none of the workshop's sets gets PERMISSION_SET_NOT_FOUND */
+            permissionSetIds?: string[];
+            /** @description The caller's own password, which confirms a change to who the active owners are, or to an owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't need it ignores it, and an empty one counts as none */
+            callerPassword?: string;
+        };
+        ResetPasswordRequestInput: {
+            /** @description The version of the user as the client read it: an older one gets CONFLICT */
+            version: number;
+            /** @description A temporary password, of 8 to 1024 characters: the user signs in with it, and must then choose their own (POST /auth/change-password). No answer carries it */
+            password: string;
+            /** @description The caller's own password, which confirms a change to who the active owners are, or to an owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't need it ignores it, and an empty one counts as none */
+            callerPassword?: string;
+        };
+        UserStatusRequestInput: {
+            /** @description The version of the user as the client read it: an older one gets CONFLICT */
+            version: number;
+            /** @description The caller's own password, which confirms a change to who the active owners are, or to an owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't need it ignores it, and an empty one counts as none */
+            callerPassword?: string;
+        };
         CreateVehicleRequestInput: {
             /** @description The active client the vehicle belongs to */
             clientId: string;
@@ -934,6 +1146,12 @@ export interface components {
             /** @description Why the reading is lower than the one before it, or higher than the one after it: needed then, with readings.lower. A blank one is none: REASON_REQUIRED */
             reason?: string;
         };
+        SessionUser: {
+            id: string;
+            /** @description As the server keeps it: in lowercase */
+            login: string;
+            displayName: string;
+        };
         SessionWorkshop: {
             name: string;
             /** @description The IANA time zone, such as Europe/Moscow, in which a client shows the workshop's times */
@@ -942,35 +1160,25 @@ export interface components {
             currency?: string;
         };
         Session: {
-            user: {
-                id: string;
-                /** @description As the server keeps it: in lowercase */
-                login: string;
-                displayName: string;
-            };
+            user: components["schemas"]["SessionUser"];
             /** @description The workshop signed in to; older servers send none */
             workshop?: components["schemas"]["SessionWorkshop"];
             /** @description Every permission the user holds, such as scan.resolve. A client hides what the user may not do; the server checks it anyway. */
             permissions: string[];
             /** @description When the session ends at the latest, in epoch milliseconds. It also ends after a time unused. */
             expiresAt: number;
-            /** @description Whether the user must choose a new password before anything else: the owner a new server makes with the default password, until they finish the setup (POST /setup/finish). Until then every other route answers PASSWORD_CHANGE_REQUIRED. Older servers send none. */
+            /** @description Whether the user must choose a new password before anything else: a user with the temporary password the owner gave them, as they added them or reset their password, until they choose their own (POST /auth/change-password); or the owner a new server makes with the default password, until they finish the setup (POST /setup/finish). Until then every route that is neither public nor needed to choose one, such as the session and signing out, answers PASSWORD_CHANGE_REQUIRED. Older servers send none. */
             passwordChangeRequired?: boolean;
         };
         SignInResult: {
-            user: {
-                id: string;
-                /** @description As the server keeps it: in lowercase */
-                login: string;
-                displayName: string;
-            };
+            user: components["schemas"]["SessionUser"];
             /** @description The workshop signed in to; older servers send none */
             workshop?: components["schemas"]["SessionWorkshop"];
             /** @description Every permission the user holds, such as scan.resolve. A client hides what the user may not do; the server checks it anyway. */
             permissions: string[];
             /** @description When the session ends at the latest, in epoch milliseconds. It also ends after a time unused. */
             expiresAt: number;
-            /** @description Whether the user must choose a new password before anything else: the owner a new server makes with the default password, until they finish the setup (POST /setup/finish). Until then every other route answers PASSWORD_CHANGE_REQUIRED. Older servers send none. */
+            /** @description Whether the user must choose a new password before anything else: a user with the temporary password the owner gave them, as they added them or reset their password, until they choose their own (POST /auth/change-password); or the owner a new server makes with the default password, until they finish the setup (POST /setup/finish). Until then every route that is neither public nor needed to choose one, such as the session and signing out, answers PASSWORD_CHANGE_REQUIRED. Older servers send none. */
             passwordChangeRequired?: boolean;
             /** @description The session token, for a client that sends its device credential in the X-Motoservice-Device header, as the app does; it sends the token back in X-Motoservice-Session. A browser gets it as a cookie instead. */
             token?: string;
@@ -1101,7 +1309,7 @@ export interface components {
         };
         Error: {
             error: {
-                /** @description A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, PASSWORD_CHANGE_REQUIRED, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, SAFE_MODE, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_EXISTS, WRONG_PASSWORD, POSSIBLE_DUPLICATE, IDEMPOTENCY_KEY_REUSED, CLIENT_NOT_FOUND, CLIENT_ARCHIVED, VEHICLE_ARCHIVED, REASON_REQUIRED, READING_DATE_IN_FUTURE, SERVICE_NAME_TAKEN, SERVICE_ARCHIVED, NOT_IMPLEMENTED, INTERNAL */
+                /** @description A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, PASSWORD_CHANGE_REQUIRED, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, SAFE_MODE, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_EXISTS, WRONG_PASSWORD, PASSWORD_CONFIRMATION_REQUIRED, SAME_PASSWORD, SETUP_REQUIRED, LOGIN_TAKEN, LAST_OWNER, OWN_ACCOUNT, PERMISSION_SET_NOT_FOUND, RESTORE_LEAVES_NO_OWNER, POSSIBLE_DUPLICATE, IDEMPOTENCY_KEY_REUSED, CLIENT_NOT_FOUND, CLIENT_ARCHIVED, VEHICLE_ARCHIVED, REASON_REQUIRED, READING_DATE_IN_FUTURE, SERVICE_NAME_TAKEN, SERVICE_ARCHIVED, NOT_IMPLEMENTED, INTERNAL */
                 code: string;
                 /** @description An English description for developers. Clients never show it as UI text. */
                 message: string;
@@ -1188,22 +1396,108 @@ export interface components {
             backup: components["schemas"]["Backup"];
         };
         SetupResult: {
-            user: {
-                id: string;
-                /** @description As the server keeps it: in lowercase */
-                login: string;
-                displayName: string;
-            };
+            user: components["schemas"]["SessionUser"];
             /** @description The workshop signed in to; older servers send none */
             workshop?: components["schemas"]["SessionWorkshop"];
             /** @description Every permission the user holds, such as scan.resolve. A client hides what the user may not do; the server checks it anyway. */
             permissions: string[];
             /** @description When the session ends at the latest, in epoch milliseconds. It also ends after a time unused. */
             expiresAt: number;
-            /** @description Whether the user must choose a new password before anything else: the owner a new server makes with the default password, until they finish the setup (POST /setup/finish). Until then every other route answers PASSWORD_CHANGE_REQUIRED. Older servers send none. */
+            /** @description Whether the user must choose a new password before anything else: a user with the temporary password the owner gave them, as they added them or reset their password, until they choose their own (POST /auth/change-password); or the owner a new server makes with the default password, until they finish the setup (POST /setup/finish). Until then every route that is neither public nor needed to choose one, such as the session and signing out, answers PASSWORD_CHANGE_REQUIRED. Older servers send none. */
             passwordChangeRequired?: boolean;
             /** @description The owner's recovery code, such as 7KQ4-M2XD-9H3B-0PWE-5RNA. Servers no longer set up with POST /setup, so no answer carries one. */
             recoveryCode: string;
+        };
+        UserPermissionSet: {
+            id: string;
+            /** @description The preset the set is, such as owner, receptionist, mechanic, seller, finance, which a client names from its string catalog; null for a set the workshop made. A client shows a preset it doesn't know as a permission set in general */
+            preset: string | null;
+            /** @description The name of a set the workshop made; null for a preset */
+            name: string | null;
+        };
+        UserSummary: {
+            id: string;
+            /** @description As the server keeps it: in lowercase */
+            login: string;
+            displayName: string;
+            /** @description active or deactivated. A deactivated user can't sign in, and every record that names them keeps doing so. A client treats a status it doesn't know like deactivated */
+            status: string;
+            /** @description The sets the user holds, in the order GET /permission-sets lists them */
+            permissionSets: components["schemas"]["UserPermissionSet"][];
+            /** @description Whether the user still has a temporary password, such as the one the owner gave them, which they must change as they next sign in */
+            mustChangePassword: boolean;
+            /** @description When the user last signed in, in epoch milliseconds: when their newest session began; null until they first sign in */
+            lastSignInAt: number | null;
+            /** @description The version to send back with a change */
+            version: number;
+        };
+        UserSessionDevice: {
+            id: string;
+            /** @description pc or phone */
+            kind: string;
+            /** @description As the devices list names it, such as Chrome · Windows */
+            name: string;
+        };
+        UserSession: {
+            id: string;
+            device: components["schemas"]["UserSessionDevice"];
+            /** @description When the user signed in, in epoch milliseconds */
+            signedInAt: number;
+            /** @description When the session was last used, in epoch milliseconds, to the minute or so */
+            lastSeenAt: number;
+            /** @description Whether it is the session that sent the request */
+            current: boolean;
+        };
+        User: {
+            id: string;
+            /** @description As the server keeps it: in lowercase */
+            login: string;
+            displayName: string;
+            /** @description active or deactivated. A deactivated user can't sign in, and every record that names them keeps doing so. A client treats a status it doesn't know like deactivated */
+            status: string;
+            /** @description The sets the user holds, in the order GET /permission-sets lists them */
+            permissionSets: components["schemas"]["UserPermissionSet"][];
+            /** @description Whether the user still has a temporary password, such as the one the owner gave them, which they must change as they next sign in */
+            mustChangePassword: boolean;
+            /** @description When the user last signed in, in epoch milliseconds: when their newest session began; null until they first sign in */
+            lastSignInAt: number | null;
+            /** @description The version to send back with a change */
+            version: number;
+            /** @description When the user last used MotoService, in epoch milliseconds, to the minute or so; null until they first sign in */
+            lastSeenAt: number | null;
+            /** @description The user's live sessions, the newest first by signedInAt: those not ended, within their time limits */
+            sessions: components["schemas"]["UserSession"][];
+            /** @description When the user was added, in epoch milliseconds */
+            createdAt: number;
+            /** @description When they last changed, in epoch milliseconds */
+            updatedAt: number;
+        };
+        UserList: {
+            /** @description The active users, or the deactivated ones, in name order: a workshop has tens at most, so the list comes whole */
+            users: components["schemas"]["UserSummary"][];
+        };
+        PermissionSetHolder: {
+            id: string;
+            displayName: string;
+            /** @description active or deactivated. A deactivated user can't sign in, and every record that names them keeps doing so. A client treats a status it doesn't know like deactivated */
+            status: string;
+        };
+        PermissionSet: {
+            id: string;
+            /** @description The preset the set is, such as owner, receptionist, mechanic, seller, finance, which a client names from its string catalog; null for a set the workshop made. A client shows a preset it doesn't know as a permission set in general */
+            preset: string | null;
+            /** @description The name of a set the workshop made; null for a preset */
+            name: string | null;
+            /** @description The permission codes the set gives, such as clients.read: a preset's as the running release defines them, so that a release that adds codes extends every holder, and a set the workshop made those it was given that the running release knows */
+            permissions: string[];
+            /** @description The users who hold the set, deactivated ones included, in name order */
+            holders: components["schemas"]["PermissionSetHolder"][];
+            /** @description The version to send back with a change to a set the workshop made */
+            version: number;
+        };
+        PermissionSetList: {
+            /** @description The sets a user can be given: the presets first, in the catalog's order, then those the workshop made, by name */
+            sets: components["schemas"]["PermissionSet"][];
         };
         VehicleReading: {
             id: string;
@@ -1599,6 +1893,42 @@ export interface operations {
             };
         };
     };
+    changePassword: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A new key for each new posting, such as a UUID: 1 to 100 letters, digits, - and _. Send the same key again only to retry the same request, as after a lost answer: the retry gets the first answer, and nothing is posted twice. The same key with another request, or from another device, gets IDEMPOTENCY_KEY_REUSED. */
+                "idempotency-key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangePasswordRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     resolveScan: {
         parameters: {
             query?: never;
@@ -1749,6 +2079,306 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Device"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listUsers: {
+        parameters: {
+            query?: {
+                /** @description true lists the deactivated users alone; false, the default, the active ones */
+                deactivated?: "true" | "false";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserList"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createUser: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A new key for each new posting, such as a UUID: 1 to 100 letters, digits, - and _. Send the same key again only to retry the same request, as after a lost answer: the retry gets the first answer, and nothing is posted twice. The same key with another request, or from another device, gets IDEMPOTENCY_KEY_REUSED. */
+                "idempotency-key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateUserRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateUserRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    resetUserPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResetPasswordRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deactivateUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserStatusRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    reactivateUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserStatusRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    endUserSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                userId: string;
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listPermissionSets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PermissionSetList"];
                 };
             };
             /** @description Default Response */

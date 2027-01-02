@@ -53,3 +53,42 @@ describe('the routes of clients, vehicles and services', () => {
     );
   });
 });
+
+/** The permission each route of users requires: docs/modules/users.md, API. */
+const USERS: readonly (readonly [method: string, url: string, code: string])[] = [
+  ['GET', '/api/v1/users', 'users.manage'],
+  ['POST', '/api/v1/users', 'users.manage'],
+  ['GET', '/api/v1/users/:userId', 'users.manage'],
+  ['PATCH', '/api/v1/users/:userId', 'users.manage'],
+  ['POST', '/api/v1/users/:userId/reset-password', 'users.manage'],
+  ['POST', '/api/v1/users/:userId/deactivate', 'users.manage'],
+  ['POST', '/api/v1/users/:userId/reactivate', 'users.manage'],
+  ['POST', '/api/v1/users/:userId/sessions/:sessionId/end', 'users.manage'],
+  ['GET', '/api/v1/permission-sets', 'users.manage'],
+];
+
+describe('the routes of users', () => {
+  it.each(USERS)('%s %s requires %s, as the module doc says', (method, url, code) => {
+    const route = routes.find((each) => each.method === method && each.url === url);
+
+    expect(route?.access).toEqual({ requires: [code] });
+  });
+
+  it('are all in the table', () => {
+    const modules = routes.filter(
+      ({ method, url }) => method !== 'HEAD' && /^\/api\/v1\/(users|permission-sets)\b/.test(url),
+    );
+
+    expect(modules.map(({ method, url }) => `${method} ${url}`).sort()).toEqual(
+      USERS.map(([method, url]) => `${method} ${url}`).sort(),
+    );
+  });
+
+  it('let any signed-in user change their own password', () => {
+    const route = routes.find(
+      (each) => each.method === 'POST' && each.url === '/api/v1/auth/change-password',
+    );
+
+    expect(route?.access).toEqual({ signedIn: true });
+  });
+});
