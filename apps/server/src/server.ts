@@ -12,6 +12,7 @@ import { readAppRelease } from './app-release.ts';
 import { createBootstrapApp } from './bootstrap.ts';
 import type { HostProfile } from './host/index.ts';
 import { pairingQrText } from './pairing-qr.ts';
+import { withoutQueryStrings } from './request-log.ts';
 import { httpsUrls, pairingHosts, serverNames, siteUrl } from './server-names.ts';
 import { loadTlsMaterial } from './tls-store.ts';
 import { registerWebUi } from './web-ui.ts';
@@ -56,9 +57,11 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
 
   // Known once both servers listen, so that their ports are known (tests take any free ones).
   let pairing: PairingInfo | undefined;
+  // Requests are logged without their query strings, which may hold personal data.
+  const logger = withoutQueryStrings(options.logger);
 
   const api = Fastify({
-    logger: options.logger,
+    logger,
     https: { key: tls.serverKeyPem, cert: tls.serverChainPem },
   });
   await registerApi(api, {
@@ -84,7 +87,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
         httpsUrls: urls,
         appRelease,
       },
-      options.logger,
+      logger,
     );
     await bootstrap.listen({ port: config.bootstrapPort, host });
     const bootstrapPort = (bootstrap.server.address() as AddressInfo).port;

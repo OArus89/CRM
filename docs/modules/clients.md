@@ -47,22 +47,26 @@ A new table, `clients`. R1 has no way to delete a client; archiving hides one. E
 - **Search (CLI-002):** one query string finds a client in either of two ways.
   - **By name:** every word of the query, normalized like `name_key`, is found in `name_key`. So «иванов пётр» finds Пётр Иванов, whatever the words' order.
   - **By phone:** the query has at least 3 digits, and `phone_key` contains them. When they start with 8, a 7 in place of the 8 matches too. So «926123» and «8 926 123» both find +7 926 123-45-67.
+  - **By phone, with letters:** each word of the query with a letter in it must be found in `name_key` as well. So «смирнова 903» finds Анна Смирнова, +7 903 111-22-33, but not Вера Козлова, +7 903 444-55-66. A query of digits alone has no such word.
   - The list is in name order, and paged (see API).
 - **Possible duplicates (CLI-005):**
   - **What counts:** another client, active or archived, with the same `phone_key` or the same `name_key`. An archived one is the likeliest: a client who has come back.
   - **Not an error:** a family may share a phone.
   - **The check route:** the form asks it before saving and shows what it finds. The user opens a match, restores an archived one from its card, or saves anyway. An edit sends it only the name or the phone it changed.
+  - **The check route for an edit:** when `exceptClientId` names a client of the caller's workshop, the route ignores a name or a phone whose key is already that client's, as the save does (see Edits). So a phone the client shares, accepted before and sent again written another way, finds no match. Any other `exceptClientId` only leaves that id out.
   - **The backstop:** a save still checks, inside its transaction. Without `confirmDuplicate: true`, a match there answers 409 `POSSIBLE_DUPLICATE`, with no list, and saves nothing. This covers a match made meanwhile, or a client that skipped the check; the form then asks the check route again.
-  - **Edits:** only the fields an edit changes are checked, so fixing a name doesn't raise again a shared phone the user accepted before.
+  - **Edits:** only the fields an edit changes are checked, so fixing a name doesn't raise again a shared phone the user accepted before. The checks compare keys: a name changed only in case or spacing, or a phone written another way, is no change to them.
 - **Archiving (CLI-001, spec §15 case 6):**
   - An archived client drops out of the default list, search and pickers, so no new document can name it.
   - Its card, vehicles and history stay as they are, and restoring brings it back.
   - Its vehicles aren't archived with it.
-  - An archived client can't be edited: 422 `CLIENT_ARCHIVED`. It is restored first.
+  - An archived client can't be edited: 422 `CLIENT_ARCHIVED`. It must be restored first.
   - Archiving a client that is already archived, or restoring one that is active, answers with the client as it is, whatever its version. So a retry after a lost answer never looks like someone else's change.
 - **Concurrency:** an edit, an archive and a restore each carry the `version` the client read. A mismatch answers 409 `CONFLICT` and overwrites nothing.
+- **An edit that changes nothing:** when each field it sends, as the server would store it, is as stored already, the edit answers with the client as it is: no new `version`, no new `updated_at` and no audit entry. Its `version` must still match.
 - **Retries:**
   - Creating takes an `Idempotency-Key`, through `postOnce` (`packages/db`). The duplicate check runs inside it, after the lookup of the stored result. A 409 rolls back and is never stored, so a retry of a create that went through gets the client, not a warning about itself.
+  - The request `postOnce` compares leaves out `confirmDuplicate`. A create whose answer was lost may be sent again confirmed: the check route finds the client it made, as a duplicate of itself, and the user saves anyway with the same key. That retry gets the client it made, not 422 `IDEMPOTENCY_KEY_REUSED`.
   - `operations` keeps only the new client's id, not the client: a retry answers with the client as it is now. No copy of personal data outlives an edit in `operations`.
   - The web form keeps one key until the server confirms the save or the user changes what was typed.
 - **Audit:**
