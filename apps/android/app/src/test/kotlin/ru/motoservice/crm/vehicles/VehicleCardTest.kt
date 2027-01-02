@@ -60,6 +60,7 @@ class VehicleCardTest {
         assertEquals(1234L, card.vehicle.lastEngineHours?.value)
         assertEquals("Ivan Petrov", card.vehicle.clientName)
         assertEquals("+7 926 123-45-67", card.phone)
+        assertEquals("+7 926 123-45-67", card.dialNumber)
         val vehicleRequest = mock.takeRequest()
         assertEquals("GET", vehicleRequest.method)
         assertEquals("/api/v1/vehicles/v1", vehicleRequest.url.encodedPath)
@@ -82,13 +83,55 @@ class VehicleCardTest {
     }
 
     @Test
-    fun `a client without a phone, or without a digit in it, has none to call`() {
-        listOf("null", "\"\"", "\"no phone\"").forEach { phone ->
+    fun `the session's permissions decide, whatever the server names`() {
+        // A vehicle that names its client, to a user whose session holds no clients.read.
+        mock.answer(200, vehicleJson())
+
+        val card = load(setOf(VEHICLES_READ))
+
+        // The vehicle only: no GET /api/v1/clients/{clientId}.
+        assertEquals(1, mock.requestCount)
+        card as VehicleCardState.Loaded
+        assertNull(card.phone)
+        assertNull(card.dialNumber)
+        assertNull(card.vehicle.clientName)
+    }
+
+    @Test
+    fun `a client without a phone has none to show or call`() {
+        listOf("null", "\"\"", "\"  \"").forEach { phone ->
             mock.answer(200, vehicleJson())
             mock.answer(200, clientJson(phone = phone))
 
             assertNull(phone, (load(setOf(VEHICLES_READ, CLIENTS_READ)) as VehicleCardState.Loaded).phone)
         }
+    }
+
+    @Test
+    fun `a phone with no number in it shows as typed, with nothing to dial`() {
+        mock.answer(200, vehicleJson())
+        mock.answer(200, clientJson(phone = "\"$ASK_THE_WIFE\""))
+
+        val card = load(setOf(VEHICLES_READ, CLIENTS_READ)) as VehicleCardState.Loaded
+
+        assertEquals(ASK_THE_WIFE, card.phone)
+        assertNull(card.dialNumber)
+    }
+
+    @Test
+    fun `dials the number a phone starts with`() {
+        assertEquals("+7 495 123-45-67", leadingNumber("+7 495 123-45-67 $EXTENSION 12"))
+        assertEquals("8 926 111-22-33", leadingNumber("8 926 111-22-33 $OR 8 903 222-33-44"))
+        assertEquals("+7 (926) 123-45-67", leadingNumber("  +7 (926) 123-45-67\n"))
+        assertEquals("8.926.111.22.33", leadingNumber("8.926.111.22.33"))
+        assertNull(leadingNumber(ASK_THE_WIFE))
+        // A number after words isn't the number the phone starts with.
+        assertNull(leadingNumber("$EXTENSION 12"))
+        assertNull(leadingNumber("+"))
+        assertEquals(
+            "+7 495 123-45-67",
+            VehicleCardState.Loaded(fakeVehicle(), "+7 495 123-45-67 $EXTENSION 12").dialNumber,
+        )
     }
 
     @Test
@@ -182,5 +225,11 @@ class VehicleCardTest {
     private companion object {
         const val CREDENTIAL = "device-credential-1"
         const val TOKEN = "session-token-1"
+
+        // Russian as phones are typed in the workshop, escaped: Kotlin files hold no Cyrillic
+        // (scripts/check-cyrillic.mjs). "ext.", "or" and "ask the wife".
+        const val EXTENSION = "\u0434\u043e\u0431."
+        const val OR = "\u0438\u043b\u0438"
+        const val ASK_THE_WIFE = "\u0441\u043f\u0440\u043e\u0441\u0438\u0442\u044c \u0443 \u0436\u0435\u043d\u044b"
     }
 }

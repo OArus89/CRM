@@ -71,6 +71,26 @@ class VehicleCardScreenTest {
         compose.onNodeWithText(context.getString(R.string.vehicle_call)).assertDoesNotExist()
     }
 
+    /** A phone typed as words still shows in its row, with no button that would dial nothing. */
+    @Test
+    fun aPhoneWithNoNumberShowsWithNoCallButton() {
+        show(VehicleCardState.Loaded(HONDA, ASK_THE_WIFE))
+
+        shows(ASK_THE_WIFE)
+        shows(context.getString(R.string.vehicle_phone))
+        compose.onNodeWithText(context.getString(R.string.vehicle_call)).assertDoesNotExist()
+    }
+
+    @Test
+    fun aPhoneWithAnExtensionShowsWholeAndDialsTheNumberItStartsWith() {
+        val typed = "+7 495 123-45-67 $EXTENSION 12"
+        show(VehicleCardState.Loaded(HONDA, typed))
+
+        shows(typed)
+        compose.onNodeWithText(context.getString(R.string.vehicle_call)).performScrollTo().performClick()
+        assertEquals(listOf("+7 495 123-45-67"), called)
+    }
+
     @Test
     fun anArchivedVehicleSaysSo() {
         show(VehicleCardState.Loaded(HONDA.copy(archivedAt = 1_767_225_600_000), PHONE))
@@ -186,6 +206,11 @@ class VehicleCardScreenTest {
 
     private companion object {
         const val PHONE = "+7 926 123-45-67"
+
+        // Russian as phones are typed in the workshop, escaped: Kotlin files hold no Cyrillic
+        // (scripts/check-cyrillic.mjs). "ext." and "ask the wife".
+        const val EXTENSION = "\u0434\u043e\u0431."
+        const val ASK_THE_WIFE = "\u0441\u043f\u0440\u043e\u0441\u0438\u0442\u044c \u0443 \u0436\u0435\u043d\u044b"
 
         val MILEAGE =
             VehicleReading(

@@ -48,6 +48,58 @@ const CODE_39 = new Map<string, string>([
   ['%', elements('00000', '0111')],
 ]);
 
+/**
+ * Code 39's table (ISO/IEC 16388, Table 1), written out as it stands rather than made the way
+ * CODE_39 is: each character's nine elements, a bar first, n narrow and W wide. ZXing's
+ * Code39Reader has the same.
+ */
+const STANDARD_TABLE: Record<string, string> = {
+  '0': 'nnnWWnWnn',
+  '1': 'WnnWnnnnW',
+  '2': 'nnWWnnnnW',
+  '3': 'WnWWnnnnn',
+  '4': 'nnnWWnnnW',
+  '5': 'WnnWWnnnn',
+  '6': 'nnWWWnnnn',
+  '7': 'nnnWnnWnW',
+  '8': 'WnnWnnWnn',
+  '9': 'nnWWnnWnn',
+  A: 'WnnnnWnnW',
+  B: 'nnWnnWnnW',
+  C: 'WnWnnWnnn',
+  D: 'nnnnWWnnW',
+  E: 'WnnnWWnnn',
+  F: 'nnWnWWnnn',
+  G: 'nnnnnWWnW',
+  H: 'WnnnnWWnn',
+  I: 'nnWnnWWnn',
+  J: 'nnnnWWWnn',
+  K: 'WnnnnnnWW',
+  L: 'nnWnnnnWW',
+  M: 'WnWnnnnWn',
+  N: 'nnnnWnnWW',
+  O: 'WnnnWnnWn',
+  P: 'nnWnWnnWn',
+  Q: 'nnnnnnWWW',
+  R: 'WnnnnnWWn',
+  S: 'nnWnnnWWn',
+  T: 'nnnnWnWWn',
+  U: 'WWnnnnnnW',
+  V: 'nWWnnnnnW',
+  W: 'WWWnnnnnn',
+  X: 'nWnnWnnnW',
+  Y: 'WWnnWnnnn',
+  Z: 'nWWnWnnnn',
+  '-': 'nWnnnnWnW',
+  '.': 'WWnnnnWnn',
+  ' ': 'nWWnnnWnn',
+  $: 'nWnWnWnnn',
+  '/': 'nWnWnnnWn',
+  '+': 'nWnnnWnWn',
+  '%': 'nnnWnWnWn',
+  '*': 'nWnnWnWnn',
+};
+
 describe('pairing QR fixtures', () => {
   it.each(format1.cases)('format 1, $name, is what the server writes', ({ input, text }) => {
     expect(pairingQrText(input)).toBe(text);
@@ -85,6 +137,17 @@ describe('VIN label fixture', () => {
     // ISO/IEC 16388, Table 1: * is n W n n W n W n n, and A is W n n n n W n n W.
     const star = [1, 3, 1, 1, 3, 1, 3, 1, 1];
     expect(code39('A', 1, 3)).toEqual([...star, 1, 3, 1, 1, 1, 1, 3, 1, 1, 3, 1, ...star]);
+  });
+
+  it("draws all 44 characters as the standard's table has them", () => {
+    const drawn = Object.fromEntries(
+      [...CODE_39].map(([character, pattern]) => [
+        character,
+        [...pattern].map((element) => (element === '1' ? 'W' : 'n')).join(''),
+      ]),
+    );
+    expect(Object.keys(STANDARD_TABLE)).toHaveLength(44);
+    expect(drawn).toEqual(STANDARD_TABLE);
   });
 
   it('draws each character as five bars and four spaces, three of them wide', () => {

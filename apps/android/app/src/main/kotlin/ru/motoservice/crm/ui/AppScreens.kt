@@ -92,7 +92,7 @@ fun MotoServiceApp(viewModel: AppViewModel) {
             is Screen.ScanResult ->
                 ScanResultScreen(
                     screen,
-                    (state.account as? AccountState.SignedIn)?.permissions,
+                    state.permissions,
                     viewModel.vehicles::open,
                     { viewModel.open(Screen.CodeScanner) },
                     viewModel::goHome,
@@ -215,10 +215,8 @@ private fun ScannerScreen(
 /**
  * What a scanned code resolved to. Vehicles among the matches are listed to open, by the titles the
  * server gave them; other records show their titles. [permissions]: the user's, once the server has
- * said, which decide what a scan that found no vehicle says. Each event is a lambda of its own,
- * as Compose hoists them: an object around them would say no more.
+ * said, which decide what a scan that found no vehicle says.
  */
-@Suppress("LongParameterList")
 @Composable
 internal fun ScanResultScreen(
     screen: Screen.ScanResult,

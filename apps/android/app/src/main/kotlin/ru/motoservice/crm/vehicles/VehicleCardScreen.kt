@@ -39,10 +39,8 @@ private const val MI = "mi"
  * and year, the VIN and plate, the newest readings, and the client with a button to call, for a user
  * who may see clients. It shows only once the server has answered: while loading, or after a
  * failure, there is no card, and a failure offers to try again. [onCall] opens the dialer on a
- * phone, and says whether there was one. Each event is a lambda of its own, as Compose hoists
- * them: an object around them would say no more.
+ * number, and says whether there was a dialer.
  */
-@Suppress("LongParameterList")
 @Composable
 internal fun VehicleCardScreen(
     card: VehicleCardState,
@@ -88,10 +86,11 @@ private fun VehicleDetails(
     Field(R.string.vehicle_mileage, mileageText(vehicle))
     Field(R.string.vehicle_engine_hours, vehicle.lastEngineHours?.let { readingText(it) })
     vehicle.clientName?.let { Field(R.string.vehicle_client, it) }
-    card.phone?.let { phone ->
-        Field(R.string.vehicle_phone, phone)
-        var noDialer by remember(phone) { mutableStateOf(false) }
-        WideButton(R.string.vehicle_call, { noDialer = !onCall(phone) })
+    // The phone as typed, whatever it says; the button only when it starts with a number to dial.
+    card.phone?.let { Field(R.string.vehicle_phone, it) }
+    card.dialNumber?.let { number ->
+        var noDialer by remember(number) { mutableStateOf(false) }
+        WideButton(R.string.vehicle_call, { noDialer = !onCall(number) })
         if (noDialer) {
             Text(
                 stringResource(R.string.vehicle_no_dialer),

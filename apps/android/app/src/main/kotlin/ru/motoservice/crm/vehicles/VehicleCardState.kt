@@ -15,13 +15,16 @@ sealed interface VehicleCardState {
     data object Loading : VehicleCardState
 
     /**
-     * The [vehicle] as the server has it, with its newest readings, and the [phone] to call its
-     * client on: null when the client has none, or the user may not see clients.
+     * The [vehicle] as the server has it, with its newest readings, and its client's [phone] as
+     * typed, which the card shows: null when the client has none, or the user may not see clients.
      */
     data class Loaded(
         val vehicle: Vehicle,
         val phone: String?,
-    ) : VehicleCardState
+    ) : VehicleCardState {
+        /** What the call button dials: the number [phone] starts with; null when there is none to dial. */
+        val dialNumber: String? get() = phone?.let(::leadingNumber)
+    }
 
     /** The user signed in may not see vehicles (vehicles.read). */
     data object Forbidden : VehicleCardState
@@ -54,7 +57,7 @@ suspend fun loadVehicleCard(
         // The server names the client only to a user with clients.read, who may see its phone too.
         val mayCall = vehicle.clientName != null && (permissions == null || CLIENTS_READ in permissions)
         val phone = if (mayCall) clientPhone(account, connection, vehicle.clientId) else null
-        VehicleCardState.Loaded(vehicle, dialablePhone(phone))
+        VehicleCardState.Loaded(vehicle, phone?.trim()?.takeIf { it.isNotEmpty() }).seenWith(permissions)
     } catch (error: ApiException) {
         // A revoked phone or an ended session takes the person Home, which says why.
         if (error.code == ApiException.FORBIDDEN) VehicleCardState.Forbidden else VehicleCardState.Failed(error.code)
@@ -76,10 +79,25 @@ private suspend fun clientPhone(
     }
 
 /**
- * The [phone] to call, as typed: the dialer shows it to the person, who calls from there. Null
- * when there is no digit in it to dial.
+ * The card as a user with [permissions] may see it, once the server has said: without clients.read,
+ * no client's name and no phone.
  */
-fun dialablePhone(phone: String?): String? = phone?.trim()?.takeIf { text -> text.any { it in '0'..'9' } }
+fun VehicleCardState.seenWith(permissions: Set<String>?): VehicleCardState =
+    if (this is VehicleCardState.Loaded && permissions != null && CLIENTS_READ !in permissions) {
+        VehicleCardState.Loaded(vehicle.copy(clientName = null), phone = null)
+    } else {
+        this
+    }
+
+/**
+ * The number that [phone] starts with, for the dialer, where the person calls from: a phone typed
+ * with an extension after it, or with a second number, dials the first number. Null when [phone]
+ * starts with no number.
+ */
+fun leadingNumber(phone: String): String? = LEADING_NUMBER.find(phone.trim())?.value
+
+/** A number to dial: an optional plus, then digits, spaces, brackets, hyphens and dots, up to a last digit. */
+private val LEADING_NUMBER = Regex("""^\+?[\d\s()\-.]*\d""")
 
 /** The name of a vehicle [category], as the server codes it: one the app doesn't know is named as other (docs/modules/vehicles.md). */
 @StringRes

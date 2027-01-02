@@ -1,4 +1,9 @@
 # Overrides on top of detekt's default configuration (buildUponDefaultConfig).
+complexity:
+  LongParameterList:
+    # A composable takes each of its events as a lambda of its own, as Compose hoists them.
+    ignoreAnnotated: ['Composable']
+
 naming:
   FunctionNaming:
     # Composable functions are nouns in PascalCase.

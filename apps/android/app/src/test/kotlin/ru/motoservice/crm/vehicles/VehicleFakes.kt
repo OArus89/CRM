@@ -1,7 +1,9 @@
 package ru.motoservice.crm.vehicles
 
+import kotlinx.serialization.json.Json
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import ru.motoservice.crm.api.generated.Vehicle
 
 /**
  * A vehicle as GET /api/v1/vehicles/{vehicleId} answers: synthetic, with the VIN
@@ -19,6 +21,12 @@ fun vehicleJson(
     """"lastEngineHours":{"id":"r2","type":"engine_hours","value":1234,"unit":"h","takenOn":"2026-12-01","reason":null,""" +
     """"authorId":"u1","authorName":"Anna Petrova","createdAt":2},""" +
     """"hasMileageReadings":true,"archivedAt":$archivedAt,"version":3,"createdAt":1,"updatedAt":2}"""
+
+/** The vehicle of [vehicleJson], as the app reads it. */
+fun fakeVehicle(
+    id: String = "v1",
+    clientName: String? = "Ivan Petrov",
+): Vehicle = Json.decodeFromString(Vehicle.serializer(), vehicleJson(id, clientName))
 
 /** A client as GET /api/v1/clients/{clientId} answers, with [phone] as JSON: synthetic. */
 fun clientJson(phone: String) =
