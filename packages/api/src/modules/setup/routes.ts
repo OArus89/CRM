@@ -95,7 +95,7 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
       operationId: 'finishSetup',
       summary: 'Finishes the setup: the owner chooses a password, and names the workshop',
       description:
-        "For the owner a new server made, signed in as admin with the password admin: the new password, in place of that one, and the workshop's name and time zone, the owner's name and the login they keep. The owner stays signed in on this PC, and their other sessions end, since the default password opened them. Once the setup is finished, the answer is ALREADY_SET_UP, also to a user with a temporary password the owner gave them, who changes it with POST /auth/change-password. A login another user has gets CONFLICT. While a backup is being restored in place of the setup (POST /setup/restore), or another request finishes it, the answer is SETUP_IN_PROGRESS. A server in safe mode answers SAFE_MODE: it only restores a backup.",
+        "For the owner a new server made, signed in as admin with the password admin: the new password, in place of that one, and the workshop's name and time zone, the owner's name and the login they keep. The owner stays signed in on this PC, and their other sessions end, since the default password opened them. Once the setup is finished, the answer is ALREADY_SET_UP, also to a user with a temporary password the owner gave them, who changes it with POST /auth/change-password. Before then, a user who may not manage users (users.manage), who is no owner, gets FORBIDDEN. A login another user has gets CONFLICT. While a backup is being restored in place of the setup (POST /setup/restore), or another request finishes it, the answer is SETUP_IN_PROGRESS. A server in safe mode answers SAFE_MODE: it only restores a backup.",
       tags: ['setup'],
       body: setupFinishRequest,
       response: { 200: session, default: errorResponse },
@@ -142,6 +142,9 @@ export const setupRoutes: FastifyPluginAsyncZod<ApiContext> = (
         finishing = false;
       }
       if (result.kind === 'already-set-up') throw alreadySetUp();
+      if (result.kind === 'forbidden') {
+        throw new ApiError('FORBIDDEN', 403, 'Missing permission: users.manage');
+      }
       if (result.kind === 'login-taken') {
         throw new ApiError('CONFLICT', 409, 'Another user signs in with that login');
       }

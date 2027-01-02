@@ -148,13 +148,16 @@ export type FinishedSetup =
   | { readonly kind: 'finished'; readonly caller: Caller }
   /** The setup is done, or the caller isn't the owner who must choose a password. */
   | { readonly kind: 'already-set-up' }
+  /** The caller may not manage users, as the owner the server made may: no owner at all. */
+  | { readonly kind: 'forbidden' }
   | { readonly kind: 'login-taken' };
 
 /**
  * Finishes the setup (AUTH-005, architecture §6, First run), in one transaction: CALLER, the owner
  * the server made, chooses their password, and names the workshop, its time zone and themselves,
  * and their login. Their other sessions end, since the default password opened them; the one they
- * finish it in goes on.
+ * finish it in goes on. A caller who may not manage users, such as a user with a temporary
+ * password the owner gave them, is no owner, and finishes nothing.
  */
 export async function finishSetup(
   db: Sqlite,
@@ -175,6 +178,7 @@ export async function finishSetup(
     if (setupStage(db) === 'done' || owner?.mustChangePassword !== true) {
       return { kind: 'already-set-up' };
     }
+    if (!caller.permissions.has('users.manage')) return { kind: 'forbidden' };
     const taken = orm
       .select({ id: users.id })
       .from(users)

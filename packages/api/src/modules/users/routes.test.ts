@@ -79,6 +79,12 @@ async function person(user: TestUser): Promise<Person> {
   return { id, ...signedIn(id) };
 }
 
+/** The user USER_ID signed in on DEVICE, another user's, as on a shared PC. */
+function sharing(device: TestDevice, userId: string) {
+  const token = openSession(db, { workshopId, userId, deviceId: device.id, at: api.clock.now });
+  return { headers: credentialHeaders(device, token) };
+}
+
 /** A new session of the user USER_ID, on a new device of KIND and NAME, begun now. */
 function signedIn(userId: string, kind: 'pc' | 'phone' = 'pc', name?: string) {
   const device = addDevice(db, workshopId, { kind, ...(name !== undefined && { name }) });
@@ -1065,6 +1071,20 @@ describe("changing one's own password", () => {
     ]);
   });
 
+  it("takes the key as the user's: another user's request with it on the same PC is no retry", async () => {
+    const mechanic = await person({ login: 'mechanic', presets: ['mechanic'] });
+    const onMechanicsPc = sharing(mechanic.device, owner.id);
+    const key = newKey();
+    expect((await changeOwn(mechanic, TEST_PASSWORD, NEW_PASSWORD, key)).statusCode).toBe(200);
+
+    const reused = await changeOwn(onMechanicsPc, TEST_PASSWORD, 'Another password 2027', key);
+
+    expect(status(reused)).toEqual([422, 'IDEMPOTENCY_KEY_REUSED']);
+    expect(row(owner.id).version).toBe(1);
+    expect(await verifyPassword(TEST_PASSWORD, row(owner.id).passwordHash)).toBe(true);
+    expect(auditOf(owner.id)).toEqual([]);
+  });
+
   it('clears a temporary password, and records that it was one', async () => {
     const mechanic = await person({
       login: 'mechanic',
@@ -1148,16 +1168,9 @@ describe('the one limit on wrong passwords (AC 4)', () => {
     expect(card(await give(elsewhere, TEST_PASSWORD)).version).toBe(2);
   });
 
-  it('counts them for the device too, whoever is signed in on it', async () => {
+  it("leaves the owner's confirmations on a shared PC working, whatever another user gets wrong there", async () => {
     const mechanic = await person({ login: 'mechanic', presets: ['mechanic'] });
-    // The mechanic signs in on the owner's PC.
-    const token = openSession(db, {
-      workshopId,
-      userId: mechanic.id,
-      deviceId: owner.device.id,
-      at: api.clock.now,
-    });
-    const onOwnersPc = { headers: credentialHeaders(owner.device, token) };
+    const onOwnersPc = sharing(owner.device, mechanic.id);
     for (let i = 0; i < 5; i += 1) {
       expect(status(await changeOwn(onOwnersPc, 'not mine', NEW_PASSWORD))).toEqual([
         403,
@@ -1165,7 +1178,8 @@ describe('the one limit on wrong passwords (AC 4)', () => {
       ]);
     }
 
-    expect(status(await changeOwn(owner, TEST_PASSWORD, NEW_PASSWORD))).toEqual([
+    // The mechanic waits, wherever they are signed in.
+    expect(status(await changeOwn(onOwnersPc, TEST_PASSWORD, NEW_PASSWORD))).toEqual([
       429,
       'RATE_LIMITED',
     ]);
@@ -1173,6 +1187,35 @@ describe('the one limit on wrong passwords (AC 4)', () => {
       429,
       'RATE_LIMITED',
     ]);
+    // The owner, on that PC, confirms as before.
+    const clerk = await addUser(db, workshopId, { login: 'clerk', presets: ['receptionist'] });
+    const given = await edit(clerk, {
+      version: 1,
+      permissionSetIds: [sets.owner],
+      callerPassword: TEST_PASSWORD,
+    });
+    expect(card(given).version).toBe(2);
+  });
+
+  it('stops a device after twenty wrong passwords, whoever typed them there', async () => {
+    const sharers = [];
+    for (const login of ['one', 'two', 'three', 'four']) {
+      const mechanic = await person({ login: `mechanic.${login}`, presets: ['mechanic'] });
+      sharers.push(sharing(owner.device, mechanic.id));
+    }
+    for (const sharer of sharers) {
+      for (let i = 0; i < 5; i += 1) {
+        expect(status(await changeOwn(sharer, 'not mine', NEW_PASSWORD))).toEqual([
+          403,
+          'WRONG_PASSWORD',
+        ]);
+      }
+    }
+
+    // The owner, who got none wrong, waits on that PC, and nowhere else.
+    const limited = await changeOwn(owner, TEST_PASSWORD, NEW_PASSWORD);
+    expect(status(limited)).toEqual([429, 'RATE_LIMITED']);
+    expect(limited.headers['retry-after']).toBe('900');
     const ownerElsewhere = signedIn(owner.id);
     expect((await changeOwn(ownerElsewhere, TEST_PASSWORD, NEW_PASSWORD)).statusCode).toBe(200);
   });

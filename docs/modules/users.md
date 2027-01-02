@@ -84,11 +84,11 @@ No new table or column.
   - The session says `passwordChangeRequired`.
 - **Changing one's own password** (`POST /api/v1/auth/change-password`) takes the current password and the new one.
   - **A wrong current password** answers 403 `WRONG_PASSWORD`.
-  - **One limit** covers every check of a signed-in user's own password: changing it, decision 4's confirmation and a restore's confirmation. Five wrong in 15 minutes, per user and per device, answer 429 `RATE_LIMITED` with `Retry-After`. The backups' throttle moves to the platform.
+  - **One limit** covers every check of a signed-in user's own password: changing it, decision 4's confirmation and a restore's confirmation. Five wrong in 15 minutes for the user, or twenty for the device, whoever types them there, answer 429 `RATE_LIMITED` with `Retry-After`. So a user's wrong tries on a shared PC never stop the owner confirming there, while the device's count still caps what all its users try. The backups' throttle moves to the platform.
   - **A new password equal to the current one** answers 422 `SAME_PASSWORD`, so a temporary password can't stay.
   - **What it does:** it keeps the new hash, clears `must_change_password` and raises the user's `version`. The user's other sessions end, and the one that asked goes on, as when the owner finishes the setup. Unlike the setup's finish, it unpairs no device. The answer is the session.
   - **A retry after a lost answer:** the change takes an `Idempotency-Key`, through `postOnce` (operation `change_password`).
-    - The request it compares leaves out both passwords, and `operations` keeps only the user's id.
+    - The request it compares is the user's id, without either password, and `operations` keeps only that id. So the same key sent by another user signed in on the device, as on a shared PC, answers 422 `IDEMPOTENCY_KEY_REUSED`, never a retry's session.
     - The key is looked up before the current password is checked, so a retry of a change that went through answers the session as it is now.
     - Otherwise the current password is checked as usual: one that no longer matches answers 403 `WRONG_PASSWORD` and counts.
     - Inside the transaction the server also checks that the stored hash is still the one it verified, as sign-in does.
@@ -224,9 +224,9 @@ No new table or column.
   - the sets taken away since. A set the user no longer holds there is taken from them, and a code removed from a set since is removed again. Nothing is ever gained.
 - **A damaged hash:** a hash that isn't a well-formed `scrypt$N$r$p$salt$key` is skipped; that user keeps the backup's.
 - **The audit log** records each change with no author, as going back records `user.deactivated`: `user.password_carried_over`, `user.updated` for a login, `user.permission_sets_changed` and `permission_set.updated`. The deactivations keep the author the finish gives them since R0: for a restore, the user who asked.
-- **Where nothing carries over:** a replaced database the finish can't read, as in safe mode; one of another workshop ("both databases know" means the same user id in the same `workshops.id`); and going back by hand to a release before this module. The backup's passwords and sets then stand, and the latest-restore notice says so, except after going back to such a release, whose finish knows nothing of it.
+- **Where nothing carries over:** a replaced database the finish can't read, as a damaged one in safe mode may be; one whose accounts alone can't be read, as a table a newer version changed or a damaged page may leave them, whose devices revoked and users deactivated since still lose their access; one of another workshop ("both databases know" means the same user id in the same `workshops.id`); a carry-over that fails, which the finish undoes before it goes on as it did before this module; and going back by hand to a release before this module. The backup's passwords and sets then stand, the server's log says why, and the latest-restore notice says so, except after going back to such a release, whose finish knows nothing of it.
 - **The requester keeps their access:** as the requesting device stays paired, the user who asked for the restore keeps, when the backup knows them, their current status and, of their current sets, those the backup has (`user.carried_over` in the audit log).
-- **Never without an owner (decision 5):** when the restore is requested, the server works out the carry-over against the current database.
+- **Never without an owner (decision 5):** when the restore is requested, the server works out the carry-over against the current database; in safe mode, against the damaged one, as the finish will read it. One that can't be read passes nothing on, and the restore goes ahead.
   - If no active user with the owner preset would remain, it answers 409 `RESTORE_LEAVES_NO_OWNER` and nothing changes; the user should choose a newer backup.
   - If a change made between the request and the restart would still leave none, the restored data's owners stay active, with the owner preset, the audit log records it (`user.owner_kept`), and the latest-restore notice says so.
 - **Going back:** no migration changes what it reads. An older version reads the newer database's `users` and sets as they are. Going back by hand can't be refused, so when its carry-over would leave no owner, the restored data's owners stay active, as above.
@@ -493,7 +493,7 @@ The owner's codes, `devices.manage`, `backups.manage`, `backups.restore` and `us
    - A temporary password of 7 characters answers 400 `VALIDATION_FAILED`.
    - Changing a password to the same one answers 422 `SAME_PASSWORD`.
    - A wrong current password answers 403 `WRONG_PASSWORD`.
-   - Wrong passwords count together, whether typed to change one's own, to confirm under decision 4 or to confirm a restore: the sixth in 15 minutes, for the user or the device, answers 429 `RATE_LIMITED` with `Retry-After`.
+   - Wrong passwords count together, whether typed to change one's own, to confirm under decision 4 or to confirm a restore: the sixth in 15 minutes for the user, or the twenty-first for the device, whoever types them, answers 429 `RATE_LIMITED` with `Retry-After`. A mechanic's five wrong tries on the owner's PC leave the owner's confirmation working there.
 5. **A retried create:** Given a create that timed out on the client's side, when it is sent again with the same `Idempotency-Key`, even with another password, then one user exists, and the second answer is that user. `operations` holds its id, and nothing computed from the password.
 6. **Deactivation ends sessions:**
    - Given a mechanic signed in on a phone and a PC, with a reading they entered, when the owner deactivates them, then the next request of each device answers 401 `UNAUTHENTICATED`, and their sessions have `ended_at`.
@@ -530,7 +530,7 @@ The owner's codes, `devices.manage`, `backups.manage`, `backups.restore` and `us
     - Given a backup whose only owner was deactivated since, by an owner added after it, the restore is refused with 409 `RESTORE_LEAVES_NO_OWNER`, and nothing changes.
     - The requester, when the backup knows them, keeps their status and, of their sets, those the backup has, with `user.carried_over` in the audit log.
     - A malformed hash in the replaced database is skipped, and that user keeps the backup's.
-    - Restored in safe mode, the backup's passwords and sets stand, and the latest-restore notice says so.
+    - Restored in safe mode, over a damaged database that can't be read, the backup's passwords and sets stand, and the latest-restore notice says so. Over one that still can, the restore is checked and finished against it, as any other: given the scenario above, it is refused with 409 `RESTORE_LEAVES_NO_OWNER`.
 19. **The audit log:** no entry of this module holds a password, a hash, a login or a display name.
 20. **Permission matrix:** every route of this module, for every preset, an unpaired device and a signed-out one. Only the owner preset reaches the users and sets routes. Every signed-in user, one with a temporary password included, reaches `POST /api/v1/auth/change-password`.
 21. **Another workshop:** Given a user and a set of another workshop in the database, then every route naming the user in its path answers 404 `NOT_FOUND`, and neither is ever listed. An edit naming the set answers 422 `PERMISSION_SET_NOT_FOUND`.

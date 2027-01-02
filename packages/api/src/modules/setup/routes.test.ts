@@ -38,6 +38,7 @@ import {
   signedInAs,
   signedInAsDefaultOwner,
   TEST_NOW,
+  TEST_PASSWORD,
   type FreshTestApi,
 } from '../../testing.ts';
 import { createDefaultSetup, DEFAULT_OWNER_NAME, DEFAULT_WORKSHOP, isSetUp } from './set-up.ts';
@@ -258,6 +259,26 @@ describe('POST /api/v1/setup/finish', () => {
 
     expect([again.statusCode, errorCode(again)]).toEqual([409, 'ALREADY_SET_UP']);
     expect([inUse.statusCode, errorCode(inUse)]).toEqual([409, 'ALREADY_SET_UP']);
+  });
+
+  it('is refused to a user who may not manage users, though they have a temporary password', async () => {
+    const api = await freshApi();
+    // No route adds one before the setup is done, but a database may hold one.
+    const { id: workshopId } = api.db.prepare('SELECT id FROM workshops').get() as { id: string };
+    await addUser(api.db, workshopId, {
+      login: 'mechanic',
+      presets: ['mechanic'],
+      mustChangePassword: true,
+    });
+    const signedIn = await signIn(api, 'mechanic', TEST_PASSWORD);
+    expect(signedIn.statusCode).toBe(200);
+    const before = everything(api);
+
+    const response = await finish(api, cookieHeaderOf(signedIn));
+
+    expect([response.statusCode, errorCode(response)]).toEqual([403, 'FORBIDDEN']);
+    expect(await setupNeeded(api)).toBe(true);
+    expect(everything(api)).toBe(before);
   });
 
   it('checks the time zone, the login and the password, and changes nothing otherwise', async () => {

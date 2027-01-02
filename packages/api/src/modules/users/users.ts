@@ -1002,7 +1002,8 @@ export function endUserSession(
 
 /**
  * Changes CALLER's own password, once per Idempotency-Key KEY (change_password): the request
- * compared leaves out both passwords, and only the user's id is kept. The key is looked up first,
+ * compared is the user's id alone, without either password, and only that id is kept. The key is
+ * looked up first,
  * so that a retry of a change that went through answers the session as it is now; otherwise the
  * current password is checked against the one limit, and must still be the stored one inside the
  * transaction. The new one clears the temporary password, and every other session of the user
@@ -1025,7 +1026,9 @@ export async function changeOwnPassword(
       key,
       deviceId: caller.device.id,
       operation: 'change_password',
-      request: {},
+      // Whose password, and never the passwords: the same key from another user signed in on the
+      // device is another request, IDEMPOTENCY_KEY_REUSED, and never a retry that changed nothing.
+      request: { userId: caller.user.id },
       now,
     };
     if (postedResult(db, posting) !== undefined) return sessionOf(db, caller);

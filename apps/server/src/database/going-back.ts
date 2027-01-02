@@ -28,6 +28,11 @@ export async function finishGoingBackAtStart(options: {
       replaced: change.copy,
       at: change.at,
       carryOver: () => carryOverFrom(path.join(options.dataDir, change.copy), options.log),
+      carryOverFailed: (error) => {
+        options.log.warn(
+          `The staff's accounts couldn't be carried over from ${change.copy}, the database going back replaced, so their passwords, logins and permission sets stay as the copy put back gives them, while devices revoked and users deactivated since it was made stay so: ${messageOf(error)}`,
+        );
+      },
     });
     if (outcome === 'owners-kept') {
       options.log.warn(
@@ -50,20 +55,29 @@ function isGoingBackOf(version: string, change: DatabaseChange): boolean {
 /**
  * What the database in FILE, the copy of the one going back replaced, passes on. A copy that can't
  * be read, such as one a newer version changed past what this one knows, passes on nothing, as a
- * replaced database that can't be read after a restore, and the server says so.
+ * replaced database that can't be read after a restore, and the server says so. One whose staff's
+ * accounts alone can't be read still passes on the rest.
  */
 function carryOverFrom(file: string, log: Log): GoingBackCarryOver {
   try {
     const db = openDatabaseToRead(file);
     try {
-      return carryOverOfGoingBack(db);
+      return carryOverOfGoingBack(db, (error) => {
+        log.warn(
+          `The staff's accounts in ${file}, the database going back replaced, can't be read, so their passwords, logins and permission sets stay as the copy put back gives them, while devices revoked and users deactivated since it was made stay so, and devices paired since stay paired: ${messageOf(error)}`,
+        );
+      });
     } finally {
       db.close();
     }
   } catch (error) {
     log.warn(
-      `${file}, the database going back replaced, can't be read, so devices revoked and users deactivated since the copy put back was made keep what that copy gives them, as do the staff's passwords, logins and permission sets, and devices paired since pair again: ${error instanceof Error ? error.message : String(error)}`,
+      `${file}, the database going back replaced, can't be read, so devices revoked and users deactivated since the copy put back was made keep what that copy gives them, as do the staff's passwords, logins and permission sets, and devices paired since pair again: ${messageOf(error)}`,
     );
     return { revokedDevices: [], deactivatedUsers: [], accounts: null, pairedDevices: [] };
   }
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

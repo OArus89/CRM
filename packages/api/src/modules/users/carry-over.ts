@@ -145,6 +145,11 @@ export interface CarryOverPlan {
   /** The sets whose codes it changes. */
   readonly sets: readonly PlannedSet[];
   readonly outcome: CarryOverOutcome;
+  /**
+   * Whether what carries over leaves an active user with the owner preset by itself, before the
+   * restored data's owners are kept (decision 5): a restore asked for is refused when it doesn't.
+   */
+  readonly ownerRemains: boolean;
 }
 
 /**
@@ -201,11 +206,13 @@ export function planCarryOver(
   const outcome = accounts === undefined ? 'not-carried-over' : 'carried-over';
 
   const ownerSet = restored.sets.find((set) => set.preset === 'owner')?.id;
-  if (ownerSet === undefined) return { users, sets, outcome };
+  if (ownerSet === undefined) return { users, sets, outcome, ownerRemains: false };
   const isOwner = (user: { readonly active: boolean; readonly setIds: readonly string[] }) =>
     user.active && user.setIds.includes(ownerSet);
-  if (users.some(isOwner) || !users.some((user) => isOwner(user.before))) {
-    return { users, sets, outcome };
+  if (users.some(isOwner)) return { users, sets, outcome, ownerRemains: true };
+  // Data with no owner of its own has none to keep.
+  if (!users.some((user) => isOwner(user.before))) {
+    return { users, sets, outcome, ownerRemains: false };
   }
   return {
     users: users.map((user) =>
@@ -220,6 +227,7 @@ export function planCarryOver(
     ),
     sets,
     outcome: 'owners-kept',
+    ownerRemains: false,
   };
 }
 

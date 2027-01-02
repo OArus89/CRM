@@ -73,6 +73,11 @@ afterEach(() => {
   logs = [];
 });
 
+/** What no test expects to fail: it fails the test. */
+function unexpected(error: unknown): never {
+  throw error;
+}
+
 function temporaryDirectory(): string {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'motoservice-database-'));
   directories.push(dir);
@@ -1008,13 +1013,14 @@ describe('finishing going back by hand', { timeout: 30_000 }, () => {
     // The start that carries it out migrates the backup, then finishes the restore in it.
     const restored = await startReal(dataDir, NEWER, { current: NEWER });
     const replacedDatabase = openDatabaseToRead(path.join(replaced, DATABASE_FILE));
-    const carryOver = carryOverOf(replacedDatabase, null);
+    const carryOver = carryOverOf(replacedDatabase, null, unexpected);
     replacedDatabase.close();
     finishRestore(restored, {
       backup: 'motoservice-2026-12-30T00-00-00.000Z.tar.gz',
       restoredAt: RESTORED_AT,
       requestedBy: null,
-      carryOver,
+      carryOver: () => carryOver,
+      carryOverFailed: unexpected,
     });
     expect(restored.prepare('SELECT ended_at FROM sessions').all()).toEqual([
       { ended_at: RESTORED_AT },

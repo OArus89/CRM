@@ -1,4 +1,10 @@
-import { closeDatabase, openDatabase, type Sqlite } from '@motoservice/db';
+import {
+  closeDatabase,
+  openDatabase,
+  recordAudit,
+  transaction,
+  type Sqlite,
+} from '@motoservice/db';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,6 +21,7 @@ import {
   TEST_NOW,
   TEST_PASSWORD,
 } from '../../testing.ts';
+import type { CarryOver } from '../../options.ts';
 import {
   carryOverOf,
   carryOverOfGoingBack,
@@ -42,14 +49,30 @@ afterEach(() => {
   closeDatabase(db);
 });
 
+/** What no test expects to fail: it fails the test. */
+function unexpected(error: unknown): never {
+  throw error;
+}
+
 /** A restore asked for from the front desk, carrying over CARRY_OVER. */
-function restored(carryOver: RestoredData['carryOver']): RestoredData {
+function restored(carryOver: CarryOver): RestoredData {
   return {
     backup: 'motoservice-2026-12-30T00-00-00.000Z.tar.gz',
     restoredAt: RESTORED_AT,
     requestedBy: { userId: owner, deviceId: frontDesk },
-    carryOver,
+    carryOver: () => carryOver,
+    carryOverFailed: unexpected,
   };
+}
+
+/** A reader of the database replaced for a finish that must read it no more. */
+function readsNothing(): CarryOver {
+  throw new Error('The database replaced was read again');
+}
+
+/** The changes of the audit entry that marks a finish, which say what became of the accounts. */
+function marked(outcome: string): string {
+  return JSON.stringify({ carryOver: [null, outcome] });
 }
 
 const NOTHING = {
@@ -103,7 +126,7 @@ describe('carryOverOf', () => {
       .prepare('SELECT credential_hash, name FROM devices WHERE id = ?')
       .get(frontDesk) as { credential_hash: string; name: string };
 
-    expect(carryOverOf(db, frontDesk)).toEqual({
+    expect(carryOverOf(db, frontDesk, unexpected)).toEqual({
       revokedDevices: [{ id: revoked, revokedAt: TEST_NOW - 1 }],
       deactivatedUsers: [gone],
       requestingDevice: {
@@ -116,8 +139,30 @@ describe('carryOverOf', () => {
       },
       accounts: expect.objectContaining({ workshopId }) as unknown,
     });
-    expect(carryOverOf(db, revoked).requestingDevice).toBeNull();
-    expect(carryOverOf(db, null).requestingDevice).toBeNull();
+    expect(carryOverOf(db, revoked, unexpected).requestingDevice).toBeNull();
+    expect(carryOverOf(db, null, unexpected).requestingDevice).toBeNull();
+  });
+
+  it("still lists what was taken away when the staff's accounts can't be read, and says why", async () => {
+    const revoked = addDevice(db, workshopId, { kind: 'phone', revokedAt: TEST_NOW - 1 }).id;
+    const gone = await addUser(db, workshopId, { login: 'gone', status: 'deactivated' });
+    // As a newer version that changed one of their tables leaves it, or a damaged page in one.
+    db.exec('ALTER TABLE permission_set_permissions RENAME TO permission_set_codes');
+    const heard: unknown[] = [];
+
+    const carryOver = carryOverOf(db, frontDesk, (error) => heard.push(error));
+
+    expect(carryOver).toEqual({
+      revokedDevices: [{ id: revoked, revokedAt: TEST_NOW - 1 }],
+      deactivatedUsers: [gone],
+      requestingDevice: expect.objectContaining({ id: frontDesk }) as unknown,
+      accounts: null,
+    });
+    expect(heard).toEqual([
+      expect.objectContaining({
+        message: expect.stringContaining('permission_set_permissions') as unknown,
+      }),
+    ]);
   });
 });
 
@@ -144,6 +189,7 @@ describe('finishGoingBack', () => {
           pairedDevices: [{ ...OFFICE, id: frontDesk, credentialHash: 'hash-front-desk' }, OFFICE],
         };
       },
+      carryOverFailed: unexpected,
     };
 
     finishGoingBack(db, wentBack);
@@ -201,7 +247,7 @@ describe('finishGoingBack', () => {
         device_id: null,
         entity_type: 'database',
         entity_id: REPLACED,
-        changes: null,
+        changes: marked('not-carried-over'),
       },
     ]);
     // Finished, it needs the database it replaced no more.
@@ -233,7 +279,7 @@ describe('finishRestore', () => {
         device_id: frontDesk,
         entity_type: 'backup',
         entity_id: 'motoservice-2026-12-30T00-00-00.000Z.tar.gz',
-        changes: null,
+        changes: marked('not-carried-over'),
       },
     ]);
   });
@@ -543,7 +589,7 @@ describe("the carry-over of the staff's accounts (#87)", () => {
       'INSERT INTO user_permission_sets (workshop_id, user_id, permission_set_id) VALUES (?, ?, ?)',
     ).run(workshopId, receptionist, sets.mechanic);
 
-    const outcome = finishRestore(backup, restored(carryOverOf(db, frontDesk)));
+    const outcome = finishRestore(backup, restored(carryOverOf(db, frontDesk, unexpected)));
 
     expect(outcome).toBe('carried-over');
     expect(account(backup, mechanic)).toEqual({
@@ -606,9 +652,13 @@ describe("the carry-over of the staff's accounts (#87)", () => {
       expect.objectContaining({ action: 'backup.restored', actorId: owner }),
     ]);
     expect(JSON.stringify(entriesOf(backup))).not.toMatch(/mark\.m|scrypt/);
-    // A second run, as after a start that stopped short, says the same and changes nothing.
-    expect(finishRestore(backup, restored(carryOverOf(db, frontDesk)))).toBe('carried-over');
+    // A second run, as after a start that stopped short, says what the first recorded, changes
+    // nothing, and reads nothing of the database replaced, which may have changed since.
+    expect(finishRestore(backup, { ...restored(NOTHING), carryOver: readsNothing })).toBe(
+      'carried-over',
+    );
     expect(entriesOf(backup)).toHaveLength(6);
+    expect(entriesOf(backup)[5]?.changes).toEqual({ carryOver: [null, 'carried-over'] });
   });
 
   it('swaps two logins without a clash, and skips a malformed hash (AC 18)', async () => {
@@ -622,7 +672,7 @@ describe("the carry-over of the staff's accounts (#87)", () => {
     );
     const annasHash = account(backup, anna)?.password_hash;
 
-    finishRestore(backup, restored(carryOverOf(db, frontDesk)));
+    finishRestore(backup, restored(carryOverOf(db, frontDesk, unexpected)));
 
     expect([account(backup, anna)?.login, account(backup, boris)?.login]).toEqual([
       'boris',
@@ -655,7 +705,7 @@ describe("the carry-over of the staff's accounts (#87)", () => {
     }
 
     finishRestore(backup, {
-      ...restored(carryOverOf(db, frontDesk)),
+      ...restored(carryOverOf(db, frontDesk, unexpected)),
       requestedBy: { userId: boss, deviceId: frontDesk },
     });
 
@@ -679,7 +729,7 @@ describe("the carry-over of the staff's accounts (#87)", () => {
     // Since: an owner the backup doesn't know deactivated the one it knows.
     const newOwner = await addUser(db, workshopId, { login: 'new-owner', presets: ['owner'] });
     db.prepare("UPDATE users SET status = 'deactivated' WHERE id = ?").run(owner);
-    const carryOver = carryOverOf(db, frontDesk);
+    const carryOver = carryOverOf(db, frontDesk, unexpected);
 
     // Asked for now, it is refused.
     expect(leavesAnOwner(backup, carryOver, newOwner)).toBe(false);
@@ -699,6 +749,7 @@ describe("the carry-over of the staff's accounts (#87)", () => {
       finishRestore(backup, {
         ...restored(carryOver),
         requestedBy: { userId: newOwner, deviceId: frontDesk },
+        carryOver: readsNothing,
       }),
     ).toBe('owners-kept');
   });
@@ -709,21 +760,21 @@ describe("the carry-over of the staff's accounts (#87)", () => {
     const backup = backupOfNow();
     db.prepare("UPDATE users SET status = 'deactivated' WHERE id = ?").run(second);
 
-    expect(leavesAnOwner(backup, carryOverOf(db, frontDesk), null)).toBe(true);
+    expect(leavesAnOwner(backup, carryOverOf(db, frontDesk, unexpected), null)).toBe(true);
     db.prepare("UPDATE users SET status = 'active' WHERE id = ?").run(second);
     db.prepare("UPDATE users SET status = 'deactivated' WHERE id = ?").run(owner);
     // The owner who asks keeps their access, even deactivated since: the restore leaves them.
-    expect(leavesAnOwner(backup, carryOverOf(db, frontDesk), second)).toBe(true);
+    expect(leavesAnOwner(backup, carryOverOf(db, frontDesk, unexpected), second)).toBe(true);
     const empty = migratedDatabase();
     copies.push(empty);
-    expect(leavesAnOwner(empty, carryOverOf(db, frontDesk), null)).toBe(true);
+    expect(leavesAnOwner(empty, carryOverOf(db, frontDesk, unexpected), null)).toBe(true);
   });
 
   it("carries nothing over from another workshop's database, or one it can't read (AC 18)", async () => {
     const mechanic = await addUser(db, workshopId, { login: 'mechanic', presets: ['mechanic'] });
     const backup = backupOfNow();
     db.prepare("UPDATE users SET login = 'mark.m' WHERE id = ?").run(mechanic);
-    const carryOver = carryOverOf(db, frontDesk);
+    const carryOver = carryOverOf(db, frontDesk, unexpected);
     const accounts = carryOver.accounts;
     if (accounts === null) throw new Error('No accounts');
 
@@ -737,6 +788,105 @@ describe("the carry-over of the staff's accounts (#87)", () => {
     expect(finishRestore(unread, restored(NOTHING))).toBe('not-carried-over');
   });
 
+  it("takes away again what was taken away, though the staff's accounts can't be read", async () => {
+    const mechanic = await addUser(db, workshopId, { login: 'mechanic', presets: ['mechanic'] });
+    const phone = addDevice(db, workshopId, { kind: 'phone' }).id;
+    const backup = backupOfNow();
+    // Since: the phone was revoked and the mechanic deactivated, then renamed; and a table of the
+    // accounts can no longer be read.
+    db.prepare('UPDATE devices SET revoked_at = ? WHERE id = ?').run(TEST_NOW + 1_000, phone);
+    db.prepare("UPDATE users SET status = 'deactivated', login = 'mark.m' WHERE id = ?").run(
+      mechanic,
+    );
+    db.exec('ALTER TABLE permission_set_permissions RENAME TO permission_set_codes');
+    const heard: unknown[] = [];
+
+    const outcome = finishRestore(
+      backup,
+      restored(carryOverOf(db, frontDesk, (error) => heard.push(error))),
+    );
+
+    expect(heard).toHaveLength(1);
+    expect(outcome).toBe('not-carried-over');
+    expect(backup.prepare('SELECT revoked_at FROM devices WHERE id = ?').get(phone)).toEqual({
+      revoked_at: TEST_NOW + 1_000,
+    });
+    expect(account(backup, mechanic)).toMatchObject({ status: 'deactivated', login: 'mechanic' });
+  });
+
+  it('finishes as it did before the accounts carried over, should carrying them over fail', async () => {
+    const mechanic = await addUser(db, workshopId, { login: 'mechanic', presets: ['mechanic'] });
+    const gone = await addUser(db, workshopId, { login: 'gone', presets: ['mechanic'] });
+    const phone = addDevice(db, workshopId, { kind: 'phone' }).id;
+    const backup = backupOfNow();
+    db.prepare('UPDATE devices SET revoked_at = ? WHERE id = ?').run(TEST_NOW + 1_000, phone);
+    db.prepare("UPDATE users SET status = 'deactivated' WHERE id = ?").run(gone);
+    db.prepare("UPDATE users SET login = 'mark.m', password_hash = ? WHERE id = ?").run(
+      await hashPassword('New password 2027'),
+      mechanic,
+    );
+    // A fault, once the carry-over has changed a login, as a bug or data it never expected may
+    // make: every start would fail on it while the restore is to be finished.
+    backup.exec(
+      "CREATE TEMP TRIGGER carry_over_fails BEFORE UPDATE OF password_hash ON users BEGIN SELECT RAISE(ABORT, 'a fault in the carry-over'); END",
+    );
+    const heard: unknown[] = [];
+
+    const outcome = finishRestore(backup, {
+      ...restored(carryOverOf(db, frontDesk, unexpected)),
+      carryOverFailed: (error) => heard.push(error),
+    });
+
+    expect(outcome).toBe('not-carried-over');
+    expect(heard).toEqual([expect.objectContaining({ message: 'a fault in the carry-over' })]);
+    // Nothing of it stays, but the device revoked and the user deactivated since.
+    expect(account(backup, mechanic)).toMatchObject({ login: 'mechanic', version: 1 });
+    expect(account(backup, gone)).toMatchObject({ status: 'deactivated', version: 2 });
+    expect(backup.prepare('SELECT revoked_at FROM devices WHERE id = ?').get(phone)).toEqual({
+      revoked_at: TEST_NOW + 1_000,
+    });
+    expect(entriesOf(backup)).toEqual([
+      expect.objectContaining({ action: 'device.revoked', actorId: owner, entityId: phone }),
+      {
+        action: 'user.deactivated',
+        actorId: owner,
+        deviceId: frontDesk,
+        entityId: gone,
+        changes: { status: ['active', 'deactivated'] },
+      },
+      expect.objectContaining({
+        action: 'backup.restored',
+        changes: { carryOver: [null, 'not-carried-over'] },
+      }),
+    ]);
+  });
+
+  it('refuses a backup with no active owner of its own, whom nothing can keep (decision 5)', () => {
+    db.prepare("UPDATE users SET status = 'deactivated' WHERE id = ?").run(owner);
+    const backup = backupOfNow();
+
+    expect(leavesAnOwner(backup, carryOverOf(db, frontDesk, unexpected), null)).toBe(false);
+  });
+
+  it('reads a finish a version recorded before the accounts carried over as carrying none over', () => {
+    const backup = backupOfNow();
+    // As such a version marked it: with no outcome.
+    transaction(backup, () =>
+      recordAudit(backup, {
+        workshopId,
+        at: RESTORED_AT,
+        actorId: owner,
+        action: 'backup.restored',
+        entityType: 'backup',
+        entityId: 'motoservice-2026-12-30T00-00-00.000Z.tar.gz',
+      }),
+    );
+
+    expect(finishRestore(backup, { ...restored(NOTHING), carryOver: readsNothing })).toBe(
+      'not-carried-over',
+    );
+  });
+
   it('does the same going back by hand (AC 18)', async () => {
     const mechanic = await addUser(db, workshopId, { login: 'mechanic', presets: ['mechanic'] });
     const copy = backupOfNow();
@@ -745,7 +895,8 @@ describe("the carry-over of the staff's accounts (#87)", () => {
     const wentBack = {
       replaced: 'backups/database/20261230T120200000Z-1.4.0-restore-a1b2c3.db',
       at: TEST_NOW + 120_000,
-      carryOver: () => carryOverOfGoingBack(db),
+      carryOver: () => carryOverOfGoingBack(db, unexpected),
+      carryOverFailed: unexpected,
     };
 
     expect(finishGoingBack(copy, wentBack)).toBe('carried-over');

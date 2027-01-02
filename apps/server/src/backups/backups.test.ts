@@ -75,6 +75,12 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 });
 
 const MIGRATIONS = loadMigrations(MIGRATIONS_DIR);
+
+/** What no test expects to fail: it fails the test. */
+function unexpected(error: unknown): never {
+  throw error;
+}
+
 /** What a database that can't be read passes on to a restore: nothing. */
 const CARRIES_NOTHING = {
   revokedDevices: [],
@@ -92,10 +98,10 @@ const ACCOUNTS = {
       passwordHash: 'not a real hash',
       mustChangePassword: false,
       active: true,
-      setIds: [],
+      setIds: ['owner-set'],
     },
   ],
-  sets: [],
+  sets: [{ id: 'owner-set', preset: 'owner', permissions: [] }],
 };
 const NOW = Date.UTC(2026, 11, 31, 8, 15, 0);
 const PHOTO = Buffer.alloc(70_000, 7);
@@ -115,6 +121,13 @@ beforeEach(async () => {
   db.prepare(
     "INSERT INTO users (id, workshop_id, login, display_name, password_hash, created_at, updated_at) VALUES ('u1', 'w1', 'owner', 'Synthetic Owner', 'not a real hash', ?, ?)",
   ).run(NOW, NOW);
+  // With the owner preset, as the setup gives it.
+  db.prepare(
+    "INSERT INTO permission_sets (id, workshop_id, preset, created_at, updated_at) VALUES ('owner-set', 'w1', 'owner', ?, ?)",
+  ).run(NOW, NOW);
+  db.prepare(
+    "INSERT INTO user_permission_sets (workshop_id, user_id, permission_set_id) VALUES ('w1', 'u1', 'owner-set')",
+  ).run();
   await mkdir(path.join(dataDir, 'tls', 'ca'), { recursive: true });
   await writeFile(path.join(dataDir, 'tls', 'ca', 'ca.key'), 'not a real key\n', { mode: 0o600 });
   await writeFile(path.join(dataDir, 'tls', 'server.crt'), 'not a real certificate\n');
@@ -784,13 +797,9 @@ describe('restoring a backup', { timeout: 30_000 }, () => {
 
   it('refuses a backup that would leave no active owner once what changed since carries over (decision 5)', async () => {
     // The owner the backup knows holds the owner preset.
-    db.prepare(
-      "INSERT INTO permission_sets (id, workshop_id, preset, created_at, updated_at) VALUES ('owner-set', 'w1', 'owner', ?, ?)",
-    ).run(NOW, NOW);
     const holds = db.prepare(
       "INSERT INTO user_permission_sets (workshop_id, user_id, permission_set_id) VALUES ('w1', ?, 'owner-set')",
     );
-    holds.run('u1');
     const { file } = await backup();
     // Since: an owner added after the backup deactivated the one it knows.
     db.prepare(
@@ -812,7 +821,7 @@ describe('restoring a backup', { timeout: 30_000 }, () => {
           migrations: MIGRATIONS,
           freeBytes: () => Promise.resolve(Number.POSITIVE_INFINITY),
           margin: MIB,
-          carryOver: () => carryOverOf(db, 'd1'),
+          carryOver: () => carryOverOf(db, 'd1', unexpected),
         },
       );
 
@@ -1144,6 +1153,140 @@ describe('restoring a backup', { timeout: 30_000 }, () => {
       outcome: 'restored',
       carryOver: 'not-carried-over',
     });
+  });
+
+  it("still takes away again what was taken away when only the staff's accounts can't be read", async () => {
+    db.prepare(
+      "INSERT INTO users (id, workshop_id, login, display_name, password_hash, created_at, updated_at) VALUES ('u3', 'w1', 'mechanic', 'Synthetic Mechanic', 'not a real hash', ?, ?)",
+    ).run(NOW, NOW);
+    db.prepare(
+      'INSERT INTO devices (id, workshop_id, kind, name, credential_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    ).run('d9', 'w1', 'phone', 'Lost phone', 'hash-d9', NOW, NOW);
+    const { file } = await backup();
+    // Since the backup was made: the phone was revoked, and the mechanic deactivated.
+    db.prepare("UPDATE devices SET revoked_at = ? WHERE id = 'd9'").run(NOW + 1);
+    db.prepare("UPDATE users SET status = 'deactivated' WHERE id = 'u3'").run();
+    closeDatabase(db);
+    await ask(path.basename(file));
+    const restored = await resume();
+    if (restored.kind !== 'restored') throw new Error('Not restored');
+    // A table of the accounts can't be read in the database it replaced, as when a newer version
+    // changed it, or a page of it is damaged.
+    const replaced = openDatabase(path.join(replacedIn(restored), DATABASE_FILE));
+    replaced.exec('ALTER TABLE permission_set_permissions RENAME TO permission_set_codes');
+    closeDatabase(replaced);
+    const log = quietLog();
+    const database = openDatabase(path.join(dataDir, DATABASE_FILE));
+
+    try {
+      await finishRestoreAtStart({
+        dataDir,
+        database,
+        state: restored.state,
+        version: 'A',
+        launcher: undefined,
+        log,
+      });
+
+      expect(database.prepare("SELECT revoked_at FROM devices WHERE id = 'd9'").get()).toEqual({
+        revoked_at: NOW + 1,
+      });
+      expect(database.prepare("SELECT status FROM users WHERE id = 'u3'").get()).toEqual({
+        status: 'deactivated',
+      });
+    } finally {
+      closeDatabase(database);
+    }
+    expect(await readRestoreResult(dataDir)).toMatchObject({
+      outcome: 'restored',
+      carryOver: 'not-carried-over',
+    });
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /^The staff's accounts in the database the restore replaced can't be read/,
+      ),
+    );
+  });
+
+  it('finishes the restore, and says so, when carrying the staff over fails', async () => {
+    const { file } = await backup();
+    // Since the backup was made: the owner took another login, which the carry-over brings.
+    db.prepare("UPDATE users SET login = 'boss' WHERE id = 'u1'").run();
+    closeDatabase(db);
+    await ask(path.basename(file));
+    const restored = await resume();
+    if (restored.kind !== 'restored') throw new Error('Not restored');
+    const log = quietLog();
+    const database = openDatabase(path.join(dataDir, DATABASE_FILE));
+    // A fault in the carry-over, as a bug or data it never expected may make: every start would
+    // otherwise fail on it while the restore is to be finished.
+    database.exec(
+      "CREATE TEMP TRIGGER carry_over_fails BEFORE UPDATE OF password_hash ON users BEGIN SELECT RAISE(ABORT, 'a fault in the carry-over'); END",
+    );
+
+    try {
+      await finishRestoreAtStart({
+        dataDir,
+        database,
+        state: restored.state,
+        version: 'A',
+        launcher: undefined,
+        log,
+      });
+
+      expect(database.prepare("SELECT login FROM users WHERE id = 'u1'").get()).toEqual({
+        login: 'owner',
+      });
+    } finally {
+      closeDatabase(database);
+    }
+    expect(await readRestoreResult(dataDir)).toMatchObject({
+      outcome: 'restored',
+      carryOver: 'not-carried-over',
+    });
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /^The staff's accounts couldn't be carried over into the restored database.*a fault in the carry-over$/,
+      ),
+    );
+  });
+
+  it('finishes a restore a start finished already as it recorded, reading nothing of the database it replaced', async () => {
+    const { file } = await backup();
+    db.prepare("UPDATE users SET login = 'boss' WHERE id = 'u1'").run();
+    closeDatabase(db);
+    await ask(path.basename(file));
+    const restored = await resume();
+    if (restored.kind !== 'restored') throw new Error('Not restored');
+    const log = quietLog();
+    const database = openDatabase(path.join(dataDir, DATABASE_FILE));
+    const finish = () =>
+      finishRestoreAtStart({
+        dataDir,
+        database,
+        state: restored.state,
+        version: 'A',
+        // Tentative, as a trial of an update: the record stays for the next start.
+        launcher: { state: { current: 'B', previous: undefined, failed: [] } },
+        log,
+      });
+
+    try {
+      await finish();
+      // The next start finishes it again, as after an update undone, though the database it
+      // replaced can no longer be read.
+      await writeFile(path.join(replacedIn(restored), DATABASE_FILE), 'not a database');
+      await rm(path.join(dataDir, RESTORE_RESULT_FILE));
+      await finish();
+    } finally {
+      closeDatabase(database);
+    }
+
+    expect(await readRestoreResult(dataDir)).toMatchObject({
+      outcome: 'restored',
+      carryOver: 'carried-over',
+    });
+    expect(log.warn).not.toHaveBeenCalled();
   });
 
   it('reads the record of a restore from before the staff carried over as saying nothing of it', async () => {
