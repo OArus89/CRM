@@ -133,6 +133,18 @@ function keysOf(fields: ClientFields): {
 }
 
 /**
+ * The keys of KEYS that an edit of the client BEFORE changes, which alone its duplicate check looks
+ * at (CLI-005): a name or phone whose key is the client's own, however it is written now, is none.
+ */
+function changedKeys(keys: DuplicateKeys, before: ClientFields): DuplicateKeys {
+  const was = keysOf(before);
+  return {
+    nameKey: keys.nameKey === was.nameKey ? null : keys.nameKey,
+    phoneKey: keys.phoneKey === was.phoneKey ? null : keys.phoneKey,
+  };
+}
+
+/**
  * What the audit log records of a change from BEFORE, or from nothing, to AFTER: each field that
  * differs, `type` with its values, and the personal fields by name only, so that the log holds no
  * copy of personal data (docs/modules/clients.md, Audit). Empty when nothing differs.
@@ -207,10 +219,14 @@ function readClient(db: Sqlite, workshopId: string, clientId: string): Client {
   return client;
 }
 
+/** A word of a search with a letter in it, which names a client even in a search by phone. */
+const LETTER = /\p{L}/u;
+
 /**
  * A page of the clients of WORKSHOP_ID, in name order (CLI-002): the active ones, or the archived
  * ones alone. A QUERY finds a client by its name, with every word of the query in it, or by its
- * phone, with the query's digits in it, 8 at the start read as 7 too.
+ * phone, with the query's digits in it, 8 at the start read as 7 too, and the words of the query
+ * that have a letter in its name.
  */
 export function listClients(db: Sqlite, workshopId: string, query: ClientListQuery): ClientPage {
   const words = searchWords(query.query ?? '');
@@ -226,12 +242,20 @@ export function listClients(db: Sqlite, workshopId: string, query: ClientListQue
   const after = decodeCursor(query.cursor, filters);
   const limit = pageLimit(query.limit);
   // instr, not LIKE: the words need no escaping of % and _.
+  const inName = (word: string) => sql`instr(${clients.nameKey}, ${word}) > 0`;
   const search =
     words.length === 0
       ? undefined
       : or(
-          and(...words.map((word) => sql`instr(${clients.nameKey}, ${word}) > 0`)),
-          ...phones.map((digits) => sql`instr(${clients.phoneKey}, ${digits}) > 0`),
+          and(...words.map(inName)),
+          // By phone, the words with a letter still name the client: so "Smirnova 903" finds the
+          // Smirnovas whose phone holds 903, not every client whose phone does.
+          phones.length === 0
+            ? undefined
+            : and(
+                or(...phones.map((digits) => sql`instr(${clients.phoneKey}, ${digits}) > 0`)),
+                ...words.filter((word) => LETTER.test(word)).map(inName),
+              ),
         );
   const rows = ormOf(db)
     .select({ client: clients, vehicleCount })
@@ -264,8 +288,9 @@ export function listClients(db: Sqlite, workshopId: string, query: ClientListQue
 /**
  * The possible duplicates (CLI-005) of a name, a phone or both: the clients of WORKSHOP_ID, active
  * or archived, with the same name, whatever its case and spacing, or the same phone, however it is
- * written, but the client an edit names. A name or phone not sent, blank, or a phone without
- * digits, matches nothing.
+ * written. A name or phone not sent, blank, or a phone without digits, matches nothing. An edit
+ * names its client, which is left out, and so is a name or phone whose key is that client's own:
+ * the save checks only what an edit changes.
  */
 export function findDuplicates(
   db: Sqlite,
@@ -273,12 +298,18 @@ export function findDuplicates(
   request: ClientDuplicatesRequest,
 ): ClientDuplicate[] {
   const name = request.name === undefined ? '' : nameKey(request.name);
+  const sent: DuplicateKeys = {
+    nameKey: name === '' ? null : name,
+    phoneKey: request.phone === undefined ? null : phoneKey(request.phone),
+  };
+  // Another workshop's client, or none, is as unknown here as it is to the save.
+  const own =
+    request.exceptClientId === undefined
+      ? undefined
+      : rowOf(db, workshopId, request.exceptClientId);
   const condition = sameAs(
     workshopId,
-    {
-      nameKey: name === '' ? null : name,
-      phoneKey: request.phone === undefined ? null : phoneKey(request.phone),
-    },
+    own === undefined ? sent : changedKeys(sent, own),
     request.exceptClientId,
   );
   if (condition === undefined) return [];
@@ -392,10 +423,11 @@ export type Update =
 
 /**
  * Changes the fields REQUEST sends of the client CLIENT_ID, as of the version it read (CLI-001).
- * An archived client is restored first. A name or phone changed so that it matches another client
- * is a possible duplicate (CLI-005) unless REQUEST confirms it; a name or phone left as it was,
- * however it is written, is not checked again. An edit that changes nothing keeps the version. The
- * name, phone and email are kept as on a create.
+ * An archived client can't be edited: it must be restored first. A name or phone changed so that
+ * it matches another client is a possible duplicate (CLI-005) unless REQUEST confirms it; a name
+ * or phone left as it was, however it is written, is not checked again. An edit that changes
+ * nothing answers the client as it is, with no new version and no audit entry. The name, phone and
+ * email are kept as on a create.
  */
 export function updateClient(
   db: Sqlite,
@@ -432,12 +464,10 @@ export function updateClient(
       return { kind: 'updated', client: readClient(db, workshopId, clientId) };
     }
     const keys = keysOf(after);
-    const previous = keysOf(before);
-    const changedKeys: DuplicateKeys = {
-      nameKey: keys.nameKey === previous.nameKey ? null : keys.nameKey,
-      phoneKey: keys.phoneKey === previous.phoneKey ? null : keys.phoneKey,
-    };
-    if (request.confirmDuplicate !== true && hasDuplicate(db, workshopId, changedKeys, clientId)) {
+    if (
+      request.confirmDuplicate !== true &&
+      hasDuplicate(db, workshopId, changedKeys(keys, before), clientId)
+    ) {
       return { kind: 'possible-duplicate' };
     }
     updateVersioned(
