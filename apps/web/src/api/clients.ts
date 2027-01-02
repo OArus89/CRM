@@ -35,6 +35,26 @@ export function clientsQuery(query: string, archived: boolean) {
   });
 }
 
+/** How many clients a picker lists at once: typing more narrows them down. */
+const PICKER_LIMIT = 10;
+
+/**
+ * GET /api/v1/clients?query=, the first page only: the active clients whose name or phone QUERY
+ * finds, for a picker such as the vehicle form's.
+ */
+export function clientPickerQuery(query: string) {
+  return queryOptions({
+    queryKey: [...CLIENTS_KEY, 'picker', { query }],
+    queryFn: ({ signal }) =>
+      call(() =>
+        api.GET('/api/v1/clients', {
+          params: { query: { query, limit: PICKER_LIMIT } },
+          signal,
+        }),
+      ),
+  });
+}
+
 /** GET /api/v1/clients/{clientId}: the client's card. */
 export function clientQuery(clientId: string) {
   return queryOptions({
