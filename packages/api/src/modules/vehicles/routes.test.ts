@@ -588,6 +588,24 @@ describe('the duplicate VIN check (criterion 3)', () => {
     expect(count('vehicles')).toBe(2);
   });
 
+  it('gives a retry the vehicle it made, though the vehicle is a duplicate of it now', async () => {
+    const key = newKey();
+    const body = { clientId, category: 'motorcycle', make: 'Honda', vin: VIN };
+    const first = await createVehicle(body, { key });
+    expect(first.statusCode).toBe(201);
+
+    // The answer was lost; the form asks the check route again, which finds the vehicle itself,
+    // and the user saves anyway, with the same key. Or the form sends it again as it was.
+    const confirmed = await createVehicle({ ...body, confirmDuplicate: true }, { key });
+    const unconfirmed = await createVehicle(body, { key });
+
+    for (const retry of [confirmed, unconfirmed]) {
+      expect(retry.statusCode).toBe(201);
+      expect(retry.json()).toEqual(first.json());
+    }
+    expect(count('vehicles')).toBe(1);
+  });
+
   it("saves a VIN that only another workshop's vehicle has, with no confirmation", async () => {
     const otherWorkshop = addWorkshop(api.db, 'Other workshop');
     addVehicle(api.db, otherWorkshop, addClient(api.db, otherWorkshop), { vin: VIN });

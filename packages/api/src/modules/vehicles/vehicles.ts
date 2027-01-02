@@ -562,8 +562,8 @@ export function getVehicle(db: Sqlite, caller: Caller, vehicleId: string): Outco
 /**
  * Creates a vehicle for an active client of CALLER's workshop (VEH-001, VEH-002), once per
  * Idempotency-Key (create_vehicle): a retry gets the vehicle as it is now, since only its id is
- * kept. A VIN another vehicle has is a possible duplicate, which saves nothing, unless the request
- * confirms it.
+ * kept. A VIN another vehicle has is a possible duplicate, which saves nothing, and stores nothing
+ * for the key either, unless the request confirms it.
  */
 export function createVehicle(
   db: Sqlite,
@@ -572,14 +572,25 @@ export function createVehicle(
   { key, now }: PostingKey,
 ): Outcome<Vehicle> {
   const { workshopId } = caller;
-  const posting = { workshopId, key, deviceId: caller.device.id, operation: 'create_vehicle' };
+  const { confirmDuplicate, ...sent } = request;
+  const posting = {
+    workshopId,
+    key,
+    deviceId: caller.device.id,
+    operation: 'create_vehicle',
+    // The vehicle as sent, but not whether a possible duplicate was confirmed. A create whose
+    // answer was lost may be sent again confirmed, once the check route has found it, as a
+    // duplicate of itself; it gets the vehicle it made then.
+    request: sent,
+    now,
+  };
   const created = outcomeOf(() =>
-    postOnce(db, { ...posting, request, now }, () => {
-      const fields = applied(NEW_VEHICLE, request);
+    postOnce(db, posting, () => {
+      const fields = applied(NEW_VEHICLE, sent);
       if (fields.make === null) refuse({ kind: 'blank-make' });
       checkYear(db, workshopId, fields.year, now);
-      checkClient(db, workshopId, request.clientId);
-      if (request.confirmDuplicate !== true && sharesVin(db, workshopId, fields.vinKey)) {
+      checkClient(db, workshopId, sent.clientId);
+      if (confirmDuplicate !== true && sharesVin(db, workshopId, fields.vinKey)) {
         refuse({ kind: 'possible-duplicate' });
       }
       const id = newId(now);
@@ -588,7 +599,7 @@ export function createVehicle(
         .values({
           id,
           workshopId,
-          clientId: request.clientId,
+          clientId: sent.clientId,
           ...fields,
           version: 1,
           createdAt: now,
@@ -603,7 +614,7 @@ export function createVehicle(
         action: 'vehicle.created',
         entityType: 'vehicle',
         entityId: id,
-        changes: { client_id: [null, request.clientId], ...changesOf(null, fields) },
+        changes: { client_id: [null, sent.clientId], ...changesOf(null, fields) },
       });
       return { id };
     }),

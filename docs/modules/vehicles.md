@@ -124,7 +124,7 @@ Append-only: triggers refuse UPDATE and DELETE (spec §6: "their history is not 
   - It can't be edited (422 `VEHICLE_ARCHIVED`); it is restored first.
   - Archiving one that is already archived, or restoring one that is active, answers with the vehicle as it is, whatever its version.
 - **Concurrency:** edits, archiving and restoring carry the `version` the vehicle read. A mismatch answers 409 `CONFLICT`.
-- **Retries of a create:** as for [clients](clients.md): a required `Idempotency-Key`, the duplicate check inside `postOnce`, and only the new id kept in `operations`.
+- **Retries of a create:** as for [clients](clients.md): a required `Idempotency-Key`, the duplicate check inside `postOnce`, and only the new id kept in `operations`. The request `postOnce` compares leaves out `confirmDuplicate`, so a create whose answer was lost, sent again confirmed with the same key, gets the vehicle it made, not 422 `IDEMPOTENCY_KEY_REUSED`.
 - **Audit:**
   - Each change writes an `audit_log` entry in its transaction, with the author and the time.
   - `client_id`, `category`, `make`, `model`, `year`, `engine_cc`, `color`, `mileage_unit` and the archive state are recorded with their values, and a change of the unit with its reason.
