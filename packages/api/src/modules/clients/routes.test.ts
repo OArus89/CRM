@@ -263,7 +263,10 @@ describe('creating a client', () => {
       phone: [null, null],
       contacts: [null, null],
     });
-    const audit = JSON.stringify(clientAudit());
+    // Without the IDs, whose random hex digits may spell a piece of the phone by chance.
+    const audit = JSON.stringify(
+      clientAudit().map(({ action, entityType, changes }) => ({ action, entityType, changes })),
+    );
     for (const personal of ['Moto', '926', 'Pavel', '903']) expect(audit).not.toContain(personal);
   });
 
