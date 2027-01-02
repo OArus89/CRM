@@ -61,6 +61,8 @@ export const ru = {
       devicesHint: 'Компьютеры и телефоны мастерской: подключение и отключение',
       backups: 'Резервные копии',
       backupsHint: 'Ежедневные копии данных мастерской: состояние, скачивание и восстановление',
+      services: 'Прайс-лист',
+      servicesHint: 'Услуги мастерской и их цены',
     },
     /**
      * Settings → Backups (architecture §15): the server's backups, one made now, downloads, and
@@ -256,6 +258,11 @@ export const ru = {
       notFound: 'Никого не нашли.',
       more: 'Показать ещё',
       loadFailed: 'Не удалось загрузить клиентов.',
+      /**
+       * Above the rows, and by «Показать ещё», when reading them again failed: they stay, and may
+       * be out of date.
+       */
+      refreshFailed: 'Не удалось загрузить список клиентов заново. Возможно, он устарел.',
       retry: 'Повторить',
       organization: 'Организация',
       vehicleCount: {
@@ -347,6 +354,11 @@ export const ru = {
       notFound: 'Ничего не нашли.',
       more: 'Показать ещё',
       loadFailed: 'Не удалось загрузить технику.',
+      /**
+       * Above the rows, and by «Показать ещё», when reading them again failed: they stay, and may
+       * be out of date.
+       */
+      refreshFailed: 'Не удалось загрузить список техники заново. Возможно, он устарел.',
       retry: 'Повторить',
       /** A vehicle's title: its make and model, then its year, such as «Honda CB500X, 2021». */
       titleWithYear: '{title}, {year}',
@@ -498,6 +510,90 @@ export const ru = {
         cancel: 'Отмена',
         unreachable: 'Нет связи с сервером. Попробуйте снова.',
         failed: 'Не удалось перенести технику в архив. Попробуйте снова.',
+      },
+    },
+    /**
+     * The price list (spec §9.5, docs/modules/services.md), in Settings: the list, a service's
+     * page, which is its form, and the archive dialog.
+     */
+    services: {
+      heading: 'Прайс-лист',
+      noPermission: 'У вас нет права просматривать прайс-лист.',
+      search: 'Поиск по названию или категории',
+      categoryFilter: 'Категория',
+      allCategories: 'Все категории',
+      archive: 'Архив',
+      create: 'Новая услуга',
+      listLabel: 'Услуги',
+      empty: 'Услуг пока нет.',
+      emptyArchive: 'В архиве нет услуг.',
+      notFound: 'Ничего не нашли.',
+      more: 'Показать ещё',
+      loadFailed: 'Не удалось загрузить прайс-лист.',
+      /**
+       * Above the rows, and by «Показать ещё», when reading them again failed: they stay, and may
+       * be out of date.
+       */
+      refreshFailed: 'Не удалось загрузить прайс-лист заново. Возможно, он устарел.',
+      retry: 'Повторить',
+      /** A price with its unit, kept on one line: «1 500,00 ₽ / ч». */
+      priceWithUnit: '{price}\u00a0/\u00a0{unit}',
+      /** A price of 0: it is agreed for each order, and entered on its line. */
+      priceInOrder: 'цена в заказе',
+      /** The units as a price shows them, by code. */
+      unitShort: { service: 'усл.', hour: 'ч', piece: 'шт.', set: 'компл.' },
+      /** The units as the form names them, by code. */
+      unitNames: { service: 'Услуга', hour: 'Час', piece: 'Штука', set: 'Комплект' },
+      /** A unit from a newer server, whose code this client doesn't know. */
+      unknownUnit: 'ед.',
+      card: {
+        back: 'К прайс-листу',
+        loadFailed: 'Не удалось загрузить услугу.',
+        notFound: 'Такой услуги нет.',
+        archived: 'Услуга в архиве',
+        archive: 'В архив',
+        restore: 'Вернуть из архива',
+        restoring: 'Возвращаем…',
+        restoreFailed: 'Не удалось вернуть услугу из архива. Попробуйте снова.',
+        restoreTaken:
+          'Не удалось вернуть из архива: в этой категории уже есть действующая услуга с таким названием. Переименуйте её или перенесите в архив.',
+        changed: 'Услугу изменили, пока страница была открыта. Проверьте её и повторите действие.',
+      },
+      form: {
+        createHeading: 'Новая услуга',
+        noCreatePermission: 'У вас нет права добавлять услуги.',
+        noEditPermission: 'У вас нет права изменять услуги.',
+        name: 'Название',
+        nameTaken: 'Такая услуга уже есть в этой категории.',
+        category: 'Категория',
+        categoryHint: 'Например: ТО, Двигатель, Шиномонтаж',
+        price: 'Цена',
+        priceHint: '0 — цену укажут в заказ-наряде',
+        priceInvalid: 'Цена — это рубли и копейки, например 1 500,50.',
+        priceNegative: 'Цена не может быть меньше нуля.',
+        /** {max} is the highest price, in the workshop's currency: «99 999 999,99 ₽». */
+        priceTooHigh: 'Цена не может быть больше {max}.',
+        unit: 'Единица',
+        description: 'Описание',
+        save: 'Сохранить',
+        saving: 'Сохраняем…',
+        cancel: 'Отмена',
+        saved: 'Изменения сохранены.',
+        unreachable:
+          'Нет связи с сервером: неизвестно, сохранилось ли. Нажмите «Сохранить» ещё раз, ничего не меняя, — копии не будет.',
+        failed: 'Не удалось сохранить из-за ошибки на сервере. Попробуйте снова.',
+        conflict: 'Услугу уже изменили. Загрузите её заново и повторите правку.',
+        reload: 'Загрузить заново',
+        archived: 'Услуга в архиве. Верните её из архива, чтобы изменить.',
+      },
+      archiveDialog: {
+        heading: 'Перенести услугу в архив?',
+        body: 'Её нельзя будет выбрать в заказ-наряде, а прежние заказы не изменятся.',
+        confirm: 'В архив',
+        confirming: 'Переносим…',
+        cancel: 'Отмена',
+        unreachable: 'Нет связи с сервером. Попробуйте снова.',
+        failed: 'Не удалось перенести услугу в архив. Попробуйте снова.',
       },
     },
     notFound: {

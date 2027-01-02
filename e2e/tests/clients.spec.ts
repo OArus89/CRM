@@ -1,7 +1,16 @@
 import { ru } from '@motoservice/i18n';
 import type { Page, Response, TestInfo } from '@playwright/test';
 import { expect, test } from '../fixtures.ts';
-import { answerTo, heading, loseAnswers, scrollsSideways } from '../helpers.ts';
+import {
+  answerTo,
+  comeBack,
+  failListReads,
+  heading,
+  holdAnswers,
+  loseAnswers,
+  rowsArea,
+  scrollsSideways,
+} from '../helpers.ts';
 
 // The clients screens (docs/modules/clients.md, Web) on the shared server, which both widths use
 // at once: every test names its clients apart, and finds them by that name.
@@ -58,10 +67,14 @@ async function addClient(page: Page, client: { name: string; phone?: string }): 
 async function clientOf(
   page: Page,
   clientId: string,
-): Promise<{ phone: string | null; version: number }> {
+): Promise<{ phone: string | null; address: string | null; version: number }> {
   const response = await page.request.get(`/api/v1/clients/${clientId}`);
   expect(response.status()).toBe(200);
-  return (await response.json()) as { phone: string | null; version: number };
+  return (await response.json()) as {
+    phone: string | null;
+    address: string | null;
+    version: number;
+  };
 }
 
 const form = ru.app.clients.form;
@@ -88,10 +101,15 @@ test('a client is created with a name and a phone, and found by either', async (
   await openNewClientForm(page);
   expect(await scrollsSideways(page)).toBe(false);
 
-  // Only the name is needed: saving without it says so, and sends nothing.
+  // Only the name is needed, and an email must be one: saving without the name, and with an
+  // email that isn't one, says so, sends nothing, and takes the focus to the first of the two.
+  await page.getByLabel(form.email).fill('not an email');
   await page.getByRole('button', { name: form.save }).click();
   await expect(page.getByText(ru.app.form.required)).toBeVisible();
+  await expect(page.getByText(form.emailInvalid)).toBeVisible();
+  await expect(page.getByLabel(form.name)).toBeFocused();
 
+  await page.getByLabel(form.email).fill('');
   await page.getByLabel(form.name).fill(name);
   await page.getByLabel(form.phone).fill(written(phone));
   await page.getByRole('button', { name: form.save }).click();
@@ -251,6 +269,49 @@ test('a save whose answer is lost keeps the input, says it may not have saved, a
   expect(await clientsNamed(page, name)).toBe(1);
 });
 
+test('a save whose connection hangs gives up in time, keeps the input, and saves once', async ({
+  page,
+}, testInfo) => {
+  const name = uniqueName(testInfo, 'Hung');
+  const id = await addClient(page, { name });
+  // The page's clock is a fake one, which the test moves on past the save's timeout.
+  await page.clock.install();
+  await page.goto(`/clients/${id}/edit`);
+  await expect(page.getByLabel(form.name)).toHaveValue(name);
+  await page.getByLabel(form.address).fill('Synthetic street 2');
+
+  // The server saves the edit, and its answer never comes: the connection hangs.
+  const card = (url: URL) => url.pathname === `/api/v1/clients/${id}`;
+  const serverAnswered = await holdAnswers(page, card, 'PATCH');
+  await page.getByRole('button', { name: form.save }).click();
+  await serverAnswered();
+  expect(await clientOf(page, id)).toMatchObject({ address: 'Synthetic street 2', version: 2 });
+  await expect(page.getByRole('button', { name: form.saving })).toBeDisabled();
+  await expect(page.getByRole('button', { name: form.cancel })).toBeDisabled();
+  await expect(page.getByLabel(form.address)).not.toBeEditable();
+
+  // Once the web client's timeout of 30 s has passed (REQUEST_TIMEOUT_MS in
+  // apps/web/src/api/client.ts), the form gives up as on a lost connection: it can't tell whether
+  // the edit was saved, and keeps it to send again.
+  await page.clock.fastForward(30_000);
+  await expect(page.getByText(form.unreachable)).toBeVisible();
+  await expect(page.getByRole('button', { name: form.save })).toBeEnabled();
+  await expect(page.getByRole('button', { name: form.cancel })).toBeEnabled();
+  await expect(page.getByLabel(form.address)).toBeEditable();
+  await expect(page.getByLabel(form.address)).toHaveValue('Synthetic street 2');
+  await expect(heading(page, form.editHeading)).toBeVisible();
+
+  // With the connection back, the same input, sent again, is the edit the first try saved: the
+  // server refuses the version the form read, and the client as it is now holds the change.
+  await page.unroute(card);
+  const retried = await saveEdit(page, id);
+  expect(retried.status()).toBe(409);
+  expect(retried.request().postDataJSON()).toEqual({ version: 1, address: 'Synthetic street 2' });
+  await expect(heading(page, name)).toBeVisible();
+  await expect(page.getByText('Synthetic street 2')).toBeVisible();
+  expect(await clientOf(page, id)).toMatchObject({ address: 'Synthetic street 2', version: 2 });
+});
+
 test('the old phone typed back after a lost answer gets the conflict, and never says saved', async ({
   page,
 }, testInfo) => {
@@ -343,4 +404,80 @@ test('a save without changes still asks the server, and says saved only once it 
   await expect(page.getByText(form.archived)).toBeVisible();
   await expect(heading(page, form.editHeading)).toBeVisible();
   expect(new URL(page.url()).pathname).toBe(edit);
+});
+
+test('the list keeps its rows when reading them again fails, says so, and reads them again on request', async ({
+  page,
+}, testInfo) => {
+  const name = uniqueName(testInfo, 'Read again');
+  await addClient(page, { name });
+  const [tag, suffix] = name.split(' ').slice(-2);
+  await page.goto(`/clients?q=${encodeURIComponent(`${tag} ${suffix}`)}`);
+  const list = page.getByRole('list', { name: ru.app.clients.listLabel });
+  const row = list.getByRole('link', { name: new RegExp(name) });
+  await expect(row).toBeVisible();
+
+  // The list reads its rows again, as on coming back to the window, and the read fails.
+  const listRead = (url: URL) => url.pathname === '/api/v1/clients';
+  await failListReads(page, listRead);
+  await comeBack(page);
+  const notice = page.getByRole('group', { name: ru.app.clients.refreshFailed });
+  await expect(notice.getByRole('alert')).toHaveText(ru.app.clients.refreshFailed);
+  await expect(rowsArea(list)).toHaveAttribute('aria-busy', 'false');
+  await expect(row).toBeVisible();
+
+  // A retry from the keyboard reads them again, and takes the focus from the notice, which goes,
+  // to the list.
+  await page.unroute(listRead);
+  const read = answerTo(page, 'GET', '/api/v1/clients');
+  await notice.getByRole('button', { name: ru.app.clients.retry }).press('Enter');
+  expect((await read).status()).toBe(200);
+  await expect(notice).toBeHidden();
+  await expect(list).toBeFocused();
+  await expect(row).toBeVisible();
+});
+
+test('with the browser offline, the list says it couldn’t read its rows, and a save keeps the input', async ({
+  page,
+}, testInfo) => {
+  const name = uniqueName(testInfo, 'Offline list');
+  await addClient(page, { name });
+  const [tag, suffix] = name.split(' ').slice(-2);
+  await page.goto(`/clients?q=${encodeURIComponent(`${tag} ${suffix}`)}`);
+  const list = page.getByRole('list', { name: ru.app.clients.listLabel });
+  const row = list.getByRole('link', { name: new RegExp(name) });
+  await expect(row).toBeVisible();
+
+  // The browser says it has no network, and the list reads its rows again, as on coming back to
+  // the window: it asks all the same, and says that it couldn't, rather than showing the rows as
+  // they were read before as if they were current.
+  await page.context().setOffline(true);
+  await comeBack(page);
+  const notice = page.getByRole('group', { name: ru.app.clients.refreshFailed });
+  await expect(notice).toBeVisible();
+  await expect(row).toBeVisible();
+
+  // Once the network is back, the list reads its rows again by itself.
+  await page.context().setOffline(false);
+  await expect(notice).toBeHidden();
+  await page.context().setOffline(true);
+
+  // A save says that it can't tell whether it saved, rather than waiting for the network, and
+  // keeps what was typed.
+  const added = uniqueName(testInfo, 'Saved offline');
+  await page.getByRole('link', { name: ru.app.clients.create }).click();
+  await expect(heading(page, form.createHeading)).toBeVisible();
+  await page.getByLabel(form.name).fill(added);
+  await page.getByRole('button', { name: form.save }).click();
+  await expect(page.getByText(form.unreachable)).toBeVisible();
+  await expect(page.getByRole('button', { name: form.save })).toBeEnabled();
+  await expect(page.getByLabel(form.name)).toHaveValue(added);
+
+  // Back online, the same input, sent again, saves the client once.
+  await page.context().setOffline(false);
+  const saved = answerTo(page, 'POST', '/api/v1/clients');
+  await page.getByRole('button', { name: form.save }).click();
+  expect((await saved).status()).toBe(201);
+  await expect(heading(page, added)).toBeVisible();
+  expect(await clientsNamed(page, added)).toBe(1);
 });

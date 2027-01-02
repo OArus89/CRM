@@ -12,6 +12,8 @@ import { NotFoundPage } from './routes/not-found-page.tsx';
 import { PlaceholderPage } from './routes/placeholder-page.tsx';
 import { RootLayout } from './routes/root-layout.tsx';
 import { SettingsPage } from './routes/settings-page.tsx';
+import { NewServicePage, ServicePage } from './services/service-page.tsx';
+import { ServicesPage, servicesSearch } from './services/services-page.tsx';
 import {
   EditVehiclePage,
   NewVehiclePage,
@@ -91,6 +93,22 @@ const routeTree = rootRoute.addChildren([
   placeholderRoute('/reports', ru.app.sections.reports),
   createRoute({ getParentRoute: () => rootRoute, path: '/settings', component: SettingsPage }),
   createRoute({ getParentRoute: () => rootRoute, path: '/settings/about', component: AboutPage }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/settings/services',
+    validateSearch: servicesSearch,
+    component: ServicesPage,
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/settings/services/new',
+    component: NewServicePage,
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/settings/services/$serviceId',
+    component: ServicePage,
+  }),
   createRoute({
     getParentRoute: () => rootRoute,
     path: '/settings/devices',

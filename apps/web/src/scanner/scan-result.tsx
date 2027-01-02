@@ -16,8 +16,11 @@ type ScanMatch = ScanResolveResponse['matches'][number];
 /** The kind of record a vehicle is in a scan's matches (packages/contracts, scan.ts). */
 const VEHICLE = 'vehicle';
 
-/** Pages whose input leaving them would drop: the forms that create and edit records. */
-const FORM_PAGE = /\/(?:new|edit)$/;
+/**
+ * Pages whose input leaving them would drop: the forms that create and edit records, and a
+ * service's page, which is its form (docs/modules/services.md, Web).
+ */
+const FORM_PAGE = /\/(?:new|edit)$|^\/settings\/services\/[^/]+$/;
 
 function isFormPage(pathname: string): boolean {
   return FORM_PAGE.test(pathname);

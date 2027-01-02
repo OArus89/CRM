@@ -121,6 +121,9 @@ New catalog codes in `packages/domain/src/permissions.ts`:
   - the switch «Архив»;
   - the button «Новый клиент».
   - Rows show the name, the phone, «Организация» for an organization, and the number of vehicles. At 360 px the rows become cards.
+  - While the list asks the server for its rows, for another search, after a change or on coming back to the window, the rows shown stay, dimmed, and they, or the text that there are none, are marked busy for screen readers.
+  - If reading them again fails, they stay, no longer dimmed, under «Не удалось загрузить список клиентов заново. Возможно, он устарел.» with «Повторить», which says «Загрузка…» while it reads them again; a screen reader hears each failure anew. Below the rows, the same words and «Повторить» take the place of «Показать ещё» until the rows are read again. A retry that goes through takes the focus from the notice, which goes, to the list.
+  - «Показать ещё» and «Повторить» wait, while the rows are read, without being disabled, so that a keyboard on them keeps its place.
 - **The client card:**
   - the name, the type, the phone as a `tel:` link, and the email;
   - the sections «Другие контакты», «Адрес» and «Заметки»;
@@ -134,6 +137,7 @@ New catalog codes in `packages/domain/src/permissions.ts`:
   - «Телефон», «Другие контакты», «Эл. почта», «Адрес» and «Заметки»;
   - «Сохранить» and «Отмена».
   - It works at 360 px, in one column.
+  - Saving with errors moves the focus to the first field that has one.
 - **The duplicate dialog:**
   - «Похоже, такой клиент уже есть», listing the matches with their phones, and «в архиве» beside an archived one;
   - «Открыть» on each match;
@@ -141,7 +145,7 @@ New catalog codes in `packages/domain/src/permissions.ts`:
   - A user without `clients.read` can't ask the check route. The backstop's 409 then shows the dialog without the list.
 - **Archiving asks first:** «Перенести клиента в архив? Он пропадёт из поиска, а история сохранится.»
 - **Errors:**
-  - A network error keeps what was typed, and says it can't tell whether the change was saved: «Нет связи с сервером: неизвестно, сохранилось ли. Нажмите «Сохранить» ещё раз, ничего не меняя, — копии не будет.» Sent again unchanged, the input is a retry (Rules → Retries), so nothing is saved twice (spec §15 case 11).
+  - A network error, or a save that has no answer within 30 s (architecture §12), keeps what was typed, and says it can't tell whether the change was saved: «Нет связи с сервером: неизвестно, сохранилось ли. Нажмите «Сохранить» ещё раз, ничего не меняя, — копии не будет.» Sent again unchanged, the input is a retry (Rules → Retries), so nothing is saved twice (spec §15 case 11).
   - A conflict: «Карточку клиента уже изменили. Загрузите её заново и повторите правку.», with the button «Загрузить заново».
   - A save that changes nothing still asks the server, sending the `version` alone (Rules → An edit that changes nothing). If the client changed meanwhile, even by the user's own save whose answer was lost, it gets the conflict; if the client was archived meanwhile, «Клиента перенесли в архив. Верните его из архива, чтобы изменить.» The form says saved only once the server confirms (spec §15 case 11).
 

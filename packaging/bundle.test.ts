@@ -250,7 +250,7 @@ describe.skipIf(process.platform === 'win32')('launcher bundle', () => {
     expect(meta.serverVersion).toBe(VERSION);
     expect(state).toEqual({ current: VERSION, failed: ['9.8.8'] });
     expect(await stopLauncher(launcher)).toBe(0);
-  }, 60_000);
+  }, 90_000);
 
   it('puts the database back as it was when a version that migrated it never gets ready', async () => {
     const installDir = path.join(root, 'opt-db');
@@ -308,6 +308,15 @@ describe.skipIf(process.platform === 'win32')('launcher bundle', () => {
   }, 90_000);
 });
 
+/**
+ * How long the launcher gives each server it starts to get ready, in place of its two minutes. A
+ * version made to hang uses up all of it three times over, before the current version starts in
+ * its place; but the current version, started on a new data folder, makes its database, its owner
+ * and its CA first, which a busy CI runner took over a second to do. Three times this, and then a
+ * start, must stay well within the 30 s that eventually waits for the rollback test's CA.
+ */
+const READY_TIMEOUT_MS = 5_000;
+
 /** The launcher bundle, as systemd starts it, with a short time to get ready. */
 function startLauncher(installDir: string, dataDir: string, configFile: string): ChildProcess {
   const launcher = spawn(process.execPath, [launcherBundle], {
@@ -316,7 +325,7 @@ function startLauncher(installDir: string, dataDir: string, configFile: string):
       MOTOSERVICE_INSTALL_DIR: installDir,
       MOTOSERVICE_DATA_DIR: dataDir,
       MOTOSERVICE_CONFIG: configFile,
-      MOTOSERVICE_READY_TIMEOUT_MS: '1000',
+      MOTOSERVICE_READY_TIMEOUT_MS: String(READY_TIMEOUT_MS),
     },
     stdio: ['ignore', 'ignore', 'inherit'],
   });

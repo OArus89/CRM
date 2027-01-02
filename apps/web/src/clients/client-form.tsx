@@ -17,6 +17,7 @@ import { useRef, useState, type FormEvent } from 'react';
 import { isRefusal, isTransient, ServerUnreachableError } from '../api/client.ts';
 import { clientQuery, createClient, findClientDuplicates, updateClient } from '../api/clients.ts';
 import { useSignedIn } from '../auth/signed-in.ts';
+import { useFirstInvalidFocus } from '../forms/use-first-invalid-focus.ts';
 import { DuplicatesDialog, type FoundDuplicates } from './duplicates-dialog.tsx';
 
 /** What the form's fields hold, as typed. */
@@ -172,6 +173,7 @@ export function ClientForm({
   const [failure, setFailure] = useState<Failure | null>(null);
   const [reloading, setReloading] = useState<'no' | 'yes' | 'failed'>('no');
   const attempt = useRef<Attempt | null>(null);
+  const [form, focusFirstInvalid] = useFirstInvalidFocus();
   const text = ru.app.clients.form;
 
   const change = (patch: Partial<Values>) => setValues((previous) => ({ ...previous, ...patch }));
@@ -283,13 +285,16 @@ export function ClientForm({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setChecked(true);
-    if (Object.keys(problemsOf(values)).length > 0) return;
+    if (Object.keys(problemsOf(values)).length > 0) {
+      focusFirstInvalid();
+      return;
+    }
     saving.mutate(false);
   };
 
   return (
     <>
-      <form noValidate onSubmit={submit} className="max-w-xl space-y-4">
+      <form ref={form} noValidate onSubmit={submit} className="max-w-xl space-y-4">
         <fieldset className="space-y-2">
           <legend className="text-sm font-medium">{text.type}</legend>
           <div className="flex flex-wrap gap-x-6">
