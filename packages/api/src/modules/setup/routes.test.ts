@@ -189,7 +189,7 @@ describe('POST /api/v1/setup/finish', () => {
     expect(response.statusCode).toBe(200);
     expect(session.parse(response.json())).toMatchObject({
       user: { login: 'ivan.petrov', displayName: 'Ivan Petrov' },
-      workshop: { name: 'Moto Garage', timezone: 'Europe/Moscow' },
+      workshop: { name: 'Moto Garage', timezone: 'Europe/Moscow', currency: 'RUB' },
       passwordChangeRequired: false,
     });
     expect(await setupNeeded(api)).toBe(false);

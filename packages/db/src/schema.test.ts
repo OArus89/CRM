@@ -158,3 +158,105 @@ describe('clients, vehicles and readings', () => {
     expect(db.prepare('SELECT value FROM vehicle_readings').all()).toEqual([{ value: 100 }]);
   });
 });
+
+describe('services', () => {
+  /** A database with a way to add a service to the test workshop, or to another one. */
+  function withServices() {
+    const { db, workshopId } = migratedDatabase();
+    const other = '0194b3a0-0000-7000-8000-000000000002';
+    db.prepare(
+      "INSERT INTO workshops (id, name, timezone, currency, created_at, updated_at) VALUES (?, 'Other workshop', 'Europe/Moscow', 'RUB', 0, 0)",
+    ).run(other);
+    let count = 0;
+    const addService = (
+      service: { categoryKey?: string; archivedAt?: number; workshop?: string } = {},
+    ) => {
+      count += 1;
+      const id = `s${count}`;
+      db.prepare(
+        "INSERT INTO services (id, workshop_id, name, name_key, category_key, price, unit, archived_at, created_at, updated_at) VALUES (?, ?, 'Oil change', 'oil change', ?, 150000, 'service', ?, 0, 0)",
+      ).run(
+        id,
+        service.workshop ?? workshopId,
+        service.categoryKey ?? '',
+        service.archivedAt ?? null,
+      );
+      return id;
+    };
+    return { db, workshopId, other, addService };
+  }
+
+  it('refuse a blank name and a negative price, and take a price of 0', () => {
+    const { db, addService } = withServices();
+    addService();
+
+    expect(() => db.prepare("UPDATE services SET name = ''").run()).toThrow(
+      /CHECK constraint failed: services_name/,
+    );
+    expect(() => db.prepare('UPDATE services SET price = -1').run()).toThrow(
+      /CHECK constraint failed: services_price/,
+    );
+    db.prepare('UPDATE services SET price = 0').run();
+    expect(db.prepare('SELECT price FROM services').get()).toEqual({ price: 0 });
+  });
+
+  it("take a unit they don't know, so that a release can add one without a rebuild", () => {
+    const { db, addService } = withServices();
+    addService();
+
+    db.prepare("UPDATE services SET unit = 'litre'").run();
+
+    expect(db.prepare('SELECT unit FROM services').get()).toEqual({ unit: 'litre' });
+  });
+
+  it("give a service without a category the key ''", () => {
+    const { db, workshopId } = withServices();
+
+    db.prepare(
+      "INSERT INTO services (id, workshop_id, name, name_key, price, unit, created_at, updated_at) VALUES ('s1', ?, 'Diagnostics', 'diagnostics', 0, 'service', 0, 0)",
+    ).run(workshopId);
+
+    expect(db.prepare('SELECT category, category_key FROM services').get()).toEqual({
+      category: null,
+      category_key: '',
+    });
+  });
+
+  it('keep two active services of a workshop from sharing a name in a category', () => {
+    const { addService, other } = withServices();
+    addService({ categoryKey: 'maintenance' });
+
+    expect(() => addService({ categoryKey: 'maintenance' })).toThrow(
+      'UNIQUE constraint failed: services.workshop_id, services.category_key, services.name_key',
+    );
+    // The same name in another category, in none, and in another workshop.
+    addService({ categoryKey: 'scooters' });
+    addService();
+    addService({ categoryKey: 'maintenance', workshop: other });
+  });
+
+  it('never count an archived service in a clash, until it is restored', () => {
+    const { db, addService } = withServices();
+    const archived = addService({ categoryKey: 'maintenance', archivedAt: 1 });
+    addService({ categoryKey: 'maintenance', archivedAt: 2 });
+    addService({ categoryKey: 'maintenance' });
+
+    expect(() =>
+      db.prepare('UPDATE services SET archived_at = NULL WHERE id = ?').run(archived),
+    ).toThrow(/UNIQUE constraint failed/);
+  });
+
+  it("can be named by a composite foreign key, which refuses another workshop's service", () => {
+    const { db, workshopId, other, addService } = withServices();
+    const serviceId = addService();
+    // As a work order line will name its service.
+    db.exec(
+      'CREATE TABLE lines (workshop_id TEXT NOT NULL, service_id TEXT NOT NULL, FOREIGN KEY (workshop_id, service_id) REFERENCES services (workshop_id, id)) STRICT',
+    );
+
+    db.prepare('INSERT INTO lines VALUES (?, ?)').run(workshopId, serviceId);
+    expect(() => db.prepare('INSERT INTO lines VALUES (?, ?)').run(other, serviceId)).toThrow(
+      /FOREIGN KEY constraint failed/,
+    );
+  });
+});

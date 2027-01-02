@@ -230,6 +230,36 @@ data class CreateClientRequestInput(
 )
 
 @Serializable
+data class CreateServiceRequestInput(
+    /**
+     * The name, on one line. Two active services in one category never have the same name, whatever
+     * its case and spacing: SERVICE_NAME_TAKEN
+     */
+    val name: String,
+    /**
+     * Free text on one line, such as a kind of work. When another service, active or archived, has
+     * the same category in another case or spacing, the category keeps that service's spelling. An
+     * empty string or null clears it. In an edit, leave it out to keep it as it is.
+     */
+    val category: String? = null,
+    /**
+     * An empty string or null clears it. In an edit, leave it out to keep it as it is.
+     */
+    val description: String? = null,
+    /**
+     * The base price, in minor units of the workshop's currency (kopecks for RUB): a whole number
+     * from 0 to 9999999999. A work order line copies it and may change it. 0 means the price is
+     * agreed for each order, on its line
+     */
+    val price: Long,
+    /**
+     * What the price is for: the job as a whole (service), an hour of work (hour), each item
+     * (piece) or each set (set). A later release may add units
+     */
+    val unit: String,
+)
+
+@Serializable
 data class CreateVehicleRequestInput(
     /**
      * The active client the vehicle belongs to
@@ -338,7 +368,8 @@ data class ApiError(
          * CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED,
          * BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_EXISTS, WRONG_PASSWORD,
          * POSSIBLE_DUPLICATE, IDEMPOTENCY_KEY_REUSED, CLIENT_NOT_FOUND, CLIENT_ARCHIVED,
-         * VEHICLE_ARCHIVED, REASON_REQUIRED, READING_DATE_IN_FUTURE, NOT_IMPLEMENTED, INTERNAL
+         * VEHICLE_ARCHIVED, REASON_REQUIRED, READING_DATE_IN_FUTURE, SERVICE_NAME_TAKEN,
+         * SERVICE_ARCHIVED, NOT_IMPLEMENTED, INTERNAL
          */
         val code: String,
         /**
@@ -521,6 +552,69 @@ data class ScanResolveRequestInput(
 )
 
 @Serializable
+data class Service(
+    val id: String,
+    /**
+     * On one line, as the server keeps it: without what shows as nothing
+     */
+    val name: String,
+    /**
+     * The spelling all the services of the category share; null when it has none
+     */
+    val category: String?,
+    /**
+     * Null when the service has none
+     */
+    val description: String?,
+    /**
+     * The base price, in minor units of the workshop's currency, which the session's
+     * workshop.currency names. 0 means the price is agreed for each order, on its line
+     */
+    val price: Long,
+    /**
+     * Such as service, hour, piece, set. A client shows a unit it doesn't know as a unit in general
+     */
+    val unit: String,
+    /**
+     * When the service was archived, in epoch milliseconds; null while active
+     */
+    val archivedAt: Long?,
+    /**
+     * The version to send back with a change
+     */
+    val version: Long,
+    /**
+     * When the service was added, in epoch milliseconds
+     */
+    val createdAt: Long,
+    /**
+     * When it last changed, in epoch milliseconds
+     */
+    val updatedAt: Long,
+)
+
+@Serializable
+data class ServiceCategories(
+    /**
+     * Each category of the active services once, as they spell it, in name order: for the filter of
+     * the list, and for a form to suggest
+     */
+    val categories: List<String>,
+)
+
+@Serializable
+data class ServicePage(
+    /**
+     * The services of this page, in name order
+     */
+    val items: List<Service>,
+    /**
+     * The next page's cursor, to send back as cursor; null on the last page
+     */
+    val nextCursor: String?,
+)
+
+@Serializable
 data class Session(
     val user: User,
     /**
@@ -561,6 +655,11 @@ data class SessionWorkshop(
      * The IANA time zone, such as Europe/Moscow, in which a client shows the workshop's times
      */
     val timezone: String,
+    /**
+     * The workshop's currency, as an ISO 4217 code such as RUB: every amount, such as a service's
+     * price, is in its minor units. Older servers send none, and a client then assumes RUB
+     */
+    val currency: String? = null,
 )
 
 @Serializable
@@ -825,6 +924,40 @@ data class UpdateClientRequestInput(
      * check. Without it, a possible duplicate gets POSSIBLE_DUPLICATE, and nothing is saved.
      */
     val confirmDuplicate: Boolean? = null,
+)
+
+@Serializable
+data class UpdateServiceRequestInput(
+    /**
+     * The version of the service as the client read it: an older one gets CONFLICT
+     */
+    val version: Long,
+    /**
+     * The name, on one line. Two active services in one category never have the same name, whatever
+     * its case and spacing: SERVICE_NAME_TAKEN
+     */
+    val name: String? = null,
+    /**
+     * Free text on one line, such as a kind of work. When another service, active or archived, has
+     * the same category in another case or spacing, the category keeps that service's spelling. An
+     * empty string or null clears it. In an edit, leave it out to keep it as it is.
+     */
+    val category: String? = null,
+    /**
+     * An empty string or null clears it. In an edit, leave it out to keep it as it is.
+     */
+    val description: String? = null,
+    /**
+     * The base price, in minor units of the workshop's currency (kopecks for RUB): a whole number
+     * from 0 to 9999999999. A work order line copies it and may change it. 0 means the price is
+     * agreed for each order, on its line
+     */
+    val price: Long? = null,
+    /**
+     * What the price is for: the job as a whole (service), an hour of work (hour), each item
+     * (piece) or each set (set). A later release may add units
+     */
+    val unit: String? = null,
 )
 
 @Serializable

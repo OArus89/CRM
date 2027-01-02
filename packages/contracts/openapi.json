@@ -271,6 +271,98 @@
           "code"
         ]
       },
+      "CreateServiceRequestInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The name, on one line. Two active services in one category never have the same name, whatever its case and spacing: SERVICE_NAME_TAKEN"
+          },
+          "category": {
+            "description": "Free text on one line, such as a kind of work. When another service, active or archived, has the same category in another case or spacing, the category keeps that service's spelling. An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 100
+          },
+          "description": {
+            "description": "An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 2000
+          },
+          "price": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9999999999,
+            "description": "The base price, in minor units of the workshop's currency (kopecks for RUB): a whole number from 0 to 9999999999. A work order line copies it and may change it. 0 means the price is agreed for each order, on its line"
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "service",
+              "hour",
+              "piece",
+              "set"
+            ],
+            "description": "What the price is for: the job as a whole (service), an hour of work (hour), each item (piece) or each set (set). A later release may add units"
+          }
+        },
+        "required": [
+          "name",
+          "price",
+          "unit"
+        ]
+      },
+      "UpdateServiceRequestInput": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The version of the service as the client read it: an older one gets CONFLICT"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The name, on one line. Two active services in one category never have the same name, whatever its case and spacing: SERVICE_NAME_TAKEN"
+          },
+          "category": {
+            "description": "Free text on one line, such as a kind of work. When another service, active or archived, has the same category in another case or spacing, the category keeps that service's spelling. An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 100
+          },
+          "description": {
+            "description": "An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 2000
+          },
+          "price": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9999999999,
+            "description": "The base price, in minor units of the workshop's currency (kopecks for RUB): a whole number from 0 to 9999999999. A work order line copies it and may change it. 0 means the price is agreed for each order, on its line"
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "service",
+              "hour",
+              "piece",
+              "set"
+            ],
+            "description": "What the price is for: the job as a whole (service), an hour of work (hour), each item (piece) or each set (set). A later release may add units"
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
       "SetupFinishRequestInput": {
         "type": "object",
         "properties": {
@@ -696,6 +788,11 @@
           "timezone": {
             "type": "string",
             "description": "The IANA time zone, such as Europe/Moscow, in which a client shows the workshop's times"
+          },
+          "currency": {
+            "description": "The workshop's currency, as an ISO 4217 code such as RUB: every amount, such as a service's price, is in its minor units. Older servers send none, and a client then assumes RUB",
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
           }
         },
         "required": [
@@ -1253,7 +1350,7 @@
             "properties": {
               "code": {
                 "type": "string",
-                "description": "A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, PASSWORD_CHANGE_REQUIRED, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, SAFE_MODE, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_EXISTS, WRONG_PASSWORD, POSSIBLE_DUPLICATE, IDEMPOTENCY_KEY_REUSED, CLIENT_NOT_FOUND, CLIENT_ARCHIVED, VEHICLE_ARCHIVED, REASON_REQUIRED, READING_DATE_IN_FUTURE, NOT_IMPLEMENTED, INTERNAL"
+                "description": "A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, PASSWORD_CHANGE_REQUIRED, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, SAFE_MODE, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_EXISTS, WRONG_PASSWORD, POSSIBLE_DUPLICATE, IDEMPOTENCY_KEY_REUSED, CLIENT_NOT_FOUND, CLIENT_ARCHIVED, VEHICLE_ARCHIVED, REASON_REQUIRED, READING_DATE_IN_FUTURE, SERVICE_NAME_TAKEN, SERVICE_ARCHIVED, NOT_IMPLEMENTED, INTERNAL"
               },
               "message": {
                 "type": "string",
@@ -1360,6 +1457,111 @@
         "required": [
           "kind",
           "matches"
+        ]
+      },
+      "Service": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "On one line, as the server keeps it: without what shows as nothing"
+          },
+          "category": {
+            "nullable": true,
+            "description": "The spelling all the services of the category share; null when it has none",
+            "type": "string"
+          },
+          "description": {
+            "nullable": true,
+            "description": "Null when the service has none",
+            "type": "string"
+          },
+          "price": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The base price, in minor units of the workshop's currency, which the session's workshop.currency names. 0 means the price is agreed for each order, on its line"
+          },
+          "unit": {
+            "type": "string",
+            "description": "Such as service, hour, piece, set. A client shows a unit it doesn't know as a unit in general"
+          },
+          "archivedAt": {
+            "nullable": true,
+            "description": "When the service was archived, in epoch milliseconds; null while active",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The version to send back with a change"
+          },
+          "createdAt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "When the service was added, in epoch milliseconds"
+          },
+          "updatedAt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "When it last changed, in epoch milliseconds"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "category",
+          "description",
+          "price",
+          "unit",
+          "archivedAt",
+          "version",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "ServicePage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Service"
+            },
+            "description": "The services of this page, in name order"
+          },
+          "nextCursor": {
+            "nullable": true,
+            "description": "The next page's cursor, to send back as cursor; null on the last page",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ]
+      },
+      "ServiceCategories": {
+        "type": "object",
+        "properties": {
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Each category of the active services once, as they spell it, in name order: for the filter of the list, and for a form to suggest"
+          }
+        },
+        "required": [
+          "categories"
         ]
       },
       "SetupState": {
@@ -3351,6 +3553,384 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/VehicleReading"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/services": {
+      "get": {
+        "operationId": "listServices",
+        "summary": "The price list, a page at a time, in name order",
+        "tags": [
+          "services"
+        ],
+        "description": "Without query, every active service, or every archived one with archived=true; with category, only that category's. A query finds services with every word of it in their name or in their category, not necessarily the same one for every word, in any order and case.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "in": "query",
+            "name": "query",
+            "required": false,
+            "description": "Finds services with every word of it in their name or their category, in any order and case, with the Cyrillic letter io read as ie"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "description": "Lists only the services of this category, in any case and spacing. A blank one is VALIDATION_FAILED: leave it out to list every category, and the services without one"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "in": "query",
+            "name": "archived",
+            "required": false,
+            "description": "true lists the archive alone; false, the default, leaves it out"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "description": "How many items the page holds: 50 unless given"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "description": "The previous page's nextCursor, to read the page after it, with the same filters. A cursor sent with other filters gets BAD_REQUEST: start again from the first page."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServicePage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createService",
+        "summary": "Adds a service to the price list",
+        "tags": [
+          "services"
+        ],
+        "description": "Posts once per Idempotency-Key. An active service with the same name in the same category, whatever its case and spacing, gets SERVICE_NAME_TAKEN, and nothing is saved: the same key works once the clash is gone.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateServiceRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,100}$"
+            },
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "description": "A new key for each new posting, such as a UUID: 1 to 100 letters, digits, - and _. Send the same key again only to retry the same request, as after a lost answer: the retry gets the first answer, and nothing is posted twice. The same key with another request, or from another device, gets IDEMPOTENCY_KEY_REUSED."
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Service"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/services/categories": {
+      "get": {
+        "operationId": "listServiceCategories",
+        "summary": "The categories in use",
+        "tags": [
+          "services"
+        ],
+        "description": "Each category of the active services once, with its spelling, in name order: for the list's category filter, and for the form to suggest. A category only archived services have is left out.",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceCategories"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/services/{serviceId}": {
+      "get": {
+        "operationId": "getService",
+        "summary": "A service",
+        "tags": [
+          "services"
+        ],
+        "description": "An archived service too. Another workshop's service is NOT_FOUND.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "serviceId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Service"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateService",
+        "summary": "Changes the fields sent of a service",
+        "tags": [
+          "services"
+        ],
+        "description": "The version must be the one the client read, or the answer is CONFLICT. A name or category that gives it the name of another active service in its category gets SERVICE_NAME_TAKEN. An archived service is SERVICE_ARCHIVED: restore it first. An edit that changes nothing answers the service as it is, with the same version. Work order lines made from the service keep what they copied.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateServiceRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "serviceId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Service"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/services/{serviceId}/archive": {
+      "post": {
+        "operationId": "archiveService",
+        "summary": "Archives a service",
+        "tags": [
+          "services"
+        ],
+        "description": "It drops out of the default list, search, the categories and work orders' pickers, and shows in the archive; work order lines made from it keep what they copied. The version must be the one the client read, or the answer is CONFLICT; a service archived already is answered as it is, whatever the version, so that a retry after a lost answer succeeds.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VersionRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "serviceId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Service"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/services/{serviceId}/restore": {
+      "post": {
+        "operationId": "restoreService",
+        "summary": "Restores a service from the archive",
+        "tags": [
+          "services"
+        ],
+        "description": "An active service that took its name in its category meanwhile gets SERVICE_NAME_TAKEN. The version must be the one the client read, or the answer is CONFLICT; an active service is answered as it is, whatever the version.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VersionRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "serviceId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Service"
                 }
               }
             }

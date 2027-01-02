@@ -27,12 +27,14 @@ import {
   normalizeLogin,
   phoneKey,
   registrationKey,
+  singleLine,
   titleKey,
   vinKey,
   type MileageUnit,
   type PermissionCode,
   type Preset,
   type ReadingType,
+  type ServiceUnit,
   type VehicleCategory,
 } from '@motoservice/domain';
 
@@ -222,6 +224,52 @@ export function addReading(
       reason: reading.reason ?? null,
       authorId,
       createdAt: reading.createdAt ?? TEST_NOW,
+    })
+    .run();
+  return id;
+}
+
+/** What a test service may set; the rest gets synthetic values. */
+export interface TestService {
+  readonly name?: string;
+  readonly category?: string | null;
+  readonly description?: string | null;
+  /** In minor units: 1 500,00 unless given. */
+  readonly price?: number;
+  readonly unit?: ServiceUnit;
+  readonly archivedAt?: number | null;
+  readonly createdAt?: number;
+}
+
+/** How many services the factory has named itself. */
+let servicesNamed = 0;
+
+/**
+ * Adds a service to the price list, with the keys the server would compute, and returns its ID.
+ * Without a name, it gets one of its own: two active services in one category never share one.
+ */
+export function addService(db: Sqlite, workshopId: string, service: TestService = {}): string {
+  const id = newId(service.createdAt ?? TEST_NOW);
+  if (service.name === undefined) servicesNamed += 1;
+  // As the server stores them: the name and the category on one line, a blank category as none.
+  const name = singleLine(service.name ?? `Test service ${servicesNamed}`);
+  const category =
+    service.category === undefined || service.category === null ? '' : singleLine(service.category);
+  ormOf(db)
+    .insert(schema.services)
+    .values({
+      id,
+      workshopId,
+      name,
+      nameKey: nameKey(name),
+      category: category === '' ? null : category,
+      categoryKey: nameKey(category),
+      description: service.description ?? null,
+      price: service.price ?? 150_000,
+      unit: service.unit ?? 'service',
+      archivedAt: service.archivedAt ?? null,
+      createdAt: service.createdAt ?? TEST_NOW,
+      updatedAt: service.createdAt ?? TEST_NOW,
     })
     .run();
   return id;

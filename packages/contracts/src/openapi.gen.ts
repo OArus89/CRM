@@ -565,6 +565,114 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The price list, a page at a time, in name order
+         * @description Without query, every active service, or every archived one with archived=true; with category, only that category's. A query finds services with every word of it in their name or in their category, not necessarily the same one for every word, in any order and case.
+         */
+        get: operations["listServices"];
+        put?: never;
+        /**
+         * Adds a service to the price list
+         * @description Posts once per Idempotency-Key. An active service with the same name in the same category, whatever its case and spacing, gets SERVICE_NAME_TAKEN, and nothing is saved: the same key works once the clash is gone.
+         */
+        post: operations["createService"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/services/categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The categories in use
+         * @description Each category of the active services once, with its spelling, in name order: for the list's category filter, and for the form to suggest. A category only archived services have is left out.
+         */
+        get: operations["listServiceCategories"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/services/{serviceId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A service
+         * @description An archived service too. Another workshop's service is NOT_FOUND.
+         */
+        get: operations["getService"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Changes the fields sent of a service
+         * @description The version must be the one the client read, or the answer is CONFLICT. A name or category that gives it the name of another active service in its category gets SERVICE_NAME_TAKEN. An archived service is SERVICE_ARCHIVED: restore it first. An edit that changes nothing answers the service as it is, with the same version. Work order lines made from the service keep what they copied.
+         */
+        patch: operations["updateService"];
+        trace?: never;
+    };
+    "/api/v1/services/{serviceId}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archives a service
+         * @description It drops out of the default list, search, the categories and work orders' pickers, and shows in the archive; work order lines made from it keep what they copied. The version must be the one the client read, or the answer is CONFLICT; a service archived already is answered as it is, whatever the version, so that a retry after a lost answer succeeds.
+         */
+        post: operations["archiveService"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/services/{serviceId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restores a service from the archive
+         * @description An active service that took its name in its category meanwhile gets SERVICE_NAME_TAKEN. The version must be the one the client read, or the answer is CONFLICT; an active service is answered as it is, whatever the version.
+         */
+        post: operations["restoreService"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -659,6 +767,38 @@ export interface components {
         ScanResolveRequestInput: {
             /** @description The text a scanner read: a workshop label (MS1:<type>:<id>), a VIN or a barcode */
             code: string;
+        };
+        CreateServiceRequestInput: {
+            /** @description The name, on one line. Two active services in one category never have the same name, whatever its case and spacing: SERVICE_NAME_TAKEN */
+            name: string;
+            /** @description Free text on one line, such as a kind of work. When another service, active or archived, has the same category in another case or spacing, the category keeps that service's spelling. An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            category?: string | null;
+            /** @description An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            description?: string | null;
+            /** @description The base price, in minor units of the workshop's currency (kopecks for RUB): a whole number from 0 to 9999999999. A work order line copies it and may change it. 0 means the price is agreed for each order, on its line */
+            price: number;
+            /**
+             * @description What the price is for: the job as a whole (service), an hour of work (hour), each item (piece) or each set (set). A later release may add units
+             * @enum {string}
+             */
+            unit: "service" | "hour" | "piece" | "set";
+        };
+        UpdateServiceRequestInput: {
+            /** @description The version of the service as the client read it: an older one gets CONFLICT */
+            version: number;
+            /** @description The name, on one line. Two active services in one category never have the same name, whatever its case and spacing: SERVICE_NAME_TAKEN */
+            name?: string;
+            /** @description Free text on one line, such as a kind of work. When another service, active or archived, has the same category in another case or spacing, the category keeps that service's spelling. An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            category?: string | null;
+            /** @description An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            description?: string | null;
+            /** @description The base price, in minor units of the workshop's currency (kopecks for RUB): a whole number from 0 to 9999999999. A work order line copies it and may change it. 0 means the price is agreed for each order, on its line */
+            price?: number;
+            /**
+             * @description What the price is for: the job as a whole (service), an hour of work (hour), each item (piece) or each set (set). A later release may add units
+             * @enum {string}
+             */
+            unit?: "service" | "hour" | "piece" | "set";
         };
         SetupFinishRequestInput: {
             workshop: {
@@ -798,6 +938,8 @@ export interface components {
             name: string;
             /** @description The IANA time zone, such as Europe/Moscow, in which a client shows the workshop's times */
             timezone: string;
+            /** @description The workshop's currency, as an ISO 4217 code such as RUB: every amount, such as a service's price, is in its minor units. Older servers send none, and a client then assumes RUB */
+            currency?: string;
         };
         Session: {
             user: {
@@ -959,7 +1101,7 @@ export interface components {
         };
         Error: {
             error: {
-                /** @description A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, PASSWORD_CHANGE_REQUIRED, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, SAFE_MODE, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_EXISTS, WRONG_PASSWORD, POSSIBLE_DUPLICATE, IDEMPOTENCY_KEY_REUSED, CLIENT_NOT_FOUND, CLIENT_ARCHIVED, VEHICLE_ARCHIVED, REASON_REQUIRED, READING_DATE_IN_FUTURE, NOT_IMPLEMENTED, INTERNAL */
+                /** @description A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, PASSWORD_CHANGE_REQUIRED, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, SAFE_MODE, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_EXISTS, WRONG_PASSWORD, POSSIBLE_DUPLICATE, IDEMPOTENCY_KEY_REUSED, CLIENT_NOT_FOUND, CLIENT_ARCHIVED, VEHICLE_ARCHIVED, REASON_REQUIRED, READING_DATE_IN_FUTURE, SERVICE_NAME_TAKEN, SERVICE_ARCHIVED, NOT_IMPLEMENTED, INTERNAL */
                 code: string;
                 /** @description An English description for developers. Clients never show it as UI text. */
                 message: string;
@@ -997,6 +1139,37 @@ export interface components {
             kind: string;
             /** @description The records the code refers to. Empty when there are none, so a client may offer to create one or link the code */
             matches: components["schemas"]["ScanMatch"][];
+        };
+        Service: {
+            id: string;
+            /** @description On one line, as the server keeps it: without what shows as nothing */
+            name: string;
+            /** @description The spelling all the services of the category share; null when it has none */
+            category: string | null;
+            /** @description Null when the service has none */
+            description: string | null;
+            /** @description The base price, in minor units of the workshop's currency, which the session's workshop.currency names. 0 means the price is agreed for each order, on its line */
+            price: number;
+            /** @description Such as service, hour, piece, set. A client shows a unit it doesn't know as a unit in general */
+            unit: string;
+            /** @description When the service was archived, in epoch milliseconds; null while active */
+            archivedAt: number | null;
+            /** @description The version to send back with a change */
+            version: number;
+            /** @description When the service was added, in epoch milliseconds */
+            createdAt: number;
+            /** @description When it last changed, in epoch milliseconds */
+            updatedAt: number;
+        };
+        ServicePage: {
+            /** @description The services of this page, in name order */
+            items: components["schemas"]["Service"][];
+            /** @description The next page's cursor, to send back as cursor; null on the last page */
+            nextCursor: string | null;
+        };
+        ServiceCategories: {
+            /** @description Each category of the active services once, as they spell it, in name order: for the filter of the list, and for a form to suggest */
+            categories: string[];
         };
         SetupState: {
             /** @description Whether the server still waits for its owner to finish the setup. A new server sets itself up at its first start, with the owner admin, whose password is admin. Until that owner chooses another (POST /setup/finish), signing in as admin / admin is how to reach it. */
@@ -2259,6 +2432,247 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VehicleReading"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listServices: {
+        parameters: {
+            query?: {
+                /** @description Finds services with every word of it in their name or their category, in any order and case, with the Cyrillic letter io read as ie */
+                query?: string;
+                /** @description Lists only the services of this category, in any case and spacing. A blank one is VALIDATION_FAILED: leave it out to list every category, and the services without one */
+                category?: string;
+                /** @description true lists the archive alone; false, the default, leaves it out */
+                archived?: "true" | "false";
+                /** @description How many items the page holds: 50 unless given */
+                limit?: number;
+                /** @description The previous page's nextCursor, to read the page after it, with the same filters. A cursor sent with other filters gets BAD_REQUEST: start again from the first page. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServicePage"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createService: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A new key for each new posting, such as a UUID: 1 to 100 letters, digits, - and _. Send the same key again only to retry the same request, as after a lost answer: the retry gets the first answer, and nothing is posted twice. The same key with another request, or from another device, gets IDEMPOTENCY_KEY_REUSED. */
+                "idempotency-key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateServiceRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Service"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listServiceCategories: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceCategories"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getService: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                serviceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Service"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateService: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                serviceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateServiceRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Service"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    archiveService: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                serviceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VersionRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Service"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    restoreService: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                serviceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VersionRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Service"];
                 };
             };
             /** @description Default Response */

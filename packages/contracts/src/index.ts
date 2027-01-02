@@ -6,5 +6,6 @@ export * from './devices.ts';
 export * from './errors.ts';
 export * from './meta.ts';
 export * from './scan.ts';
+export * from './services.ts';
 export * from './setup.ts';
 export * from './vehicles.ts';

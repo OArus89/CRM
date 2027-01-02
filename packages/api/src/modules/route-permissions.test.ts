@@ -24,9 +24,17 @@ const DOCUMENTED: readonly (readonly [method: string, url: string, code: string]
   ['POST', '/api/v1/vehicles/:vehicleId/restore', 'vehicles.archive'],
   ['GET', '/api/v1/vehicles/:vehicleId/readings', 'vehicles.read'],
   ['POST', '/api/v1/vehicles/:vehicleId/readings', 'readings.create'],
+  // docs/modules/services.md, API.
+  ['GET', '/api/v1/services', 'services.read'],
+  ['GET', '/api/v1/services/categories', 'services.read'],
+  ['POST', '/api/v1/services', 'services.create'],
+  ['GET', '/api/v1/services/:serviceId', 'services.read'],
+  ['PATCH', '/api/v1/services/:serviceId', 'services.edit'],
+  ['POST', '/api/v1/services/:serviceId/archive', 'services.archive'],
+  ['POST', '/api/v1/services/:serviceId/restore', 'services.archive'],
 ];
 
-describe('the routes of clients and vehicles', () => {
+describe('the routes of clients, vehicles and services', () => {
   it.each(DOCUMENTED)('%s %s requires %s, as the module doc says', (method, url, code) => {
     const route = routes.find((each) => each.method === method && each.url === url);
 
@@ -36,7 +44,8 @@ describe('the routes of clients and vehicles', () => {
   it('are all in the table', () => {
     // Fastify answers HEAD for each GET by itself.
     const modules = routes.filter(
-      ({ method, url }) => method !== 'HEAD' && /^\/api\/v1\/(clients|vehicles)\b/.test(url),
+      ({ method, url }) =>
+        method !== 'HEAD' && /^\/api\/v1\/(clients|vehicles|services)\b/.test(url),
     );
 
     expect(modules.map(({ method, url }) => `${method} ${url}`).sort()).toEqual(
