@@ -1,15 +1,13 @@
-import type { Service, UpdateServiceRequest } from '@motoservice/contracts';
+import type { Service } from '@motoservice/contracts';
 import {
   isServiceUnit,
   money,
-  nameKey,
   SERVICE_CATEGORY_MAX_LENGTH,
   SERVICE_DESCRIPTION_MAX_LENGTH,
   SERVICE_NAME_MAX_LENGTH,
   SERVICE_PRICE_MAX,
   SERVICE_UNITS,
   singleLine,
-  type ServiceUnit,
 } from '@motoservice/domain';
 import { fill, formatMoney, ru } from '@motoservice/i18n';
 import { Alert, Button, Field, Input, Select, Textarea } from '@motoservice/ui';
@@ -24,108 +22,29 @@ import {
   updateService,
 } from '../api/services.ts';
 import { useSignedIn } from '../auth/signed-in.ts';
-import { priceInput, readPrice, type PriceReading } from './price.ts';
+import { readPrice, type PriceReading } from './price.ts';
+import {
+  changesOf,
+  createRequest,
+  fieldsOf,
+  holds,
+  NEW_VALUES,
+  sameFields,
+  stillTaken,
+  takenOf,
+  updateRequest,
+  valuesOf,
+  type Fields,
+  type Taken,
+  type Values,
+} from './service-fields.ts';
 import { priceText, unitName, workshopCurrency } from './service-text.ts';
-
-/** The unit a new service starts with: the job as a whole (docs/modules/services.md, Rules). */
-const FIRST_UNIT: ServiceUnit = 'service';
 
 /**
  * How long a price may be typed: room for the highest, with its digit groups and kopecks, and
  * more, so that a price too high is told as such rather than cut short.
  */
 const PRICE_MAX_LENGTH = 20;
-
-/** What the form's fields hold, as typed. */
-interface Values {
-  readonly name: string;
-  readonly category: string;
-  readonly price: string;
-  /** A unit's code. One this client doesn't know stays as it is, unless the user picks another. */
-  readonly unit: string;
-  readonly description: string;
-}
-
-const EMPTY: Values = { name: '', category: '', price: '', unit: FIRST_UNIT, description: '' };
-
-function valuesOf(service: Service): Values {
-  return {
-    name: service.name,
-    category: service.category ?? '',
-    price: priceInput(service.price),
-    unit: service.unit,
-    description: service.description ?? '',
-  };
-}
-
-/** A one-line field as the server keeps it: without what shows as nothing, or null when blank. */
-function lineOrNull(text: string): string | null {
-  const line = singleLine(text);
-  return line === '' ? null : line;
-}
-
-/**
- * The fields as the server keeps them, with PRICE for the price typed: the one-line ones cleaned as
- * it cleans them, the description as typed, and blank as null.
- */
-function fieldsOf(values: Values, price: number) {
-  return {
-    name: singleLine(values.name),
-    category: lineOrNull(values.category),
-    description: singleLine(values.description) === '' ? null : values.description,
-    price,
-    unit: values.unit,
-  };
-}
-
-type Fields = ReturnType<typeof fieldsOf>;
-
-const FIELD_NAMES = Object.keys(fieldsOf(EMPTY, 0)) as (keyof Fields)[];
-
-function sameFields(one: Fields, other: Fields): boolean {
-  return FIELD_NAMES.every((name) => one[name] === other[name]);
-}
-
-/** The fields AFTER changes from BEFORE: an edit sends only those. */
-function changesOf(before: Fields, after: Fields): Partial<Fields> {
-  const changes: Partial<Record<keyof Fields, unknown>> = {};
-  for (const name of FIELD_NAMES) {
-    if (after[name] !== before[name]) changes[name] = after[name];
-  }
-  return changes as Partial<Fields>;
-}
-
-/** A category as the server keys it, for uniqueness and the filter: '' when there is none. */
-function categoryKey(category: string | null): string {
-  return category === null ? '' : nameKey(category);
-}
-
-/**
- * Whether SERVICE, as the server has it, holds CHANGES. Its category counts by its key: a category
- * takes the spelling the other services of it share (docs/modules/services.md, Categories).
- */
-function holds(service: Service, changes: Partial<Fields>): boolean {
-  const now = fieldsOf(valuesOf(service), service.price);
-  return FIELD_NAMES.every((name) => {
-    if (!(name in changes)) return true;
-    if (name === 'category') {
-      return categoryKey(changes.category ?? null) === categoryKey(now.category);
-    }
-    return changes[name] === now[name];
-  });
-}
-
-/** A unit the server takes: the form offers no other, beside the one the service has already. */
-function knownUnit(unit: string): ServiceUnit {
-  if (!isServiceUnit(unit)) throw new Error(`Not a unit this client knows: ${unit}`);
-  return unit;
-}
-
-/** The edit that sends CHANGES, as of VERSION. */
-function updateRequest(version: number, changes: Partial<Fields>): UpdateServiceRequest {
-  const { unit, ...rest } = changes;
-  return { version, ...rest, ...(unit !== undefined && { unit: knownUnit(unit) }) };
-}
 
 /** What the form says of a price as READING found it, in CURRENCY; nothing for a price. */
 function priceProblem(reading: PriceReading, currency: string): string | undefined {
@@ -156,16 +75,6 @@ function problemsOf(values: Values, currency: string): Problems {
     ...(singleLine(values.name) === '' && { name: ru.app.form.required }),
     ...(price !== undefined && { price }),
   };
-}
-
-/** The name and category, as keys, that the server said an active service has already. */
-interface Taken {
-  readonly name: string;
-  readonly category: string;
-}
-
-function takenOf(fields: Pick<Fields, 'name' | 'category'>): Taken {
-  return { name: nameKey(fields.name), category: categoryKey(fields.category) };
 }
 
 /**
@@ -228,7 +137,7 @@ export function ServiceForm({
   // What the form started from, and the version it saves against: a service read again
   // meanwhile never moves them, so that someone else's change answers CONFLICT.
   const [base] = useState(service);
-  const [initial] = useState(() => (base === undefined ? EMPTY : valuesOf(base)));
+  const [initial] = useState(() => (base === undefined ? NEW_VALUES : valuesOf(base)));
   const [values, setValues] = useState(initial);
   const [checked, setChecked] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -247,7 +156,7 @@ export function ServiceForm({
   };
 
   const save = async ({ fields, key, uncertain }: Attempt): Promise<Service> => {
-    if (base === undefined) return createService({ ...fields, unit: knownUnit(fields.unit) }, key);
+    if (base === undefined) return createService(createRequest(fields), key);
     const changes = changesOf(fieldsOf(initial, base.price), fields);
     if (Object.keys(changes).length === 0) return base;
     try {
@@ -296,10 +205,7 @@ export function ServiceForm({
   // The input stays as it was sent until the server answers.
   const busy = saving.isPending;
   // The clash the server found, while the name and category are still the ones it found it for.
-  const clash =
-    taken !== null &&
-    taken.name === nameKey(singleLine(values.name)) &&
-    taken.category === categoryKey(lineOrNull(values.category));
+  const clash = stillTaken(taken, values);
 
   const reload = (reloadService: () => Promise<boolean>) => {
     setReloading('yes');
