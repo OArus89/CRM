@@ -9,7 +9,8 @@ const BUSY_TIMEOUT_MS = 5_000;
 /**
  * Opens the database in `file`, creating it if it doesn't exist, with the settings every
  * connection uses (architecture §9): WAL, so readers never wait for the writer; `NORMAL` sync,
- * which WAL keeps safe against crashes; foreign keys enforced; and a busy timeout.
+ * which WAL keeps safe against crashes; foreign keys enforced; DELETE triggers fired for the rows
+ * that `INSERT OR REPLACE` deletes; and a busy timeout.
  */
 export function openDatabase(file: string): Sqlite {
   const db = new Database(file);
@@ -23,6 +24,10 @@ export function openDatabase(file: string): Sqlite {
     }
     db.pragma('synchronous = NORMAL');
     db.pragma('foreign_keys = ON');
+    // Without it, the rows that INSERT OR REPLACE deletes fire no DELETE trigger, so a REPLACE
+    // would get past the triggers that keep documents as they were: it could reopen a closed work
+    // order, or rewrite an audit entry or a reading. Every trigger only raises, so none can recurse.
+    db.pragma('recursive_triggers = ON');
     db.pragma(`busy_timeout = ${BUSY_TIMEOUT_MS}`);
     return db;
   } catch (error) {

@@ -5,7 +5,12 @@ import { ormOf, schema } from '@motoservice/db';
 import { eq } from 'drizzle-orm';
 import { afterAll, describe, expect, it } from 'vitest';
 import { isRouteAccess, type RouteRecord } from './platform/access.ts';
-import { PRESETS, presetPermissions, type Preset } from '@motoservice/domain';
+import {
+  PRESETS,
+  presetPermissions,
+  withImpliedPermissions,
+  type Preset,
+} from '@motoservice/domain';
 import {
   addDevice,
   addUser,
@@ -48,7 +53,8 @@ function expected(route: RouteRecord, preset: Preset): 'through' | 403 {
   const { access } = route;
   if (!isRouteAccess(access)) throw new Error(`${label(route)} declares no access`);
   if (!('requires' in access)) return 'through';
-  const held = new Set<string>(presetPermissions(preset));
+  // With the codes they imply: finance reads work orders through work_orders.read_all.
+  const held: ReadonlySet<string> = withImpliedPermissions(presetPermissions(preset));
   return access.requires.every((permission) => held.has(permission)) ? 'through' : 403;
 }
 

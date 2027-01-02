@@ -279,7 +279,7 @@ export const vehiclesRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clo
       operationId: 'addVehicleReading',
       summary: 'Adds a mileage or engine-hours reading',
       description:
-        "Posts once per Idempotency-Key. A reading lower than the one before it, or higher than the one after it, by date, needs readings.lower (FORBIDDEN) and a reason (REASON_REQUIRED). A date after today in the workshop's time zone is READING_DATE_IN_FUTURE; an archived vehicle is VEHICLE_ARCHIVED. Mileage takes the vehicle's current unit.",
+        "Posts once per Idempotency-Key. A reading lower than the one before it, or higher than the one after it, by date, needs readings.lower (FORBIDDEN) and a reason (REASON_REQUIRED). A date after today in the workshop's time zone is READING_DATE_IN_FUTURE; an archived vehicle is VEHICLE_ARCHIVED. Mileage takes the vehicle's current unit. With workOrderId, the reading is entered with that work order, which must be an open order of this vehicle that the caller sees: WORK_ORDER_NOT_FOUND otherwise.",
       tags: ['vehicles'],
       params: vehicleParams,
       headers: idempotencyHeaders,
@@ -288,6 +288,11 @@ export const vehiclesRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clo
     },
     handler: (request, reply) => {
       const { vehicleId } = request.params;
+      // A reading entered with a work order comes with #162; until then none is stored without
+      // the order it names.
+      if (request.body.workOrderId !== undefined) {
+        throw new ApiError('NOT_IMPLEMENTED', 501, 'Readings with a work order: not yet (#162)');
+      }
       const added = answer(
         addReading(db, callerOf(request), vehicleId, request.body, postingOf(request)),
       );

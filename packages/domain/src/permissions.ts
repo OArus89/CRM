@@ -47,6 +47,39 @@ export const PERMISSIONS = [
   'services.edit',
   /** Archive a service, and restore one from the archive. */
   'services.archive',
+  /**
+   * See the work orders in one's scope, those one is assigned to or created (decision 5): the
+   * list, the card, its histories, the comments and the print views (docs/modules/work-orders.md).
+   * Every route of work orders requires it.
+   */
+  'work_orders.read',
+  /** Widen the scope to every work order. It implies work_orders.read. */
+  'work_orders.read_all',
+  /** Create a work order, and accept a draft: intake. */
+  'work_orders.create',
+  /**
+   * Change an open order's fields, and add, change and remove its lines, without prices
+   * (decision 3).
+   */
+  'work_orders.edit',
+  /** Set a line's price and discount (decisions 3 and 12). */
+  'work_orders.prices',
+  /** Set an order's responsible person and performers. */
+  'work_orders.assign',
+  /** Move an open order between statuses, on hold and back. */
+  'work_orders.status',
+  /** Record the client's decision on an estimate. */
+  'work_orders.approve',
+  /** Close a work order. */
+  'work_orders.close',
+  /** Cancel a work order (decision 8). */
+  'work_orders.cancel',
+  /** Comment on a work order, and attach photos once there are files. */
+  'work_orders.comment',
+  /** Change the workshop's print details (decision 9). */
+  'workshop.edit',
+  /** See the audit log, so far as a work order's change log (spec §12). */
+  'audit.read',
 ] as const;
 
 export type PermissionCode = (typeof PERMISSIONS)[number];
@@ -55,6 +88,34 @@ const CODES: ReadonlySet<string> = new Set(PERMISSIONS);
 
 export function isPermissionCode(value: string): value is PermissionCode {
   return CODES.has(value);
+}
+
+/**
+ * The codes a code implies: whoever holds the key holds the codes it lists too, whichever sets give
+ * them. So a set with work_orders.read_all alone reads every work order, though each route of work
+ * orders requires work_orders.read (docs/modules/work-orders.md, Permissions).
+ */
+export const IMPLIED_PERMISSIONS: Readonly<
+  Partial<Record<PermissionCode, readonly PermissionCode[]>>
+> = {
+  'work_orders.read_all': ['work_orders.read'],
+};
+
+/**
+ * CODES with every code they imply, and the codes those imply in turn: what a user who holds CODES
+ * may do. The server gives a caller these, and the session lists them.
+ */
+export function withImpliedPermissions(
+  codes: Iterable<PermissionCode>,
+): ReadonlySet<PermissionCode> {
+  const held = new Set<PermissionCode>();
+  const add = (code: PermissionCode): void => {
+    if (held.has(code)) return;
+    held.add(code);
+    for (const implied of IMPLIED_PERMISSIONS[code] ?? []) add(implied);
+  };
+  for (const code of codes) add(code);
+  return held;
 }
 
 /** The role presets of spec §2, as `permission_sets.preset` names them. */
@@ -86,15 +147,46 @@ const PRESET_PERMISSIONS: Readonly<Record<Exclude<Preset, 'owner'>, readonly Per
     'readings.create',
     // Prices are the owner's to set (docs/modules/services.md, Permissions).
     'services.read',
+    // Every code of work orders, with no cap on prices (decision 12), and the change log
+    // (decision 13); the print details stay the owner's (decision 9).
+    'work_orders.read',
+    'work_orders.read_all',
+    'work_orders.create',
+    'work_orders.edit',
+    'work_orders.prices',
+    'work_orders.assign',
+    'work_orders.status',
+    'work_orders.approve',
+    'work_orders.close',
+    'work_orders.cancel',
+    'work_orders.comment',
+    'audit.read',
   ],
   // Spec §2 gives the mechanic work orders, not the client list: a work order carries what the
   // app shows of its client. The mechanic has the vehicle in front of them, records readings, and
-  // adds labor lines from the price list.
-  mechanic: ['scan.resolve', 'vehicles.read', 'readings.create', 'services.read'],
-  // A sale (R2) may need a new client.
+  // adds labor lines from the price list. They see the orders assigned to them (decision 5), add
+  // lines without prices (decision 3), move an order on and comment; cancelling isn't theirs
+  // (decision 8).
+  mechanic: [
+    'scan.resolve',
+    'vehicles.read',
+    'readings.create',
+    'services.read',
+    'work_orders.read',
+    'work_orders.edit',
+    'work_orders.status',
+    'work_orders.comment',
+  ],
+  // A sale (R2) may need a new client. R2 decides what parts sales need of work orders.
   seller: ['scan.resolve', 'clients.read', 'clients.create', 'vehicles.read'],
-  // The price list, for reports by service later.
-  finance: ['scan.resolve', 'clients.read', 'vehicles.read', 'services.read'],
+  // The price list, for reports by service later, and every work order: which were charged what.
+  finance: [
+    'scan.resolve',
+    'clients.read',
+    'vehicles.read',
+    'services.read',
+    'work_orders.read_all',
+  ],
 };
 
 /** The permissions a preset holds. The owner's include those later releases add. */

@@ -10,3 +10,5 @@ export * from './services.ts';
 export * from './time-zone.ts';
 export * from './vehicles.ts';
 export * from './vin.ts';
+export * from './work-orders.ts';
+export * from './workshop.ts';

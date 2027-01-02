@@ -80,7 +80,7 @@ Labor and material lines (spec §9.5). A line of an open order can be changed an
 | `name` | TEXT, not null | the service's name as it was (the snapshot), or the name typed; 1–200 characters |
 | `unit` | TEXT, not null | a code of `ITEM_UNITS`: every unit of the services (`service`, `hour`, `piece`, `set`) and `liter`. No CHECK; a client shows a code it doesn't know as «ед.», as for services |
 | `quantity` | INTEGER, not null | thousandths, so 1.5 h is 1500: from 1 to 1,000,000, that is up to 1,000 units (CHECK) |
-| `price` | INTEGER | kopecks per unit, from 0 to 9,999,999,999 («99 999 999,99 ₽», the services' `SERVICE_PRICE_MAX`). Null while the line has no price (decision 3) |
+| `price` | INTEGER | kopecks per unit, from 0 to 9,999,999,999 («99 999 999,99 ₽», the services' `SERVICE_PRICE_MAX`; CHECK, on which the safe integers below rest). Null while the line has no price (decision 3) |
 | `discount_bp` | INTEGER, not null | the discount in basis points, 0 to 10,000 (7.5% is 750); 0 by default (CHECK) |
 | `amount` | INTEGER | the line's amount, which the server computes (see Rules). Null exactly while `price` is (CHECK) |
 | `comment` | TEXT | at most 1,000 characters |
@@ -114,7 +114,7 @@ Append-only: triggers refuse UPDATE and DELETE.
 | `work_order_id` | TEXT, not null | FK to `work_orders` |
 | `old_status` | TEXT | null for the status the order was created with |
 | `new_status` | TEXT, not null | |
-| `comment` | TEXT | the reason, required for `on_hold` and `cancelled`; at most 500 characters |
+| `comment` | TEXT | the reason, required for `on_hold` and `cancelled` (CHECK: neither null nor empty for them); at most 500 characters |
 | `author_id` | TEXT, not null | FK to `users` |
 | `created_at` | INTEGER, not null | |
 
@@ -130,7 +130,7 @@ The estimates the client decided on, one version each (WO-009). Append-only.
 | `work_order_id` | TEXT, not null | FK to `work_orders` |
 | `estimate_version` | INTEGER, not null | 1, 2, … per order: `UNIQUE (work_order_id, estimate_version)`. Not `version`, which elsewhere names a row's concurrency version |
 | `amount` | INTEGER, not null | the estimate: the order's total when the decision was recorded |
-| `items` | TEXT, not null | the lines as they were, as JSON: each line's id, kind, name, unit, quantity, price, discount and amount |
+| `items` | TEXT, not null | the lines as they were, as JSON (CHECK `json_valid`): each line's id, kind, name, unit, quantity, price, discount and amount |
 | `decision` | TEXT, not null | `approved` or `declined` (CHECK) |
 | `method` | TEXT, not null | `in_person`, `phone` or `messenger`. No CHECK, so a signature can join them (decision 10) |
 | `comment` | TEXT | such as who agreed by phone; at most 500 characters |
@@ -149,6 +149,8 @@ The estimates the client decided on, one version each (WO-009). Append-only.
   - Closing and cancelling write the order's row in one UPDATE, with `status`, `closed_at` or `cancelled_at`, `held_from`, `version` and `updated_at`: the trigger, which tests `OLD.status`, refuses any later one.
   - Comments, and photos later, never update the `work_orders` row, which the trigger refuses once the order is closed or cancelled.
   - A later migration that rebuilds a table drops its triggers, so a test lists the triggers expected after all migrations, and fails on a missing one.
+  - Rebuilding `work_orders` must first drop the seven triggers on `work_order_items`, `work_order_assignments` and `work_order_approvals`, which read `work_orders`, and create them again after, or its `ALTER TABLE … RENAME` fails: since SQLite 3.26 that parses every trigger again, and they name the table the rebuild has just dropped.
+  - A backfill of closed or cancelled orders, or of their lines, assignments or approvals, must drop the `*_when_final` triggers it hits and create them again after.
 - **Readings:** `vehicle_readings.source_type` gains `work_order`, with the order's id as `source_id`, as [vehicles](vehicles.md) planned. The column has no CHECK, so only `READING_SOURCES` in `packages/domain` changes.
 
 ## Rules
