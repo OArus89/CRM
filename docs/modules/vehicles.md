@@ -218,7 +218,7 @@ New catalog codes:
   - A VIN that matches nothing offers «Добавить технику», with the VIN filled in (architecture §14), except on a form.
 - **Archiving asks first:** «Перенести технику в архив? Она пропадёт из поиска, а история сохранится.»
 - **Errors:**
-  - A network error keeps the input, in the form and in the reading dialog, as for clients, with the same words: «Нет связи с сервером: неизвестно, сохранилось ли. Нажмите «Сохранить» ещё раз, ничего не меняя, — копии не будет.»
+  - A network error, or a save that has no answer within 30 s (architecture §12), keeps the input, in the form and in the reading dialog, as for clients, with the same words: «Нет связи с сервером: неизвестно, сохранилось ли. Нажмите «Сохранить» ещё раз, ничего не меняя, — копии не будет.»
   - A conflict: «Карточку техники уже изменили. Загрузите её заново и повторите правку.», with the button «Загрузить заново».
   - A save that changes nothing still asks the server, sending the `version` alone, as for clients. If the vehicle changed meanwhile, it gets the conflict; if the vehicle was archived meanwhile, «Технику перенесли в архив. Верните её из архива, чтобы изменить.»
 

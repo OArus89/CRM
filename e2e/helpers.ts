@@ -65,6 +65,29 @@ export async function loseAnswers(
 }
 
 /**
+ * Holds back the answers to the requests of METHOD to the addresses MATCHES picks, as a connection
+ * that hangs holds them: the server gets each and acts on it, and the page never hears back, so
+ * that only the page's own timeout ends the request. Returns a function that waits until the
+ * server has answered the first of them. Undo it with page.unroute.
+ */
+export async function holdAnswers(
+  page: Page,
+  matches: (url: URL) => boolean,
+  method: string,
+): Promise<() => Promise<void>> {
+  let answered!: () => void;
+  const answeredOnce = new Promise<void>((resolve) => {
+    answered = resolve;
+  });
+  await page.route(matches, async (route) => {
+    if (route.request().method() !== method) return route.continue();
+    await route.fetch();
+    answered();
+  });
+  return () => answeredOnce;
+}
+
+/**
  * Where the shell shows who is signed in, and the sign-out button: the sidebar, or on a narrow
  * screen the menu, which this opens.
  */

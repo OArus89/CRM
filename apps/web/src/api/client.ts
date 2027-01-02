@@ -1,10 +1,47 @@
 import type { paths } from '@motoservice/contracts/openapi-types';
 import createClient from 'openapi-fetch';
 
-/** The typed API client; paths and bodies come from the generated openapi.json types. */
-export const api = createClient<paths>({ baseUrl: window.location.origin });
+/**
+ * How long an API call waits for the server's whole answer before it gives up, as on a lost
+ * connection: a request whose connection hangs, rather than failing, never leaves a form saving
+ * for good (architecture §12).
+ */
+export const REQUEST_TIMEOUT_MS = 30_000;
 
-/** No response at all: the server or the network is down. The UI shows `ru.app.connection.lost`. */
+/**
+ * Fetches REQUEST until its whole answer is in, body and all, for at most REQUEST_TIMEOUT_MS. The
+ * request's own signal still aborts it, such as TanStack Query's as it cancels a query, and fails
+ * it as an abort; the timeout fails it with a TimeoutError, which `call` takes for a lost
+ * connection. The timer is AbortSignal.timeout's, which Playwright's clock fakes, so that an E2E
+ * test passes the time without waiting for it.
+ */
+function fetchWithTimeout(request: Request): Promise<Response> {
+  return fetch(request, {
+    signal: AbortSignal.any([request.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
+  });
+}
+
+/**
+ * The typed API client; paths and bodies come from the generated openapi.json types. Each call
+ * gets REQUEST_TIMEOUT_MS for its answer.
+ */
+export const api = createClient<paths>({
+  baseUrl: window.location.origin,
+  fetch: fetchWithTimeout,
+});
+
+/**
+ * As `api`, with no timeout, for the calls the server answers only once a long job is done, which
+ * takes as long as the data is big: making a backup, and restoring one, which the server checks
+ * before it answers (architecture §15).
+ */
+export const untimedApi = createClient<paths>({ baseUrl: window.location.origin });
+
+/**
+ * No whole answer: the server or the network is down, or the answer didn't come within
+ * REQUEST_TIMEOUT_MS, so a save may or may not have reached the server. The UI shows
+ * `ru.app.connection.lost`, or its form's own words.
+ */
 export class ServerUnreachableError extends Error {
   constructor(options?: ErrorOptions) {
     super('The server could not be reached', options);
@@ -14,7 +51,8 @@ export class ServerUnreachableError extends Error {
 
 /**
  * Whether ERROR may pass by itself, so that the request is worth sending again: a lost
- * connection, or a server error. A refusal (4xx) stands until something changes.
+ * connection, an answer that never came in time, or a server error. A refusal (4xx) stands until
+ * something changes.
  */
 export function isTransient(error: unknown): boolean {
   return (
@@ -74,6 +112,9 @@ async function send<T>(request: () => Promise<FetchResult<T>>): Promise<FetchRes
   try {
     return await request();
   } catch (error) {
+    // The caller's own abort, such as a query TanStack Query cancels, stays an abort. Anything
+    // else kept the whole answer from coming: the network, or the timeout's TimeoutError, after
+    // which the request may have reached the server all the same.
     if (error instanceof DOMException && error.name === 'AbortError') throw error;
     throw new ServerUnreachableError({ cause: error });
   }

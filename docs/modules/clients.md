@@ -141,7 +141,7 @@ New catalog codes in `packages/domain/src/permissions.ts`:
   - A user without `clients.read` can't ask the check route. The backstop's 409 then shows the dialog without the list.
 - **Archiving asks first:** «Перенести клиента в архив? Он пропадёт из поиска, а история сохранится.»
 - **Errors:**
-  - A network error keeps what was typed, and says it can't tell whether the change was saved: «Нет связи с сервером: неизвестно, сохранилось ли. Нажмите «Сохранить» ещё раз, ничего не меняя, — копии не будет.» Sent again unchanged, the input is a retry (Rules → Retries), so nothing is saved twice (spec §15 case 11).
+  - A network error, or a save that has no answer within 30 s (architecture §12), keeps what was typed, and says it can't tell whether the change was saved: «Нет связи с сервером: неизвестно, сохранилось ли. Нажмите «Сохранить» ещё раз, ничего не меняя, — копии не будет.» Sent again unchanged, the input is a retry (Rules → Retries), so nothing is saved twice (spec §15 case 11).
   - A conflict: «Карточку клиента уже изменили. Загрузите её заново и повторите правку.», with the button «Загрузить заново».
   - A save that changes nothing still asks the server, sending the `version` alone (Rules → An edit that changes nothing). If the client changed meanwhile, even by the user's own save whose answer was lost, it gets the conflict; if the client was archived meanwhile, «Клиента перенесли в архив. Верните его из архива, чтобы изменить.» The form says saved only once the server confirms (spec §15 case 11).
 
