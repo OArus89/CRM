@@ -22,8 +22,11 @@ const LATIN_LOOKALIKES = 'ABEKMHOPCTYX';
 /** Format characters, such as a zero-width space, a soft hyphen or a direction mark: unseen. */
 const INVISIBLE = /\p{Cf}/gu;
 
-/** Control characters, such as a tab or a line break, which part words. */
-const CONTROL = /\p{Cc}/gu;
+/**
+ * Control characters, such as a tab or a line break, and the Unicode line and paragraph separators,
+ * which part words.
+ */
+const CONTROL = /[\p{Cc}\p{Zl}\p{Zp}]/gu;
 
 /**
  * TEXT as a one-line field keeps it: without the characters that show as nothing, with each
