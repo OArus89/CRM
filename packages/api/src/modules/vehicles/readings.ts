@@ -1,7 +1,7 @@
 import type { AddReadingRequest, ReadingHistory, VehicleReading } from '@motoservice/contracts';
 import { newId, ormOf, postOnce, recordAudit, schema, type Sqlite } from '@motoservice/db';
-import { ENGINE_HOURS_UNIT } from '@motoservice/domain';
-import { and, asc, desc, eq, getTableColumns, gt, lte, type SQL } from 'drizzle-orm';
+import { ENGINE_HOURS_UNIT, VEHICLE_YEAR_MIN } from '@motoservice/domain';
+import { and, asc, desc, eq, getTableColumns, sql, type SQL } from 'drizzle-orm';
 import type { Caller } from '../../platform/auth/caller.ts';
 import {
   outcomeOf,
@@ -66,6 +66,9 @@ export function listReadings(
   });
 }
 
+/** The earliest date a reading can have: the first day of the earliest model year. */
+const EARLIEST_READING_DATE = `${VEHICLE_YEAR_MIN}-01-01`;
+
 /** Whether TEXT, YYYY-MM-DD, is a day of the calendar: 2026-02-30 and 2026-13-01 are not. */
 function isCalendarDate(text: string): boolean {
   const [year, month, day] = text.split('-').map(Number);
@@ -75,21 +78,29 @@ function isCalendarDate(text: string): boolean {
   return days !== undefined && day >= 1 && day <= days;
 }
 
-/** A reading about to join its history: the vehicle's readings of its type and unit. */
+/**
+ * A reading about to join its history, the vehicle's readings of its type and unit, with the ID
+ * and the time it will be stored with.
+ */
 interface NewReading {
+  readonly id: string;
   readonly workshopId: string;
   readonly vehicleId: string;
   readonly type: string;
   readonly unit: string;
   readonly takenOn: string;
+  readonly createdAt: number;
   readonly value: number;
 }
 
 /**
  * Whether READING keeps the order of its history (spec §6): it is no lower than the reading before
- * it, the last one dated on or before it, and no higher than the reading after it, the first one
- * dated after it. Equal is in order. The history is in the order (taken_on, created_at, id), so
- * the reading before it, among several of its date, is the one entered last, as it will be.
+ * it, and no higher than the reading after it. Equal is in order. Its neighbours are found from
+ * the place it takes in the order of the history, (taken_on, created_at, id), as the history lists
+ * it and as the newest reading is chosen, even if the server's clock has stepped back since a
+ * reading of its date was entered. So the reading before it is the last one dated on or before
+ * it, which of its date is the one entered last, and the reading after it is the first one dated
+ * after it, which of that date is the one entered first.
  */
 function keepsOrder(db: Sqlite, reading: NewReading): boolean {
   const orm = ormOf(db);
@@ -99,10 +110,12 @@ function keepsOrder(db: Sqlite, reading: NewReading): boolean {
     eq(vehicleReadings.type, reading.type),
     eq(vehicleReadings.unit, reading.unit),
   );
+  const place = sql`(${vehicleReadings.takenOn}, ${vehicleReadings.createdAt}, ${vehicleReadings.id})`;
+  const its = sql`(${reading.takenOn}, ${reading.createdAt}, ${reading.id})`;
   const before = orm
     .select({ value: vehicleReadings.value })
     .from(vehicleReadings)
-    .where(and(history, lte(vehicleReadings.takenOn, reading.takenOn)))
+    .where(and(history, sql`${place} < ${its}`))
     .orderBy(
       desc(vehicleReadings.takenOn),
       desc(vehicleReadings.createdAt),
@@ -113,7 +126,7 @@ function keepsOrder(db: Sqlite, reading: NewReading): boolean {
   const after = orm
     .select({ value: vehicleReadings.value })
     .from(vehicleReadings)
-    .where(and(history, gt(vehicleReadings.takenOn, reading.takenOn)))
+    .where(and(history, sql`${place} > ${its}`))
     .orderBy(asc(vehicleReadings.takenOn), asc(vehicleReadings.createdAt), asc(vehicleReadings.id))
     .limit(1)
     .get();
@@ -127,10 +140,10 @@ function keepsOrder(db: Sqlite, reading: NewReading): boolean {
  * Adds a mileage or engine-hours reading to the active vehicle VEHICLE_ID (VEH-004, spec §6), once
  * per Idempotency-Key (add_vehicle_reading), so that the app's upload queue can retry it. Mileage
  * takes the vehicle's current unit, engine hours h. The date can't be later than today in the
- * workshop's time zone. A reading out of the order of its history needs readings.lower and a
- * reason, which it keeps; one in order keeps none. A reason with nothing to see in it is none. The
- * order is checked in the transaction that
- * adds the reading, so that two readings entered at once can't break it unseen.
+ * workshop's time zone, nor earlier than EARLIEST_READING_DATE. A reading out of the order of its
+ * history needs readings.lower and a reason, which it keeps; one in order keeps none. A reason with
+ * nothing to see in it is none. The order is checked in the transaction that adds the reading, so
+ * that two readings entered at once can't break it unseen.
  */
 export function addReading(
   db: Sqlite,
@@ -142,7 +155,11 @@ export function addReading(
   const { workshopId } = caller;
   const posting = { workshopId, key, deviceId: caller.device.id, operation: 'add_vehicle_reading' };
   const added = outcomeOf(() => {
+    // Refused before postOnce, as the schema refuses a malformed date: nothing is kept for the key.
     if (!isCalendarDate(request.takenOn)) refuse({ kind: 'not-a-date' });
+    if (request.takenOn < EARLIEST_READING_DATE) {
+      refuse({ kind: 'date-too-early', earliest: EARLIEST_READING_DATE });
+    }
     // The vehicle is part of the request: the same key sent for another vehicle is another request.
     return postOnce(db, { ...posting, request: { vehicleId, ...request }, now }, () => {
       const vehicle = vehicleOf(db, workshopId, vehicleId);
@@ -151,7 +168,18 @@ export function addReading(
       if (request.takenOn > today) refuse({ kind: 'date-in-future', today });
       const unit = request.type === 'mileage' ? vehicle.mileageUnit : ENGINE_HOURS_UNIT;
       const { type, value, takenOn } = request;
-      const inOrder = keepsOrder(db, { workshopId, vehicleId, type, unit, takenOn, value });
+      // Made before the check, which places the reading in its history by its ID and time too.
+      const id = newId(now);
+      const inOrder = keepsOrder(db, {
+        id,
+        workshopId,
+        vehicleId,
+        type,
+        unit,
+        takenOn,
+        createdAt: now,
+        value,
+      });
       if (!inOrder) {
         if (!caller.permissions.has('readings.lower')) {
           refuse({ kind: 'forbidden', permission: 'readings.lower' });
@@ -161,7 +189,6 @@ export function addReading(
         }
       }
       const reason = inOrder ? null : reasonOf(request.reason);
-      const id = newId(now);
       ormOf(db)
         .insert(vehicleReadings)
         .values({

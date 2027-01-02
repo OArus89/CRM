@@ -1961,7 +1961,7 @@ export interface operations {
     listVehicles: {
         parameters: {
             query?: {
-                /** @description Finds vehicles whose VIN or registration number holds it, in any case and script, or with every word of it in their make and model */
+                /** @description Finds vehicles with every word of it in their make and model, in any order and case; or, with 3 letters and digits or more, vehicles whose VIN or registration number holds them, in any case, spacing and script */
                 query?: string;
                 /** @description Lists only this client's vehicles */
                 clientId?: string;

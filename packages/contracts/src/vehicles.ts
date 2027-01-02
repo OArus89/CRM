@@ -7,6 +7,7 @@ import {
   READING_VALUE_MAX,
   VEHICLE_CATEGORIES,
   VEHICLE_COLOR_MAX_LENGTH,
+  VEHICLE_KEY_QUERY_MIN_LENGTH,
   VEHICLE_MAKE_MAX_LENGTH,
   VEHICLE_MODEL_MAX_LENGTH,
   VEHICLE_NOTES_MAX_LENGTH,
@@ -200,7 +201,7 @@ export const vehicleListQuery = z.object({
     .max(VEHICLE_MAKE_MAX_LENGTH)
     .optional()
     .describe(
-      'Finds vehicles whose VIN or registration number holds it, in any case and script, or with every word of it in their make and model',
+      `Finds vehicles with every word of it in their make and model, in any order and case; or, with ${VEHICLE_KEY_QUERY_MIN_LENGTH} letters and digits or more, vehicles whose VIN or registration number holds them, in any case, spacing and script`,
     ),
   clientId: ID.optional().describe("Lists only this client's vehicles"),
   archived: archivedQuery,

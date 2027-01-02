@@ -87,9 +87,10 @@ Append-only: triggers refuse UPDATE and DELETE (spec §6: "their history is not 
   - Moving it is an edit of `client_id`, which the audit log records with the old and the new client's ids.
   - A work order keeps the client it was made for, so a vehicle's old work orders stay with its old owner (architecture §9, Client–vehicle check).
 - **Search (VEH-003):** one query string finds a vehicle in any of three ways.
-  - **By VIN or frame number:** the query, normalized as `vin_key` is, is found in `vin_key`.
-  - **By registration number:** the query, normalized as `registration_key` is, is found in `registration_key`.
+  - **By VIN or frame number:** the query, normalized as `vin_key` is, has at least 3 characters, and is found in `vin_key`.
+  - **By registration number:** the query, normalized as `registration_key` is, has at least 3 characters, and is found in `registration_key`.
   - **By make and model:** every word of the query, normalized as `title_key` is, is found in `title_key`. So «cb500», «honda cb» and «урал» find a Honda CB500X and an Урал.
+  - The minimum of 3 (`VEHICLE_KEY_QUERY_MIN_LENGTH` in `packages/domain`) keeps a query of one or two characters, which most VINs and plates hold, from listing nearly every vehicle. Words of the make and model have no minimum.
   - The list is in `title_key` order, and paged as for clients.
 - **VIN check:**
   - A value whose letters and digits, as `vin_key` keeps them, are 17 characters is checked as a VIN (architecture §14), so spaces typed inside it don't skip the check. If it has I, O or Q, or a wrong check digit, the form warns, and never refuses: the check digit is mandatory only for North American VINs.
@@ -101,13 +102,15 @@ Append-only: triggers refuse UPDATE and DELETE (spec §6: "their history is not 
   - **The backstop:** a create, or an edit that changes the VIN, still checks in its transaction. Without `confirmDuplicate: true`, a match answers 409 `POSSIBLE_DUPLICATE`, with no list, and saves nothing.
 - **Readings (VEH-004, VEH-005, spec §6):**
   - **Separate histories:** mileage and engine hours are separate histories. A vehicle may have one, both or neither.
-  - **Order:** a new reading is compared with its neighbours in the order of its history, so that an older reading can be entered later. The reading before it is the last one dated on or before its date, and the reading after it is the first one dated after.
+  - **Order:** a new reading is compared with its neighbours in the order of its history, so that an older reading can be entered later. The reading before it is the last one dated on or before its date, and the reading after it is the first one dated after. Readings aren't corrected in R1, so a mistyped one stays in the history, and a reading it makes look out of order needs `readings.lower` and a reason.
   - **Out of order:** a reading lower than the one before it, or higher than the one after it, needs the permission `readings.lower` and a reason:
     - without the permission, 403 `FORBIDDEN`;
     - without a reason, 422 `REASON_REQUIRED`.
   - A reading equal to its neighbour is in order.
   - **No edits:** a reading is never edited. A wrong one is followed by a correct one, with a reason if it is lower.
-  - **Dates:** a reading's date can't be later than today in the workshop's timezone: 422 `READING_DATE_IN_FUTURE`.
+  - **Dates:**
+    - a reading's date can't be later than today in the workshop's timezone: 422 `READING_DATE_IN_FUTURE`;
+    - nor earlier than 1900-01-01, the first day of the earliest model year (`VEHICLE_YEAR_MIN`), nor a day the calendar doesn't have, such as 2026-02-30: 400 `VALIDATION_FAILED`, as for a request the schema refuses, so nothing is kept for its `Idempotency-Key`.
   - **Archived vehicles:** one takes no readings: 422 `VEHICLE_ARCHIVED`.
   - **Retries:** adding a reading takes an `Idempotency-Key`, so the app's upload queue (later in R1) can retry it.
 - **Mileage unit:**
@@ -157,7 +160,7 @@ New catalog codes:
 | Route | Requires | Does |
 |---|---|---|
 | `GET /api/v1/vehicles` | `vehicles.read` | The list. Query parameters: `query`, `clientId`, `archived`, `limit` and `cursor`, as for clients. Each row has the newest reading of each type, and the client's name when the caller holds `clients.read` |
-| `POST /api/v1/vehicles/duplicates` | `vehicles.read` | The vehicles with the `vin` given, with an optional `exceptVehicleId` for an edit: `{ matches: [{ id, title, vin, archived, client }] }`, where `client` is its name with `clients.read` and null without |
+| `POST /api/v1/vehicles/duplicates` | `vehicles.read` | The vehicles with the `vin` given, with an optional `exceptVehicleId` for an edit: `{ matches: [{ id, title, vin, archived, clientName }] }`, where `clientName` is its client's name with `clients.read` and null without |
 | `POST /api/v1/vehicles` | `vehicles.create` | Creates a vehicle. Requires an `Idempotency-Key`; 409 `POSSIBLE_DUPLICATE` unless `confirmDuplicate` |
 | `GET /api/v1/vehicles/{vehicleId}` | `vehicles.read` | The card: the fields, the newest reading of each type, and the client's summary with `clients.read` |
 | `PATCH /api/v1/vehicles/{vehicleId}` | `vehicles.edit`, and `readings.lower` to change the unit after mileage readings | Changes the fields sent, with `version`, `confirmDuplicate` as on create, and `reason` for the unit |

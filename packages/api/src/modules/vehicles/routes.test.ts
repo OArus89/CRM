@@ -470,6 +470,19 @@ describe('searching the list (criterion 2)', () => {
     expect([otherQuery.statusCode, errorCode(otherQuery)]).toEqual([400, 'BAD_REQUEST']);
   });
 
+  it('pages on past a boundary between vehicles of one make and model, in the order of their ids', async () => {
+    const same = [1, 2, 3].map(() => addVehicle(api.db, api.workshopId, clientId));
+    const yamaha = addVehicle(api.db, api.workshopId, clientId, { make: 'Yamaha', model: null });
+
+    const first = await listVehicles({ limit: '2' });
+    const second = await listVehicles({ limit: '2', cursor: first.nextCursor ?? '' });
+
+    // The first page ends between two vehicles whose title_key is the same.
+    expect(idsOf(first.items)).toEqual([same[0], same[1]]);
+    expect(idsOf(second.items)).toEqual([same[2], yamaha]);
+    expect(second.nextCursor).toBeNull();
+  });
+
   it("refuses another list's cursor, though it was made for no filters either", async () => {
     addVehicle(api.db, api.workshopId, clientId);
     const answers = await Promise.all(
@@ -572,6 +585,21 @@ describe('the duplicate VIN check (criterion 3)', () => {
     expect([refused.statusCode, errorCode(refused)]).toEqual([409, 'POSSIBLE_DUPLICATE']);
     expect(saved.statusCode).toBe(201);
     expect(vehicle.parse(saved.json()).vin).toBe(VIN);
+    expect(count('vehicles')).toBe(2);
+  });
+
+  it("saves a VIN that only another workshop's vehicle has, with no confirmation", async () => {
+    const otherWorkshop = addWorkshop(api.db, 'Other workshop');
+    addVehicle(api.db, otherWorkshop, addClient(api.db, otherWorkshop), { vin: VIN });
+
+    const response = await createVehicle({
+      clientId,
+      category: 'motorcycle',
+      make: 'Honda',
+      vin: VIN,
+    });
+
+    expect(response.statusCode).toBe(201);
     expect(count('vehicles')).toBe(2);
   });
 });
@@ -747,7 +775,12 @@ describe('the mileage unit (criterion 8)', () => {
       takenOn: '2026-12-01',
     });
 
-    const response = await editVehicle(vehicleId, { version: 1, mileageUnit: 'mi' });
+    // A reason it doesn't need is dropped, as an in-order reading's is.
+    const response = await editVehicle(vehicleId, {
+      version: 1,
+      mileageUnit: 'mi',
+      reason: 'Bought in the US',
+    });
 
     expect(response.statusCode).toBe(200);
     expect(vehicle.parse(response.json())).toMatchObject({
@@ -961,6 +994,25 @@ describe('readings', () => {
     expect(count('vehicle_readings')).toBe(3);
   });
 
+  it('saves a reading higher than the one after it, with readings.lower and a reason (criterion 5)', async () => {
+    const { vehicleId } = await withHistory();
+    const owner = await signedInAs(api, { login: 'owner', presets: ['owner'] });
+    const reason = 'Copied late from the service book';
+
+    // Between 10,000 km on 1 November and 12,345 km on 1 December, but higher than both.
+    const response = await addReadingTo(
+      vehicleId,
+      { type: 'mileage', value: 13_000, takenOn: '2026-11-20', reason },
+      { headers: owner },
+    );
+
+    expect(response.statusCode).toBe(201);
+    const saved = vehicleReading.parse(response.json());
+    expect(saved).toMatchObject({ value: 13_000, takenOn: '2026-11-20', reason });
+    expect((await historyOf(vehicleId)).find(({ id }) => id === saved.id)?.reason).toBe(reason);
+    expect(changesIn(auditOf(saved.id)[0])).toMatchObject({ has_reason: [null, true] });
+  });
+
   it('takes the reading entered last on a date as the one before a new reading of that date', async () => {
     const vehicleId = addVehicle(api.db, api.workshopId, clientId);
     const authorId = await addUser(api.db, api.workshopId, { login: 'author' });
@@ -987,6 +1039,64 @@ describe('readings', () => {
     expect(response.statusCode).toBe(201);
   });
 
+  it('takes the reading entered first on a later date as the one after, a mistyped one too', async () => {
+    const vehicleId = addVehicle(api.db, api.workshopId, clientId);
+    const authorId = await addUser(api.db, api.workshopId, { login: 'author' });
+    // 1,200 km typed for 12,000 km, then the right value entered the same day: readings aren't
+    // corrected, so both stay in the history.
+    addReading(api.db, api.workshopId, vehicleId, authorId, {
+      value: 1_200,
+      takenOn: '2026-12-01',
+      createdAt: TEST_NOW - 2000,
+    });
+    addReading(api.db, api.workshopId, vehicleId, authorId, {
+      value: 12_000,
+      takenOn: '2026-12-01',
+      createdAt: TEST_NOW - 1000,
+    });
+    const mechanic = await signedInAs(api, { login: 'mechanic', presets: ['mechanic'] });
+    const owner = await signedInAs(api, { login: 'owner', presets: ['owner'] });
+    const older = { type: 'mileage', value: 11_000, takenOn: '2026-11-20' };
+
+    // Lower than 12,000 km, but higher than 1,200 km, the one entered first on 1 December.
+    const refused = await addReadingTo(vehicleId, older, { headers: mechanic });
+    const saved = await addReadingTo(
+      vehicleId,
+      { ...older, reason: 'The 1,200 km of 1 December is a typo' },
+      { headers: owner },
+    );
+
+    expect([refused.statusCode, errorCode(refused)]).toEqual([403, 'FORBIDDEN']);
+    expect(saved.statusCode).toBe(201);
+  });
+
+  it('places a new reading after those of its date entered before it, even if the clock stepped back', async () => {
+    const vehicleId = addVehicle(api.db, api.workshopId, clientId);
+    const authorId = await addUser(api.db, api.workshopId, { login: 'author' });
+    // Entered an hour later than the server's time now: its clock has stepped back since.
+    const enteredLater = addReading(api.db, api.workshopId, vehicleId, authorId, {
+      value: 10_000,
+      takenOn: '2026-12-30',
+      createdAt: TEST_NOW + 3_600_000,
+    });
+    const mechanic = await signedInAs(api, { login: 'mechanic', presets: ['mechanic'] });
+    const reading = (value: number) =>
+      addReadingTo(
+        vehicleId,
+        { type: 'mileage', value, takenOn: '2026-12-30' },
+        { headers: mechanic },
+      );
+
+    // A new reading of that date comes before it in the history, so it is the reading after.
+    const higher = await reading(10_500);
+    const lower = await reading(9_500);
+
+    expect([higher.statusCode, errorCode(higher)]).toEqual([403, 'FORBIDDEN']);
+    expect(lower.statusCode).toBe(201);
+    expect((await historyOf(vehicleId)).map(({ value }) => value)).toEqual([10_000, 9_500]);
+    expect((await card(vehicleId)).lastMileage?.id).toBe(enteredLater);
+  });
+
   it("refuses a date after today in the workshop's time zone, and no date at all (criterion 6)", async () => {
     const vehicleId = addVehicle(api.db, api.workshopId, clientId);
     // 22:00 UTC on 30 December is 01:00 on 31 December in Moscow, the workshop's zone.
@@ -1007,6 +1117,24 @@ describe('readings', () => {
       [400, 'VALIDATION_FAILED'],
     ]);
     expect(leapDay.statusCode).toBe(201);
+  });
+
+  it('refuses a date before 1900 as no date, and keeps nothing for its Idempotency-Key', async () => {
+    const vehicleId = addVehicle(api.db, api.workshopId, clientId);
+    const key = newKey();
+    const reading = (takenOn: string) =>
+      addReadingTo(vehicleId, { type: 'mileage', value: 100, takenOn }, { key });
+
+    const tooEarly = await Promise.all(['1899-12-31', '0001-01-01'].map(reading));
+    const earliest = await reading('1900-01-01');
+
+    expect(tooEarly.map((response) => [response.statusCode, errorCode(response)])).toEqual([
+      [400, 'VALIDATION_FAILED'],
+      [400, 'VALIDATION_FAILED'],
+    ]);
+    // The key was still free for the date put right.
+    expect(earliest.statusCode).toBe(201);
+    expect(count('operations')).toBe(1);
   });
 
   it('refuses a reading for an archived vehicle, and keeps the history as it is (criterion 6)', async () => {

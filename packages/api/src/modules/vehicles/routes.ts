@@ -68,6 +68,12 @@ function refusalError(refusal: Refusal): ApiError {
       );
     case 'not-a-date':
       return new ApiError('VALIDATION_FAILED', 400, 'takenOn is not a date of the calendar');
+    case 'date-too-early':
+      return new ApiError(
+        'VALIDATION_FAILED',
+        400,
+        `takenOn can be ${refusal.earliest} at the earliest`,
+      );
     case 'date-in-future':
       return new ApiError(
         'READING_DATE_IN_FUTURE',

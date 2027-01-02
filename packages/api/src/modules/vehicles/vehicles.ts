@@ -25,6 +25,7 @@ import {
   searchWords,
   singleLine,
   titleKey,
+  VEHICLE_KEY_QUERY_MIN_LENGTH,
   vinKey,
   wallClock,
   type PermissionCode,
@@ -58,6 +59,7 @@ export type Refusal =
   | { readonly kind: 'blank-make' }
   | { readonly kind: 'year-too-late'; readonly latest: number }
   | { readonly kind: 'not-a-date' }
+  | { readonly kind: 'date-too-early'; readonly earliest: string }
   | { readonly kind: 'date-in-future'; readonly today: string }
   | { readonly kind: 'forbidden'; readonly permission: PermissionCode }
   | { readonly kind: 'reason-required'; readonly subject: 'reading' | 'mileage-unit' };
@@ -466,22 +468,16 @@ function hasMileage(db: Sqlite, workshopId: string, vehicleId: string): boolean 
   return reading !== undefined;
 }
 
-/**
- * The fewest letters and digits a query needs to search VINs and registration numbers: one or two
- * are in most of them.
- */
-const KEY_QUERY_MIN_LENGTH = 3;
-
-/** KEY, the key of a query, if it is long enough to search by. */
+/** KEY, the key of a query, if it is long enough to look for in VINs and registration numbers. */
 function searchable(key: string | null): string | null {
-  return key !== null && key.length >= KEY_QUERY_MIN_LENGTH ? key : null;
+  return key !== null && key.length >= VEHICLE_KEY_QUERY_MIN_LENGTH ? key : null;
 }
 
 /**
- * Whether a vehicle matches the search QUERY (VEH-003): its VIN or registration number holds the
- * query, whatever its case, spacing and script, if the query has 3 letters and digits or more; or
- * its make and model hold every word of it. Undefined for a query of nothing but spaces, which
- * every vehicle matches.
+ * Whether a vehicle matches the search QUERY (VEH-003): its make and model hold every word of it;
+ * or, if the query has VEHICLE_KEY_QUERY_MIN_LENGTH letters and digits or more, its VIN or
+ * registration number holds the query, whatever its case, spacing and script. Undefined for a
+ * query of nothing but spaces, which every vehicle matches.
  */
 function matching(query: string): SQL | undefined {
   const words = searchWords(query);
@@ -645,8 +641,11 @@ export function updateVehicle(
       if (request.year !== undefined && request.year !== row.year) {
         checkYear(db, workshopId, request.year, now);
       }
-      const unitChanges = fields.mileageUnit !== row.mileageUnit;
-      if (unitChanges && hasMileage(db, workshopId, row.id)) {
+      // After mileage readings, a new unit needs readings.lower and a reason, which the audit entry
+      // keeps. Before them it needs neither, and a reason sent is dropped, as an in-order reading's is.
+      const unitNeedsReason =
+        fields.mileageUnit !== row.mileageUnit && hasMileage(db, workshopId, row.id);
+      if (unitNeedsReason) {
         if (!caller.permissions.has('readings.lower')) {
           refuse({ kind: 'forbidden', permission: 'readings.lower' });
         }
@@ -663,7 +662,7 @@ export function updateVehicle(
       const changes: Changes = {
         ...(clientId !== row.clientId && { client_id: [row.clientId, clientId] }),
         ...changesOf(row, fields),
-        ...(unitChanges && reason !== null && { reason: [null, reason] }),
+        ...(unitNeedsReason && { reason: [null, reason] }),
       };
       if (Object.keys(changes).length > 0) {
         updateVersioned(
@@ -744,8 +743,9 @@ export function scannedVehicles(db: Sqlite, workshopId: string, scanned: Scanned
   let which: SQL;
   if (scanned.kind === 'workshop_label') {
     if (scanned.type !== 'vehicle') return [];
-    // IDs are UUIDs, which allow it: a USB scanner may turn the case of letters around.
-    which = sql`lower(${vehicles.id}) = ${scanned.id.toLowerCase()}`;
+    // newId() writes UUIDs in lower case, and a USB scanner may turn the case of letters around:
+    // the ID is compared in lower case, which keeps the primary key's index.
+    which = eq(vehicles.id, scanned.id.toLowerCase());
   } else {
     const key = vinKey(scanned.kind === 'vin' ? scanned.vin : scanned.code);
     if (key === null) return [];
