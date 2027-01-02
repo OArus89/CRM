@@ -1,7 +1,7 @@
-// Assignments, through PUT /work-orders/{id}/assignments: the acceptance criteria of
-// docs/modules/work-orders.md 20 and 43, for the requests that add no one.
-import { errorResponse, workOrder, type WorkOrder } from '@motoservice/contracts';
-import { WORK_ORDER_PERFORMERS_MAX } from '@motoservice/domain';
+// Assignments, through PUT /work-orders/{id}/assignments, and whom GET /work-orders/assignees
+// offers: the acceptance criteria of docs/modules/work-orders.md 20, 39 and 43.
+import { assignableUsers, errorResponse, workOrder, type WorkOrder } from '@motoservice/contracts';
+import { presetPermissions, WORK_ORDER_PERFORMERS_MAX } from '@motoservice/domain';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   addClient,
@@ -43,6 +43,45 @@ afterEach(async () => {
 
 function errorCode(response: { json: () => unknown }): string {
   return errorResponse.parse(response.json()).error.code;
+}
+
+/** The id of the user with LOGIN. */
+function idOf(login: string): string {
+  const row = api.db
+    .prepare<[string], { id: string }>('SELECT id FROM users WHERE login = ?')
+    .get(login);
+  if (row === undefined) throw new Error(`No user ${login}`);
+  return row.id;
+}
+
+/**
+ * Adds users no order can be given to, each with what keeps them out: one deactivated, one who
+ * doesn't see work orders, and one of another workshop.
+ */
+async function addUnassignable(): Promise<Record<string, string>> {
+  const otherWorkshop = addWorkshop(api.db, 'Other workshop');
+  return {
+    deactivated: await addUser(api.db, api.workshopId, {
+      login: 'gone',
+      presets: ['mechanic'],
+      status: 'deactivated',
+    }),
+    'without work_orders.read': await addUser(api.db, api.workshopId, {
+      login: 'seller',
+      presets: ['seller'],
+    }),
+    'of another workshop': await addUser(api.db, otherWorkshop, {
+      login: 'stranger',
+      presets: ['mechanic'],
+    }),
+  };
+}
+
+/** The version of the order ORDER_ID. */
+function versionOf(orderId: string): number | undefined {
+  return api.db
+    .prepare<[string], { version: number }>('SELECT version FROM work_orders WHERE id = ?')
+    .get(orderId)?.version;
 }
 
 /** Adds an order of the test client's vehicle, created by the owner unless ORDER says otherwise. */
@@ -101,6 +140,95 @@ function auditOf(orderId: string): { action: string; changes: string }[] {
 }
 
 describe('assignments (criterion 20)', () => {
+  it('set a responsible person and three performers at the next version, and a second request replaces them', async () => {
+    const me = idOf('receptionist');
+    const orderId = addOrder();
+    api.db.prepare('UPDATE work_orders SET version = 5 WHERE id = ?').run(orderId);
+    api.clock.now = TEST_NOW + 60_000;
+    const first = { version: 5, responsibleId: anna, performerIds: [ownerId, ivan, boris] };
+
+    const order = await assigned(orderId, first);
+
+    expect(order).toMatchObject({
+      version: 6,
+      responsible: { id: anna, name: 'anna', active: true },
+    });
+    expect(order.performers.map((performer) => performer.name)).toEqual(['boris', 'ivan', 'owner']);
+    const rows = rowsOf(orderId);
+    expect(rows.map(({ type, userId }) => `${type}:${userId}`)).toEqual(
+      [
+        `performer:${boris}`,
+        `performer:${ivan}`,
+        `performer:${ownerId}`,
+        `responsible:${anna}`,
+      ].sort(),
+    );
+    expect(
+      new Set(rows.map(({ assignedBy, assignedAt }) => [assignedBy, assignedAt].join('@'))),
+    ).toEqual(new Set([[me, TEST_NOW + 60_000].join('@')]));
+    // Sent again after a lost answer, it finds its change made.
+    expect((await assigned(orderId, first)).version).toBe(6);
+
+    const replaced = await assigned(orderId, {
+      version: 6,
+      responsibleId: boris,
+      performerIds: [anna],
+    });
+
+    expect(replaced).toMatchObject({ version: 7, responsible: { id: boris } });
+    expect(replaced.performers.map((performer) => performer.id)).toEqual([anna]);
+    const entries = auditOf(orderId);
+    expect(entries.map((entry) => entry.action)).toEqual([
+      'work_order.assignments_changed',
+      'work_order.assignments_changed',
+    ]);
+    expect(JSON.parse(entries[0]?.changes ?? 'null')).toEqual({
+      responsible_id: [null, anna],
+      performer_ids: [[], [boris, ivan, ownerId].sort()],
+    });
+  });
+
+  it('refuse, as ASSIGNEE_NOT_ALLOWED, a deactivated user, one who does not see work orders, one of another workshop, and no one', async () => {
+    const orderId = addOrder({ responsibleId: anna });
+    const answers = [];
+    for (const userId of Object.values(await addUnassignable())) {
+      answers.push(await assign(orderId, { version: 1, responsibleId: userId, performerIds: [] }));
+      answers.push(
+        await assign(orderId, { version: 1, responsibleId: anna, performerIds: [boris, userId] }),
+      );
+    }
+    answers.push(
+      await assign(orderId, { version: 1, responsibleId: anna, performerIds: ['no-such-user'] }),
+    );
+
+    expect(answers.map((response) => [response.statusCode, errorCode(response)])).toEqual(
+      Array.from({ length: 7 }, () => [422, 'ASSIGNEE_NOT_ALLOWED']),
+    );
+    expect(answers[0]?.json()).toMatchObject({ error: { message: /work-orders\/assignees/ } });
+    expect(rowsOf(orderId).map((row) => row.userId)).toEqual([anna]);
+    expect(versionOf(orderId)).toBe(1);
+    expect(auditOf(orderId)).toEqual([]);
+  });
+
+  it('let a finance user be assigned, whose work_orders.read_all implies work_orders.read', async () => {
+    expect(presetPermissions('finance')).toContain('work_orders.read_all');
+    expect(presetPermissions('finance')).not.toContain('work_orders.read');
+    const finance = await addUser(api.db, api.workshopId, {
+      login: 'finance',
+      presets: ['finance'],
+    });
+    const orderId = addOrder();
+
+    const order = await assigned(orderId, {
+      version: 1,
+      responsibleId: finance,
+      performerIds: [finance],
+    });
+
+    expect(order.responsible?.id).toBe(finance);
+    expect(order.performers.map((performer) => performer.id)).toEqual([finance]);
+  });
+
   it('that change nothing answer with the order as it is, whatever the version', async () => {
     const orderId = addOrder({ responsibleId: anna, performerIds: [boris, ivan] });
 
@@ -181,6 +309,81 @@ describe('assignments (criterion 20)', () => {
         )
         .run(api.workshopId, orderId, boris, ownerId, TEST_NOW),
     ).toThrow(/UNIQUE/);
+  });
+});
+
+describe('the answer to a change (Assignments)', () => {
+  it('is the card as the change left it, for a user who takes themselves off the order and then no longer sees it', async () => {
+    const dispatcher = await signedInAs(api, {
+      login: 'dispatcher',
+      permissions: ['work_orders.read', 'work_orders.assign'],
+    });
+    const orderId = addOrder({ responsibleId: anna, performerIds: [idOf('dispatcher')] });
+    const request = { version: 1, responsibleId: anna, performerIds: [] };
+
+    const order = await assigned(orderId, request, dispatcher);
+
+    expect(order).toMatchObject({
+      id: orderId,
+      version: 2,
+      responsible: { id: anna },
+      performers: [],
+      client: { id: clientId },
+    });
+    expect(rowsOf(orderId).map((row) => row.userId)).toEqual([anna]);
+    const card = await api.app.inject({
+      method: 'GET',
+      url: `/api/v1/work-orders/${orderId}`,
+      headers: dispatcher,
+    });
+    const resent = await assign(orderId, request, dispatcher);
+    expect([card, resent].map((response) => [response.statusCode, errorCode(response)])).toEqual([
+      [404, 'NOT_FOUND'],
+      [404, 'NOT_FOUND'],
+    ]);
+  });
+});
+
+describe('GET /work-orders/assignees (WO-007, criterion 39)', () => {
+  it('lists the active users who see work orders, a finance user included, in name order', async () => {
+    await addUnassignable();
+    const finance = await addUser(api.db, api.workshopId, {
+      login: 'finance',
+      displayName: 'Fedor Finance',
+      presets: ['finance'],
+    });
+    const mechanic = await signedInAs(api, { login: 'mechanic', presets: ['mechanic'] });
+
+    const response = await api.app.inject({
+      method: 'GET',
+      url: '/api/v1/work-orders/assignees',
+      headers: mechanic,
+    });
+
+    expect(response.statusCode, response.body).toBe(200);
+    expect(assignableUsers.parse(response.json())).toEqual({
+      users: [
+        { id: anna, name: 'anna' },
+        { id: boris, name: 'boris' },
+        { id: finance, name: 'Fedor Finance' },
+        { id: ivan, name: 'ivan' },
+        { id: idOf('mechanic'), name: 'mechanic' },
+        { id: ownerId, name: 'owner' },
+        { id: idOf('receptionist'), name: 'receptionist' },
+      ],
+    });
+  });
+
+  it('needs work_orders.read', async () => {
+    const seller = await signedInAs(api, { login: 'seller', presets: ['seller'] });
+
+    const response = await api.app.inject({
+      method: 'GET',
+      url: '/api/v1/work-orders/assignees',
+      headers: seller,
+    });
+
+    expect([response.statusCode, errorCode(response)]).toEqual([403, 'FORBIDDEN']);
   });
 });
 

@@ -74,8 +74,6 @@ describe('the routes of work orders', () => {
     const mechanic = await signedInAs(api, { login: 'mechanic', presets: ['mechanic'] });
 
     for (const response of [
-      // The assignees wait for the users module's activeUsersHolding (#153).
-      await send('GET', '/api/v1/work-orders/assignees'),
       await addLine(labor),
       await addLine({
         version: 1,

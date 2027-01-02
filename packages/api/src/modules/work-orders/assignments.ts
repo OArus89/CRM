@@ -1,14 +1,19 @@
-import type { SetWorkOrderAssignmentsRequest, WorkOrder } from '@motoservice/contracts';
+import type {
+  AssignableUsers,
+  SetWorkOrderAssignmentsRequest,
+  WorkOrder,
+} from '@motoservice/contracts';
 import { ormOf, schema, transaction, updateVersioned, type Sqlite } from '@motoservice/db';
 import { and, eq } from 'drizzle-orm';
 import type { Caller } from '../../platform/auth/caller.ts';
-import { ApiError } from '../../platform/errors.ts';
-import { cardOf } from './card.ts';
+import { activeUsersHolding } from '../users/users.ts';
+import { changedCardOf } from './card.ts';
 import {
   auditOrder,
   checkOpen,
   checkVersion,
   outcomeOf,
+  refuse,
   visibleOrder,
   type Outcome,
 } from './orders.ts';
@@ -27,16 +32,31 @@ export function performersOf(performerIds: readonly string[]): string[] {
 }
 
 /**
- * Refuses, as ASSIGNEE_NOT_ALLOWED, any of USER_IDS who can't be assigned in the workshop
- * WORKSHOP_ID: an active user who holds work_orders.read, or a code that implies it, can
- * (docs/modules/users.md, Who can be assigned to work). Only the users a request adds are checked.
+ * The users an order of the workshop WORKSHOP_ID can be given to, in name order: the active users
+ * who hold work_orders.read, or a code that implies it, such as work_orders.read_all, so that they
+ * see the order. The users module says who they are (docs/modules/users.md, Who can be assigned to
+ * work).
+ */
+function assignable(db: Sqlite, workshopId: string) {
+  return activeUsersHolding(db, workshopId, 'work_orders.read');
+}
+
+/** The users an order can be given to, as GET /work-orders/assignees lists them (WO-007). */
+export function assigneesOf(db: Sqlite, workshopId: string): AssignableUsers {
+  return {
+    users: assignable(db, workshopId).map(({ id, displayName }) => ({ id, name: displayName })),
+  };
+}
+
+/**
+ * Refuses, as ASSIGNEE_NOT_ALLOWED, any of USER_IDS an order of the workshop WORKSHOP_ID can't be
+ * given to: a deactivated user, one who doesn't see work orders, and another workshop's or no one
+ * (assigneesOf). Only the users a request adds are checked.
  */
 export function checkAssignable(db: Sqlite, workshopId: string, userIds: readonly string[]): void {
   if (userIds.length === 0) return;
-  void db;
-  void workshopId;
-  // Who can be assigned is the users module's to say, with activeUsersHolding (#153).
-  throw new ApiError('NOT_IMPLEMENTED', 501, 'Not implemented yet (#153)');
+  const allowed = new Set(assignable(db, workshopId).map(({ id }) => id));
+  if (userIds.some((userId) => !allowed.has(userId))) refuse({ kind: 'assignee-not-allowed' });
 }
 
 /** An assignment: a user, as the responsible person or a performer. */
@@ -134,7 +154,8 @@ const keyOf = ({ userId, type }: Assignment): string => `${type}:${userId}`;
  * as it is, whatever its version, so that a retry after a lost answer is safe. Only the users it
  * adds must be assignable: someone assigned earlier, since deactivated or without the permission,
  * stays while requests keep them, and keeps the time and author of their assignment. An open order
- * only, within CALLER's scope. Answers with the card.
+ * only, within CALLER's scope. Answers with the card as the change left it, without the scope
+ * check: a user who takes themselves off the order gets it, though they may see the order no more.
  */
 export function setAssignments(
   db: Sqlite,
@@ -202,6 +223,6 @@ export function setAssignments(
         now,
       );
     });
-    return cardOf(db, caller, orderId, now);
+    return changedCardOf(db, caller, orderId, now);
   });
 }

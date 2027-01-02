@@ -590,4 +590,66 @@ describe('assignees at creation (WO-007)', () => {
     });
     expect(workOrder.parse(none.json())).toMatchObject({ responsible: null, performers: [] });
   });
+
+  it('assigns the responsible person and the performers, a finance user included, and records who and when', async () => {
+    expect(presetPermissions('finance')).not.toContain('work_orders.read');
+    const anna = await addUser(api.db, api.workshopId, { login: 'anna', presets: ['mechanic'] });
+    const finance = await addUser(api.db, api.workshopId, {
+      login: 'finance',
+      presets: ['finance'],
+    });
+    const me = userId('receptionist');
+
+    const order = await created({ responsibleId: anna, performerIds: [finance, anna, finance] });
+
+    expect(order.responsible).toEqual({ id: anna, name: 'anna', active: true });
+    expect(order.performers).toEqual([
+      { id: anna, name: 'anna', active: true },
+      { id: finance, name: 'finance', active: true },
+    ]);
+    expect(
+      api.db
+        .prepare<[string], { entry: string }>(
+          `SELECT type || ':' || user_id || ':' || assigned_by || ':' || assigned_at AS entry
+           FROM work_order_assignments WHERE work_order_id = ? ORDER BY entry`,
+        )
+        .all(order.id)
+        .map(({ entry }) => entry),
+    ).toEqual(
+      [
+        `performer:${anna}:${me}:${TEST_NOW}`,
+        `performer:${finance}:${me}:${TEST_NOW}`,
+        `responsible:${anna}:${me}:${TEST_NOW}`,
+      ].sort(),
+    );
+    expect(JSON.parse(auditOf(order.id)[0]?.changes ?? 'null')).toMatchObject({
+      responsible_id: [null, anna],
+      performer_ids: [null, [anna, finance].sort()],
+    });
+  });
+
+  it('refuses, as ASSIGNEE_NOT_ALLOWED, a deactivated user, one who does not see work orders, one of another workshop, and no one, and keeps nothing', async () => {
+    const otherWorkshop = addWorkshop(api.db, 'Other workshop');
+    const refused = [
+      await addUser(api.db, api.workshopId, {
+        login: 'gone',
+        presets: ['mechanic'],
+        status: 'deactivated',
+      }),
+      await addUser(api.db, api.workshopId, { login: 'seller', presets: ['seller'] }),
+      await addUser(api.db, otherWorkshop, { login: 'stranger', presets: ['mechanic'] }),
+      'no-such-user',
+    ];
+    const answers = [];
+    for (const user of refused) {
+      answers.push(await create(intake({ responsibleId: user })));
+      answers.push(await create(intake({ performerIds: [userId('receptionist'), user] })));
+    }
+
+    expect(answers.map((response) => [response.statusCode, errorCode(response)])).toEqual(
+      Array.from({ length: 8 }, () => [422, 'ASSIGNEE_NOT_ALLOWED']),
+    );
+    expectNothingKept();
+    expect(count('work_order_assignments')).toBe(0);
+  });
 });

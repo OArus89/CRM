@@ -30,7 +30,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { ApiContext } from '../../options.ts';
 import { callerOf } from '../../platform/access.ts';
 import { ApiError } from '../../platform/errors.ts';
-import { setAssignments } from './assignments.ts';
+import { assigneesOf, setAssignments } from './assignments.ts';
 import { cardOf } from './card.ts';
 import { updateWorkOrder } from './edits.ts';
 import { createWorkOrder } from './intake.ts';
@@ -44,8 +44,6 @@ function notYet(issue: number): () => never {
   };
 }
 
-/** The server core: create, the card, the list, edits and assignments. */
-const CORE = 159;
 /** Statuses, cancelling and the status history. */
 const STATUSES = 160;
 /** Lines, money, estimates and closing. */
@@ -182,7 +180,7 @@ export const workOrdersRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, c
       tags: ['work-orders'],
       response: { 200: assignableUsers, default: errorResponse },
     },
-    handler: notYet(CORE),
+    handler: (request) => assigneesOf(db, callerOf(request).workshopId),
   });
 
   app.route({

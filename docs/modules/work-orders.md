@@ -306,6 +306,7 @@ The statuses show as «Черновик», «Принят», «Диагност�
 - **Setting them:** one request replaces the responsible person and the performers, with the order's `version`.
   - One that changes nothing answers with the order as it is, whatever its version, so a retry after a lost answer is safe.
   - A replace keeps the rows of users who stay, with their `assigned_by` and `assigned_at`, and adds and deletes only the difference.
+  - The answer is the card as the change left it, with its client, without the scope check. So a user who takes themselves off an order they didn't create, without `work_orders.read_all`, gets 200 with the card; the order is then out of their scope, and reading it again, or sending the request again, gets 404 `NOT_FOUND`.
 - **My orders:** the open orders a user is assigned to, as responsible person or performer: «Мои заказы» in the app, and a filter on the web.
 - **Required to close:** the responsible person (spec §17: a work order has one). Until one is assigned, the list shows «Не назначен».
   - One since deactivated still counts: the order records who answered for it.

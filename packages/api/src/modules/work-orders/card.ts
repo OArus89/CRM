@@ -32,7 +32,7 @@ import {
   workshopToday,
   type ReadingRow,
 } from '../vehicles/vehicles.ts';
-import { refuse, scopeOf, type OrderRow } from './orders.ts';
+import { refuse, scopeOf, type OrderRow, type ScopeConditions } from './orders.ts';
 
 const {
   clients,
@@ -81,9 +81,16 @@ export interface SelectedOrder {
   readonly full: number;
 }
 
-/** The orders that CALLER sees of those WHERE picks, as SelectedOrder reads them. */
-function selectOrders(db: Sqlite, caller: Caller, where: SQL | undefined) {
-  const scope = scopeOf(caller);
+/**
+ * The orders of CALLER's workshop that WHERE picks and SCOPE lets them see, as SelectedOrder reads
+ * them.
+ */
+function selectOrders(
+  db: Sqlite,
+  caller: Caller,
+  where: SQL | undefined,
+  scope: ScopeConditions = scopeOf(caller),
+) {
   return ormOf(db)
     .select({
       order: workOrders,
@@ -400,8 +407,32 @@ function performersOf(db: Sqlite, workshopId: string, orderId: string): WorkOrde
  * of another workshop, or outside CALLER's scope, as NOT_FOUND.
  */
 export function cardOf(db: Sqlite, caller: Caller, orderId: string, now: number): WorkOrder {
+  return cardWithin(db, caller, orderId, now, scopeOf(caller));
+}
+
+/**
+ * The card of the order ORDER_ID as a change CALLER made left it, at NOW: in full, without the
+ * scope check (docs/modules/work-orders.md, Assignments). The change can take the order out of
+ * CALLER's scope, as an assignee who takes themselves off it does, and the order was in it, in full,
+ * for the change to go through: only an open order changes, and an open order a caller sees at all
+ * they see in full.
+ */
+export function changedCardOf(db: Sqlite, caller: Caller, orderId: string, now: number): WorkOrder {
+  return cardWithin(db, caller, orderId, now, { full: sql`1`, visible: sql`1` });
+}
+
+/** The card of the order ORDER_ID at NOW, as cardOf, if SCOPE lets CALLER see it. */
+function cardWithin(
+  db: Sqlite,
+  caller: Caller,
+  orderId: string,
+  now: number,
+  scope: ScopeConditions,
+): WorkOrder {
   const { workshopId } = caller;
-  const found = findOrder(db, caller, eq(workOrders.id, orderId)) ?? refuse({ kind: 'not-found' });
+  const found =
+    selectOrders(db, caller, eq(workOrders.id, orderId), scope).get() ??
+    refuse({ kind: 'not-found' });
   const { order, client, vehicle } = found;
   const full = found.full === 1;
   const newest = newestReadings(db, workshopId, [order.vehicleId]).get(order.vehicleId) ?? [];
