@@ -287,5 +287,6 @@ jobs:
               --prerelease --title "Canary channel" \
               --notes "canary.json: the signed manifest of the newest canary release (release-process §4)."
           fi
-          gh release upload channel-canary canary.json --repo "$GITHUB_REPOSITORY" --clobber
+          # Not --clobber, which deletes the old manifest before an upload that may fail (#124).
+          node packaging/publish-manifest.ts channel-canary canary.json
           echo "Published $VERSION on the canary channel"

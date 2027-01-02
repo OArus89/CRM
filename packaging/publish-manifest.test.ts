@@ -1,0 +1,301 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  githubRelease,
+  HttpError,
+  mayPass,
+  PublishError,
+  publishManifest,
+  type ReleaseAssets,
+} from './publish-manifest.ts';
+
+/**
+ * What can go wrong with one call: `fails` does nothing, `lost` does it but loses the answer,
+ * `partial` (uploads only) leaves an unfinished asset, and `refused` is an error no retry changes.
+ * `null` lets the call through.
+ */
+type Fault = 'fails' | 'lost' | 'partial' | 'refused' | null;
+type Operation = 'list' | 'upload' | 'remove' | 'rename';
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const NEW = '{"signed":"new"}';
+const OLD = '{"signed":"old"}';
+const NO_PAUSES = { pauses: [0, 0], sleep: async () => {} };
+
+/** A release in memory, whose calls fail as FAULTS says, in order, per operation. */
+function fakeRelease(initial: Readonly<Record<string, string>>) {
+  const assets = new Map<number, { name: string; body: string }>();
+  let lastId = 0;
+  for (const [name, body] of Object.entries(initial)) assets.set(++lastId, { name, body });
+  const faults: Record<Operation, Fault[]> = { list: [], upload: [], remove: [], rename: [] };
+  const calls: Operation[] = [];
+  /** The release as `name=body` after each change, for what it held in between. */
+  const history: string[][] = [];
+
+  const state = () =>
+    [...assets.values()]
+      .map(({ name, body }) => `${name}=${body}`)
+      .sort((a, b) => (a < b ? -1 : 1));
+
+  function run<T>(operation: Operation, effect: (fault: Fault) => T): Promise<T> {
+    calls.push(operation);
+    const fault = faults[operation].shift() ?? null;
+    if (fault === 'fails') return Promise.reject(new HttpError(500, `${operation} failed`));
+    if (fault === 'refused') return Promise.reject(new HttpError(403, `${operation} refused`));
+    try {
+      const result = effect(fault);
+      if (operation !== 'list') history.push(state());
+      if (fault === 'lost' || fault === 'partial') {
+        return Promise.reject(new HttpError(502, `the answer to ${operation} was lost`));
+      }
+      return Promise.resolve(result);
+    } catch (error) {
+      return Promise.reject(error as Error);
+    }
+  }
+
+  const taken = (name: string, except?: number) =>
+    [...assets].some(([id, asset]) => id !== except && asset.name === name);
+
+  const release: ReleaseAssets = {
+    list: () => run('list', () => [...assets].map(([id, { name }]) => ({ id, name }))),
+    upload: (name, body) =>
+      run('upload', (fault) => {
+        if (taken(name)) throw new HttpError(422, `${name} already_exists`);
+        const text = decoder.decode(body);
+        assets.set(++lastId, { name, body: fault === 'partial' ? text.slice(0, 3) : text });
+        return lastId;
+      }),
+    remove: (id) =>
+      run('remove', () => {
+        if (!assets.delete(id)) throw new HttpError(404, `no asset ${id}`);
+      }),
+    rename: (id, name) =>
+      run('rename', () => {
+        const asset = assets.get(id);
+        if (asset === undefined) throw new HttpError(404, `no asset ${id}`);
+        if (taken(name, id)) throw new HttpError(422, `${name} already_exists`);
+        asset.name = name;
+      }),
+  };
+  return { release, faults, calls, history, state };
+}
+
+const publish = (release: ReleaseAssets, retries: Parameters<typeof publishManifest>[3]) =>
+  publishManifest(release, 'canary.json', encoder.encode(NEW), retries);
+
+describe('publishManifest', () => {
+  it('publishes the first manifest of a release that has none', async () => {
+    const fake = fakeRelease({});
+
+    await publish(fake.release, NO_PAUSES);
+
+    expect(fake.state()).toEqual([`canary.json=${NEW}`]);
+  });
+
+  it('replaces the manifest, and leaves the other assets as they are', async () => {
+    const fake = fakeRelease({ 'canary.json': OLD, 'notes.txt': 'notes' });
+
+    await publish(fake.release, NO_PAUSES);
+
+    expect(fake.state()).toEqual([`canary.json=${NEW}`, 'notes.txt=notes']);
+  });
+
+  it('keeps the old manifest under its name until the new one is up whole', async () => {
+    const fake = fakeRelease({ 'canary.json': OLD });
+    fake.faults.upload.push('fails', 'partial');
+
+    await publish(fake.release, NO_PAUSES);
+
+    expect(fake.state()).toEqual([`canary.json=${NEW}`]);
+    const whole = fake.history.findIndex((held) => held.includes(`canary.json.next=${NEW}`));
+    expect(whole).toBeGreaterThan(0);
+    for (const held of fake.history.slice(0, whole + 1))
+      expect(held).toContain(`canary.json=${OLD}`);
+  });
+
+  it('uploads again over a try whose answer was lost, and keeps one copy', async () => {
+    const fake = fakeRelease({ 'canary.json': OLD });
+    fake.faults.upload.push('lost');
+
+    await publish(fake.release, NO_PAUSES);
+
+    expect(fake.state()).toEqual([`canary.json=${NEW}`]);
+    expect(fake.calls.filter((call) => call === 'upload')).toHaveLength(2);
+  });
+
+  it('renames each once, though the answers to both renames are lost', async () => {
+    const fake = fakeRelease({ 'canary.json': OLD });
+    fake.faults.rename.push('lost', 'lost');
+
+    await publish(fake.release, NO_PAUSES);
+
+    expect(fake.state()).toEqual([`canary.json=${NEW}`]);
+    expect(fake.calls.filter((call) => call === 'rename')).toHaveLength(2);
+  });
+
+  it('retries a listing that fails, and a removal whose answer was lost', async () => {
+    const fake = fakeRelease({ 'canary.json': OLD });
+    fake.faults.list.push('fails', null, 'fails');
+    fake.faults.remove.push('lost');
+
+    await publish(fake.release, NO_PAUSES);
+
+    expect(fake.state()).toEqual([`canary.json=${NEW}`]);
+  });
+
+  it('puts the previous manifest back when the new one cannot take its name', async () => {
+    const fake = fakeRelease({ 'canary.json': OLD });
+    fake.faults.rename.push(null, 'fails', 'fails', 'fails');
+
+    await expect(publish(fake.release, NO_PAUSES)).rejects.toThrow('rename failed');
+
+    expect(fake.state()).toEqual([`canary.json.next=${NEW}`, `canary.json=${OLD}`].sort());
+  });
+
+  it('gives up after its last pause, and leaves the old manifest as it was', async () => {
+    const fake = fakeRelease({ 'canary.json': OLD });
+    fake.faults.upload.push('fails', 'fails', 'fails');
+    const sleep = vi.fn(async () => {});
+
+    await expect(publish(fake.release, { pauses: [10, 30], sleep })).rejects.toThrow(
+      'upload failed',
+    );
+
+    expect(sleep.mock.calls).toEqual([[10], [30]]);
+    expect(fake.calls.filter((call) => call === 'upload')).toHaveLength(3);
+    expect(fake.state()).toEqual([`canary.json=${OLD}`]);
+  });
+
+  it('stops at once on an error that no retry changes', async () => {
+    const fake = fakeRelease({ 'canary.json': OLD });
+    fake.faults.upload.push('refused');
+
+    await expect(publish(fake.release, NO_PAUSES)).rejects.toThrow('upload refused');
+
+    expect(fake.calls.filter((call) => call === 'upload')).toHaveLength(1);
+    expect(fake.state()).toEqual([`canary.json=${OLD}`]);
+  });
+
+  it('clears what a stopped run left beside the manifest', async () => {
+    const fake = fakeRelease({
+      'canary.json': OLD,
+      'canary.json.next': 'half',
+      'canary.json.prev': 'older',
+    });
+
+    await publish(fake.release, NO_PAUSES);
+
+    expect(fake.state()).toEqual([`canary.json=${NEW}`]);
+  });
+
+  it('keeps the previous manifest that a run stopping between the renames left', async () => {
+    const fake = fakeRelease({ 'canary.json.prev': OLD, 'canary.json.next': 'stale' });
+    fake.faults.rename.push('fails', 'fails', 'fails');
+
+    await expect(publish(fake.release, NO_PAUSES)).rejects.toThrow('rename failed');
+
+    // The new manifest couldn't take the name, so the previous one has it again.
+    expect(fake.state()).toEqual([`canary.json.next=${NEW}`, `canary.json=${OLD}`].sort());
+  });
+
+  it('succeeds with a warning when the previous manifest cannot be removed', async () => {
+    const fake = fakeRelease({ 'canary.json': OLD });
+    fake.faults.remove.push('fails', 'fails', 'fails');
+    const warn = vi.fn();
+
+    await publish(fake.release, { ...NO_PAUSES, warn });
+
+    expect(fake.state()).toEqual([`canary.json.prev=${OLD}`, `canary.json=${NEW}`].sort());
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('canary.json.prev stays'));
+  });
+});
+
+describe('mayPass', () => {
+  it('is true of no answer, a server error and a rate limit, and false of other refusals', () => {
+    expect(mayPass(new TypeError('fetch failed'))).toBe(true);
+    expect(mayPass(new HttpError(502, 'bad gateway'))).toBe(true);
+    expect(mayPass(new HttpError(429, 'slow down'))).toBe(true);
+    expect(mayPass(new HttpError(403, 'forbidden'))).toBe(false);
+    expect(mayPass(new HttpError(422, 'already_exists'))).toBe(false);
+    expect(mayPass(new PublishError('gone'))).toBe(false);
+  });
+});
+
+describe('githubRelease', () => {
+  type Sent = { method: string; url: string; body?: string; headers: Record<string, string> };
+
+  function fakeGitHub(answers: (sent: Sent) => Response) {
+    const sent: Sent[] = [];
+    const fetch = (url: string, init: RequestInit) => {
+      const request: Sent = {
+        method: init.method ?? 'GET',
+        url,
+        headers: init.headers as Record<string, string>,
+        ...(typeof init.body === 'string' ? { body: init.body } : {}),
+      };
+      sent.push(request);
+      return Promise.resolve(answers(request));
+    };
+    return { sent, fetch };
+  }
+
+  const json = (value: unknown, status = 200) =>
+    new Response(JSON.stringify(value), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    });
+
+  it('finds the release by its tag once, then lists, uploads, renames and removes by ID', async () => {
+    const github = fakeGitHub(({ method, url }) => {
+      if (url.endsWith('/releases/tags/channel-canary')) {
+        return json({
+          id: 7,
+          upload_url: 'https://uploads.github.com/repos/o/r/releases/7/assets{?name,label}',
+        });
+      }
+      if (method === 'GET') return json([{ id: 9, name: 'canary.json', state: 'uploaded' }]);
+      if (method === 'POST') return json({ id: 11, name: 'canary.json.next' }, 201);
+      return method === 'DELETE' ? new Response(null, { status: 204 }) : json({ id: 11 });
+    });
+    const release = githubRelease({
+      repository: 'o/r',
+      tag: 'channel-canary',
+      token: 'token',
+      fetch: github.fetch,
+    });
+
+    expect(await release.list()).toEqual([{ id: 9, name: 'canary.json' }]);
+    expect(await release.upload('canary.json.next', encoder.encode(NEW))).toBe(11);
+    await release.rename(11, 'canary.json');
+    await release.remove(9);
+
+    expect(github.sent.map(({ method, url }) => `${method} ${url}`)).toEqual([
+      'GET https://api.github.com/repos/o/r/releases/tags/channel-canary',
+      'GET https://api.github.com/repos/o/r/releases/7/assets?per_page=100',
+      'POST https://uploads.github.com/repos/o/r/releases/7/assets?name=canary.json.next',
+      'PATCH https://api.github.com/repos/o/r/releases/assets/11',
+      'DELETE https://api.github.com/repos/o/r/releases/assets/9',
+    ]);
+    expect(github.sent[3]?.body).toBe('{"name":"canary.json"}');
+    for (const request of github.sent) {
+      expect(request.headers).toMatchObject({ Authorization: 'Bearer token' });
+    }
+  });
+
+  it('turns an answer that is not OK into an HttpError with its status', async () => {
+    const github = fakeGitHub(() => new Response('Server Error', { status: 500 }));
+    const release = githubRelease({
+      repository: 'o/r',
+      tag: 'channel-canary',
+      token: 'token',
+      fetch: github.fetch,
+    });
+
+    const failure = await release.list().catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(HttpError);
+    expect((failure as HttpError).status).toBe(500);
+    expect(mayPass(failure)).toBe(true);
+  });
+});
