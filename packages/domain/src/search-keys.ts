@@ -35,16 +35,18 @@ export function singleLine(text: string): string {
 }
 
 /**
- * TEXT folded for search and order: compatibility characters made plain (NFKC), without the
- * characters that show as nothing, lowercased, io as ie, and every run of whitespace or control
+ * TEXT folded for search and order: without the characters that show as nothing, compatibility
+ * characters made plain (NFKC), lowercased, io as ie, and every run of whitespace or control
  * characters one space, trimmed. So a name pasted with a zero-width space finds and matches the
- * same name typed by hand.
+ * same name typed by hand. The unseen characters go first, as singleLine takes them out: one
+ * between a letter and its accent would otherwise keep NFKC from joining them, and the key of
+ * TEXT would differ from the key of TEXT as stored.
  */
 export function textKey(text: string): string {
   return text
-    .normalize('NFKC')
     .replace(INVISIBLE, '')
     .replace(CONTROL, ' ')
+    .normalize('NFKC')
     .toLowerCase()
     .replaceAll(SMALL_IO, SMALL_IE)
     .replace(/\s+/gu, ' ')

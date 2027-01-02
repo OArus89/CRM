@@ -49,6 +49,22 @@ describe('nameKey', () => {
     expect(nameKey('Ivanov\u0001Petr')).toBe('ivanov petr');
     expect(nameKey('Ivanov\u0000\u007fPetr')).toBe('ivanov petr');
   });
+
+  it('gives a name the key of the name as the server stores it', () => {
+    // An unseen or a control character between a letter and its combining accent, which NFKC
+    // joins into one letter only once nothing parts them.
+    for (const name of [
+      'Jose\u00ad\u0301 Test',
+      'Jose\u200b\u0301 Test',
+      'Jose\u0009\u0301 Test',
+      'Jose\u0301\u200e Test',
+      '\ufeffJose\u0301',
+    ]) {
+      expect(nameKey(singleLine(name)), JSON.stringify(name)).toBe(nameKey(name));
+    }
+    // With the precomposed e with acute.
+    expect(nameKey('Jose\u00ad\u0301 Test')).toBe('jos\u00e9 test');
+  });
 });
 
 describe('singleLine', () => {
