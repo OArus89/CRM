@@ -64,6 +64,20 @@
       "when": 1798880481433,
       "tag": "0008_services",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1798898436779,
+      "tag": "0009_work_orders",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1798898459762,
+      "tag": "0010_work_order_triggers",
+      "breakpoints": true
     }
   ]
 }

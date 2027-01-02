@@ -771,12 +771,495 @@
             "description": "Why the reading is lower than the one before it, or higher than the one after it: needed then, with readings.lower. A blank one is none: REASON_REQUIRED",
             "type": "string",
             "maxLength": 500
+          },
+          "workOrderId": {
+            "description": "The work order the reading is entered with: an open order of this vehicle that the caller sees, or WORK_ORDER_NOT_FOUND. Leave it out for a reading entered by hand",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
           }
         },
         "required": [
           "type",
           "value",
           "takenOn"
+        ]
+      },
+      "WorkOrderIntakeReadingInput": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000000,
+            "description": "Mileage in whole units of the vehicle's mileage unit; engine hours in tenths of an hour"
+          },
+          "reason": {
+            "description": "Why the reading is lower than the one before it: needed then, with readings.lower. A blank one is none: REASON_REQUIRED",
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "value"
+        ]
+      },
+      "WorkOrderIntakeReadingsInput": {
+        "type": "object",
+        "properties": {
+          "mileage": {
+            "$ref": "#/components/schemas/WorkOrderIntakeReadingInput"
+          },
+          "engineHours": {
+            "$ref": "#/components/schemas/WorkOrderIntakeReadingInput"
+          }
+        }
+      },
+      "CreateWorkOrderRequestInput": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "draft"
+            ],
+            "description": "accepted when the vehicle is here: the intake, which sets acceptedAt. draft to finish later, which takes no readings"
+          },
+          "clientId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "The active client the order is for"
+          },
+          "vehicleId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "An active vehicle of that client: another client's is VEHICLE_NOT_OF_CLIENT"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "repair",
+              "maintenance",
+              "tuning",
+              "tire_service",
+              "diagnostics",
+              "other"
+            ],
+            "description": "The type of work (spec §9.4). A later release may add types"
+          },
+          "complaint": {
+            "description": "The client's complaint, the result wanted or the task, as the type labels it. An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 2000
+          },
+          "condition": {
+            "description": "The condition at intake, such as damage and completeness. Fixed once the order is accepted: a change then gets VALIDATION_FAILED. An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 2000
+          },
+          "dueOn": {
+            "description": "The planned due date, YYYY-MM-DD, a day of the calendar. Null clears it; in an edit, leave it out to keep it.",
+            "nullable": true,
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "responsibleId": {
+            "description": "The responsible person, one of GET /work-orders/assignees. Naming any assignee needs work_orders.assign",
+            "nullable": true,
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "performerIds": {
+            "description": "The performers, at most 10, each one of GET /work-orders/assignees",
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          "readings": {
+            "description": "Readings at intake (spec §5 A), dated today in the workshop's time zone, with the order as their source: they need readings.create. A draft with a reading gets VALIDATION_FAILED",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkOrderIntakeReadingsInput"
+              }
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "clientId",
+          "vehicleId",
+          "type"
+        ]
+      },
+      "UpdateWorkOrderRequestInput": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The version of the order as the client read it: an older one gets CONFLICT, and changes nothing"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "repair",
+              "maintenance",
+              "tuning",
+              "tire_service",
+              "diagnostics",
+              "other"
+            ],
+            "description": "The type of work (spec §9.4). A later release may add types"
+          },
+          "complaint": {
+            "description": "The client's complaint, the result wanted or the task, as the type labels it. An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 2000
+          },
+          "condition": {
+            "description": "The condition at intake, such as damage and completeness. Fixed once the order is accepted: a change then gets VALIDATION_FAILED. An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 2000
+          },
+          "diagnostics": {
+            "description": "What the diagnostics found. An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 4000
+          },
+          "result": {
+            "description": "What was done. An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 4000
+          },
+          "recommendations": {
+            "description": "Recommendations and the next service, such as work the client declined. An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 2000
+          },
+          "dueOn": {
+            "description": "The planned due date, YYYY-MM-DD, a day of the calendar. Null clears it; in an edit, leave it out to keep it.",
+            "nullable": true,
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
+      "AddWorkOrderItemRequestInput": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The version of the order as the client read it: an older one gets CONFLICT, and changes nothing"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "labor",
+              "material"
+            ],
+            "description": "labor, from the price list or typed; or material: a part, material or consumable"
+          },
+          "serviceId": {
+            "description": "The active service a labor line comes from, whose name, unit and price it copies. Leave it out for a line typed by hand",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The name of a free-text or material line. A price-list line copies its service's"
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "service",
+              "hour",
+              "piece",
+              "set",
+              "liter"
+            ],
+            "description": "The unit of a free-text or material line. A price-list line copies its service's. A later release may add units"
+          },
+          "price": {
+            "description": "The price of one unit, in minor units of the order's currency: from 0 to 9999999999. Setting or changing one needs work_orders.prices (FORBIDDEN), but for a price-list line at its list price, or a price sent unchanged. A price once set is changed, never cleared. Left out, a price-list line takes the list price, unless that is 0, and a line typed by hand has no price",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9999999999
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000,
+            "description": "In thousandths of the unit: 1.5 h is 1500, from 0.001 to 1,000 units"
+          },
+          "discountBp": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "The discount in basis points: 7.5% is 750, up to 100%. It needs work_orders.prices"
+          },
+          "comment": {
+            "description": "Such as the wheel and the tire size. An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 1000
+          },
+          "performerId": {
+            "description": "Who does the work of a labor line: one of the order's assignees, or PERFORMER_NOT_ASSIGNED. A material line has none. Null clears it",
+            "nullable": true,
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "version",
+          "kind",
+          "quantity"
+        ]
+      },
+      "UpdateWorkOrderItemRequestInput": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The version of the order as the client read it: an older one gets CONFLICT, and changes nothing"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000,
+            "description": "In thousandths of the unit: 1.5 h is 1500, from 0.001 to 1,000 units"
+          },
+          "price": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9999999999,
+            "description": "The price of one unit, in minor units of the order's currency: from 0 to 9999999999. Setting or changing one needs work_orders.prices (FORBIDDEN), but for a price-list line at its list price, or a price sent unchanged. A price once set is changed, never cleared"
+          },
+          "discountBp": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "The discount in basis points: 7.5% is 750, up to 100%. It needs work_orders.prices"
+          },
+          "comment": {
+            "description": "Such as the wheel and the tire size. An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 1000
+          },
+          "performerId": {
+            "description": "Who does the work of a labor line: one of the order's assignees, or PERFORMER_NOT_ASSIGNED. A material line has none. Null clears it",
+            "nullable": true,
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "name": {
+            "description": "A new name for a free-text or material line: a price-list line keeps its own",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "unit": {
+            "description": "A new unit for a free-text or material line: a price-list line keeps its own",
+            "type": "string",
+            "enum": [
+              "service",
+              "hour",
+              "piece",
+              "set",
+              "liter"
+            ]
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
+      "SetWorkOrderAssignmentsRequestInput": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The version of the order as the client read it: an older one gets CONFLICT, and changes nothing"
+          },
+          "responsibleId": {
+            "nullable": true,
+            "description": "The responsible person, whom closing needs; null for none",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "performerIds": {
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "description": "The performers, at most 10, in any order; a duplicate counts once. One user can be the responsible person and a performer"
+          }
+        },
+        "required": [
+          "version",
+          "responsibleId",
+          "performerIds"
+        ]
+      },
+      "ChangeWorkOrderStatusRequestInput": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The version of the order as the client read it: an older one gets CONFLICT, and changes nothing"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "accepted",
+              "diagnostics",
+              "awaiting_approval",
+              "awaiting_parts",
+              "in_progress",
+              "quality_check",
+              "ready",
+              "on_hold"
+            ],
+            "description": "The status to move the order to, one of the card's nextStatuses. closed and cancelled have routes of their own: VALIDATION_FAILED here"
+          },
+          "comment": {
+            "description": "The reason, which on_hold needs: a blank one is none, REASON_REQUIRED",
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "version",
+          "status"
+        ]
+      },
+      "CancelWorkOrderRequestInput": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The version of the order as the client read it: an older one gets CONFLICT, and changes nothing"
+          },
+          "reason": {
+            "description": "Why the order is cancelled, which cancelling needs: a blank one is none, REASON_REQUIRED",
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
+      "RecordWorkOrderApprovalRequestInput": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The version of the order as the client read it: an older one gets CONFLICT, and changes nothing"
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approved",
+              "declined"
+            ],
+            "description": "The client's decision on the estimate"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "in_person",
+              "phone",
+              "messenger"
+            ],
+            "description": "How the client decided: in person, by phone or in a messenger"
+          },
+          "comment": {
+            "description": "Such as who agreed by phone",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "version",
+          "decision",
+          "method"
+        ]
+      },
+      "AddWorkOrderCommentRequestInput": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "UpdateWorkshopSettingsRequestInput": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The version of the workshop as the client read it: an older one gets CONFLICT"
+          },
+          "printDetails": {
+            "description": "At most 1000 characters on at most 10 lines. An empty string or null clears them; leave them out to keep them as they are.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "version"
         ]
       },
       "SessionWorkshop": {
@@ -793,6 +1276,11 @@
             "description": "The workshop's currency, as an ISO 4217 code such as RUB: every amount, such as a service's price, is in its minor units. Older servers send none, and a client then assumes RUB",
             "type": "string",
             "pattern": "^[A-Z]{3}$"
+          },
+          "printDetails": {
+            "description": "The workshop's print details, which printed documents carry under its name: its address, phone and legal details; null when there are none. Older servers send none",
+            "nullable": true,
+            "type": "string"
           }
         },
         "required": [
@@ -1350,7 +1838,7 @@
             "properties": {
               "code": {
                 "type": "string",
-                "description": "A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, PASSWORD_CHANGE_REQUIRED, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, SAFE_MODE, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_EXISTS, WRONG_PASSWORD, POSSIBLE_DUPLICATE, IDEMPOTENCY_KEY_REUSED, CLIENT_NOT_FOUND, CLIENT_ARCHIVED, VEHICLE_ARCHIVED, REASON_REQUIRED, READING_DATE_IN_FUTURE, SERVICE_NAME_TAKEN, SERVICE_ARCHIVED, NOT_IMPLEMENTED, INTERNAL"
+                "description": "A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, PASSWORD_CHANGE_REQUIRED, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, SAFE_MODE, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_EXISTS, WRONG_PASSWORD, POSSIBLE_DUPLICATE, IDEMPOTENCY_KEY_REUSED, CLIENT_NOT_FOUND, CLIENT_ARCHIVED, VEHICLE_ARCHIVED, REASON_REQUIRED, READING_DATE_IN_FUTURE, SERVICE_NAME_TAKEN, SERVICE_ARCHIVED, VEHICLE_NOT_FOUND, VEHICLE_NOT_OF_CLIENT, TRANSITION_NOT_ALLOWED, WORK_ORDER_CLOSED, WORK_ORDER_CANCELLED, RESPONSIBLE_REQUIRED, ASSIGNEE_NOT_ALLOWED, PERFORMER_NOT_ASSIGNED, ESTIMATE_EMPTY, ITEM_UNPRICED, TOO_MANY_ITEMS, WORK_ORDER_NOT_FOUND, SERVICE_NOT_FOUND, NOT_IMPLEMENTED, INTERNAL"
               },
               "message": {
                 "type": "string",
@@ -1724,6 +2212,11 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991,
             "description": "When it was entered, in epoch milliseconds"
+          },
+          "workOrderId": {
+            "description": "The work order the reading was entered with; null for one entered by hand. Older servers send none",
+            "nullable": true,
+            "type": "string"
           }
         },
         "required": [
@@ -1947,6 +2440,1077 @@
         },
         "required": [
           "readings"
+        ]
+      },
+      "WorkOrderStatusChange": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "oldStatus": {
+            "nullable": true,
+            "description": "Null for the status the order was created with",
+            "type": "string"
+          },
+          "newStatus": {
+            "type": "string"
+          },
+          "comment": {
+            "nullable": true,
+            "description": "The reason, which on_hold and cancelled always have",
+            "type": "string"
+          },
+          "authorId": {
+            "type": "string"
+          },
+          "authorName": {
+            "type": "string",
+            "description": "The author's display name"
+          },
+          "createdAt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "When it changed, in epoch milliseconds"
+          }
+        },
+        "required": [
+          "id",
+          "oldStatus",
+          "newStatus",
+          "comment",
+          "authorId",
+          "authorName",
+          "createdAt"
+        ]
+      },
+      "WorkOrderClient": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "phone": {
+            "nullable": true,
+            "description": "The main phone; null when the client has none",
+            "type": "string"
+          },
+          "archived": {
+            "type": "boolean",
+            "description": "Whether the client is in the archive"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "phone",
+          "archived"
+        ]
+      },
+      "WorkOrderVehicle": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "make": {
+            "nullable": true,
+            "type": "string"
+          },
+          "model": {
+            "nullable": true,
+            "type": "string"
+          },
+          "year": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "vin": {
+            "nullable": true,
+            "type": "string"
+          },
+          "registration": {
+            "nullable": true,
+            "type": "string"
+          },
+          "mileageUnit": {
+            "type": "string",
+            "description": "km or mi: the unit a new mileage reading takes"
+          },
+          "archived": {
+            "type": "boolean",
+            "description": "Whether the vehicle is in the archive"
+          },
+          "lastMileage": {
+            "nullable": true,
+            "description": "The vehicle's newest mileage reading in its unit; null when there is none",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/VehicleReading"
+              }
+            ]
+          },
+          "lastEngineHours": {
+            "nullable": true,
+            "description": "The vehicle's newest engine-hours reading; null when there is none",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/VehicleReading"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "make",
+          "model",
+          "year",
+          "vin",
+          "registration",
+          "mileageUnit",
+          "archived",
+          "lastMileage",
+          "lastEngineHours"
+        ]
+      },
+      "WorkOrderItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "Such as labor or material. A client lists a kind it doesn't know with the materials"
+          },
+          "serviceId": {
+            "nullable": true,
+            "description": "The service a labor line came from; null for a line typed by hand",
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "As it was when the line was made, or as typed"
+          },
+          "unit": {
+            "type": "string",
+            "description": "Such as service, hour, piece, set, liter. A client shows a unit it doesn't know as a unit in general"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "In thousandths of the unit"
+          },
+          "price": {
+            "nullable": true,
+            "description": "The price of one unit, in minor units; null while the line has no price",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "discountBp": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The discount in basis points"
+          },
+          "undiscountedAmount": {
+            "nullable": true,
+            "description": "Price × quantity, rounded half up to the minor unit; null without a price",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "discountAmount": {
+            "nullable": true,
+            "description": "The undiscounted amount less the amount; null without a price",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "amount": {
+            "nullable": true,
+            "description": "What the line adds to the total: price × quantity less the discount, rounded once, half up, to the minor unit; null without a price",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "comment": {
+            "nullable": true,
+            "type": "string"
+          },
+          "performerId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "performerName": {
+            "nullable": true,
+            "description": "The performer's display name",
+            "type": "string"
+          },
+          "approved": {
+            "nullable": true,
+            "description": "Whether the newest approved estimate holds the line at this amount; null before any approval",
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "updatedAt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "serviceId",
+          "name",
+          "unit",
+          "quantity",
+          "price",
+          "discountBp",
+          "undiscountedAmount",
+          "discountAmount",
+          "amount",
+          "comment",
+          "performerId",
+          "performerName",
+          "approved",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "WorkOrderAssignee": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "The display name"
+          },
+          "active": {
+            "type": "boolean",
+            "description": "False once the account is deactivated: their open orders need someone else"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "active"
+        ]
+      },
+      "WorkOrderDecision": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "estimateVersion": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "1, 2, … per order"
+          },
+          "decision": {
+            "type": "string",
+            "description": "Such as approved or declined"
+          },
+          "method": {
+            "type": "string",
+            "description": "Such as in_person, phone, messenger"
+          },
+          "amount": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The estimate: the total put to the client, in minor units of the currency"
+          },
+          "comment": {
+            "nullable": true,
+            "type": "string"
+          },
+          "recordedById": {
+            "type": "string"
+          },
+          "recordedByName": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "When the decision was recorded, in epoch milliseconds"
+          }
+        },
+        "required": [
+          "id",
+          "estimateVersion",
+          "decision",
+          "method",
+          "amount",
+          "comment",
+          "recordedById",
+          "recordedByName",
+          "createdAt"
+        ]
+      },
+      "WorkOrderApprovalItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The line's id"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "price": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "discountBp": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "amount": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "unit",
+          "quantity",
+          "price",
+          "discountBp",
+          "amount"
+        ]
+      },
+      "WorkOrderApproval": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "estimateVersion": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "1, 2, … per order"
+          },
+          "decision": {
+            "type": "string",
+            "description": "Such as approved or declined"
+          },
+          "method": {
+            "type": "string",
+            "description": "Such as in_person, phone, messenger"
+          },
+          "amount": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The estimate: the total put to the client, in minor units of the currency"
+          },
+          "comment": {
+            "nullable": true,
+            "type": "string"
+          },
+          "recordedById": {
+            "type": "string"
+          },
+          "recordedByName": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "When the decision was recorded, in epoch milliseconds"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkOrderApprovalItem"
+            },
+            "description": "The lines put to the client, as they were"
+          }
+        },
+        "required": [
+          "id",
+          "estimateVersion",
+          "decision",
+          "method",
+          "amount",
+          "comment",
+          "recordedById",
+          "recordedByName",
+          "createdAt",
+          "items"
+        ]
+      },
+      "WorkOrder": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The number people use, per workshop"
+          },
+          "type": {
+            "type": "string",
+            "description": "Such as repair, maintenance, tuning, tire_service, diagnostics, other. A client shows a type it doesn't know as other"
+          },
+          "status": {
+            "type": "string",
+            "description": "Such as draft, accepted, diagnostics, awaiting_approval, awaiting_parts, in_progress, quality_check, ready, closed, on_hold, cancelled. A client shows a status it doesn't know as another status"
+          },
+          "heldFrom": {
+            "nullable": true,
+            "description": "The status an order on hold resumes to; null unless on hold",
+            "type": "string"
+          },
+          "lastStatusChange": {
+            "description": "The newest status change: when, by whom, and its reason",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkOrderStatusChange"
+              }
+            ]
+          },
+          "client": {
+            "nullable": true,
+            "description": "The order's client; null on an order the caller sees only as the vehicle's history, whose client may be a previous owner",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkOrderClient"
+              }
+            ]
+          },
+          "vehicle": {
+            "$ref": "#/components/schemas/WorkOrderVehicle"
+          },
+          "readings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VehicleReading"
+            },
+            "description": "The readings entered with the order, newest first"
+          },
+          "complaint": {
+            "nullable": true,
+            "type": "string"
+          },
+          "condition": {
+            "nullable": true,
+            "type": "string"
+          },
+          "diagnostics": {
+            "nullable": true,
+            "type": "string"
+          },
+          "result": {
+            "nullable": true,
+            "type": "string"
+          },
+          "recommendations": {
+            "nullable": true,
+            "type": "string"
+          },
+          "dueOn": {
+            "nullable": true,
+            "description": "The planned due date, YYYY-MM-DD",
+            "type": "string"
+          },
+          "overdue": {
+            "type": "boolean",
+            "description": "Whether the due date has passed in the workshop's time zone, for an open order neither ready nor on hold from ready"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkOrderItem"
+            },
+            "description": "The lines, in the order they were added"
+          },
+          "undiscountedTotal": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The sum of the priced lines' undiscounted amounts"
+          },
+          "discountTotal": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The sum of the priced lines' discounts"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The actual total: the sum of the priced lines' amounts, in minor units of currency. Frozen at closing"
+          },
+          "unpricedCount": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "How many lines have no price: recording an estimate and closing need none"
+          },
+          "currency": {
+            "type": "string",
+            "description": "The ISO 4217 code of every amount of the order"
+          },
+          "approvedEstimate": {
+            "nullable": true,
+            "description": "The newest approved estimate; null when none was approved",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkOrderDecision"
+              }
+            ]
+          },
+          "lastDecision": {
+            "nullable": true,
+            "description": "The newest decision, approved or declined; null before any",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkOrderDecision"
+              }
+            ]
+          },
+          "responsible": {
+            "nullable": true,
+            "description": "Null until one is assigned",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkOrderAssignee"
+              }
+            ]
+          },
+          "performers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkOrderAssignee"
+            }
+          },
+          "nextStatuses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The statuses this caller may move the order to now, closed and cancelled included: one button each"
+          },
+          "acceptedAt": {
+            "nullable": true,
+            "description": "The intake, in epoch milliseconds; null for a draft",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "closedAt": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "cancelledAt": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "createdById": {
+            "type": "string"
+          },
+          "createdByName": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The version to send back with a change"
+          },
+          "createdAt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "updatedAt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "type",
+          "status",
+          "heldFrom",
+          "lastStatusChange",
+          "client",
+          "vehicle",
+          "readings",
+          "complaint",
+          "condition",
+          "diagnostics",
+          "result",
+          "recommendations",
+          "dueOn",
+          "overdue",
+          "items",
+          "undiscountedTotal",
+          "discountTotal",
+          "total",
+          "unpricedCount",
+          "currency",
+          "approvedEstimate",
+          "lastDecision",
+          "responsible",
+          "performers",
+          "nextStatuses",
+          "acceptedAt",
+          "closedAt",
+          "cancelledAt",
+          "createdById",
+          "createdByName",
+          "version",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "WorkOrderListClient": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "WorkOrderListVehicle": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "description": "The make, model and year"
+          },
+          "registration": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "registration"
+        ]
+      },
+      "WorkOrderListItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "type": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "Such as draft, accepted, diagnostics, awaiting_approval, awaiting_parts, in_progress, quality_check, ready, closed, on_hold, cancelled. A client shows a status it doesn't know as another status"
+          },
+          "heldFrom": {
+            "nullable": true,
+            "description": "The status an order on hold resumes to; null unless on hold",
+            "type": "string"
+          },
+          "client": {
+            "nullable": true,
+            "description": "Null on an order the caller sees only as the vehicle's history",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkOrderListClient"
+              }
+            ]
+          },
+          "vehicle": {
+            "$ref": "#/components/schemas/WorkOrderListVehicle"
+          },
+          "responsible": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkOrderAssignee"
+              }
+            ]
+          },
+          "dueOn": {
+            "nullable": true,
+            "type": "string"
+          },
+          "overdue": {
+            "type": "boolean",
+            "description": "Whether the due date has passed in the workshop's time zone, for an open order neither ready nor on hold from ready"
+          },
+          "acceptedAt": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "closedAt": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "total": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "currency": {
+            "type": "string"
+          },
+          "mileage": {
+            "nullable": true,
+            "description": "The newest mileage reading entered with the order, with its unit",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/VehicleReading"
+              }
+            ]
+          },
+          "engineHours": {
+            "nullable": true,
+            "description": "The newest engine-hours reading entered with the order",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/VehicleReading"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "type",
+          "status",
+          "heldFrom",
+          "client",
+          "vehicle",
+          "responsible",
+          "dueOn",
+          "overdue",
+          "acceptedAt",
+          "closedAt",
+          "total",
+          "currency",
+          "mileage",
+          "engineHours"
+        ]
+      },
+      "WorkOrderPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkOrderListItem"
+            },
+            "description": "The orders of this page, newest first, by number"
+          },
+          "nextCursor": {
+            "nullable": true,
+            "description": "The next page's cursor, to send back as cursor; null on the last page",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ]
+      },
+      "AssignableUser": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "The display name"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "AssignableUsers": {
+        "type": "object",
+        "properties": {
+          "users": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssignableUser"
+            },
+            "description": "The active users who see work orders, in name order: whom an order can be given"
+          }
+        },
+        "required": [
+          "users"
+        ]
+      },
+      "WorkOrderStatusPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkOrderStatusChange"
+            },
+            "description": "Newest first"
+          },
+          "nextCursor": {
+            "nullable": true,
+            "description": "The next page's cursor, to send back as cursor; null on the last page",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ]
+      },
+      "WorkOrderApprovalPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkOrderApproval"
+            },
+            "description": "The estimate versions, newest first"
+          },
+          "nextCursor": {
+            "nullable": true,
+            "description": "The next page's cursor, to send back as cursor; null on the last page",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ]
+      },
+      "WorkOrderComment": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "authorId": {
+            "type": "string"
+          },
+          "authorName": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "authorId",
+          "authorName",
+          "createdAt"
+        ]
+      },
+      "WorkOrderCommentPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkOrderComment"
+            },
+            "description": "Newest first"
+          },
+          "nextCursor": {
+            "nullable": true,
+            "description": "The next page's cursor, to send back as cursor; null on the last page",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ]
+      },
+      "WorkOrderChangeField": {
+        "type": "object",
+        "properties": {
+          "field": {
+            "type": "string",
+            "description": "Such as status, total or item.price"
+          },
+          "before": {
+            "nullable": true,
+            "description": "The value before, as JSON text, such as \"in_progress\" or 150000. Before and after both null: the field changed, and its values, which can hold personal data, are not kept",
+            "type": "string"
+          },
+          "after": {
+            "nullable": true,
+            "description": "The value after, as JSON text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "before",
+          "after"
+        ]
+      },
+      "WorkOrderChange": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "description": "Such as work_order.status_changed"
+          },
+          "at": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "When, in epoch milliseconds"
+          },
+          "authorId": {
+            "nullable": true,
+            "description": "Null for the server's own work",
+            "type": "string"
+          },
+          "authorName": {
+            "nullable": true,
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkOrderChangeField"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "action",
+          "at",
+          "authorId",
+          "authorName",
+          "fields"
+        ]
+      },
+      "WorkOrderChangePage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkOrderChange"
+            },
+            "description": "Newest first"
+          },
+          "nextCursor": {
+            "nullable": true,
+            "description": "The next page's cursor, to send back as cursor; null on the last page",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ]
+      },
+      "WorkshopSettings": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "printDetails": {
+            "nullable": true,
+            "description": "Such as the address, phone and legal details; null when there are none",
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The version to send back with a change"
+          }
+        },
+        "required": [
+          "name",
+          "printDetails",
+          "version"
         ]
       }
     }
@@ -3513,7 +5077,7 @@
         "tags": [
           "vehicles"
         ],
-        "description": "Posts once per Idempotency-Key. A reading lower than the one before it, or higher than the one after it, by date, needs readings.lower (FORBIDDEN) and a reason (REASON_REQUIRED). A date after today in the workshop's time zone is READING_DATE_IN_FUTURE; an archived vehicle is VEHICLE_ARCHIVED. Mileage takes the vehicle's current unit.",
+        "description": "Posts once per Idempotency-Key. A reading lower than the one before it, or higher than the one after it, by date, needs readings.lower (FORBIDDEN) and a reason (REASON_REQUIRED). A date after today in the workshop's time zone is READING_DATE_IN_FUTURE; an archived vehicle is VEHICLE_ARCHIVED. Mileage takes the vehicle's current unit. With workOrderId, the reading is entered with that work order, which must be an open order of this vehicle that the caller sees: WORK_ORDER_NOT_FOUND otherwise.",
         "requestBody": {
           "required": true,
           "content": {
@@ -3931,6 +5495,1182 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Service"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/work-orders": {
+      "get": {
+        "operationId": "listWorkOrders",
+        "summary": "Work orders, a page at a time, newest first",
+        "tags": [
+          "work-orders"
+        ],
+        "description": "The open orders unless status says otherwise. Without work_orders.read_all, only the orders the caller is assigned to or created, and the closed orders of a vehicle with an open order assigned to them, whose client is then null. A query of digits puts the order with that number first, on the first page.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "in": "query",
+            "name": "query",
+            "required": false,
+            "description": "Finds orders by their number, with an optional No. sign or #; by their client's name or phone; or by their vehicle's VIN, registration, make or model"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(open|active|all|(draft|accepted|diagnostics|awaiting_approval|awaiting_parts|in_progress|quality_check|ready|closed|on_hold|cancelled)(,(draft|accepted|diagnostics|awaiting_approval|awaiting_parts|in_progress|quality_check|ready|closed|on_hold|cancelled))*)$"
+            },
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "description": "Status codes, comma-separated; or open, the default, for every status but closed and cancelled; active, for the open ones but draft; or all"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^((repair|maintenance|tuning|tire_service|diagnostics|other)(,(repair|maintenance|tuning|tire_service|diagnostics|other))*)$"
+            },
+            "in": "query",
+            "name": "type",
+            "required": false,
+            "description": "Type codes, comma-separated; every type when left out"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "query",
+            "name": "assigneeId",
+            "required": false,
+            "description": "Lists only the orders this user is assigned to, as responsible person or performer; me for the caller's own"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "query",
+            "name": "clientId",
+            "required": false,
+            "description": "Lists only this client's orders"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "query",
+            "name": "vehicleId",
+            "required": false,
+            "description": "Lists only this vehicle's orders"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "description": "How many items the page holds: 50 unless given"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "description": "The previous page's nextCursor, to read the page after it, with the same filters. A cursor sent with other filters gets BAD_REQUEST: start again from the first page."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkOrderPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createWorkOrder",
+        "summary": "Creates a work order: an intake, or a draft",
+        "tags": [
+          "work-orders"
+        ],
+        "description": "create_work_order (WO-002, WO-003). Posts once per Idempotency-Key, and takes the workshop's next number. The vehicle must belong to the client: VEHICLE_NOT_OF_CLIENT otherwise; an unknown or archived client or vehicle is CLIENT_NOT_FOUND, CLIENT_ARCHIVED, VEHICLE_NOT_FOUND or VEHICLE_ARCHIVED. Assignees need work_orders.assign, and readings readings.create, and readings.lower with a reason for one out of order (FORBIDDEN, REASON_REQUIRED). A refusal saves nothing: no order, no number, no reading.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWorkOrderRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,100}$"
+            },
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "description": "A new key for each new posting, such as a UUID: 1 to 100 letters, digits, - and _. Send the same key again only to retry the same request, as after a lost answer: the retry gets the first answer, and nothing is posted twice. The same key with another request, or from another device, gets IDEMPOTENCY_KEY_REUSED."
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkOrder"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/work-orders/assignees": {
+      "get": {
+        "operationId": "listWorkOrderAssignees",
+        "summary": "The users an order can be given to",
+        "tags": [
+          "work-orders"
+        ],
+        "description": "The active users who hold work_orders.read, or a code that implies it, in name order.",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignableUsers"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/work-orders/{workOrderId}": {
+      "get": {
+        "operationId": "getWorkOrder",
+        "summary": "A work order: the card",
+        "tags": [
+          "work-orders"
+        ],
+        "description": "In any status. Another workshop's order, and one the caller does not see, is NOT_FOUND.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "workOrderId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkOrder"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateWorkOrder",
+        "summary": "Changes the fields sent of an order's header",
+        "tags": [
+          "work-orders"
+        ],
+        "description": "The version must be the one the client read, or the answer is CONFLICT, even for an edit that changes nothing. The condition is fixed once the order is accepted: VALIDATION_FAILED. A closed or cancelled order is WORK_ORDER_CLOSED or WORK_ORDER_CANCELLED, and an order the caller does not see is NOT_FOUND. Answers with the card, as GET does: its version, its sums and nextStatuses.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateWorkOrderRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "workOrderId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkOrder"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/work-orders/{workOrderId}/assignments": {
+      "put": {
+        "operationId": "setWorkOrderAssignments",
+        "summary": "Replaces the responsible person and the performers",
+        "tags": [
+          "work-orders"
+        ],
+        "description": "Each user added must be active and see work orders: ASSIGNEE_NOT_ALLOWED otherwise. A request that changes nothing answers with the order as it is, whatever its version; otherwise the version must be the one the client read (CONFLICT). A closed or cancelled order is WORK_ORDER_CLOSED or WORK_ORDER_CANCELLED, and an order the caller does not see is NOT_FOUND. Answers with the card, as GET does: its version, its sums and nextStatuses.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetWorkOrderAssignmentsRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "workOrderId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkOrder"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/work-orders/{workOrderId}/items": {
+      "post": {
+        "operationId": "addWorkOrderItem",
+        "summary": "Adds a line",
+        "tags": [
+          "work-orders"
+        ],
+        "description": "Posts once per Idempotency-Key, with the version the client read (CONFLICT). A price or a discount needs work_orders.prices (FORBIDDEN), but for a price-list line at its list price. An unknown service is SERVICE_NOT_FOUND, and an archived one SERVICE_ARCHIVED; a performer must be assigned to the order (PERFORMER_NOT_ASSIGNED); an order holds at most 300 lines (TOO_MANY_ITEMS). A closed or cancelled order is WORK_ORDER_CLOSED or WORK_ORDER_CANCELLED, and an order the caller does not see is NOT_FOUND. Answers with the card, as GET does: its version, its sums and nextStatuses.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddWorkOrderItemRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "workOrderId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,100}$"
+            },
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "description": "A new key for each new posting, such as a UUID: 1 to 100 letters, digits, - and _. Send the same key again only to retry the same request, as after a lost answer: the retry gets the first answer, and nothing is posted twice. The same key with another request, or from another device, gets IDEMPOTENCY_KEY_REUSED."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkOrder"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/work-orders/{workOrderId}/items/{itemId}": {
+      "patch": {
+        "operationId": "updateWorkOrderItem",
+        "summary": "Changes the fields sent of a line",
+        "tags": [
+          "work-orders"
+        ],
+        "description": "With the version of the order the client read (CONFLICT). A new price or discount needs work_orders.prices (FORBIDDEN). A price-list line keeps its name and unit, and a material line has no performer: VALIDATION_FAILED. A line not of the order is NOT_FOUND. A closed or cancelled order is WORK_ORDER_CLOSED or WORK_ORDER_CANCELLED, and an order the caller does not see is NOT_FOUND. Answers with the card, as GET does: its version, its sums and nextStatuses.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateWorkOrderItemRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "workOrderId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "itemId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkOrder"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeWorkOrderItem",
+        "summary": "Removes a line",
+        "tags": [
+          "work-orders"
+        ],
+        "description": "With the version of the order the client read, as a query parameter (CONFLICT). A line already gone, or not of the order, is NOT_FOUND. A closed or cancelled order is WORK_ORDER_CLOSED or WORK_ORDER_CANCELLED, and an order the caller does not see is NOT_FOUND. Answers with the card, as GET does: its version, its sums and nextStatuses.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "in": "query",
+            "name": "version",
+            "required": true,
+            "description": "The version of the order as the client read it: an older one gets CONFLICT, and removes nothing"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "workOrderId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "itemId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkOrder"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/work-orders/{workOrderId}/status": {
+      "post": {
+        "operationId": "changeWorkOrderStatus",
+        "summary": "Moves an order to another status",
+        "tags": [
+          "work-orders"
+        ],
+        "description": "change_work_order_status (WO-004, WO-008). A move the rules don't allow is TRANSITION_NOT_ALLOWED; on_hold needs a reason (REASON_REQUIRED); accepting a draft needs work_orders.create as well (FORBIDDEN). Moving an order to the status it has answers with it as it is, whatever its version; otherwise the version must be the one the client read (CONFLICT). A closed or cancelled order is WORK_ORDER_CLOSED or WORK_ORDER_CANCELLED, and an order the caller does not see is NOT_FOUND. Answers with the card, as GET does: its version, its sums and nextStatuses.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeWorkOrderStatusRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "workOrderId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkOrder"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/work-orders/{workOrderId}/cancel": {
+      "post": {
+        "operationId": "cancelWorkOrder",
+        "summary": "Cancels an order",
+        "tags": [
+          "work-orders"
+        ],
+        "description": "With a reason (REASON_REQUIRED) and the version the client read (CONFLICT). An order cancelled already answers as it is, whatever its version; a closed one is WORK_ORDER_CLOSED. A cancelled order keeps its number, lines and history. Answers with the card, as GET does: its version, its sums and nextStatuses.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelWorkOrderRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "workOrderId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkOrder"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/work-orders/{workOrderId}/status-history": {
+      "get": {
+        "operationId": "listWorkOrderStatusHistory",
+        "summary": "An order's status history, newest first",
+        "tags": [
+          "work-orders"
+        ],
+        "description": "Each change, with its author and its reason.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "description": "How many items the page holds: 50 unless given"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "description": "The previous page's nextCursor, to read the page after it, with the same filters. A cursor sent with other filters gets BAD_REQUEST: start again from the first page."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "workOrderId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkOrderStatusPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/work-orders/{workOrderId}/approvals": {
+      "post": {
+        "operationId": "recordWorkOrderApproval",
+        "summary": "Records the client's decision on the estimate",
+        "tags": [
+          "work-orders"
+        ],
+        "description": "approve_estimate (WO-009). Posts once per Idempotency-Key, with the version the client read (CONFLICT), and stores the next estimate version: the total and the lines, approved or declined. An order without lines is ESTIMATE_EMPTY, and one with a line without a price ITEM_UNPRICED. It raises no version, and changes no status. A closed or cancelled order is WORK_ORDER_CLOSED or WORK_ORDER_CANCELLED, and an order the caller does not see is NOT_FOUND. Answers with the card, as GET does: its version, its sums and nextStatuses.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordWorkOrderApprovalRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "workOrderId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,100}$"
+            },
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "description": "A new key for each new posting, such as a UUID: 1 to 100 letters, digits, - and _. Send the same key again only to retry the same request, as after a lost answer: the retry gets the first answer, and nothing is posted twice. The same key with another request, or from another device, gets IDEMPOTENCY_KEY_REUSED."
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkOrder"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "listWorkOrderApprovals",
+        "summary": "An order's estimate versions, newest first",
+        "tags": [
+          "work-orders"
+        ],
+        "description": "Each with its decision, method, amount and lines, as they were.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "description": "How many items the page holds: 50 unless given"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "description": "The previous page's nextCursor, to read the page after it, with the same filters. A cursor sent with other filters gets BAD_REQUEST: start again from the first page."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "workOrderId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkOrderApprovalPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/work-orders/{workOrderId}/close": {
+      "post": {
+        "operationId": "closeWorkOrder",
+        "summary": "Closes a ready order: the handover",
+        "tags": [
+          "work-orders"
+        ],
+        "description": "close_work_order. Posts once per Idempotency-Key, with the version the client read (CONFLICT). Only a ready order closes (TRANSITION_NOT_ALLOWED); it needs a responsible person (RESPONSIBLE_REQUIRED) and a price on every line (ITEM_UNPRICED). The total is frozen, and nothing of the order changes again but its comments. Closing records no payment. A closed or cancelled order is WORK_ORDER_CLOSED or WORK_ORDER_CANCELLED, and an order the caller does not see is NOT_FOUND. Answers with the card, as GET does: its version, its sums and nextStatuses.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VersionRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "workOrderId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,100}$"
+            },
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "description": "A new key for each new posting, such as a UUID: 1 to 100 letters, digits, - and _. Send the same key again only to retry the same request, as after a lost answer: the retry gets the first answer, and nothing is posted twice. The same key with another request, or from another device, gets IDEMPOTENCY_KEY_REUSED."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkOrder"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/work-orders/{workOrderId}/comments": {
+      "get": {
+        "operationId": "listWorkOrderComments",
+        "summary": "An order's comments, newest first",
+        "tags": [
+          "work-orders"
+        ],
+        "description": "Each with its author. Comments are never changed or removed.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "description": "How many items the page holds: 50 unless given"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "description": "The previous page's nextCursor, to read the page after it, with the same filters. A cursor sent with other filters gets BAD_REQUEST: start again from the first page."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "workOrderId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkOrderCommentPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "addWorkOrderComment",
+        "summary": "Comments on an order",
+        "tags": [
+          "work-orders"
+        ],
+        "description": "Posts once per Idempotency-Key. An order in any status takes comments, a closed or cancelled one too; they never change the order or its version. An order the caller does not see is NOT_FOUND.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddWorkOrderCommentRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "workOrderId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,100}$"
+            },
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "description": "A new key for each new posting, such as a UUID: 1 to 100 letters, digits, - and _. Send the same key again only to retry the same request, as after a lost answer: the retry gets the first answer, and nothing is posted twice. The same key with another request, or from another device, gets IDEMPOTENCY_KEY_REUSED."
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkOrderComment"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/work-orders/{workOrderId}/changes": {
+      "get": {
+        "operationId": "listWorkOrderChanges",
+        "summary": "An order's change log, newest first",
+        "tags": [
+          "work-orders"
+        ],
+        "description": "The order's audit entries, with their authors. Fields that can hold personal data show that they changed, not their values.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "description": "How many items the page holds: 50 unless given"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "description": "The previous page's nextCursor, to read the page after it, with the same filters. A cursor sent with other filters gets BAD_REQUEST: start again from the first page."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "workOrderId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkOrderChangePage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workshop": {
+      "get": {
+        "operationId": "getWorkshopSettings",
+        "summary": "The workshop's settings, for their form",
+        "tags": [
+          "workshop"
+        ],
+        "description": "Its name and print details, with the version to send back with a change.",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkshopSettings"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateWorkshopSettings",
+        "summary": "Changes the workshop's print details",
+        "tags": [
+          "workshop"
+        ],
+        "description": "The version must be the one the client read, or the answer is CONFLICT, even for a save that changes nothing, which answers the workshop as it is. The session shows the new print details at once.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateWorkshopSettingsRequestInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkshopSettings"
                 }
               }
             }

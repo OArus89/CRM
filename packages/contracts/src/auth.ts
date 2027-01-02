@@ -31,6 +31,14 @@ export const session = z
           .describe(
             "The workshop's currency, as an ISO 4217 code such as RUB: every amount, such as a service's price, is in its minor units. Older servers send none, and a client then assumes RUB",
           ),
+        printDetails: z
+          .string()
+          .nullable()
+          // Added after the first release, so optional, as currency is.
+          .optional()
+          .describe(
+            "The workshop's print details, which printed documents carry under its name: its address, phone and legal details; null when there are none. Older servers send none",
+          ),
       })
       // Named, since the setup request has a workshop object of its own.
       .meta({ id: 'SessionWorkshop' })

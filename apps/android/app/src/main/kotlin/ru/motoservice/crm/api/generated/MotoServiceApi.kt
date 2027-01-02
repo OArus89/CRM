@@ -575,7 +575,9 @@ class MotoServiceApi(
      * Posts once per Idempotency-Key. A reading lower than the one before it, or higher than the
      * one after it, by date, needs readings.lower (FORBIDDEN) and a reason (REASON_REQUIRED). A
      * date after today in the workshop's time zone is READING_DATE_IN_FUTURE; an archived vehicle
-     * is VEHICLE_ARCHIVED. Mileage takes the vehicle's current unit.
+     * is VEHICLE_ARCHIVED. Mileage takes the vehicle's current unit. With workOrderId, the reading
+     * is entered with that work order, which must be an open order of this vehicle that the caller
+     * sees: WORK_ORDER_NOT_FOUND otherwise.
      *
      * `POST /api/v1/vehicles/{vehicleId}/readings`
      */
@@ -705,5 +707,362 @@ class MotoServiceApi(
             path = listOf("api", "v1", "services", serviceId, "restore"),
             body = ApiBody(body, VersionRequestInput.serializer()),
             response = Service.serializer(),
+        )
+
+    /**
+     * Work orders, a page at a time, newest first
+     *
+     * The open orders unless status says otherwise. Without work_orders.read_all, only the orders
+     * the caller is assigned to or created, and the closed orders of a vehicle with an open order
+     * assigned to them, whose client is then null. A query of digits puts the order with that
+     * number first, on the first page.
+     *
+     * `GET /api/v1/work-orders`
+     */
+    suspend fun listWorkOrders(query: String? = null, status: String? = null, type: String? = null, assigneeId: String? = null, clientId: String? = null, vehicleId: String? = null, limit: Long? = null, cursor: String? = null): WorkOrderPage =
+        transport.call(
+            method = "GET",
+            path = listOf("api", "v1", "work-orders"),
+            query = listOf("query" to query, "status" to status, "type" to type, "assigneeId" to assigneeId, "clientId" to clientId, "vehicleId" to vehicleId, "limit" to limit?.toString(), "cursor" to cursor),
+            response = WorkOrderPage.serializer(),
+        )
+
+    /**
+     * Creates a work order: an intake, or a draft
+     *
+     * create_work_order (WO-002, WO-003). Posts once per Idempotency-Key, and takes the workshop's
+     * next number. The vehicle must belong to the client: VEHICLE_NOT_OF_CLIENT otherwise; an
+     * unknown or archived client or vehicle is CLIENT_NOT_FOUND, CLIENT_ARCHIVED, VEHICLE_NOT_FOUND
+     * or VEHICLE_ARCHIVED. Assignees need work_orders.assign, and readings readings.create, and
+     * readings.lower with a reason for one out of order (FORBIDDEN, REASON_REQUIRED). A refusal
+     * saves nothing: no order, no number, no reading.
+     *
+     * `POST /api/v1/work-orders`
+     */
+    suspend fun createWorkOrder(idempotencyKey: String, body: CreateWorkOrderRequestInput): WorkOrder =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "work-orders"),
+            requestHeaders = listOf("idempotency-key" to idempotencyKey),
+            body = ApiBody(body, CreateWorkOrderRequestInput.serializer()),
+            response = WorkOrder.serializer(),
+        )
+
+    /**
+     * The users an order can be given to
+     *
+     * The active users who hold work_orders.read, or a code that implies it, in name order.
+     *
+     * `GET /api/v1/work-orders/assignees`
+     */
+    suspend fun listWorkOrderAssignees(): AssignableUsers =
+        transport.call(
+            method = "GET",
+            path = listOf("api", "v1", "work-orders", "assignees"),
+            response = AssignableUsers.serializer(),
+        )
+
+    /**
+     * A work order: the card
+     *
+     * In any status. Another workshop's order, and one the caller does not see, is NOT_FOUND.
+     *
+     * `GET /api/v1/work-orders/{workOrderId}`
+     */
+    suspend fun getWorkOrder(workOrderId: String): WorkOrder =
+        transport.call(
+            method = "GET",
+            path = listOf("api", "v1", "work-orders", workOrderId),
+            response = WorkOrder.serializer(),
+        )
+
+    /**
+     * Changes the fields sent of an order's header
+     *
+     * The version must be the one the client read, or the answer is CONFLICT, even for an edit that
+     * changes nothing. The condition is fixed once the order is accepted: VALIDATION_FAILED. A
+     * closed or cancelled order is WORK_ORDER_CLOSED or WORK_ORDER_CANCELLED, and an order the
+     * caller does not see is NOT_FOUND. Answers with the card, as GET does: its version, its sums
+     * and nextStatuses.
+     *
+     * `PATCH /api/v1/work-orders/{workOrderId}`
+     */
+    suspend fun updateWorkOrder(workOrderId: String, body: UpdateWorkOrderRequestInput): WorkOrder =
+        transport.call(
+            method = "PATCH",
+            path = listOf("api", "v1", "work-orders", workOrderId),
+            body = ApiBody(body, UpdateWorkOrderRequestInput.serializer()),
+            response = WorkOrder.serializer(),
+        )
+
+    /**
+     * Replaces the responsible person and the performers
+     *
+     * Each user added must be active and see work orders: ASSIGNEE_NOT_ALLOWED otherwise. A request
+     * that changes nothing answers with the order as it is, whatever its version; otherwise the
+     * version must be the one the client read (CONFLICT). A closed or cancelled order is
+     * WORK_ORDER_CLOSED or WORK_ORDER_CANCELLED, and an order the caller does not see is NOT_FOUND.
+     * Answers with the card, as GET does: its version, its sums and nextStatuses.
+     *
+     * `PUT /api/v1/work-orders/{workOrderId}/assignments`
+     */
+    suspend fun setWorkOrderAssignments(workOrderId: String, body: SetWorkOrderAssignmentsRequestInput): WorkOrder =
+        transport.call(
+            method = "PUT",
+            path = listOf("api", "v1", "work-orders", workOrderId, "assignments"),
+            body = ApiBody(body, SetWorkOrderAssignmentsRequestInput.serializer()),
+            response = WorkOrder.serializer(),
+        )
+
+    /**
+     * Adds a line
+     *
+     * Posts once per Idempotency-Key, with the version the client read (CONFLICT). A price or a
+     * discount needs work_orders.prices (FORBIDDEN), but for a price-list line at its list price.
+     * An unknown service is SERVICE_NOT_FOUND, and an archived one SERVICE_ARCHIVED; a performer
+     * must be assigned to the order (PERFORMER_NOT_ASSIGNED); an order holds at most 300 lines
+     * (TOO_MANY_ITEMS). A closed or cancelled order is WORK_ORDER_CLOSED or WORK_ORDER_CANCELLED,
+     * and an order the caller does not see is NOT_FOUND. Answers with the card, as GET does: its
+     * version, its sums and nextStatuses.
+     *
+     * `POST /api/v1/work-orders/{workOrderId}/items`
+     */
+    suspend fun addWorkOrderItem(workOrderId: String, idempotencyKey: String, body: AddWorkOrderItemRequestInput): WorkOrder =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "work-orders", workOrderId, "items"),
+            requestHeaders = listOf("idempotency-key" to idempotencyKey),
+            body = ApiBody(body, AddWorkOrderItemRequestInput.serializer()),
+            response = WorkOrder.serializer(),
+        )
+
+    /**
+     * Changes the fields sent of a line
+     *
+     * With the version of the order the client read (CONFLICT). A new price or discount needs
+     * work_orders.prices (FORBIDDEN). A price-list line keeps its name and unit, and a material
+     * line has no performer: VALIDATION_FAILED. A line not of the order is NOT_FOUND. A closed or
+     * cancelled order is WORK_ORDER_CLOSED or WORK_ORDER_CANCELLED, and an order the caller does
+     * not see is NOT_FOUND. Answers with the card, as GET does: its version, its sums and
+     * nextStatuses.
+     *
+     * `PATCH /api/v1/work-orders/{workOrderId}/items/{itemId}`
+     */
+    suspend fun updateWorkOrderItem(workOrderId: String, itemId: String, body: UpdateWorkOrderItemRequestInput): WorkOrder =
+        transport.call(
+            method = "PATCH",
+            path = listOf("api", "v1", "work-orders", workOrderId, "items", itemId),
+            body = ApiBody(body, UpdateWorkOrderItemRequestInput.serializer()),
+            response = WorkOrder.serializer(),
+        )
+
+    /**
+     * Removes a line
+     *
+     * With the version of the order the client read, as a query parameter (CONFLICT). A line
+     * already gone, or not of the order, is NOT_FOUND. A closed or cancelled order is
+     * WORK_ORDER_CLOSED or WORK_ORDER_CANCELLED, and an order the caller does not see is NOT_FOUND.
+     * Answers with the card, as GET does: its version, its sums and nextStatuses.
+     *
+     * `DELETE /api/v1/work-orders/{workOrderId}/items/{itemId}`
+     */
+    suspend fun removeWorkOrderItem(version: Long, workOrderId: String, itemId: String): WorkOrder =
+        transport.call(
+            method = "DELETE",
+            path = listOf("api", "v1", "work-orders", workOrderId, "items", itemId),
+            query = listOf("version" to version.toString()),
+            response = WorkOrder.serializer(),
+        )
+
+    /**
+     * Moves an order to another status
+     *
+     * change_work_order_status (WO-004, WO-008). A move the rules don't allow is
+     * TRANSITION_NOT_ALLOWED; on_hold needs a reason (REASON_REQUIRED); accepting a draft needs
+     * work_orders.create as well (FORBIDDEN). Moving an order to the status it has answers with it
+     * as it is, whatever its version; otherwise the version must be the one the client read
+     * (CONFLICT). A closed or cancelled order is WORK_ORDER_CLOSED or WORK_ORDER_CANCELLED, and an
+     * order the caller does not see is NOT_FOUND. Answers with the card, as GET does: its version,
+     * its sums and nextStatuses.
+     *
+     * `POST /api/v1/work-orders/{workOrderId}/status`
+     */
+    suspend fun changeWorkOrderStatus(workOrderId: String, body: ChangeWorkOrderStatusRequestInput): WorkOrder =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "work-orders", workOrderId, "status"),
+            body = ApiBody(body, ChangeWorkOrderStatusRequestInput.serializer()),
+            response = WorkOrder.serializer(),
+        )
+
+    /**
+     * Cancels an order
+     *
+     * With a reason (REASON_REQUIRED) and the version the client read (CONFLICT). An order
+     * cancelled already answers as it is, whatever its version; a closed one is WORK_ORDER_CLOSED.
+     * A cancelled order keeps its number, lines and history. Answers with the card, as GET does:
+     * its version, its sums and nextStatuses.
+     *
+     * `POST /api/v1/work-orders/{workOrderId}/cancel`
+     */
+    suspend fun cancelWorkOrder(workOrderId: String, body: CancelWorkOrderRequestInput): WorkOrder =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "work-orders", workOrderId, "cancel"),
+            body = ApiBody(body, CancelWorkOrderRequestInput.serializer()),
+            response = WorkOrder.serializer(),
+        )
+
+    /**
+     * An order's status history, newest first
+     *
+     * Each change, with its author and its reason.
+     *
+     * `GET /api/v1/work-orders/{workOrderId}/status-history`
+     */
+    suspend fun listWorkOrderStatusHistory(limit: Long? = null, cursor: String? = null, workOrderId: String): WorkOrderStatusPage =
+        transport.call(
+            method = "GET",
+            path = listOf("api", "v1", "work-orders", workOrderId, "status-history"),
+            query = listOf("limit" to limit?.toString(), "cursor" to cursor),
+            response = WorkOrderStatusPage.serializer(),
+        )
+
+    /**
+     * An order's estimate versions, newest first
+     *
+     * Each with its decision, method, amount and lines, as they were.
+     *
+     * `GET /api/v1/work-orders/{workOrderId}/approvals`
+     */
+    suspend fun listWorkOrderApprovals(limit: Long? = null, cursor: String? = null, workOrderId: String): WorkOrderApprovalPage =
+        transport.call(
+            method = "GET",
+            path = listOf("api", "v1", "work-orders", workOrderId, "approvals"),
+            query = listOf("limit" to limit?.toString(), "cursor" to cursor),
+            response = WorkOrderApprovalPage.serializer(),
+        )
+
+    /**
+     * Records the client's decision on the estimate
+     *
+     * approve_estimate (WO-009). Posts once per Idempotency-Key, with the version the client read
+     * (CONFLICT), and stores the next estimate version: the total and the lines, approved or
+     * declined. An order without lines is ESTIMATE_EMPTY, and one with a line without a price
+     * ITEM_UNPRICED. It raises no version, and changes no status. A closed or cancelled order is
+     * WORK_ORDER_CLOSED or WORK_ORDER_CANCELLED, and an order the caller does not see is NOT_FOUND.
+     * Answers with the card, as GET does: its version, its sums and nextStatuses.
+     *
+     * `POST /api/v1/work-orders/{workOrderId}/approvals`
+     */
+    suspend fun recordWorkOrderApproval(workOrderId: String, idempotencyKey: String, body: RecordWorkOrderApprovalRequestInput): WorkOrder =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "work-orders", workOrderId, "approvals"),
+            requestHeaders = listOf("idempotency-key" to idempotencyKey),
+            body = ApiBody(body, RecordWorkOrderApprovalRequestInput.serializer()),
+            response = WorkOrder.serializer(),
+        )
+
+    /**
+     * Closes a ready order: the handover
+     *
+     * close_work_order. Posts once per Idempotency-Key, with the version the client read
+     * (CONFLICT). Only a ready order closes (TRANSITION_NOT_ALLOWED); it needs a responsible person
+     * (RESPONSIBLE_REQUIRED) and a price on every line (ITEM_UNPRICED). The total is frozen, and
+     * nothing of the order changes again but its comments. Closing records no payment. A closed or
+     * cancelled order is WORK_ORDER_CLOSED or WORK_ORDER_CANCELLED, and an order the caller does
+     * not see is NOT_FOUND. Answers with the card, as GET does: its version, its sums and
+     * nextStatuses.
+     *
+     * `POST /api/v1/work-orders/{workOrderId}/close`
+     */
+    suspend fun closeWorkOrder(workOrderId: String, idempotencyKey: String, body: VersionRequestInput): WorkOrder =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "work-orders", workOrderId, "close"),
+            requestHeaders = listOf("idempotency-key" to idempotencyKey),
+            body = ApiBody(body, VersionRequestInput.serializer()),
+            response = WorkOrder.serializer(),
+        )
+
+    /**
+     * An order's comments, newest first
+     *
+     * Each with its author. Comments are never changed or removed.
+     *
+     * `GET /api/v1/work-orders/{workOrderId}/comments`
+     */
+    suspend fun listWorkOrderComments(limit: Long? = null, cursor: String? = null, workOrderId: String): WorkOrderCommentPage =
+        transport.call(
+            method = "GET",
+            path = listOf("api", "v1", "work-orders", workOrderId, "comments"),
+            query = listOf("limit" to limit?.toString(), "cursor" to cursor),
+            response = WorkOrderCommentPage.serializer(),
+        )
+
+    /**
+     * Comments on an order
+     *
+     * Posts once per Idempotency-Key. An order in any status takes comments, a closed or cancelled
+     * one too; they never change the order or its version. An order the caller does not see is
+     * NOT_FOUND.
+     *
+     * `POST /api/v1/work-orders/{workOrderId}/comments`
+     */
+    suspend fun addWorkOrderComment(workOrderId: String, idempotencyKey: String, body: AddWorkOrderCommentRequestInput): WorkOrderComment =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "work-orders", workOrderId, "comments"),
+            requestHeaders = listOf("idempotency-key" to idempotencyKey),
+            body = ApiBody(body, AddWorkOrderCommentRequestInput.serializer()),
+            response = WorkOrderComment.serializer(),
+        )
+
+    /**
+     * An order's change log, newest first
+     *
+     * The order's audit entries, with their authors. Fields that can hold personal data show that
+     * they changed, not their values.
+     *
+     * `GET /api/v1/work-orders/{workOrderId}/changes`
+     */
+    suspend fun listWorkOrderChanges(limit: Long? = null, cursor: String? = null, workOrderId: String): WorkOrderChangePage =
+        transport.call(
+            method = "GET",
+            path = listOf("api", "v1", "work-orders", workOrderId, "changes"),
+            query = listOf("limit" to limit?.toString(), "cursor" to cursor),
+            response = WorkOrderChangePage.serializer(),
+        )
+
+    /**
+     * The workshop's settings, for their form
+     *
+     * Its name and print details, with the version to send back with a change.
+     *
+     * `GET /api/v1/workshop`
+     */
+    suspend fun getWorkshopSettings(): WorkshopSettings =
+        transport.call(
+            method = "GET",
+            path = listOf("api", "v1", "workshop"),
+            response = WorkshopSettings.serializer(),
+        )
+
+    /**
+     * Changes the workshop's print details
+     *
+     * The version must be the one the client read, or the answer is CONFLICT, even for a save that
+     * changes nothing, which answers the workshop as it is. The session shows the new print details
+     * at once.
+     *
+     * `PATCH /api/v1/workshop`
+     */
+    suspend fun updateWorkshopSettings(body: UpdateWorkshopSettingsRequestInput): WorkshopSettings =
+        transport.call(
+            method = "PATCH",
+            path = listOf("api", "v1", "workshop"),
+            body = ApiBody(body, UpdateWorkshopSettingsRequestInput.serializer()),
+            response = WorkshopSettings.serializer(),
         )
 }

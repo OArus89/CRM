@@ -77,9 +77,14 @@ describe('POST /api/v1/auth/sign-in', { timeout: 30_000 }, () => {
     });
     expect(session.parse(check.json())).toMatchObject({
       user: { login: 'petr' },
-      // The workshop's time zone, in which a client shows its times, and its currency, in which it
-      // shows amounts.
-      workshop: { name: 'Test workshop', timezone: 'Europe/Moscow', currency: 'RUB' },
+      // The workshop's time zone, in which a client shows its times, its currency, in which it
+      // shows amounts, and its print details, none until the owner sets them.
+      workshop: {
+        name: 'Test workshop',
+        timezone: 'Europe/Moscow',
+        currency: 'RUB',
+        printDetails: null,
+      },
     });
   });
 

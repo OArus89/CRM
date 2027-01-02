@@ -556,7 +556,7 @@ export interface paths {
         put?: never;
         /**
          * Adds a mileage or engine-hours reading
-         * @description Posts once per Idempotency-Key. A reading lower than the one before it, or higher than the one after it, by date, needs readings.lower (FORBIDDEN) and a reason (REASON_REQUIRED). A date after today in the workshop's time zone is READING_DATE_IN_FUTURE; an archived vehicle is VEHICLE_ARCHIVED. Mileage takes the vehicle's current unit.
+         * @description Posts once per Idempotency-Key. A reading lower than the one before it, or higher than the one after it, by date, needs readings.lower (FORBIDDEN) and a reason (REASON_REQUIRED). A date after today in the workshop's time zone is READING_DATE_IN_FUTURE; an archived vehicle is VEHICLE_ARCHIVED. Mileage takes the vehicle's current unit. With workOrderId, the reading is entered with that work order, which must be an open order of this vehicle that the caller sees: WORK_ORDER_NOT_FOUND otherwise.
          */
         post: operations["addVehicleReading"];
         delete?: never;
@@ -671,6 +671,310 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/work-orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Work orders, a page at a time, newest first
+         * @description The open orders unless status says otherwise. Without work_orders.read_all, only the orders the caller is assigned to or created, and the closed orders of a vehicle with an open order assigned to them, whose client is then null. A query of digits puts the order with that number first, on the first page.
+         */
+        get: operations["listWorkOrders"];
+        put?: never;
+        /**
+         * Creates a work order: an intake, or a draft
+         * @description create_work_order (WO-002, WO-003). Posts once per Idempotency-Key, and takes the workshop's next number. The vehicle must belong to the client: VEHICLE_NOT_OF_CLIENT otherwise; an unknown or archived client or vehicle is CLIENT_NOT_FOUND, CLIENT_ARCHIVED, VEHICLE_NOT_FOUND or VEHICLE_ARCHIVED. Assignees need work_orders.assign, and readings readings.create, and readings.lower with a reason for one out of order (FORBIDDEN, REASON_REQUIRED). A refusal saves nothing: no order, no number, no reading.
+         */
+        post: operations["createWorkOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/work-orders/assignees": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The users an order can be given to
+         * @description The active users who hold work_orders.read, or a code that implies it, in name order.
+         */
+        get: operations["listWorkOrderAssignees"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/work-orders/{workOrderId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A work order: the card
+         * @description In any status. Another workshop's order, and one the caller does not see, is NOT_FOUND.
+         */
+        get: operations["getWorkOrder"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Changes the fields sent of an order's header
+         * @description The version must be the one the client read, or the answer is CONFLICT, even for an edit that changes nothing. The condition is fixed once the order is accepted: VALIDATION_FAILED. A closed or cancelled order is WORK_ORDER_CLOSED or WORK_ORDER_CANCELLED, and an order the caller does not see is NOT_FOUND. Answers with the card, as GET does: its version, its sums and nextStatuses.
+         */
+        patch: operations["updateWorkOrder"];
+        trace?: never;
+    };
+    "/api/v1/work-orders/{workOrderId}/assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replaces the responsible person and the performers
+         * @description Each user added must be active and see work orders: ASSIGNEE_NOT_ALLOWED otherwise. A request that changes nothing answers with the order as it is, whatever its version; otherwise the version must be the one the client read (CONFLICT). A closed or cancelled order is WORK_ORDER_CLOSED or WORK_ORDER_CANCELLED, and an order the caller does not see is NOT_FOUND. Answers with the card, as GET does: its version, its sums and nextStatuses.
+         */
+        put: operations["setWorkOrderAssignments"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/work-orders/{workOrderId}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Adds a line
+         * @description Posts once per Idempotency-Key, with the version the client read (CONFLICT). A price or a discount needs work_orders.prices (FORBIDDEN), but for a price-list line at its list price. An unknown service is SERVICE_NOT_FOUND, and an archived one SERVICE_ARCHIVED; a performer must be assigned to the order (PERFORMER_NOT_ASSIGNED); an order holds at most 300 lines (TOO_MANY_ITEMS). A closed or cancelled order is WORK_ORDER_CLOSED or WORK_ORDER_CANCELLED, and an order the caller does not see is NOT_FOUND. Answers with the card, as GET does: its version, its sums and nextStatuses.
+         */
+        post: operations["addWorkOrderItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/work-orders/{workOrderId}/items/{itemId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Removes a line
+         * @description With the version of the order the client read, as a query parameter (CONFLICT). A line already gone, or not of the order, is NOT_FOUND. A closed or cancelled order is WORK_ORDER_CLOSED or WORK_ORDER_CANCELLED, and an order the caller does not see is NOT_FOUND. Answers with the card, as GET does: its version, its sums and nextStatuses.
+         */
+        delete: operations["removeWorkOrderItem"];
+        options?: never;
+        head?: never;
+        /**
+         * Changes the fields sent of a line
+         * @description With the version of the order the client read (CONFLICT). A new price or discount needs work_orders.prices (FORBIDDEN). A price-list line keeps its name and unit, and a material line has no performer: VALIDATION_FAILED. A line not of the order is NOT_FOUND. A closed or cancelled order is WORK_ORDER_CLOSED or WORK_ORDER_CANCELLED, and an order the caller does not see is NOT_FOUND. Answers with the card, as GET does: its version, its sums and nextStatuses.
+         */
+        patch: operations["updateWorkOrderItem"];
+        trace?: never;
+    };
+    "/api/v1/work-orders/{workOrderId}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Moves an order to another status
+         * @description change_work_order_status (WO-004, WO-008). A move the rules don't allow is TRANSITION_NOT_ALLOWED; on_hold needs a reason (REASON_REQUIRED); accepting a draft needs work_orders.create as well (FORBIDDEN). Moving an order to the status it has answers with it as it is, whatever its version; otherwise the version must be the one the client read (CONFLICT). A closed or cancelled order is WORK_ORDER_CLOSED or WORK_ORDER_CANCELLED, and an order the caller does not see is NOT_FOUND. Answers with the card, as GET does: its version, its sums and nextStatuses.
+         */
+        post: operations["changeWorkOrderStatus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/work-orders/{workOrderId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancels an order
+         * @description With a reason (REASON_REQUIRED) and the version the client read (CONFLICT). An order cancelled already answers as it is, whatever its version; a closed one is WORK_ORDER_CLOSED. A cancelled order keeps its number, lines and history. Answers with the card, as GET does: its version, its sums and nextStatuses.
+         */
+        post: operations["cancelWorkOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/work-orders/{workOrderId}/status-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An order's status history, newest first
+         * @description Each change, with its author and its reason.
+         */
+        get: operations["listWorkOrderStatusHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/work-orders/{workOrderId}/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An order's estimate versions, newest first
+         * @description Each with its decision, method, amount and lines, as they were.
+         */
+        get: operations["listWorkOrderApprovals"];
+        put?: never;
+        /**
+         * Records the client's decision on the estimate
+         * @description approve_estimate (WO-009). Posts once per Idempotency-Key, with the version the client read (CONFLICT), and stores the next estimate version: the total and the lines, approved or declined. An order without lines is ESTIMATE_EMPTY, and one with a line without a price ITEM_UNPRICED. It raises no version, and changes no status. A closed or cancelled order is WORK_ORDER_CLOSED or WORK_ORDER_CANCELLED, and an order the caller does not see is NOT_FOUND. Answers with the card, as GET does: its version, its sums and nextStatuses.
+         */
+        post: operations["recordWorkOrderApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/work-orders/{workOrderId}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Closes a ready order: the handover
+         * @description close_work_order. Posts once per Idempotency-Key, with the version the client read (CONFLICT). Only a ready order closes (TRANSITION_NOT_ALLOWED); it needs a responsible person (RESPONSIBLE_REQUIRED) and a price on every line (ITEM_UNPRICED). The total is frozen, and nothing of the order changes again but its comments. Closing records no payment. A closed or cancelled order is WORK_ORDER_CLOSED or WORK_ORDER_CANCELLED, and an order the caller does not see is NOT_FOUND. Answers with the card, as GET does: its version, its sums and nextStatuses.
+         */
+        post: operations["closeWorkOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/work-orders/{workOrderId}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An order's comments, newest first
+         * @description Each with its author. Comments are never changed or removed.
+         */
+        get: operations["listWorkOrderComments"];
+        put?: never;
+        /**
+         * Comments on an order
+         * @description Posts once per Idempotency-Key. An order in any status takes comments, a closed or cancelled one too; they never change the order or its version. An order the caller does not see is NOT_FOUND.
+         */
+        post: operations["addWorkOrderComment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/work-orders/{workOrderId}/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An order's change log, newest first
+         * @description The order's audit entries, with their authors. Fields that can hold personal data show that they changed, not their values.
+         */
+        get: operations["listWorkOrderChanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workshop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The workshop's settings, for their form
+         * @description Its name and print details, with the version to send back with a change.
+         */
+        get: operations["getWorkshopSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Changes the workshop's print details
+         * @description The version must be the one the client read, or the answer is CONFLICT, even for a save that changes nothing, which answers the workshop as it is. The session shows the new print details at once.
+         */
+        patch: operations["updateWorkshopSettings"];
         trace?: never;
     };
 }
@@ -933,6 +1237,166 @@ export interface components {
             takenOn: string;
             /** @description Why the reading is lower than the one before it, or higher than the one after it: needed then, with readings.lower. A blank one is none: REASON_REQUIRED */
             reason?: string;
+            /** @description The work order the reading is entered with: an open order of this vehicle that the caller sees, or WORK_ORDER_NOT_FOUND. Leave it out for a reading entered by hand */
+            workOrderId?: string;
+        };
+        WorkOrderIntakeReadingInput: {
+            /** @description Mileage in whole units of the vehicle's mileage unit; engine hours in tenths of an hour */
+            value: number;
+            /** @description Why the reading is lower than the one before it: needed then, with readings.lower. A blank one is none: REASON_REQUIRED */
+            reason?: string;
+        };
+        WorkOrderIntakeReadingsInput: {
+            mileage?: components["schemas"]["WorkOrderIntakeReadingInput"];
+            engineHours?: components["schemas"]["WorkOrderIntakeReadingInput"];
+        };
+        CreateWorkOrderRequestInput: {
+            /**
+             * @description accepted when the vehicle is here: the intake, which sets acceptedAt. draft to finish later, which takes no readings
+             * @enum {string}
+             */
+            status: "accepted" | "draft";
+            /** @description The active client the order is for */
+            clientId: string;
+            /** @description An active vehicle of that client: another client's is VEHICLE_NOT_OF_CLIENT */
+            vehicleId: string;
+            /**
+             * @description The type of work (spec §9.4). A later release may add types
+             * @enum {string}
+             */
+            type: "repair" | "maintenance" | "tuning" | "tire_service" | "diagnostics" | "other";
+            /** @description The client's complaint, the result wanted or the task, as the type labels it. An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            complaint?: string | null;
+            /** @description The condition at intake, such as damage and completeness. Fixed once the order is accepted: a change then gets VALIDATION_FAILED. An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            condition?: string | null;
+            /** @description The planned due date, YYYY-MM-DD, a day of the calendar. Null clears it; in an edit, leave it out to keep it. */
+            dueOn?: string | null;
+            /** @description The responsible person, one of GET /work-orders/assignees. Naming any assignee needs work_orders.assign */
+            responsibleId?: string | null;
+            /** @description The performers, at most 10, each one of GET /work-orders/assignees */
+            performerIds?: string[];
+            /** @description Readings at intake (spec §5 A), dated today in the workshop's time zone, with the order as their source: they need readings.create. A draft with a reading gets VALIDATION_FAILED */
+            readings?: components["schemas"]["WorkOrderIntakeReadingsInput"];
+        };
+        UpdateWorkOrderRequestInput: {
+            /** @description The version of the order as the client read it: an older one gets CONFLICT, and changes nothing */
+            version: number;
+            /**
+             * @description The type of work (spec §9.4). A later release may add types
+             * @enum {string}
+             */
+            type?: "repair" | "maintenance" | "tuning" | "tire_service" | "diagnostics" | "other";
+            /** @description The client's complaint, the result wanted or the task, as the type labels it. An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            complaint?: string | null;
+            /** @description The condition at intake, such as damage and completeness. Fixed once the order is accepted: a change then gets VALIDATION_FAILED. An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            condition?: string | null;
+            /** @description What the diagnostics found. An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            diagnostics?: string | null;
+            /** @description What was done. An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            result?: string | null;
+            /** @description Recommendations and the next service, such as work the client declined. An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            recommendations?: string | null;
+            /** @description The planned due date, YYYY-MM-DD, a day of the calendar. Null clears it; in an edit, leave it out to keep it. */
+            dueOn?: string | null;
+        };
+        AddWorkOrderItemRequestInput: {
+            /** @description The version of the order as the client read it: an older one gets CONFLICT, and changes nothing */
+            version: number;
+            /**
+             * @description labor, from the price list or typed; or material: a part, material or consumable
+             * @enum {string}
+             */
+            kind: "labor" | "material";
+            /** @description The active service a labor line comes from, whose name, unit and price it copies. Leave it out for a line typed by hand */
+            serviceId?: string;
+            /** @description The name of a free-text or material line. A price-list line copies its service's */
+            name?: string;
+            /**
+             * @description The unit of a free-text or material line. A price-list line copies its service's. A later release may add units
+             * @enum {string}
+             */
+            unit?: "service" | "hour" | "piece" | "set" | "liter";
+            /** @description The price of one unit, in minor units of the order's currency: from 0 to 9999999999. Setting or changing one needs work_orders.prices (FORBIDDEN), but for a price-list line at its list price, or a price sent unchanged. A price once set is changed, never cleared. Left out, a price-list line takes the list price, unless that is 0, and a line typed by hand has no price */
+            price?: number;
+            /** @description In thousandths of the unit: 1.5 h is 1500, from 0.001 to 1,000 units */
+            quantity: number;
+            /** @description The discount in basis points: 7.5% is 750, up to 100%. It needs work_orders.prices */
+            discountBp?: number;
+            /** @description Such as the wheel and the tire size. An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            comment?: string | null;
+            /** @description Who does the work of a labor line: one of the order's assignees, or PERFORMER_NOT_ASSIGNED. A material line has none. Null clears it */
+            performerId?: string | null;
+        };
+        UpdateWorkOrderItemRequestInput: {
+            /** @description The version of the order as the client read it: an older one gets CONFLICT, and changes nothing */
+            version: number;
+            /** @description In thousandths of the unit: 1.5 h is 1500, from 0.001 to 1,000 units */
+            quantity?: number;
+            /** @description The price of one unit, in minor units of the order's currency: from 0 to 9999999999. Setting or changing one needs work_orders.prices (FORBIDDEN), but for a price-list line at its list price, or a price sent unchanged. A price once set is changed, never cleared */
+            price?: number;
+            /** @description The discount in basis points: 7.5% is 750, up to 100%. It needs work_orders.prices */
+            discountBp?: number;
+            /** @description Such as the wheel and the tire size. An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            comment?: string | null;
+            /** @description Who does the work of a labor line: one of the order's assignees, or PERFORMER_NOT_ASSIGNED. A material line has none. Null clears it */
+            performerId?: string | null;
+            /** @description A new name for a free-text or material line: a price-list line keeps its own */
+            name?: string;
+            /**
+             * @description A new unit for a free-text or material line: a price-list line keeps its own
+             * @enum {string}
+             */
+            unit?: "service" | "hour" | "piece" | "set" | "liter";
+        };
+        SetWorkOrderAssignmentsRequestInput: {
+            /** @description The version of the order as the client read it: an older one gets CONFLICT, and changes nothing */
+            version: number;
+            /** @description The responsible person, whom closing needs; null for none */
+            responsibleId: string | null;
+            /** @description The performers, at most 10, in any order; a duplicate counts once. One user can be the responsible person and a performer */
+            performerIds: string[];
+        };
+        ChangeWorkOrderStatusRequestInput: {
+            /** @description The version of the order as the client read it: an older one gets CONFLICT, and changes nothing */
+            version: number;
+            /**
+             * @description The status to move the order to, one of the card's nextStatuses. closed and cancelled have routes of their own: VALIDATION_FAILED here
+             * @enum {string}
+             */
+            status: "draft" | "accepted" | "diagnostics" | "awaiting_approval" | "awaiting_parts" | "in_progress" | "quality_check" | "ready" | "on_hold";
+            /** @description The reason, which on_hold needs: a blank one is none, REASON_REQUIRED */
+            comment?: string;
+        };
+        CancelWorkOrderRequestInput: {
+            /** @description The version of the order as the client read it: an older one gets CONFLICT, and changes nothing */
+            version: number;
+            /** @description Why the order is cancelled, which cancelling needs: a blank one is none, REASON_REQUIRED */
+            reason?: string;
+        };
+        RecordWorkOrderApprovalRequestInput: {
+            /** @description The version of the order as the client read it: an older one gets CONFLICT, and changes nothing */
+            version: number;
+            /**
+             * @description The client's decision on the estimate
+             * @enum {string}
+             */
+            decision: "approved" | "declined";
+            /**
+             * @description How the client decided: in person, by phone or in a messenger
+             * @enum {string}
+             */
+            method: "in_person" | "phone" | "messenger";
+            /** @description Such as who agreed by phone */
+            comment?: string | null;
+        };
+        AddWorkOrderCommentRequestInput: {
+            text: string;
+        };
+        UpdateWorkshopSettingsRequestInput: {
+            /** @description The version of the workshop as the client read it: an older one gets CONFLICT */
+            version: number;
+            /** @description At most 1000 characters on at most 10 lines. An empty string or null clears them; leave them out to keep them as they are. */
+            printDetails?: string | null;
         };
         SessionWorkshop: {
             name: string;
@@ -940,6 +1404,8 @@ export interface components {
             timezone: string;
             /** @description The workshop's currency, as an ISO 4217 code such as RUB: every amount, such as a service's price, is in its minor units. Older servers send none, and a client then assumes RUB */
             currency?: string;
+            /** @description The workshop's print details, which printed documents carry under its name: its address, phone and legal details; null when there are none. Older servers send none */
+            printDetails?: string | null;
         };
         Session: {
             user: {
@@ -1101,7 +1567,7 @@ export interface components {
         };
         Error: {
             error: {
-                /** @description A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, PASSWORD_CHANGE_REQUIRED, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, SAFE_MODE, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_EXISTS, WRONG_PASSWORD, POSSIBLE_DUPLICATE, IDEMPOTENCY_KEY_REUSED, CLIENT_NOT_FOUND, CLIENT_ARCHIVED, VEHICLE_ARCHIVED, REASON_REQUIRED, READING_DATE_IN_FUTURE, SERVICE_NAME_TAKEN, SERVICE_ARCHIVED, NOT_IMPLEMENTED, INTERNAL */
+                /** @description A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, PASSWORD_CHANGE_REQUIRED, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, SAFE_MODE, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_EXISTS, WRONG_PASSWORD, POSSIBLE_DUPLICATE, IDEMPOTENCY_KEY_REUSED, CLIENT_NOT_FOUND, CLIENT_ARCHIVED, VEHICLE_ARCHIVED, REASON_REQUIRED, READING_DATE_IN_FUTURE, SERVICE_NAME_TAKEN, SERVICE_ARCHIVED, VEHICLE_NOT_FOUND, VEHICLE_NOT_OF_CLIENT, TRANSITION_NOT_ALLOWED, WORK_ORDER_CLOSED, WORK_ORDER_CANCELLED, RESPONSIBLE_REQUIRED, ASSIGNEE_NOT_ALLOWED, PERFORMER_NOT_ASSIGNED, ESTIMATE_EMPTY, ITEM_UNPRICED, TOO_MANY_ITEMS, WORK_ORDER_NOT_FOUND, SERVICE_NOT_FOUND, NOT_IMPLEMENTED, INTERNAL */
                 code: string;
                 /** @description An English description for developers. Clients never show it as UI text. */
                 message: string;
@@ -1223,6 +1689,8 @@ export interface components {
             authorName: string;
             /** @description When it was entered, in epoch milliseconds */
             createdAt: number;
+            /** @description The work order the reading was entered with; null for one entered by hand. Older servers send none */
+            workOrderId?: string | null;
         };
         Vehicle: {
             id: string;
@@ -1278,6 +1746,290 @@ export interface components {
         ReadingHistory: {
             /** @description Every reading of the vehicle, newest first: by date, and by entry within a date, each with its unit */
             readings: components["schemas"]["VehicleReading"][];
+        };
+        WorkOrderStatusChange: {
+            id: string;
+            /** @description Null for the status the order was created with */
+            oldStatus: string | null;
+            newStatus: string;
+            /** @description The reason, which on_hold and cancelled always have */
+            comment: string | null;
+            authorId: string;
+            /** @description The author's display name */
+            authorName: string;
+            /** @description When it changed, in epoch milliseconds */
+            createdAt: number;
+        };
+        WorkOrderClient: {
+            id: string;
+            name: string;
+            /** @description The main phone; null when the client has none */
+            phone: string | null;
+            /** @description Whether the client is in the archive */
+            archived: boolean;
+        };
+        WorkOrderVehicle: {
+            id: string;
+            make: string | null;
+            model: string | null;
+            year: number | null;
+            vin: string | null;
+            registration: string | null;
+            /** @description km or mi: the unit a new mileage reading takes */
+            mileageUnit: string;
+            /** @description Whether the vehicle is in the archive */
+            archived: boolean;
+            /** @description The vehicle's newest mileage reading in its unit; null when there is none */
+            lastMileage: components["schemas"]["VehicleReading"] | null;
+            /** @description The vehicle's newest engine-hours reading; null when there is none */
+            lastEngineHours: components["schemas"]["VehicleReading"] | null;
+        };
+        WorkOrderItem: {
+            id: string;
+            /** @description Such as labor or material. A client lists a kind it doesn't know with the materials */
+            kind: string;
+            /** @description The service a labor line came from; null for a line typed by hand */
+            serviceId: string | null;
+            /** @description As it was when the line was made, or as typed */
+            name: string;
+            /** @description Such as service, hour, piece, set, liter. A client shows a unit it doesn't know as a unit in general */
+            unit: string;
+            /** @description In thousandths of the unit */
+            quantity: number;
+            /** @description The price of one unit, in minor units; null while the line has no price */
+            price: number | null;
+            /** @description The discount in basis points */
+            discountBp: number;
+            /** @description Price × quantity, rounded half up to the minor unit; null without a price */
+            undiscountedAmount: number | null;
+            /** @description The undiscounted amount less the amount; null without a price */
+            discountAmount: number | null;
+            /** @description What the line adds to the total: price × quantity less the discount, rounded once, half up, to the minor unit; null without a price */
+            amount: number | null;
+            comment: string | null;
+            performerId: string | null;
+            /** @description The performer's display name */
+            performerName: string | null;
+            /** @description Whether the newest approved estimate holds the line at this amount; null before any approval */
+            approved: boolean | null;
+            createdAt: number;
+            updatedAt: number;
+        };
+        WorkOrderAssignee: {
+            id: string;
+            /** @description The display name */
+            name: string;
+            /** @description False once the account is deactivated: their open orders need someone else */
+            active: boolean;
+        };
+        WorkOrderDecision: {
+            id: string;
+            /** @description 1, 2, … per order */
+            estimateVersion: number;
+            /** @description Such as approved or declined */
+            decision: string;
+            /** @description Such as in_person, phone, messenger */
+            method: string;
+            /** @description The estimate: the total put to the client, in minor units of the currency */
+            amount: number;
+            comment: string | null;
+            recordedById: string;
+            recordedByName: string;
+            /** @description When the decision was recorded, in epoch milliseconds */
+            createdAt: number;
+        };
+        WorkOrderApprovalItem: {
+            /** @description The line's id */
+            id: string;
+            kind: string;
+            name: string;
+            unit: string;
+            quantity: number;
+            price: number;
+            discountBp: number;
+            amount: number;
+        };
+        WorkOrderApproval: {
+            id: string;
+            /** @description 1, 2, … per order */
+            estimateVersion: number;
+            /** @description Such as approved or declined */
+            decision: string;
+            /** @description Such as in_person, phone, messenger */
+            method: string;
+            /** @description The estimate: the total put to the client, in minor units of the currency */
+            amount: number;
+            comment: string | null;
+            recordedById: string;
+            recordedByName: string;
+            /** @description When the decision was recorded, in epoch milliseconds */
+            createdAt: number;
+            /** @description The lines put to the client, as they were */
+            items: components["schemas"]["WorkOrderApprovalItem"][];
+        };
+        WorkOrder: {
+            id: string;
+            /** @description The number people use, per workshop */
+            number: number;
+            /** @description Such as repair, maintenance, tuning, tire_service, diagnostics, other. A client shows a type it doesn't know as other */
+            type: string;
+            /** @description Such as draft, accepted, diagnostics, awaiting_approval, awaiting_parts, in_progress, quality_check, ready, closed, on_hold, cancelled. A client shows a status it doesn't know as another status */
+            status: string;
+            /** @description The status an order on hold resumes to; null unless on hold */
+            heldFrom: string | null;
+            /** @description The newest status change: when, by whom, and its reason */
+            lastStatusChange: components["schemas"]["WorkOrderStatusChange"];
+            /** @description The order's client; null on an order the caller sees only as the vehicle's history, whose client may be a previous owner */
+            client: components["schemas"]["WorkOrderClient"] | null;
+            vehicle: components["schemas"]["WorkOrderVehicle"];
+            /** @description The readings entered with the order, newest first */
+            readings: components["schemas"]["VehicleReading"][];
+            complaint: string | null;
+            condition: string | null;
+            diagnostics: string | null;
+            result: string | null;
+            recommendations: string | null;
+            /** @description The planned due date, YYYY-MM-DD */
+            dueOn: string | null;
+            /** @description Whether the due date has passed in the workshop's time zone, for an open order neither ready nor on hold from ready */
+            overdue: boolean;
+            /** @description The lines, in the order they were added */
+            items: components["schemas"]["WorkOrderItem"][];
+            /** @description The sum of the priced lines' undiscounted amounts */
+            undiscountedTotal: number;
+            /** @description The sum of the priced lines' discounts */
+            discountTotal: number;
+            /** @description The actual total: the sum of the priced lines' amounts, in minor units of currency. Frozen at closing */
+            total: number;
+            /** @description How many lines have no price: recording an estimate and closing need none */
+            unpricedCount: number;
+            /** @description The ISO 4217 code of every amount of the order */
+            currency: string;
+            /** @description The newest approved estimate; null when none was approved */
+            approvedEstimate: components["schemas"]["WorkOrderDecision"] | null;
+            /** @description The newest decision, approved or declined; null before any */
+            lastDecision: components["schemas"]["WorkOrderDecision"] | null;
+            /** @description Null until one is assigned */
+            responsible: components["schemas"]["WorkOrderAssignee"] | null;
+            performers: components["schemas"]["WorkOrderAssignee"][];
+            /** @description The statuses this caller may move the order to now, closed and cancelled included: one button each */
+            nextStatuses: string[];
+            /** @description The intake, in epoch milliseconds; null for a draft */
+            acceptedAt: number | null;
+            closedAt: number | null;
+            cancelledAt: number | null;
+            createdById: string;
+            createdByName: string;
+            /** @description The version to send back with a change */
+            version: number;
+            createdAt: number;
+            updatedAt: number;
+        };
+        WorkOrderListClient: {
+            id: string;
+            name: string;
+        };
+        WorkOrderListVehicle: {
+            id: string;
+            /** @description The make, model and year */
+            title: string;
+            registration: string | null;
+        };
+        WorkOrderListItem: {
+            id: string;
+            number: number;
+            type: string;
+            /** @description Such as draft, accepted, diagnostics, awaiting_approval, awaiting_parts, in_progress, quality_check, ready, closed, on_hold, cancelled. A client shows a status it doesn't know as another status */
+            status: string;
+            /** @description The status an order on hold resumes to; null unless on hold */
+            heldFrom: string | null;
+            /** @description Null on an order the caller sees only as the vehicle's history */
+            client: components["schemas"]["WorkOrderListClient"] | null;
+            vehicle: components["schemas"]["WorkOrderListVehicle"];
+            responsible: components["schemas"]["WorkOrderAssignee"] | null;
+            dueOn: string | null;
+            /** @description Whether the due date has passed in the workshop's time zone, for an open order neither ready nor on hold from ready */
+            overdue: boolean;
+            acceptedAt: number | null;
+            closedAt: number | null;
+            total: number;
+            currency: string;
+            /** @description The newest mileage reading entered with the order, with its unit */
+            mileage: components["schemas"]["VehicleReading"] | null;
+            /** @description The newest engine-hours reading entered with the order */
+            engineHours: components["schemas"]["VehicleReading"] | null;
+        };
+        WorkOrderPage: {
+            /** @description The orders of this page, newest first, by number */
+            items: components["schemas"]["WorkOrderListItem"][];
+            /** @description The next page's cursor, to send back as cursor; null on the last page */
+            nextCursor: string | null;
+        };
+        AssignableUser: {
+            id: string;
+            /** @description The display name */
+            name: string;
+        };
+        AssignableUsers: {
+            /** @description The active users who see work orders, in name order: whom an order can be given */
+            users: components["schemas"]["AssignableUser"][];
+        };
+        WorkOrderStatusPage: {
+            /** @description Newest first */
+            items: components["schemas"]["WorkOrderStatusChange"][];
+            /** @description The next page's cursor, to send back as cursor; null on the last page */
+            nextCursor: string | null;
+        };
+        WorkOrderApprovalPage: {
+            /** @description The estimate versions, newest first */
+            items: components["schemas"]["WorkOrderApproval"][];
+            /** @description The next page's cursor, to send back as cursor; null on the last page */
+            nextCursor: string | null;
+        };
+        WorkOrderComment: {
+            id: string;
+            text: string;
+            authorId: string;
+            authorName: string;
+            createdAt: number;
+        };
+        WorkOrderCommentPage: {
+            /** @description Newest first */
+            items: components["schemas"]["WorkOrderComment"][];
+            /** @description The next page's cursor, to send back as cursor; null on the last page */
+            nextCursor: string | null;
+        };
+        WorkOrderChangeField: {
+            /** @description Such as status, total or item.price */
+            field: string;
+            /** @description The value before, as JSON text, such as "in_progress" or 150000. Before and after both null: the field changed, and its values, which can hold personal data, are not kept */
+            before: string | null;
+            /** @description The value after, as JSON text */
+            after: string | null;
+        };
+        WorkOrderChange: {
+            id: string;
+            /** @description Such as work_order.status_changed */
+            action: string;
+            /** @description When, in epoch milliseconds */
+            at: number;
+            /** @description Null for the server's own work */
+            authorId: string | null;
+            authorName: string | null;
+            fields: components["schemas"]["WorkOrderChangeField"][];
+        };
+        WorkOrderChangePage: {
+            /** @description Newest first */
+            items: components["schemas"]["WorkOrderChange"][];
+            /** @description The next page's cursor, to send back as cursor; null on the last page */
+            nextCursor: string | null;
+        };
+        WorkshopSettings: {
+            name: string;
+            /** @description Such as the address, phone and legal details; null when there are none */
+            printDetails: string | null;
+            /** @description The version to send back with a change */
+            version: number;
         };
     };
     responses: never;
@@ -2673,6 +3425,717 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Service"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listWorkOrders: {
+        parameters: {
+            query?: {
+                /** @description Finds orders by their number, with an optional No. sign or #; by their client's name or phone; or by their vehicle's VIN, registration, make or model */
+                query?: string;
+                /** @description Status codes, comma-separated; or open, the default, for every status but closed and cancelled; active, for the open ones but draft; or all */
+                status?: string;
+                /** @description Type codes, comma-separated; every type when left out */
+                type?: string;
+                /** @description Lists only the orders this user is assigned to, as responsible person or performer; me for the caller's own */
+                assigneeId?: string;
+                /** @description Lists only this client's orders */
+                clientId?: string;
+                /** @description Lists only this vehicle's orders */
+                vehicleId?: string;
+                /** @description How many items the page holds: 50 unless given */
+                limit?: number;
+                /** @description The previous page's nextCursor, to read the page after it, with the same filters. A cursor sent with other filters gets BAD_REQUEST: start again from the first page. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkOrderPage"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createWorkOrder: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A new key for each new posting, such as a UUID: 1 to 100 letters, digits, - and _. Send the same key again only to retry the same request, as after a lost answer: the retry gets the first answer, and nothing is posted twice. The same key with another request, or from another device, gets IDEMPOTENCY_KEY_REUSED. */
+                "idempotency-key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateWorkOrderRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkOrder"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listWorkOrderAssignees: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssignableUsers"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getWorkOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workOrderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkOrder"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateWorkOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workOrderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateWorkOrderRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkOrder"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    setWorkOrderAssignments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workOrderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetWorkOrderAssignmentsRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkOrder"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    addWorkOrderItem: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A new key for each new posting, such as a UUID: 1 to 100 letters, digits, - and _. Send the same key again only to retry the same request, as after a lost answer: the retry gets the first answer, and nothing is posted twice. The same key with another request, or from another device, gets IDEMPOTENCY_KEY_REUSED. */
+                "idempotency-key": string;
+            };
+            path: {
+                workOrderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddWorkOrderItemRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkOrder"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    removeWorkOrderItem: {
+        parameters: {
+            query: {
+                /** @description The version of the order as the client read it: an older one gets CONFLICT, and removes nothing */
+                version: number;
+            };
+            header?: never;
+            path: {
+                workOrderId: string;
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkOrder"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateWorkOrderItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workOrderId: string;
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateWorkOrderItemRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkOrder"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    changeWorkOrderStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workOrderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeWorkOrderStatusRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkOrder"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    cancelWorkOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workOrderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CancelWorkOrderRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkOrder"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listWorkOrderStatusHistory: {
+        parameters: {
+            query?: {
+                /** @description How many items the page holds: 50 unless given */
+                limit?: number;
+                /** @description The previous page's nextCursor, to read the page after it, with the same filters. A cursor sent with other filters gets BAD_REQUEST: start again from the first page. */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                workOrderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkOrderStatusPage"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listWorkOrderApprovals: {
+        parameters: {
+            query?: {
+                /** @description How many items the page holds: 50 unless given */
+                limit?: number;
+                /** @description The previous page's nextCursor, to read the page after it, with the same filters. A cursor sent with other filters gets BAD_REQUEST: start again from the first page. */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                workOrderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkOrderApprovalPage"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    recordWorkOrderApproval: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A new key for each new posting, such as a UUID: 1 to 100 letters, digits, - and _. Send the same key again only to retry the same request, as after a lost answer: the retry gets the first answer, and nothing is posted twice. The same key with another request, or from another device, gets IDEMPOTENCY_KEY_REUSED. */
+                "idempotency-key": string;
+            };
+            path: {
+                workOrderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordWorkOrderApprovalRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkOrder"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    closeWorkOrder: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A new key for each new posting, such as a UUID: 1 to 100 letters, digits, - and _. Send the same key again only to retry the same request, as after a lost answer: the retry gets the first answer, and nothing is posted twice. The same key with another request, or from another device, gets IDEMPOTENCY_KEY_REUSED. */
+                "idempotency-key": string;
+            };
+            path: {
+                workOrderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VersionRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkOrder"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listWorkOrderComments: {
+        parameters: {
+            query?: {
+                /** @description How many items the page holds: 50 unless given */
+                limit?: number;
+                /** @description The previous page's nextCursor, to read the page after it, with the same filters. A cursor sent with other filters gets BAD_REQUEST: start again from the first page. */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                workOrderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkOrderCommentPage"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    addWorkOrderComment: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A new key for each new posting, such as a UUID: 1 to 100 letters, digits, - and _. Send the same key again only to retry the same request, as after a lost answer: the retry gets the first answer, and nothing is posted twice. The same key with another request, or from another device, gets IDEMPOTENCY_KEY_REUSED. */
+                "idempotency-key": string;
+            };
+            path: {
+                workOrderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddWorkOrderCommentRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkOrderComment"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listWorkOrderChanges: {
+        parameters: {
+            query?: {
+                /** @description How many items the page holds: 50 unless given */
+                limit?: number;
+                /** @description The previous page's nextCursor, to read the page after it, with the same filters. A cursor sent with other filters gets BAD_REQUEST: start again from the first page. */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                workOrderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkOrderChangePage"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getWorkshopSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkshopSettings"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateWorkshopSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateWorkshopSettingsRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkshopSettings"];
                 };
             };
             /** @description Default Response */

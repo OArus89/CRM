@@ -9,6 +9,8 @@ import { scanRoutes } from './modules/scan/routes.ts';
 import { servicesRoutes } from './modules/services/routes.ts';
 import { setupRoutes } from './modules/setup/routes.ts';
 import { vehiclesRoutes } from './modules/vehicles/routes.ts';
+import { workOrdersRoutes } from './modules/work-orders/routes.ts';
+import { workshopRoutes } from './modules/workshop/routes.ts';
 import type { ApiContext, ApiOptions } from './options.ts';
 import { enforceRouteAccess, safeModeGate, type RouteRecord } from './platform/access.ts';
 import { authenticate, DEFAULT_AUTH_SETTINGS } from './platform/auth/caller.ts';
@@ -76,5 +78,7 @@ export async function registerApi(
   await app.register(clientsRoutes, { ...context, prefix: '/api/v1' });
   await app.register(vehiclesRoutes, { ...context, prefix: '/api/v1' });
   await app.register(servicesRoutes, { ...context, prefix: '/api/v1' });
+  await app.register(workOrdersRoutes, { ...context, prefix: '/api/v1' });
+  await app.register(workshopRoutes, { ...context, prefix: '/api/v1' });
   return routes;
 }

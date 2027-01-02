@@ -70,5 +70,8 @@ export type ReadingType = (typeof READING_TYPES)[number];
 /** The unit of an engine-hours reading. */
 export const ENGINE_HOURS_UNIT = 'h';
 
-/** Where a reading came from: entered by hand, in R1. Work orders and storage add their own. */
-export const READING_SOURCES = ['manual'] as const;
+/**
+ * Where a reading came from: entered by hand, or with a work order, whose id is then its
+ * `source_id` (docs/modules/work-orders.md). Storage contracts add their own.
+ */
+export const READING_SOURCES = ['manual', 'work_order'] as const;

@@ -29,6 +29,12 @@ export const workshops = sqliteTable(
     version: integer('version').notNull().default(1),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
+    /**
+     * Free text that the printed documents carry under the workshop's name, such as its address,
+     * phone and legal details (docs/modules/work-orders.md, decision 9); null when it has none.
+     * Added later, so last.
+     */
+    printDetails: text('print_details'),
   },
   // Unqualified: a table drizzle-kit rebuilds has another name while it copies the rows.
   () => [check('workshops_currency', sql`currency GLOB '[A-Z][A-Z][A-Z]'`)],
@@ -519,5 +525,332 @@ export const services = sqliteTable(
     uniqueIndex('services_active_name')
       .on(table.workshopId, table.categoryKey, table.nameKey)
       .where(sql`archived_at IS NULL`),
+  ],
+);
+
+/**
+ * Work orders (spec §9.4, docs/modules/work-orders.md). None is ever deleted: a draft no longer
+ * wanted is cancelled, so numbers leave no gaps. Once an order is closed or cancelled, triggers
+ * refuse any change to it, its lines, its assignments and its approvals (decision 7).
+ */
+export const workOrders = sqliteTable(
+  'work_orders',
+  {
+    id: text('id').primaryKey(),
+    workshopId: text('workshop_id')
+      .notNull()
+      .references(() => workshops.id),
+    /** The number people use, shown as No. 125 (decision 1), from document_counters (WO-001). */
+    number: integer('number').notNull(),
+    /** A code of WORK_ORDER_TYPES (packages/domain). No CHECK, so a release can add one. */
+    type: text('type').notNull(),
+    status: text('status').notNull(),
+    /** The status an order on hold goes back to when it resumes; null unless on hold. */
+    heldFrom: text('held_from'),
+    /** The client it was made for, which stays when the vehicle changes hands (WO-002). */
+    clientId: text('client_id').notNull(),
+    vehicleId: text('vehicle_id').notNull(),
+    /** The complaint, or the task (WO-005). */
+    complaint: text('complaint'),
+    /** The condition at intake: fixed once the order is accepted (decision 14). */
+    condition: text('condition'),
+    diagnostics: text('diagnostics'),
+    result: text('result'),
+    /** Recommendations and the next service (spec §3.2), such as work the client declined. */
+    recommendations: text('recommendations'),
+    /** The planned due date, YYYY-MM-DD (WO-004). */
+    dueOn: text('due_on'),
+    /**
+     * The actual total (WO-010), in minor units of `currency`: the sum of the priced lines'
+     * amounts, which the server keeps up to date, frozen at closing.
+     */
+    total: integer('total').notNull(),
+    /** The workshop's currency when the order was made (architecture §9). */
+    currency: text('currency').notNull(),
+    /** The intake: when the order first became accepted. It stays when the order is cancelled. */
+    acceptedAt: integer('accepted_at'),
+    /** The closing, which is the handover. */
+    closedAt: integer('closed_at'),
+    cancelledAt: integer('cancelled_at'),
+    createdBy: text('created_by').notNull(),
+    /** Raised by every change to the order, its lines or its assignments. */
+    version: integer('version').notNull().default(1),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    unique('work_orders_workshop_id').on(table.workshopId, table.id),
+    unique('work_orders_number').on(table.workshopId, table.number),
+    foreignKey({
+      columns: [table.workshopId, table.clientId],
+      foreignColumns: [clients.workshopId, clients.id],
+    }),
+    foreignKey({
+      columns: [table.workshopId, table.vehicleId],
+      foreignColumns: [vehicles.workshopId, vehicles.id],
+    }),
+    foreignKey({
+      columns: [table.workshopId, table.createdBy],
+      foreignColumns: [users.workshopId, users.id],
+    }),
+    check('work_orders_number', sql`number >= 1`),
+    check(
+      'work_orders_status',
+      sql`status IN ('draft', 'accepted', 'diagnostics', 'awaiting_approval', 'awaiting_parts', 'in_progress', 'quality_check', 'ready', 'closed', 'on_hold', 'cancelled')`,
+    ),
+    // Each side is TRUE or FALSE, never NULL, which a CHECK would let through.
+    check(
+      'work_orders_held_from',
+      sql`(status = 'on_hold' AND held_from IS NOT NULL AND held_from IN ('accepted', 'diagnostics', 'awaiting_approval', 'awaiting_parts', 'in_progress', 'quality_check', 'ready')) OR (status <> 'on_hold' AND held_from IS NULL)`,
+    ),
+    check('work_orders_due_on', sql`due_on GLOB '[0-9][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]'`),
+    check('work_orders_total', sql`total >= 0`),
+    check('work_orders_currency', sql`currency GLOB '[A-Z][A-Z][A-Z]'`),
+    check(
+      'work_orders_accepted_at',
+      sql`status = 'cancelled' OR (status = 'draft') = (accepted_at IS NULL)`,
+    ),
+    check('work_orders_closed_at', sql`(status = 'closed') = (closed_at IS NOT NULL)`),
+    check('work_orders_cancelled_at', sql`(status = 'cancelled') = (cancelled_at IS NOT NULL)`),
+    index('work_orders_status').on(table.workshopId, table.status, table.number),
+    index('work_orders_client').on(table.workshopId, table.clientId, table.number),
+    index('work_orders_vehicle').on(table.workshopId, table.vehicleId, table.number),
+  ],
+);
+
+/**
+ * The lines of a work order (spec §9.5, WO-006): labor, from the price list or typed, and parts,
+ * materials and consumables, which R1 keeps as free text with no effect on stock (decision 4). A
+ * line copies the name, unit and price it was made with: a change to the price list never touches
+ * it. Its amount is the server's (packages/domain, lineAmounts).
+ */
+export const workOrderItems = sqliteTable(
+  'work_order_items',
+  {
+    id: text('id').primaryKey(),
+    workshopId: text('workshop_id')
+      .notNull()
+      .references(() => workshops.id),
+    workOrderId: text('work_order_id').notNull(),
+    /** labor or material. */
+    kind: text('kind').notNull(),
+    /** The service a labor line came from; null for a line typed by hand. */
+    serviceId: text('service_id'),
+    /** The service's name when the line was made, or the name typed. */
+    name: text('name').notNull(),
+    /** A code of ITEM_UNITS (packages/domain). No CHECK, so a release can add one. */
+    unit: text('unit').notNull(),
+    /** In thousandths: 1.5 h is 1500. */
+    quantity: integer('quantity').notNull(),
+    /** Minor units per unit; null while the line has no price (decision 3). */
+    price: integer('price'),
+    /** The discount in basis points: 7.5% is 750. */
+    discountBp: integer('discount_bp').notNull().default(0),
+    /** What the line adds to the total, in minor units; null while it has no price. */
+    amount: integer('amount'),
+    comment: text('comment'),
+    /** Who did the work of a labor line: one of the order's assignees when it was set. */
+    performerId: text('performer_id'),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workshopId, table.workOrderId],
+      foreignColumns: [workOrders.workshopId, workOrders.id],
+    }),
+    foreignKey({
+      columns: [table.workshopId, table.serviceId],
+      foreignColumns: [services.workshopId, services.id],
+    }),
+    foreignKey({
+      columns: [table.workshopId, table.performerId],
+      foreignColumns: [users.workshopId, users.id],
+    }),
+    check('work_order_items_kind', sql`kind IN ('labor', 'material')`),
+    // Only labor comes from the price list, and only labor has a performer.
+    check('work_order_items_service', sql`kind = 'labor' OR service_id IS NULL`),
+    check('work_order_items_performer', sql`kind = 'labor' OR performer_id IS NULL`),
+    check('work_order_items_name', sql`name <> ''`),
+    check('work_order_items_quantity', sql`quantity BETWEEN 1 AND 1000000`),
+    check('work_order_items_price', sql`price >= 0`),
+    check('work_order_items_discount', sql`discount_bp BETWEEN 0 AND 10000`),
+    // An amount exactly while there is a price, and never below 0.
+    check(
+      'work_order_items_amount',
+      sql`(price IS NULL) = (amount IS NULL) AND ifnull(amount, 0) >= 0`,
+    ),
+    index('work_order_items_order').on(table.workshopId, table.workOrderId),
+  ],
+);
+
+/**
+ * Who works on an order (WO-007): its one responsible person, and its performers. Removing an
+ * assignment deletes its row; the audit log keeps who made the change, and when.
+ */
+export const workOrderAssignments = sqliteTable(
+  'work_order_assignments',
+  {
+    workshopId: text('workshop_id').notNull(),
+    workOrderId: text('work_order_id').notNull(),
+    userId: text('user_id').notNull(),
+    /** responsible or performer. */
+    type: text('type').notNull(),
+    assignedBy: text('assigned_by').notNull(),
+    assignedAt: integer('assigned_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workOrderId, table.userId, table.type] }),
+    foreignKey({
+      columns: [table.workshopId, table.workOrderId],
+      foreignColumns: [workOrders.workshopId, workOrders.id],
+    }),
+    foreignKey({
+      columns: [table.workshopId, table.userId],
+      foreignColumns: [users.workshopId, users.id],
+    }),
+    foreignKey({
+      columns: [table.workshopId, table.assignedBy],
+      foreignColumns: [users.workshopId, users.id],
+    }),
+    check('work_order_assignments_type', sql`type IN ('responsible', 'performer')`),
+    // One responsible person per order.
+    uniqueIndex('work_order_assignments_responsible')
+      .on(table.workOrderId)
+      .where(sql`type = 'responsible'`),
+    // A user's orders, for the list of their own (My orders in the app).
+    index('work_order_assignments_user').on(table.workshopId, table.userId),
+  ],
+);
+
+/**
+ * Every status an order has had (WO-008), with who changed it and why. Append-only: triggers
+ * refuse UPDATE and DELETE.
+ */
+export const workOrderStatusHistory = sqliteTable(
+  'work_order_status_history',
+  {
+    id: text('id').primaryKey(),
+    workshopId: text('workshop_id')
+      .notNull()
+      .references(() => workshops.id),
+    workOrderId: text('work_order_id').notNull(),
+    /** Null for the status the order was created with. */
+    oldStatus: text('old_status'),
+    newStatus: text('new_status').notNull(),
+    /** The reason, always given for on_hold and cancelled. */
+    comment: text('comment'),
+    authorId: text('author_id').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workshopId, table.workOrderId],
+      foreignColumns: [workOrders.workshopId, workOrders.id],
+    }),
+    foreignKey({
+      columns: [table.workshopId, table.authorId],
+      foreignColumns: [users.workshopId, users.id],
+    }),
+    index('work_order_status_history_order').on(
+      table.workshopId,
+      table.workOrderId,
+      table.createdAt,
+    ),
+  ],
+);
+
+/**
+ * The estimates the client decided on, one version each (WO-009): the total and the lines put to
+ * them, approved or declined. Append-only: triggers refuse UPDATE and DELETE.
+ */
+export const workOrderApprovals = sqliteTable(
+  'work_order_approvals',
+  {
+    id: text('id').primaryKey(),
+    workshopId: text('workshop_id')
+      .notNull()
+      .references(() => workshops.id),
+    workOrderId: text('work_order_id').notNull(),
+    /** 1, 2, … per order. Not `version`, which elsewhere names a row's concurrency version. */
+    estimateVersion: integer('estimate_version').notNull(),
+    /** The estimate: the order's total when the decision was recorded, in minor units. */
+    amount: integer('amount').notNull(),
+    /** The lines as they were, as JSON. */
+    items: text('items').notNull(),
+    /** approved or declined. */
+    decision: text('decision').notNull(),
+    /** A code of APPROVAL_METHODS (packages/domain). No CHECK, so a signature can join them. */
+    method: text('method').notNull(),
+    comment: text('comment'),
+    recordedBy: text('recorded_by').notNull(),
+    /** When the decision was recorded, by the server's clock. */
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workshopId, table.workOrderId],
+      foreignColumns: [workOrders.workshopId, workOrders.id],
+    }),
+    foreignKey({
+      columns: [table.workshopId, table.recordedBy],
+      foreignColumns: [users.workshopId, users.id],
+    }),
+    unique('work_order_approvals_estimate_version').on(table.workOrderId, table.estimateVersion),
+    check('work_order_approvals_estimate_version', sql`estimate_version >= 1`),
+    check('work_order_approvals_amount', sql`amount >= 0`),
+    check('work_order_approvals_decision', sql`decision IN ('approved', 'declined')`),
+  ],
+);
+
+/**
+ * Comments on an order, in any status: they annotate it, and never change it. Append-only:
+ * triggers refuse UPDATE and DELETE.
+ */
+export const workOrderComments = sqliteTable(
+  'work_order_comments',
+  {
+    id: text('id').primaryKey(),
+    workshopId: text('workshop_id')
+      .notNull()
+      .references(() => workshops.id),
+    workOrderId: text('work_order_id').notNull(),
+    authorId: text('author_id').notNull(),
+    text: text('text').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workshopId, table.workOrderId],
+      foreignColumns: [workOrders.workshopId, workOrders.id],
+    }),
+    foreignKey({
+      columns: [table.workshopId, table.authorId],
+      foreignColumns: [users.workshopId, users.id],
+    }),
+    check('work_order_comments_text', sql`text <> ''`),
+    index('work_order_comments_order').on(table.workshopId, table.workOrderId, table.createdAt),
+  ],
+);
+
+/**
+ * The counters of document numbers, one per workshop and type of document (architecture §9):
+ * work_order, and later sales and storage contracts. A create takes the next number in its own
+ * transaction, so a refused create takes none.
+ */
+export const documentCounters = sqliteTable(
+  'document_counters',
+  {
+    workshopId: text('workshop_id')
+      .notNull()
+      .references(() => workshops.id),
+    /** Such as work_order (packages/domain, WORK_ORDER_COUNTER). */
+    documentType: text('document_type').notNull(),
+    /** The number the last document took. */
+    lastNumber: integer('last_number').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workshopId, table.documentType] }),
+    check('document_counters_last_number', sql`last_number >= 0`),
   ],
 );

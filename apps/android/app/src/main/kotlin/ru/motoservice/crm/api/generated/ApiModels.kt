@@ -22,6 +22,85 @@ data class AddReadingRequestInput(
      * then, with readings.lower. A blank one is none: REASON_REQUIRED
      */
     val reason: String? = null,
+    /**
+     * The work order the reading is entered with: an open order of this vehicle that the caller
+     * sees, or WORK_ORDER_NOT_FOUND. Leave it out for a reading entered by hand
+     */
+    val workOrderId: String? = null,
+)
+
+@Serializable
+data class AddWorkOrderCommentRequestInput(
+    val text: String,
+)
+
+@Serializable
+data class AddWorkOrderItemRequestInput(
+    /**
+     * The version of the order as the client read it: an older one gets CONFLICT, and changes
+     * nothing
+     */
+    val version: Long,
+    /**
+     * labor, from the price list or typed; or material: a part, material or consumable
+     */
+    val kind: String,
+    /**
+     * The active service a labor line comes from, whose name, unit and price it copies. Leave it
+     * out for a line typed by hand
+     */
+    val serviceId: String? = null,
+    /**
+     * The name of a free-text or material line. A price-list line copies its service's
+     */
+    val name: String? = null,
+    /**
+     * The unit of a free-text or material line. A price-list line copies its service's. A later
+     * release may add units
+     */
+    val unit: String? = null,
+    /**
+     * The price of one unit, in minor units of the order's currency: from 0 to 9999999999. Setting
+     * or changing one needs work_orders.prices (FORBIDDEN), but for a price-list line at its list
+     * price, or a price sent unchanged. A price once set is changed, never cleared. Left out, a
+     * price-list line takes the list price, unless that is 0, and a line typed by hand has no price
+     */
+    val price: Long? = null,
+    /**
+     * In thousandths of the unit: 1.5 h is 1500, from 0.001 to 1,000 units
+     */
+    val quantity: Long,
+    /**
+     * The discount in basis points: 7.5% is 750, up to 100%. It needs work_orders.prices
+     */
+    val discountBp: Long? = null,
+    /**
+     * Such as the wheel and the tire size. An empty string or null clears it. In an edit, leave it
+     * out to keep it as it is.
+     */
+    val comment: String? = null,
+    /**
+     * Who does the work of a labor line: one of the order's assignees, or PERFORMER_NOT_ASSIGNED. A
+     * material line has none. Null clears it
+     */
+    val performerId: String? = null,
+)
+
+@Serializable
+data class AssignableUser(
+    val id: String,
+    /**
+     * The display name
+     */
+    val name: String,
+)
+
+@Serializable
+data class AssignableUsers(
+    /**
+     * The active users who see work orders, in name order: whom an order can be given
+     */
+    val users: List<AssignableUser>,
 )
 
 @Serializable
@@ -111,6 +190,37 @@ data class BackupRestore(
      * treats a reason it doesn't know like failed
      */
     val reason: String?,
+)
+
+@Serializable
+data class CancelWorkOrderRequestInput(
+    /**
+     * The version of the order as the client read it: an older one gets CONFLICT, and changes
+     * nothing
+     */
+    val version: Long,
+    /**
+     * Why the order is cancelled, which cancelling needs: a blank one is none, REASON_REQUIRED
+     */
+    val reason: String? = null,
+)
+
+@Serializable
+data class ChangeWorkOrderStatusRequestInput(
+    /**
+     * The version of the order as the client read it: an older one gets CONFLICT, and changes
+     * nothing
+     */
+    val version: Long,
+    /**
+     * The status to move the order to, one of the card's nextStatuses. closed and cancelled have
+     * routes of their own: VALIDATION_FAILED here
+     */
+    val status: String,
+    /**
+     * The reason, which on_hold needs: a blank one is none, REASON_REQUIRED
+     */
+    val comment: String? = null,
 )
 
 @Serializable
@@ -318,6 +428,57 @@ data class CreateVehicleRequestInput(
 )
 
 @Serializable
+data class CreateWorkOrderRequestInput(
+    /**
+     * accepted when the vehicle is here: the intake, which sets acceptedAt. draft to finish later,
+     * which takes no readings
+     */
+    val status: String,
+    /**
+     * The active client the order is for
+     */
+    val clientId: String,
+    /**
+     * An active vehicle of that client: another client's is VEHICLE_NOT_OF_CLIENT
+     */
+    val vehicleId: String,
+    /**
+     * The type of work (spec §9.4). A later release may add types
+     */
+    val type: String,
+    /**
+     * The client's complaint, the result wanted or the task, as the type labels it. An empty string
+     * or null clears it. In an edit, leave it out to keep it as it is.
+     */
+    val complaint: String? = null,
+    /**
+     * The condition at intake, such as damage and completeness. Fixed once the order is accepted: a
+     * change then gets VALIDATION_FAILED. An empty string or null clears it. In an edit, leave it
+     * out to keep it as it is.
+     */
+    val condition: String? = null,
+    /**
+     * The planned due date, YYYY-MM-DD, a day of the calendar. Null clears it; in an edit, leave it
+     * out to keep it.
+     */
+    val dueOn: String? = null,
+    /**
+     * The responsible person, one of GET /work-orders/assignees. Naming any assignee needs
+     * work_orders.assign
+     */
+    val responsibleId: String? = null,
+    /**
+     * The performers, at most 10, each one of GET /work-orders/assignees
+     */
+    val performerIds: List<String>? = null,
+    /**
+     * Readings at intake (spec §5 A), dated today in the workshop's time zone, with the order as
+     * their source: they need readings.create. A draft with a reading gets VALIDATION_FAILED
+     */
+    val readings: WorkOrderIntakeReadingsInput? = null,
+)
+
+@Serializable
 data class Device(
     val id: String,
     /**
@@ -369,7 +530,10 @@ data class ApiError(
          * BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_EXISTS, WRONG_PASSWORD,
          * POSSIBLE_DUPLICATE, IDEMPOTENCY_KEY_REUSED, CLIENT_NOT_FOUND, CLIENT_ARCHIVED,
          * VEHICLE_ARCHIVED, REASON_REQUIRED, READING_DATE_IN_FUTURE, SERVICE_NAME_TAKEN,
-         * SERVICE_ARCHIVED, NOT_IMPLEMENTED, INTERNAL
+         * SERVICE_ARCHIVED, VEHICLE_NOT_FOUND, VEHICLE_NOT_OF_CLIENT, TRANSITION_NOT_ALLOWED,
+         * WORK_ORDER_CLOSED, WORK_ORDER_CANCELLED, RESPONSIBLE_REQUIRED, ASSIGNEE_NOT_ALLOWED,
+         * PERFORMER_NOT_ASSIGNED, ESTIMATE_EMPTY, ITEM_UNPRICED, TOO_MANY_ITEMS,
+         * WORK_ORDER_NOT_FOUND, SERVICE_NOT_FOUND, NOT_IMPLEMENTED, INTERNAL
          */
         val code: String,
         /**
@@ -487,6 +651,27 @@ data class ReadingHistory(
      * its unit
      */
     val readings: List<VehicleReading>,
+)
+
+@Serializable
+data class RecordWorkOrderApprovalRequestInput(
+    /**
+     * The version of the order as the client read it: an older one gets CONFLICT, and changes
+     * nothing
+     */
+    val version: Long,
+    /**
+     * The client's decision on the estimate
+     */
+    val decision: String,
+    /**
+     * How the client decided: in person, by phone or in a messenger
+     */
+    val method: String,
+    /**
+     * Such as who agreed by phone
+     */
+    val comment: String? = null,
 )
 
 @Serializable
@@ -660,6 +845,29 @@ data class SessionWorkshop(
      * price, is in its minor units. Older servers send none, and a client then assumes RUB
      */
     val currency: String? = null,
+    /**
+     * The workshop's print details, which printed documents carry under its name: its address,
+     * phone and legal details; null when there are none. Older servers send none
+     */
+    val printDetails: String? = null,
+)
+
+@Serializable
+data class SetWorkOrderAssignmentsRequestInput(
+    /**
+     * The version of the order as the client read it: an older one gets CONFLICT, and changes
+     * nothing
+     */
+    val version: Long,
+    /**
+     * The responsible person, whom closing needs; null for none
+     */
+    val responsibleId: String?,
+    /**
+     * The performers, at most 10, in any order; a duplicate counts once. One user can be the
+     * responsible person and a performer
+     */
+    val performerIds: List<String>,
 )
 
 @Serializable
@@ -1028,6 +1236,104 @@ data class UpdateVehicleRequestInput(
 )
 
 @Serializable
+data class UpdateWorkOrderItemRequestInput(
+    /**
+     * The version of the order as the client read it: an older one gets CONFLICT, and changes
+     * nothing
+     */
+    val version: Long,
+    /**
+     * In thousandths of the unit: 1.5 h is 1500, from 0.001 to 1,000 units
+     */
+    val quantity: Long? = null,
+    /**
+     * The price of one unit, in minor units of the order's currency: from 0 to 9999999999. Setting
+     * or changing one needs work_orders.prices (FORBIDDEN), but for a price-list line at its list
+     * price, or a price sent unchanged. A price once set is changed, never cleared
+     */
+    val price: Long? = null,
+    /**
+     * The discount in basis points: 7.5% is 750, up to 100%. It needs work_orders.prices
+     */
+    val discountBp: Long? = null,
+    /**
+     * Such as the wheel and the tire size. An empty string or null clears it. In an edit, leave it
+     * out to keep it as it is.
+     */
+    val comment: String? = null,
+    /**
+     * Who does the work of a labor line: one of the order's assignees, or PERFORMER_NOT_ASSIGNED. A
+     * material line has none. Null clears it
+     */
+    val performerId: String? = null,
+    /**
+     * A new name for a free-text or material line: a price-list line keeps its own
+     */
+    val name: String? = null,
+    /**
+     * A new unit for a free-text or material line: a price-list line keeps its own
+     */
+    val unit: String? = null,
+)
+
+@Serializable
+data class UpdateWorkOrderRequestInput(
+    /**
+     * The version of the order as the client read it: an older one gets CONFLICT, and changes
+     * nothing
+     */
+    val version: Long,
+    /**
+     * The type of work (spec §9.4). A later release may add types
+     */
+    val type: String? = null,
+    /**
+     * The client's complaint, the result wanted or the task, as the type labels it. An empty string
+     * or null clears it. In an edit, leave it out to keep it as it is.
+     */
+    val complaint: String? = null,
+    /**
+     * The condition at intake, such as damage and completeness. Fixed once the order is accepted: a
+     * change then gets VALIDATION_FAILED. An empty string or null clears it. In an edit, leave it
+     * out to keep it as it is.
+     */
+    val condition: String? = null,
+    /**
+     * What the diagnostics found. An empty string or null clears it. In an edit, leave it out to
+     * keep it as it is.
+     */
+    val diagnostics: String? = null,
+    /**
+     * What was done. An empty string or null clears it. In an edit, leave it out to keep it as it
+     * is.
+     */
+    val result: String? = null,
+    /**
+     * Recommendations and the next service, such as work the client declined. An empty string or
+     * null clears it. In an edit, leave it out to keep it as it is.
+     */
+    val recommendations: String? = null,
+    /**
+     * The planned due date, YYYY-MM-DD, a day of the calendar. Null clears it; in an edit, leave it
+     * out to keep it.
+     */
+    val dueOn: String? = null,
+)
+
+@Serializable
+data class UpdateWorkshopSettingsRequestInput(
+    /**
+     * The version of the workshop as the client read it: an older one gets CONFLICT
+     */
+    val version: Long,
+    /**
+     * At most 1000 characters on at most 10 lines. An empty string or null clears them; leave them
+     * out to keep them as they are.
+     */
+    val printDetails: String? = null,
+)
+
+@Serializable
 data class UploadedBackup(
     /**
      * The backup the server took in, which GET /setup/backups now lists, under the name the server
@@ -1174,6 +1480,11 @@ data class VehicleReading(
      * When it was entered, in epoch milliseconds
      */
     val createdAt: Long,
+    /**
+     * The work order the reading was entered with; null for one entered by hand. Older servers send
+     * none
+     */
+    val workOrderId: String? = null,
 )
 
 @Serializable
@@ -1181,6 +1492,519 @@ data class VersionRequestInput(
     /**
      * The version of the record as the client read it: an older one gets CONFLICT, and changes
      * nothing
+     */
+    val version: Long,
+)
+
+@Serializable
+data class WorkOrder(
+    val id: String,
+    /**
+     * The number people use, per workshop
+     */
+    val number: Long,
+    /**
+     * Such as repair, maintenance, tuning, tire_service, diagnostics, other. A client shows a type
+     * it doesn't know as other
+     */
+    val type: String,
+    /**
+     * Such as draft, accepted, diagnostics, awaiting_approval, awaiting_parts, in_progress,
+     * quality_check, ready, closed, on_hold, cancelled. A client shows a status it doesn't know as
+     * another status
+     */
+    val status: String,
+    /**
+     * The status an order on hold resumes to; null unless on hold
+     */
+    val heldFrom: String?,
+    /**
+     * The newest status change: when, by whom, and its reason
+     */
+    val lastStatusChange: WorkOrderStatusChange,
+    /**
+     * The order's client; null on an order the caller sees only as the vehicle's history, whose
+     * client may be a previous owner
+     */
+    val client: WorkOrderClient?,
+    val vehicle: WorkOrderVehicle,
+    /**
+     * The readings entered with the order, newest first
+     */
+    val readings: List<VehicleReading>,
+    val complaint: String?,
+    val condition: String?,
+    val diagnostics: String?,
+    val result: String?,
+    val recommendations: String?,
+    /**
+     * The planned due date, YYYY-MM-DD
+     */
+    val dueOn: String?,
+    /**
+     * Whether the due date has passed in the workshop's time zone, for an open order neither ready
+     * nor on hold from ready
+     */
+    val overdue: Boolean,
+    /**
+     * The lines, in the order they were added
+     */
+    val items: List<WorkOrderItem>,
+    /**
+     * The sum of the priced lines' undiscounted amounts
+     */
+    val undiscountedTotal: Long,
+    /**
+     * The sum of the priced lines' discounts
+     */
+    val discountTotal: Long,
+    /**
+     * The actual total: the sum of the priced lines' amounts, in minor units of currency. Frozen at
+     * closing
+     */
+    val total: Long,
+    /**
+     * How many lines have no price: recording an estimate and closing need none
+     */
+    val unpricedCount: Long,
+    /**
+     * The ISO 4217 code of every amount of the order
+     */
+    val currency: String,
+    /**
+     * The newest approved estimate; null when none was approved
+     */
+    val approvedEstimate: WorkOrderDecision?,
+    /**
+     * The newest decision, approved or declined; null before any
+     */
+    val lastDecision: WorkOrderDecision?,
+    /**
+     * Null until one is assigned
+     */
+    val responsible: WorkOrderAssignee?,
+    val performers: List<WorkOrderAssignee>,
+    /**
+     * The statuses this caller may move the order to now, closed and cancelled included: one button
+     * each
+     */
+    val nextStatuses: List<String>,
+    /**
+     * The intake, in epoch milliseconds; null for a draft
+     */
+    val acceptedAt: Long?,
+    val closedAt: Long?,
+    val cancelledAt: Long?,
+    val createdById: String,
+    val createdByName: String,
+    /**
+     * The version to send back with a change
+     */
+    val version: Long,
+    val createdAt: Long,
+    val updatedAt: Long,
+)
+
+@Serializable
+data class WorkOrderApproval(
+    val id: String,
+    /**
+     * 1, 2, … per order
+     */
+    val estimateVersion: Long,
+    /**
+     * Such as approved or declined
+     */
+    val decision: String,
+    /**
+     * Such as in_person, phone, messenger
+     */
+    val method: String,
+    /**
+     * The estimate: the total put to the client, in minor units of the currency
+     */
+    val amount: Long,
+    val comment: String?,
+    val recordedById: String,
+    val recordedByName: String,
+    /**
+     * When the decision was recorded, in epoch milliseconds
+     */
+    val createdAt: Long,
+    /**
+     * The lines put to the client, as they were
+     */
+    val items: List<WorkOrderApprovalItem>,
+)
+
+@Serializable
+data class WorkOrderApprovalItem(
+    /**
+     * The line's id
+     */
+    val id: String,
+    val kind: String,
+    val name: String,
+    val unit: String,
+    val quantity: Long,
+    val price: Long,
+    val discountBp: Long,
+    val amount: Long,
+)
+
+@Serializable
+data class WorkOrderApprovalPage(
+    /**
+     * The estimate versions, newest first
+     */
+    val items: List<WorkOrderApproval>,
+    /**
+     * The next page's cursor, to send back as cursor; null on the last page
+     */
+    val nextCursor: String?,
+)
+
+@Serializable
+data class WorkOrderAssignee(
+    val id: String,
+    /**
+     * The display name
+     */
+    val name: String,
+    /**
+     * False once the account is deactivated: their open orders need someone else
+     */
+    val active: Boolean,
+)
+
+@Serializable
+data class WorkOrderChange(
+    val id: String,
+    /**
+     * Such as work_order.status_changed
+     */
+    val action: String,
+    /**
+     * When, in epoch milliseconds
+     */
+    val at: Long,
+    /**
+     * Null for the server's own work
+     */
+    val authorId: String?,
+    val authorName: String?,
+    val fields: List<WorkOrderChangeField>,
+)
+
+@Serializable
+data class WorkOrderChangeField(
+    /**
+     * Such as status, total or item.price
+     */
+    val field: String,
+    /**
+     * The value before, as JSON text, such as "in_progress" or 150000. Before and after both null:
+     * the field changed, and its values, which can hold personal data, are not kept
+     */
+    val before: String?,
+    /**
+     * The value after, as JSON text
+     */
+    val after: String?,
+)
+
+@Serializable
+data class WorkOrderChangePage(
+    /**
+     * Newest first
+     */
+    val items: List<WorkOrderChange>,
+    /**
+     * The next page's cursor, to send back as cursor; null on the last page
+     */
+    val nextCursor: String?,
+)
+
+@Serializable
+data class WorkOrderClient(
+    val id: String,
+    val name: String,
+    /**
+     * The main phone; null when the client has none
+     */
+    val phone: String?,
+    /**
+     * Whether the client is in the archive
+     */
+    val archived: Boolean,
+)
+
+@Serializable
+data class WorkOrderComment(
+    val id: String,
+    val text: String,
+    val authorId: String,
+    val authorName: String,
+    val createdAt: Long,
+)
+
+@Serializable
+data class WorkOrderCommentPage(
+    /**
+     * Newest first
+     */
+    val items: List<WorkOrderComment>,
+    /**
+     * The next page's cursor, to send back as cursor; null on the last page
+     */
+    val nextCursor: String?,
+)
+
+@Serializable
+data class WorkOrderDecision(
+    val id: String,
+    /**
+     * 1, 2, … per order
+     */
+    val estimateVersion: Long,
+    /**
+     * Such as approved or declined
+     */
+    val decision: String,
+    /**
+     * Such as in_person, phone, messenger
+     */
+    val method: String,
+    /**
+     * The estimate: the total put to the client, in minor units of the currency
+     */
+    val amount: Long,
+    val comment: String?,
+    val recordedById: String,
+    val recordedByName: String,
+    /**
+     * When the decision was recorded, in epoch milliseconds
+     */
+    val createdAt: Long,
+)
+
+@Serializable
+data class WorkOrderIntakeReadingInput(
+    /**
+     * Mileage in whole units of the vehicle's mileage unit; engine hours in tenths of an hour
+     */
+    val value: Long,
+    /**
+     * Why the reading is lower than the one before it: needed then, with readings.lower. A blank
+     * one is none: REASON_REQUIRED
+     */
+    val reason: String? = null,
+)
+
+@Serializable
+data class WorkOrderIntakeReadingsInput(
+    val mileage: WorkOrderIntakeReadingInput? = null,
+    val engineHours: WorkOrderIntakeReadingInput? = null,
+)
+
+@Serializable
+data class WorkOrderItem(
+    val id: String,
+    /**
+     * Such as labor or material. A client lists a kind it doesn't know with the materials
+     */
+    val kind: String,
+    /**
+     * The service a labor line came from; null for a line typed by hand
+     */
+    val serviceId: String?,
+    /**
+     * As it was when the line was made, or as typed
+     */
+    val name: String,
+    /**
+     * Such as service, hour, piece, set, liter. A client shows a unit it doesn't know as a unit in
+     * general
+     */
+    val unit: String,
+    /**
+     * In thousandths of the unit
+     */
+    val quantity: Long,
+    /**
+     * The price of one unit, in minor units; null while the line has no price
+     */
+    val price: Long?,
+    /**
+     * The discount in basis points
+     */
+    val discountBp: Long,
+    /**
+     * Price × quantity, rounded half up to the minor unit; null without a price
+     */
+    val undiscountedAmount: Long?,
+    /**
+     * The undiscounted amount less the amount; null without a price
+     */
+    val discountAmount: Long?,
+    /**
+     * What the line adds to the total: price × quantity less the discount, rounded once, half up,
+     * to the minor unit; null without a price
+     */
+    val amount: Long?,
+    val comment: String?,
+    val performerId: String?,
+    /**
+     * The performer's display name
+     */
+    val performerName: String?,
+    /**
+     * Whether the newest approved estimate holds the line at this amount; null before any approval
+     */
+    val approved: Boolean?,
+    val createdAt: Long,
+    val updatedAt: Long,
+)
+
+@Serializable
+data class WorkOrderListClient(
+    val id: String,
+    val name: String,
+)
+
+@Serializable
+data class WorkOrderListItem(
+    val id: String,
+    val number: Long,
+    val type: String,
+    /**
+     * Such as draft, accepted, diagnostics, awaiting_approval, awaiting_parts, in_progress,
+     * quality_check, ready, closed, on_hold, cancelled. A client shows a status it doesn't know as
+     * another status
+     */
+    val status: String,
+    /**
+     * The status an order on hold resumes to; null unless on hold
+     */
+    val heldFrom: String?,
+    /**
+     * Null on an order the caller sees only as the vehicle's history
+     */
+    val client: WorkOrderListClient?,
+    val vehicle: WorkOrderListVehicle,
+    val responsible: WorkOrderAssignee?,
+    val dueOn: String?,
+    /**
+     * Whether the due date has passed in the workshop's time zone, for an open order neither ready
+     * nor on hold from ready
+     */
+    val overdue: Boolean,
+    val acceptedAt: Long?,
+    val closedAt: Long?,
+    val total: Long,
+    val currency: String,
+    /**
+     * The newest mileage reading entered with the order, with its unit
+     */
+    val mileage: VehicleReading?,
+    /**
+     * The newest engine-hours reading entered with the order
+     */
+    val engineHours: VehicleReading?,
+)
+
+@Serializable
+data class WorkOrderListVehicle(
+    val id: String,
+    /**
+     * The make, model and year
+     */
+    val title: String,
+    val registration: String?,
+)
+
+@Serializable
+data class WorkOrderPage(
+    /**
+     * The orders of this page, newest first, by number
+     */
+    val items: List<WorkOrderListItem>,
+    /**
+     * The next page's cursor, to send back as cursor; null on the last page
+     */
+    val nextCursor: String?,
+)
+
+@Serializable
+data class WorkOrderStatusChange(
+    val id: String,
+    /**
+     * Null for the status the order was created with
+     */
+    val oldStatus: String?,
+    val newStatus: String,
+    /**
+     * The reason, which on_hold and cancelled always have
+     */
+    val comment: String?,
+    val authorId: String,
+    /**
+     * The author's display name
+     */
+    val authorName: String,
+    /**
+     * When it changed, in epoch milliseconds
+     */
+    val createdAt: Long,
+)
+
+@Serializable
+data class WorkOrderStatusPage(
+    /**
+     * Newest first
+     */
+    val items: List<WorkOrderStatusChange>,
+    /**
+     * The next page's cursor, to send back as cursor; null on the last page
+     */
+    val nextCursor: String?,
+)
+
+@Serializable
+data class WorkOrderVehicle(
+    val id: String,
+    val make: String?,
+    val model: String?,
+    val year: Long?,
+    val vin: String?,
+    val registration: String?,
+    /**
+     * km or mi: the unit a new mileage reading takes
+     */
+    val mileageUnit: String,
+    /**
+     * Whether the vehicle is in the archive
+     */
+    val archived: Boolean,
+    /**
+     * The vehicle's newest mileage reading in its unit; null when there is none
+     */
+    val lastMileage: VehicleReading?,
+    /**
+     * The vehicle's newest engine-hours reading; null when there is none
+     */
+    val lastEngineHours: VehicleReading?,
+)
+
+@Serializable
+data class WorkshopSettings(
+    val name: String,
+    /**
+     * Such as the address, phone and legal details; null when there are none
+     */
+    val printDetails: String?,
+    /**
+     * The version to send back with a change
      */
     val version: Long,
 )
