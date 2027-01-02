@@ -208,13 +208,16 @@ export function ClientForm({
     const confirmation = confirmed ? { confirmDuplicate: true } : {};
     if (base === undefined) return createClient({ ...fields, ...confirmation }, key);
     const changes = changesOf(fieldsOf(initial), fields);
-    if (Object.keys(changes).length === 0) return base;
+    const changed = Object.keys(changes).length > 0;
     try {
+      // Sent even with no change, as the version alone: only the server can say that the client
+      // is still as the form read it, not changed or archived since (spec §15 case 11).
       return await updateClient(base.id, { version: base.version, ...changes, ...confirmation });
     } catch (error) {
       // A retry after a lost answer: if the first try saved, the version moved on, and the client
-      // as it is now holds the change, the user's own rather than someone else's.
-      if (uncertain && isRefusal(error, 'CONFLICT')) {
+      // as it is now holds the change, the user's own rather than someone else's. An edit with no
+      // change saves nothing, so its CONFLICT is never its own doing.
+      if (uncertain && changed && isRefusal(error, 'CONFLICT')) {
         const now = await queryClient.fetchQuery({ ...clientQuery(base.id), staleTime: 0 });
         if (holds(now, changes)) return now;
       }

@@ -220,6 +220,7 @@ New catalog codes:
 - **Errors:**
   - A network error keeps the input, in the form and in the reading dialog, as for clients, with the same words: «Нет связи с сервером: неизвестно, сохранилось ли. Нажмите «Сохранить» ещё раз, ничего не меняя, — копии не будет.»
   - A conflict: «Карточку техники уже изменили. Загрузите её заново и повторите правку.», with the button «Загрузить заново».
+  - A save that changes nothing still asks the server, sending the `version` alone, as for clients. If the vehicle changed meanwhile, it gets the conflict; if the vehicle was archived meanwhile, «Технику перенесли в архив. Верните её из архива, чтобы изменить.»
 
 ## App
 
@@ -274,6 +275,7 @@ Nothing in R1 prints a vehicle's `MS1:vehicle:` label yet. Labels print on A4 st
 12. **Permissions:** Given a user without `vehicles.read`, when they call `GET /api/v1/vehicles`, a vehicle's card, its readings or the duplicate check, then they get 403 `FORBIDDEN`; `scan/resolve` answers them with no vehicle matches. The permission matrix covers every route.
 13. **Conflict:** Given two users who opened the same vehicle at one version, when both save, then the second gets 409 `CONFLICT`, and the first's change stays.
 14. **Network error:** Given the server is unreachable when the vehicle form or the reading dialog is saved, then it keeps its input, never says it saved, and says it can't tell whether it was saved (spec §15 case 11).
+15. **A save without changes:** Given a vehicle changed or archived since the edit form read it, even by the user's own save whose answer was lost, when the form is saved with nothing changed, then it sends the `version` alone, and shows the conflict or that the vehicle is archived, never the card as saved (spec §15 case 11).
 
 ## Later
 
