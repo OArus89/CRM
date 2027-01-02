@@ -78,7 +78,7 @@ export function parseMoney(input: string): Money {
   return money(Number(signed));
 }
 
-/** Formats as a plain decimal string in major units, such as "1234.50" or "-0.07", for APIs, CSV and logs. */
+/** Formats as a plain decimal string in major units, such as "1234.50" or "-0.07", for CSV and logs. */
 export function formatMoneyDecimal(amount: Money): string {
   const absolute = BigInt(Math.abs(amount));
   const whole = absolute / MINOR_PER_MAJOR;

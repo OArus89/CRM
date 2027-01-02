@@ -1,4 +1,5 @@
 import { formatMoneyDecimal, type Money } from '@motoservice/domain';
+import { ru } from './ru.ts';
 
 /*
  * Numbers, money, plurals and dates in Russian, through Intl with ru-RU (architecture §12).
@@ -28,6 +29,38 @@ const quantityFormat = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 3 
 /** A quantity, which is held in thousandths, such as «1,5» for 1500. */
 export function formatQuantity(thousandths: number): string {
   return quantityFormat.format(scaled(thousandths, 3));
+}
+
+const integerFormat = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 0 });
+
+/** A whole number, with its digits in groups: «12 345». */
+export function formatInteger(value: number): string {
+  if (!Number.isSafeInteger(value)) throw new RangeError(`Not a whole number: ${value}`);
+  return integerFormat.format(value);
+}
+
+const tenthsFormat = new Intl.NumberFormat(LOCALE, {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+
+/**
+ * A mileage or engine-hours reading in its unit (spec §6): mileage in whole kilometres or miles,
+ * «12 345 км» or «12 345 миль», and engine hours, which are held in tenths of an hour, with their
+ * tenth, «123,4 ч» for 1234. A unit from a newer server is shown by its code.
+ */
+export function formatReading(value: number, unit: string): string {
+  const units = ru.app.vehicles.units;
+  switch (unit) {
+    case 'km':
+      return fill(units.km, { value: formatInteger(value) });
+    case 'mi':
+      return plural(value, units.mi);
+    case 'h':
+      return fill(units.h, { value: tenthsFormat.format(scaled(value, 1)) });
+    default:
+      return `${formatInteger(value)} ${unit}`;
+  }
 }
 
 const percentFormat = new Intl.NumberFormat(LOCALE, { style: 'percent', maximumFractionDigits: 2 });
