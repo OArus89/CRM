@@ -1,7 +1,7 @@
 import { ru } from '@motoservice/i18n';
 import type { Page, Response, TestInfo } from '@playwright/test';
 import { expect, test } from '../fixtures.ts';
-import { answerTo, heading, loseAnswers, scrollsSideways } from '../helpers.ts';
+import { answerTo, heading, holdAnswers, loseAnswers, scrollsSideways } from '../helpers.ts';
 
 // The clients screens (docs/modules/clients.md, Web) on the shared server, which both widths use
 // at once: every test names its clients apart, and finds them by that name.
@@ -58,10 +58,14 @@ async function addClient(page: Page, client: { name: string; phone?: string }): 
 async function clientOf(
   page: Page,
   clientId: string,
-): Promise<{ phone: string | null; version: number }> {
+): Promise<{ phone: string | null; address: string | null; version: number }> {
   const response = await page.request.get(`/api/v1/clients/${clientId}`);
   expect(response.status()).toBe(200);
-  return (await response.json()) as { phone: string | null; version: number };
+  return (await response.json()) as {
+    phone: string | null;
+    address: string | null;
+    version: number;
+  };
 }
 
 const form = ru.app.clients.form;
@@ -254,6 +258,49 @@ test('a save whose answer is lost keeps the input, says it may not have saved, a
   await page.getByRole('button', { name: form.save }).click();
   await expect(heading(page, name)).toBeVisible();
   expect(await clientsNamed(page, name)).toBe(1);
+});
+
+test('a save whose connection hangs gives up in time, keeps the input, and saves once', async ({
+  page,
+}, testInfo) => {
+  const name = uniqueName(testInfo, 'Hung');
+  const id = await addClient(page, { name });
+  // The page's clock is a fake one, which the test moves on past the save's timeout.
+  await page.clock.install();
+  await page.goto(`/clients/${id}/edit`);
+  await expect(page.getByLabel(form.name)).toHaveValue(name);
+  await page.getByLabel(form.address).fill('Synthetic street 2');
+
+  // The server saves the edit, and its answer never comes: the connection hangs.
+  const card = (url: URL) => url.pathname === `/api/v1/clients/${id}`;
+  const serverAnswered = await holdAnswers(page, card, 'PATCH');
+  await page.getByRole('button', { name: form.save }).click();
+  await serverAnswered();
+  expect(await clientOf(page, id)).toMatchObject({ address: 'Synthetic street 2', version: 2 });
+  await expect(page.getByRole('button', { name: form.saving })).toBeDisabled();
+  await expect(page.getByRole('button', { name: form.cancel })).toBeDisabled();
+  await expect(page.getByLabel(form.address)).not.toBeEditable();
+
+  // Once the web client's timeout of 30 s has passed (REQUEST_TIMEOUT_MS in
+  // apps/web/src/api/client.ts), the form gives up as on a lost connection: it can't tell whether
+  // the edit was saved, and keeps it to send again.
+  await page.clock.fastForward(30_000);
+  await expect(page.getByText(form.unreachable)).toBeVisible();
+  await expect(page.getByRole('button', { name: form.save })).toBeEnabled();
+  await expect(page.getByRole('button', { name: form.cancel })).toBeEnabled();
+  await expect(page.getByLabel(form.address)).toBeEditable();
+  await expect(page.getByLabel(form.address)).toHaveValue('Synthetic street 2');
+  await expect(heading(page, form.editHeading)).toBeVisible();
+
+  // With the connection back, the same input, sent again, is the edit the first try saved: the
+  // server refuses the version the form read, and the client as it is now holds the change.
+  await page.unroute(card);
+  const retried = await saveEdit(page, id);
+  expect(retried.status()).toBe(409);
+  expect(retried.request().postDataJSON()).toEqual({ version: 1, address: 'Synthetic street 2' });
+  await expect(heading(page, name)).toBeVisible();
+  await expect(page.getByText('Synthetic street 2')).toBeVisible();
+  expect(await clientOf(page, id)).toMatchObject({ address: 'Synthetic street 2', version: 2 });
 });
 
 test('the old phone typed back after a lost answer gets the conflict, and never says saved', async ({

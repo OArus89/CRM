@@ -1,9 +1,10 @@
 import { defineConfig, devices } from '@playwright/test';
-import { PAIRED_PC } from './fixtures.ts';
+import { PAIRED_PC, PORT_OFFSET } from './fixtures.ts';
 
-// Ports apart from `pnpm dev` (8443 and 8088), so that both can run at once.
-const HTTPS_PORT = 18443;
-const BOOTSTRAP_PORT = 18088;
+// Ports apart from `pnpm dev` (8443 and 8088), so that both can run at once, and moved by
+// E2E_PORT_OFFSET, so that two runs can too.
+const HTTPS_PORT = 18443 + PORT_OFFSET;
+const BOOTSTRAP_PORT = 18088 + PORT_OFFSET;
 
 export default defineConfig({
   testDir: 'tests',

@@ -51,6 +51,7 @@ Key points:
   - Run `pnpm build` first.
   - Once per machine: `pnpm --filter @motoservice/e2e exec playwright install --only-shell chromium`.
   - Tests take UI text from `@motoservice/i18n`, never as literals.
+  - Runs at once from separate worktrees need ports apart: `E2E_PORT_OFFSET=100 pnpm test:e2e` moves the second run's (a multiple of 100 below 1000). One worktree can run only one at a time.
 - **Migrations** (`packages/db`): change `packages/db/src/schema.ts`, then `pnpm --filter @motoservice/db exec drizzle-kit generate --name <name>`. Add `STRICT` to each `CREATE TABLE` in the new file before committing it (a test fails otherwise), and put triggers in a custom migration (`--custom`). Never edit a migration that shipped: `pnpm check:migrations` compares them with the release tags (fetch them first).
 - `pnpm api:generate`: rewrites, from the routes, `packages/contracts/openapi.json`, the TypeScript client types (`packages/contracts/src/openapi.gen.ts`) and the Android app's Kotlin client (`apps/android/app/src/main/kotlin/ru/motoservice/crm/api/generated/`). Run it after changing a route or schema; CI fails when any of them is stale.
 - `pnpm bundle`: builds the web client, then the server bundle in `dist/bundle/` and the launcher in `dist/launcher/` (architecture §6).

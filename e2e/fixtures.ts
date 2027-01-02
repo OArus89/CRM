@@ -28,6 +28,22 @@ export const PAIRED_PC = path.join(import.meta.dirname, '.auth', 'paired-pc.json
 /** A browser that has never reached the server: no cookies at all. */
 export const NEW_PC = { cookies: [], origins: [] };
 
+/**
+ * How far this run moves its ports from the usual ones, from E2E_PORT_OFFSET: runs at once from
+ * separate worktrees each need ports of their own. A multiple of 100 below 1000, so that no run's
+ * shared server meets another run's servers of single tests, which start at 19443.
+ */
+export const PORT_OFFSET = portOffsetOf(process.env.E2E_PORT_OFFSET);
+
+function portOffsetOf(value: string | undefined): number {
+  if (value === undefined || value === '') return 0;
+  const offset = Number(value);
+  if (!Number.isInteger(offset) || offset < 0 || offset >= 1000 || offset % 100 !== 0) {
+    throw new Error(`E2E_PORT_OFFSET must be 0, 100, 200 and so on up to 900, not ${value}`);
+  }
+  return offset;
+}
+
 /** Below Tailwind's lg breakpoint, the menu is behind a button. */
 export const narrow = (page: Page): boolean => (page.viewportSize()?.width ?? 0) < 1024;
 
@@ -64,7 +80,7 @@ export const test = base.extend<{ signedIn: boolean; freshServer: FreshServer }>
   // eslint-disable-next-line no-empty-pattern -- Playwright reads what a fixture needs from it.
   freshServer: async ({}, use, testInfo) => {
     // Ports apart from the shared server's, one pair for each worker running at once.
-    const httpsPort = 19_443 + testInfo.parallelIndex * 2;
+    const httpsPort = 19_443 + PORT_OFFSET + testInfo.parallelIndex * 2;
     const dataDir = await mkdtemp(path.join(os.tmpdir(), 'motoservice-e2e-'));
     // As the launcher does, a server that asks to be started again starts again, on its data.
     let stopping = false;

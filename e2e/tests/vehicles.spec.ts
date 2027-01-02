@@ -1,7 +1,7 @@
 import { fill, formatCalendarDate, formatReading, ru } from '@motoservice/i18n';
 import type { Page, Response, TestInfo } from '@playwright/test';
 import { expect, OWNER, test, TIME_ZONE } from '../fixtures.ts';
-import { answerTo, heading, loseAnswers, scan, scrollsSideways } from '../helpers.ts';
+import { answerTo, heading, holdAnswers, loseAnswers, scan, scrollsSideways } from '../helpers.ts';
 
 // The vehicles screens (docs/modules/vehicles.md, Web) on the shared server, which both widths use
 // at once: every test names its clients and makes apart, and gives each vehicle a VIN of its own.
@@ -588,6 +588,57 @@ test('a reading whose answer is lost shows on the card once the dialog closes', 
   await expect(page.getByText(latest('mileage', 4321, 'km', workshopToday()))).toBeVisible();
   const history = page.getByRole('list', { name: text.readings.history });
   await expect(history.getByRole('listitem')).toHaveCount(1);
+});
+
+test('a reading whose connection hangs gives up in time, and sent again is added once', async ({
+  page,
+}, testInfo) => {
+  const make = uniqueMake();
+  const vehicleId = await addVehicle(page, {
+    clientId: await addClient(page, uniqueName(testInfo, 'Hung reading')),
+    make,
+  });
+  // The page's clock is a fake one, which the test moves on past the save's timeout.
+  await page.clock.install();
+  await page.goto(`/vehicles/${vehicleId}`);
+  await expect(heading(page, make)).toBeVisible();
+  await expect(page.getByText(text.readings.none)).toBeVisible();
+
+  // The server adds the reading, and its answer never comes: the connection hangs.
+  await page.getByRole('button', { name: text.readings.add }).click();
+  const reading = page.getByRole('dialog', { name: dialog.heading });
+  await reading.getByLabel(valueLabel('km')).fill('5678');
+  const readings = (url: URL) => url.pathname === `/api/v1/vehicles/${vehicleId}/readings`;
+  const serverAnswered = await holdAnswers(page, readings, 'POST');
+  const sent = page.waitForRequest(
+    (request) => request.method() === 'POST' && readings(new URL(request.url())),
+  );
+  await reading.getByRole('button', { name: dialog.save }).click();
+  const key = (await sent).headers()['idempotency-key'];
+  expect(key).toMatch(/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/);
+  await serverAnswered();
+  expect((await readingsOf(page, vehicleId)).map((each) => each.value)).toEqual([5678]);
+  await expect(reading.getByRole('button', { name: dialog.saving })).toBeDisabled();
+  await expect(reading.getByRole('button', { name: dialog.cancel })).toBeDisabled();
+
+  // Once the web client's timeout of 30 s has passed (REQUEST_TIMEOUT_MS in
+  // apps/web/src/api/client.ts), the dialog gives up as on a lost connection, and keeps the input.
+  await page.clock.fastForward(30_000);
+  await expect(reading.getByText(dialog.unreachable)).toBeVisible();
+  await expect(reading.getByRole('button', { name: dialog.cancel })).toBeEnabled();
+  await expect(reading.getByLabel(valueLabel('km'))).toBeEditable();
+  await expect(reading.getByLabel(valueLabel('km'))).toHaveValue('5678');
+
+  // With the connection back, the same input, sent again with the same key, is the reading the
+  // first try added.
+  await page.unroute(readings);
+  const retried = answerTo(page, 'POST', `/api/v1/vehicles/${vehicleId}/readings`);
+  await reading.getByRole('button', { name: dialog.save }).click();
+  expect((await retried).request().headers()['idempotency-key']).toBe(key);
+  await expect(reading).toBeHidden();
+  const history = page.getByRole('list', { name: text.readings.history });
+  await expect(history.getByRole('listitem')).toHaveCount(1);
+  expect((await readingsOf(page, vehicleId)).map((each) => each.value)).toEqual([5678]);
 });
 
 test('Back to another vehicle closes a dialog open on the card', async ({ page }, testInfo) => {
