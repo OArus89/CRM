@@ -16,7 +16,7 @@ export {
   openDatabase,
   type Sqlite,
 } from './database.ts';
-export { IdempotencyKeyReusedError, postOnce, type Posting } from './idempotency.ts';
+export { IdempotencyKeyReusedError, postedResult, postOnce, type Posting } from './idempotency.ts';
 export { newId } from './ids.ts';
 export { MIGRATIONS_DIR } from './migrations-dir.ts';
 export {

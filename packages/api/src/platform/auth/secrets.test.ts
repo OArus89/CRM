@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hashPassword, hashToken, newToken, verifyPassword } from './secrets.ts';
+import { hashPassword, hashToken, isPasswordHash, newToken, verifyPassword } from './secrets.ts';
 
 describe('passwords', () => {
   it('verifies the password a hash was made from, and no other', async () => {
@@ -27,6 +27,22 @@ describe('passwords', () => {
   it('refuses a stored value it cannot read, rather than throwing', async () => {
     for (const stored of ['', 'plain', 'bcrypt$10$abc$def', 'scrypt$32768$8$1$c2FsdA']) {
       expect(await verifyPassword('anything', stored)).toBe(false);
+    }
+  });
+
+  it('tells a hash it made from a malformed one, as a restore carries over only the first', async () => {
+    expect(isPasswordHash(await hashPassword('Moto-Cycle-2026'))).toBe(true);
+    for (const stored of [
+      '',
+      'plain',
+      'bcrypt$10$abc$def',
+      'scrypt$32768$8$1$c2FsdA',
+      'scrypt$0$8$1$c2FsdA$a2V5',
+      'scrypt$32768$8$1$c2FsdA$a2V5$extra',
+      'scrypt$32768$8$1$c2F+dA$a2V5',
+      ' scrypt$32768$8$1$c2FsdA$a2V5',
+    ]) {
+      expect(isPasswordHash(stored), stored).toBe(false);
     }
   });
 });

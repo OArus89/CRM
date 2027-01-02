@@ -17,10 +17,11 @@ type ScanMatch = ScanResolveResponse['matches'][number];
 const VEHICLE = 'vehicle';
 
 /**
- * Pages whose input leaving them would drop: the forms that create and edit records, and a
- * service's page, which is its form (docs/modules/services.md, Web).
+ * Pages whose input leaving them would drop: the forms that create and edit records, a service's
+ * page, which is its form (docs/modules/services.md, Web), and the print details' page
+ * (docs/modules/work-orders.md, Web).
  */
-const FORM_PAGE = /\/(?:new|edit)$|^\/settings\/services\/[^/]+$/;
+const FORM_PAGE = /\/(?:new|edit)$|^\/settings\/services\/[^/]+$|^\/settings\/print-details$/;
 
 function isFormPage(pathname: string): boolean {
   return FORM_PAGE.test(pathname);

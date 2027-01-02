@@ -52,8 +52,10 @@ export interface Caller {
   readonly permissions: ReadonlySet<PermissionCode>;
   /**
    * Whether the user must choose a new password before anything else (users.must_change_password):
-   * the owner a new server makes, until they finish the setup. The route guard then lets them
-   * reach only what finishing it, or restoring a backup in its place, needs.
+   * the owner a new server makes, until they finish the setup, and a user with the temporary
+   * password the owner gave them, as they added them or reset it, until they change it. The route
+   * guard then lets them reach only what choosing one needs (servedBeforePasswordChange), such as
+   * finishing the setup, restoring a backup in its place, or changing one's own password.
    */
   readonly mustChangePassword: boolean;
 }

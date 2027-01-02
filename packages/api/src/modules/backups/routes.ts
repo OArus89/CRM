@@ -8,29 +8,25 @@ import {
   restoreStarted,
   type BackupFailureReason,
 } from '@motoservice/contracts';
-import { ormOf, recordAudit, schema, transaction, type Sqlite } from '@motoservice/db';
-import { eq } from 'drizzle-orm';
+import { recordAudit, transaction, type Sqlite } from '@motoservice/db';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { open, type FileHandle } from 'node:fs/promises';
 import type { ApiContext, BackupService } from '../../options.ts';
 import { callerOf } from '../../platform/access.ts';
 import type { Caller } from '../../platform/auth/caller.ts';
-import { verifyPassword } from '../../platform/auth/secrets.ts';
-import { GuessThrottle } from '../../platform/auth/throttle.ts';
+import { retryAfterSeconds } from '../../platform/auth/own-password.ts';
 import { ApiError } from '../../platform/errors.ts';
 import { restoreOf, restoreRefusal } from './answers.ts';
-
-/** Wrong passwords a user, or a device, may give to confirm a restore before it must wait. */
-const CONFIRMATION_LIMIT = 5;
-const CONFIRMATION_WINDOW_MS = 15 * 60_000;
 
 /**
  * Backups (architecture §15): the ones the server keeps, how the latest fared, one made on
  * demand, and a download. Only the owner holds backups.manage by default: a backup holds all of
  * the workshop's data and its CA key.
  */
-export const backupsRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clock, backups }) => {
-  const confirmations = new GuessThrottle(CONFIRMATION_LIMIT, CONFIRMATION_WINDOW_MS);
+export const backupsRoutes: FastifyPluginAsyncZod<ApiContext> = (
+  app,
+  { db, clock, backups, ownPassword },
+) => {
   const running = (): BackupService => {
     const service = backups();
     if (service === undefined) throw new ApiError('INTERNAL', 503, 'The server is still starting');
@@ -158,19 +154,15 @@ export const backupsRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, cloc
       const service = running();
       const caller = callerOf(request);
       const { name } = request.params;
-      const now = clock();
-      const keys = [`user:${caller.user.id}`, `device:${caller.device.id}`];
-      const wait = confirmations.blockedFor(keys, now);
-      if (wait > 0) {
-        void reply.header('retry-after', String(Math.ceil(wait / 1000)));
+      // The one limit on guesses of one's own password, which a password change shares.
+      const check = await ownPassword.check(db, caller, request.body.password, clock());
+      if (check.kind === 'limited') {
+        void reply.header('retry-after', retryAfterSeconds(check.retryAfterMs));
         throw new ApiError('RATE_LIMITED', 429, 'Too many wrong passwords; try again later');
       }
-      // Counted as failed until it succeeds, so that attempts made at once count too.
-      const attempt = confirmations.begin(keys, now);
-      if (!(await passwordMatches(db, caller.user.id, request.body.password))) {
+      if (check.kind === 'wrong') {
         throw new ApiError('WRONG_PASSWORD', 403, 'The password is wrong');
       }
-      attempt.succeeded();
 
       const outcome = await service.requestRestore(name, {
         requestedBy: { userId: caller.user.id, deviceId: caller.device.id },
@@ -193,16 +185,6 @@ export const backupsRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, cloc
 
   return Promise.resolve();
 };
-
-/** Whether PASSWORD is the user's own. */
-async function passwordMatches(db: Sqlite, userId: string, password: string): Promise<boolean> {
-  const user = ormOf(db)
-    .select({ passwordHash: schema.users.passwordHash })
-    .from(schema.users)
-    .where(eq(schema.users.id, userId))
-    .get();
-  return user !== undefined && (await verifyPassword(password, user.passwordHash));
-}
 
 /** Records in the audit log that CALLER made, downloaded or asked to restore the backup NAME. */
 function audit(db: Sqlite, caller: Caller, now: number, action: string, name: string): void {

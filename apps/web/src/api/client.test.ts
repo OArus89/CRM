@@ -29,6 +29,7 @@ import { createClient, findClientDuplicates, updateClient } from './clients.ts';
 import { createService, updateService } from './services.ts';
 import { restoreAtSetup, uploadBackupAtSetup } from './setup.ts';
 import { addReading, createVehicle, updateVehicle } from './vehicles.ts';
+import { updateWorkshopSettings } from './workshop.ts';
 
 /** A request the network holds: as fetch has it, with its signal, and how to answer it. */
 interface Held {
@@ -211,6 +212,7 @@ describe('the timeout of API calls', () => {
       () => createService({ name: 'Synthetic', price: 100_000, unit: 'service' }, 'key-4'),
     ],
     ['an edited service', () => updateService('s1', { version: 1 })],
+    ['the print details', () => updateWorkshopSettings({ version: 1, printDetails: 'Synthetic' })],
   ])('times the save of %s', async (_, save) => {
     holdRequests();
     const saving = save();

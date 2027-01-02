@@ -204,7 +204,7 @@ export const permissionSet = z
     permissions: z
       .array(z.string())
       .describe(
-        "The permission codes the set gives, such as clients.read: a preset's as the running release defines them, so that a release that adds codes extends every holder, and a set the workshop made those it was given that the running release knows",
+        "The permission codes the set gives, such as clients.read: a preset's as the running release defines them, so that a release that adds codes extends every holder, and a set the workshop made those it was given that the running release knows. It lists the codes as given, never those they imply: the server adds those as it checks access, such as work_orders.read for work_orders.read_all",
       ),
     holders: z
       .array(permissionSetHolder)

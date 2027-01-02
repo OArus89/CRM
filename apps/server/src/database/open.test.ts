@@ -73,6 +73,11 @@ afterEach(() => {
   logs = [];
 });
 
+/** What no test expects to fail: it fails the test. */
+function unexpected(error: unknown): never {
+  throw error;
+}
+
 function temporaryDirectory(): string {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'motoservice-database-'));
   directories.push(dir);
@@ -810,6 +815,44 @@ describe('finishing going back by hand', { timeout: 30_000 }, () => {
     expect(warnings).toEqual([]);
   });
 
+  it("carries over the passwords and logins changed since, and keeps the copy's owners should none be left (docs/modules/users.md)", async () => {
+    const dataDir = temporaryDirectory();
+    const { workshopId, owner, mechanic } = await updated(dataDir);
+    // On the newer version, the mechanic chose a new password and login, and an owner added
+    // since deactivated the owner the copy knows.
+    const chosen = 'scrypt$16384$8$1$c2FsdC1mb3ItdGVzdHM$a2V5LWZvci10ZXN0cw';
+    const newer = await startReal(dataDir, NEWER, { current: NEWER });
+    newer
+      .prepare("UPDATE users SET password_hash = ?, login = 'mark.m' WHERE id = ?")
+      .run(chosen, mechanic);
+    await addUser(newer, workshopId, { login: 'second', presets: ['owner'] });
+    newer.prepare("UPDATE users SET status = 'deactivated' WHERE id = ?").run(owner);
+    closeDatabase(newer);
+
+    const db = await startReal(dataDir, OLDER, { current: NEWER, pending: OLDER, downgrade: true });
+    const warnings: string[] = [];
+    await finish(dataDir, db, OLDER, warnings);
+
+    expect(db.prepare('SELECT login, password_hash FROM users WHERE id = ?').get(mechanic)).toEqual(
+      { login: 'mark.m', password_hash: chosen },
+    );
+    expect(db.prepare('SELECT status FROM users WHERE id = ?').get(owner)).toEqual({
+      status: 'active',
+    });
+    expect(
+      db
+        .prepare("SELECT action, entity_id FROM audit_log WHERE action LIKE 'user.%' ORDER BY id")
+        .all(),
+    ).toEqual(
+      expect.arrayContaining([
+        { action: 'user.password_carried_over', entity_id: mechanic },
+        { action: 'user.updated', entity_id: mechanic },
+        { action: 'user.owner_kept', entity_id: owner },
+      ]),
+    );
+    expect(warnings).toEqual([expect.stringMatching(/no active owner was left/)]);
+  });
+
   it('keeps the devices paired since the copy was made, so that the workshop never goes without one', async () => {
     const dataDir = temporaryDirectory();
     const { workshopId, office } = await updated(dataDir);
@@ -970,13 +1013,14 @@ describe('finishing going back by hand', { timeout: 30_000 }, () => {
     // The start that carries it out migrates the backup, then finishes the restore in it.
     const restored = await startReal(dataDir, NEWER, { current: NEWER });
     const replacedDatabase = openDatabaseToRead(path.join(replaced, DATABASE_FILE));
-    const carryOver = carryOverOf(replacedDatabase, null);
+    const carryOver = carryOverOf(replacedDatabase, null, unexpected);
     replacedDatabase.close();
     finishRestore(restored, {
       backup: 'motoservice-2026-12-30T00-00-00.000Z.tar.gz',
       restoredAt: RESTORED_AT,
       requestedBy: null,
-      carryOver,
+      carryOver: () => carryOver,
+      carryOverFailed: unexpected,
     });
     expect(restored.prepare('SELECT ended_at FROM sessions').all()).toEqual([
       { ended_at: RESTORED_AT },

@@ -190,6 +190,16 @@ data class BackupRestore(
      * treats a reason it doesn't know like failed
      */
     val reason: String?,
+    /**
+     * What became of what the staff changed since the backup was made, their passwords, logins and
+     * permission sets: carried-over, not-carried-over, owners-kept. carried-over: it carried over.
+     * not-carried-over: nothing did, as the database the restore replaced couldn't be read, as in
+     * safe mode, or was another workshop's, so the backup's passwords and sets stand. owners-kept:
+     * it carried over, but the backup's owners stayed active, with the owner preset, since no owner
+     * would otherwise have been left. Null for a restore that failed, or that an older release
+     * carried out; older servers send none. A client says nothing of a value it doesn't know
+     */
+    val carryOver: String? = null,
 )
 
 @Serializable
@@ -709,7 +719,9 @@ data class PermissionSet(
     /**
      * The permission codes the set gives, such as clients.read: a preset's as the running release
      * defines them, so that a release that adds codes extends every holder, and a set the workshop
-     * made those it was given that the running release knows
+     * made those it was given that the running release knows. It lists the codes as given, never
+     * those they imply: the server adds those as it checks access, such as work_orders.read for
+     * work_orders.read_all
      */
     val permissions: List<String>,
     /**
@@ -1143,7 +1155,8 @@ data class SetupState(
     /**
      * Whether the server still waits for its owner to finish the setup. A new server sets itself up
      * at its first start, with the owner admin, whose password is admin. Until that owner chooses
-     * another (POST /setup/finish), signing in as admin / admin is how to reach it.
+     * another (POST /setup/finish), signing in as admin / admin is how to reach it. Once finished,
+     * the setup stays done, whatever passwords are temporary since.
      */
     val needed: Boolean,
     /**

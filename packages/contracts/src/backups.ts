@@ -40,6 +40,18 @@ export const backupFailure = z
  */
 export const RESTORE_OUTCOMES = ['restored', 'failed'] as const;
 
+/**
+ * What a restore did with what the staff changed since the backup was made, their passwords,
+ * logins and permission sets (docs/modules/users.md, Restores and going back), as the server says
+ * today: carried it over; carried nothing over, as the database it replaced couldn't be read or was
+ * another workshop's, so that the backup's stand; or carried it over but kept the backup's owners
+ * active, with the owner preset, as no owner would otherwise have been left. A client says nothing
+ * of one it doesn't know.
+ */
+export const RESTORE_CARRY_OVERS = ['carried-over', 'not-carried-over', 'owners-kept'] as const;
+
+export type RestoreCarryOver = (typeof RESTORE_CARRY_OVERS)[number];
+
 export const backupRestore = z
   .object({
     at: z.number().int().describe('When the restore finished or failed, in epoch milliseconds'),
@@ -61,6 +73,15 @@ export const backupRestore = z
       .nullable()
       .describe(
         "Why it failed: failed, whose details are in the server's log; null once restored. A backup that fails its check is refused as the restore is asked for, so it never gets here. A client treats a reason it doesn't know like failed",
+      ),
+    carryOver: z
+      .string()
+      .nullable()
+      // Added after the first release, so optional: a newer client still reads an older server's
+      // answer, which has none.
+      .optional()
+      .describe(
+        `What became of what the staff changed since the backup was made, their passwords, logins and permission sets: ${RESTORE_CARRY_OVERS.join(', ')}. carried-over: it carried over. not-carried-over: nothing did, as the database the restore replaced couldn't be read, as in safe mode, or was another workshop's, so the backup's passwords and sets stand. owners-kept: it carried over, but the backup's owners stayed active, with the owner preset, since no owner would otherwise have been left. Null for a restore that failed, or that an older release carried out; older servers send none. A client says nothing of a value it doesn't know`,
       ),
   })
   .meta({ id: 'BackupRestore' });

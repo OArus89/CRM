@@ -2,6 +2,8 @@ import type { Backup, BackupFailureReason } from '@motoservice/contracts';
 import type { Sqlite } from '@motoservice/db';
 import type { Readable } from 'node:stream';
 import type { AuthSettings } from './platform/auth/caller.ts';
+import type { Accounts, CarryOverOutcome } from './modules/users/carry-over.ts';
+import type { OwnPasswordLimit } from './platform/auth/own-password.ts';
 
 /** How a new device finds and trusts this server (architecture §7.3, §7.4). */
 export interface PairingInfo {
@@ -24,13 +26,17 @@ export type BackupOutcome =
 /**
  * What the database a restore replaces knows and the restored one may not. Devices revoked and
  * users deactivated since the backup was made would otherwise get their access back, so the
- * restored database takes it away again. The device that asks for the restore stays paired, should
- * the backup not know it: its user would otherwise have no device left to sign in on.
+ * restored database takes it away again; and the staff's passwords, logins and permission sets
+ * carry over (docs/modules/users.md, Restores and going back). The device that asks for the
+ * restore stays paired, should the backup not know it: its user would otherwise have no device
+ * left to sign in on.
  */
 export interface CarryOver {
   readonly revokedDevices: readonly { readonly id: string; readonly revokedAt: number }[];
   readonly deactivatedUsers: readonly string[];
   readonly requestingDevice: PairedDevice | null;
+  /** The staff's accounts in it; null when it can't be read, so that nothing carries over. */
+  readonly accounts: Accounts | null;
 }
 
 /**
@@ -71,6 +77,11 @@ export type RestoreRequestOutcome =
   | { readonly kind: 'too-new' }
   /** The disk has too little room to unpack the backup. */
   | { readonly kind: 'no-space' }
+  /**
+   * Once what changed since it was made carried over, no active user with the owner preset would
+   * be left (docs/modules/users.md, decision 5): a newer backup may do.
+   */
+  | { readonly kind: 'leaves-no-owner' }
   /** A restore is already asked for. */
   | { readonly kind: 'pending' }
   /** The server is stopping, and asks for nothing more. */
@@ -110,6 +121,11 @@ export interface RestoreResult {
   readonly outcome: 'restored' | 'failed';
   /** Why it failed; null once restored. The backup is checked as the restore is asked for. */
   readonly reason: 'failed' | null;
+  /**
+   * What the restore did with the staff's passwords, logins and permission sets of the database it
+   * replaced; null for one that failed, or that a release before this one carried out.
+   */
+  readonly carryOver: CarryOverOutcome | null;
 }
 
 /** The backups of the workshop's data, which the server makes (architecture §15). */
@@ -186,6 +202,11 @@ export type ApiContext = {
   readonly db: Sqlite;
   readonly clock: () => number;
   readonly auth: AuthSettings;
+  /**
+   * The one limit on guesses of a signed-in user's own password, which changing it, confirming a
+   * change to the owners and confirming a restore share (docs/modules/users.md, Passwords).
+   */
+  readonly ownPassword: OwnPasswordLimit;
   readonly pairing: () => PairingInfo | undefined;
   readonly backups: () => BackupService | undefined;
   readonly safeMode: boolean;

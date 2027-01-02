@@ -38,6 +38,7 @@ import {
   signedInAs,
   signedInAsDefaultOwner,
   TEST_NOW,
+  TEST_PASSWORD,
   type FreshTestApi,
 } from '../../testing.ts';
 import { createDefaultSetup, DEFAULT_OWNER_NAME, DEFAULT_WORKSHOP, isSetUp } from './set-up.ts';
@@ -260,6 +261,26 @@ describe('POST /api/v1/setup/finish', () => {
     expect([inUse.statusCode, errorCode(inUse)]).toEqual([409, 'ALREADY_SET_UP']);
   });
 
+  it('is refused to a user who may not manage users, though they have a temporary password', async () => {
+    const api = await freshApi();
+    // No route adds one before the setup is done, but a database may hold one.
+    const { id: workshopId } = api.db.prepare('SELECT id FROM workshops').get() as { id: string };
+    await addUser(api.db, workshopId, {
+      login: 'mechanic',
+      presets: ['mechanic'],
+      mustChangePassword: true,
+    });
+    const signedIn = await signIn(api, 'mechanic', TEST_PASSWORD);
+    expect(signedIn.statusCode).toBe(200);
+    const before = everything(api);
+
+    const response = await finish(api, cookieHeaderOf(signedIn));
+
+    expect([response.statusCode, errorCode(response)]).toEqual([403, 'FORBIDDEN']);
+    expect(await setupNeeded(api)).toBe(true);
+    expect(everything(api)).toBe(before);
+  });
+
   it('checks the time zone, the login and the password, and changes nothing otherwise', async () => {
     const api = await freshApi();
     const cookie = await signedInAsDefaultOwner(api);
@@ -326,6 +347,24 @@ describe('isSetUp', () => {
     expect(isSetUp(api.db)).toBe(true);
   });
 
+  it('stays true when every password is temporary since, given the finish or a recovery code (AC 10)', async () => {
+    const api = await freshApi();
+    const cookie = await signedInAsDefaultOwner(api);
+    await finish(api, cookie);
+    // Every password temporary, as after owners reset each other's, or a restore brought resets.
+    api.db.prepare('UPDATE users SET must_change_password = 1').run();
+
+    expect(isSetUp(api.db)).toBe(true);
+    const setup = await api.app.inject({ method: 'GET', url: '/api/v1/setup' });
+    expect(setup.json()).toMatchObject({ needed: false });
+
+    // A server set up before #93 recorded no finish, but gave its owner a recovery code.
+    const older = await freshApi();
+    expect(isSetUp(older.db)).toBe(false);
+    older.db.prepare("UPDATE users SET recovery_code_hash = 'recovery-hash'").run();
+    expect(isSetUp(older.db)).toBe(true);
+  });
+
   it('reads a database from before the default owner as set up once it holds a workshop', () => {
     const db = openDatabase(':memory:');
     const older = loadMigrations(MIGRATIONS_DIR).filter(({ tag }) => tag < '0005');
@@ -378,6 +417,7 @@ describe('restoring a backup in place of a setup', () => {
     backupCreatedAt: OLDER.createdAt,
     outcome: 'failed',
     reason: 'failed',
+    carryOver: null,
   };
 
   /** What a PC uploads, and the backup the server finds it to be. */
@@ -537,6 +577,7 @@ describe('restoring a backup in place of a setup', () => {
         backupCreatedAt: OLDER.createdAt,
         outcome: 'failed',
         reason: 'failed',
+        carryOver: null,
       },
     });
     expect(unknownDevice.json()).toEqual(response.json());

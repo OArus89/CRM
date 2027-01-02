@@ -10,6 +10,7 @@ export function restoreOf(result: RestoreResult) {
     backupCreatedAt: result.backupCreatedAt,
     outcome: result.outcome,
     reason: result.reason,
+    carryOver: result.carryOver,
   };
 }
 
@@ -44,6 +45,12 @@ export function restoreRefusal(
         'BACKUP_NO_SPACE',
         507,
         'There is too little free disk space to unpack the backup',
+      );
+    case 'leaves-no-owner':
+      return new ApiError(
+        'RESTORE_LEAVES_NO_OWNER',
+        409,
+        'Once what changed since carried over, the backup would leave no active user with the owner preset, as every owner it knows has been deactivated or lost the preset since: nothing changed, and a newer backup may do',
       );
     case 'pending':
       return new ApiError('CONFLICT', 409, 'A restore is already under way');

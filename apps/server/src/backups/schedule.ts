@@ -1,4 +1,4 @@
-import { isSetUp } from '@motoservice/api';
+import { carryOverOf, isSetUp } from '@motoservice/api';
 import type {
   BackupOutcome,
   BackupService,
@@ -14,7 +14,13 @@ import { DATABASE_FILE } from '../database/open.ts';
 import { createBackup } from './create.ts';
 import { BACKED_UP_FOLDERS, BACKUPS_DIR, BackupError, backupTimeOf } from './manifest.ts';
 import { adopt, receive, ReceiveRefusal, type Arrived } from './receive.ts';
-import { requestRestore, RestoreRefusal, RestoreUnderWay, type RestoreResult } from './restore.ts';
+import {
+  carryOverOfDamaged,
+  requestRestore,
+  RestoreRefusal,
+  RestoreUnderWay,
+  type RestoreResult,
+} from './restore.ts';
 import { folderSize, mebibytes } from './tree.ts';
 import { verifyBackup } from './verify.ts';
 
@@ -430,7 +436,22 @@ export function startBackups(options: BackupsOptions): Backups {
                 requestedBy: request.requestedBy,
                 newDevice: request.newDevice,
               },
-              { migrations: options.migrations, freeBytes, margin: FREE_SPACE_MARGIN },
+              {
+                migrations: options.migrations,
+                freeBytes,
+                margin: FREE_SPACE_MARGIN,
+                // What the database the restore would replace passes on, as its finish will
+                // read it: in safe mode, the damaged file, which the empty database in memory
+                // the server serves stands in for.
+                carryOver: () =>
+                  options.safeMode === true
+                    ? carryOverOfDamaged(options.dataDir, options.log)
+                    : carryOverOf(options.db, request.requestedBy?.deviceId ?? null, (error) => {
+                        options.log.warn(
+                          `The staff's accounts in the workshop's database can't be read, so a backup restored in its place would keep its own: ${error instanceof Error ? error.message : String(error)}`,
+                        );
+                      }),
+              },
             );
           } catch (error) {
             // The last restore stays until the version that carried it out is current.
