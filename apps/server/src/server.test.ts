@@ -319,6 +319,52 @@ describe('pairing codes', () => {
   });
 });
 
+describe('the request log', () => {
+  it('records the path of each request, never its query string, whatever the path', async () => {
+    const logDataDir = await mkdtemp(path.join(os.tmpdir(), 'motoservice-server-log-'));
+    const lines: string[] = [];
+    const logged = await startServer({
+      profile: profile(logDataDir),
+      database: migratedDatabase(),
+      serverVersion: '1.4.0-canary.7',
+      logger: {
+        stream: {
+          write: (line: string) => {
+            lines.push(line);
+          },
+        },
+      },
+    });
+    // A search for a phone number, on the API, on a path it doesn't know, and on each server's
+    // unknown paths, which no handler of the server's own logs.
+    const query = `?query=${encodeURIComponent('+7 926 123-45-67')}`;
+    const https = `https://127.0.0.1:${logged.httpsPort}`;
+    const bootstrap = `http://127.0.0.1:${logged.bootstrapPort}`;
+    try {
+      const statuses = [
+        (await get(`${https}/api/v1/clients${query}`, logged.caCertificatePem)).status,
+        (await get(`${https}/api/v1/missing${query}`, logged.caCertificatePem)).status,
+        (await get(`${https}/clients${query}`, logged.caCertificatePem)).status,
+        (await get(`${bootstrap}/missing${query}`)).status,
+        (await get(`${bootstrap}/${query}`)).status,
+      ];
+      // The first is unpaired, but logged all the same.
+      expect(statuses).toEqual([401, 404, 404, 404, 200]);
+    } finally {
+      await logged.close();
+      await rm(logDataDir, { recursive: true, force: true });
+    }
+
+    const requests = lines
+      .map((line) => JSON.parse(line) as { msg?: string; req?: { url?: string } })
+      .filter((entry) => entry.msg === 'incoming request')
+      .map((entry) => entry.req?.url);
+    expect(requests).toEqual(['/api/v1/clients', '/api/v1/missing', '/clients', '/missing', '/']);
+    const log = lines.join('');
+    for (const secret of ['query=', '%2B7', '123-45-67']) expect(log).not.toContain(secret);
+  });
+});
+
 describe('workshop CA on disk', () => {
   it('is kept across restarts', async () => {
     const before = server.caFingerprint;

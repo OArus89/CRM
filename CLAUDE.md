@@ -9,6 +9,7 @@ Phase 0, the walking skeleton, is in progress: the R0 milestone in GitHub Issues
 - `docs/architecture.md`: the platform decisions (§2), stack, decisions D1–D9, process model, TLS and pairing, the update mechanism, data and security model, the Android app, scanning, the spec deviations (§17) and the open decisions (§19).
 - `docs/release-process.md`: the Git workflow, CI jobs, canary and stable channels, signed update feed, keys, manual checklist, migrations.
 - `docs/agent-workflow.md`: roles, the spec → issue → PR pipeline, definition of done, parallel-work rules, guardrails, build order.
+- `docs/modules/`: the feature specs, one per module (agent-workflow §3): scope, data, rules, permissions, routes, screens and acceptance criteria. R1 starts with `clients.md` and `vehicles.md`.
 
 Key points:
 - **First edition:**

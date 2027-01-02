@@ -1,4 +1,5 @@
 import { certificateDer, enforceRouteAccess } from '@motoservice/api';
+import type { ErrorResponse } from '@motoservice/contracts';
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import { registerAppDownload } from './app-download.ts';
 import type { AppRelease } from './app-release.ts';
@@ -23,6 +24,13 @@ export async function createBootstrapApp(
 ): Promise<FastifyInstance> {
   const app = Fastify({ logger });
   enforceRouteAccess(app);
+  // Fastify's own handler would log the whole URL, query string and all, which the request log
+  // leaves out (request-log.ts). Set before the routes, so that the app download's scope has it.
+  app.setNotFoundHandler((_request, reply) =>
+    reply.code(404).send({
+      error: { code: 'NOT_FOUND', message: 'No such page' },
+    } satisfies ErrorResponse),
+  );
   const caDer = certificateDer(data.caCertificatePem);
   const page = bootstrapPage({
     caFingerprint: data.caFingerprint,
