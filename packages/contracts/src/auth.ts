@@ -22,6 +22,15 @@ export const session = z
           .describe(
             "The IANA time zone, such as Europe/Moscow, in which a client shows the workshop's times",
           ),
+        currency: z
+          .string()
+          .regex(/^[A-Z]{3}$/)
+          // Added after the first release, so optional: a newer app still reads an older server's
+          // answer, which has none.
+          .optional()
+          .describe(
+            "The workshop's currency, as an ISO 4217 code such as RUB: every amount, such as a service's price, is in its minor units. Older servers send none, and a client then assumes RUB",
+          ),
       })
       // Named, since the setup request has a workshop object of its own.
       .meta({ id: 'SessionWorkshop' })
