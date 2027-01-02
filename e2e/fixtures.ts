@@ -28,22 +28,23 @@ export const PAIRED_PC = path.join(import.meta.dirname, '.auth', 'paired-pc.json
 /** A browser that has never reached the server: no cookies at all. */
 export const NEW_PC = { cookies: [], origins: [] };
 
-/** Below Tailwind's lg breakpoint, the menu is behind a button. */
 /**
- * How far this run moves its ports from the usual ones, from E2E_PORT_OFFSET: two runs at once,
- * such as from two worktrees, each need ports of their own.
+ * How far this run moves its ports from the usual ones, from E2E_PORT_OFFSET: runs at once from
+ * separate worktrees each need ports of their own. A multiple of 100 below 1000, so that no run's
+ * shared server meets another run's servers of single tests, which start at 19443.
  */
 export const PORT_OFFSET = portOffsetOf(process.env.E2E_PORT_OFFSET);
 
 function portOffsetOf(value: string | undefined): number {
   if (value === undefined || value === '') return 0;
   const offset = Number(value);
-  if (!Number.isInteger(offset) || offset < 0 || offset > 40_000) {
-    throw new Error(`E2E_PORT_OFFSET must be a whole number from 0 to 40000, not ${value}`);
+  if (!Number.isInteger(offset) || offset < 0 || offset >= 1000 || offset % 100 !== 0) {
+    throw new Error(`E2E_PORT_OFFSET must be 0, 100, 200 and so on up to 900, not ${value}`);
   }
   return offset;
 }
 
+/** Below Tailwind's lg breakpoint, the menu is behind a button. */
 export const narrow = (page: Page): boolean => (page.viewportSize()?.width ?? 0) < 1024;
 
 /** A server of a test's own, whose owner has not finished its setup: its address. */

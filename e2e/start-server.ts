@@ -11,8 +11,10 @@ if (!existsSync(path.join(webDir, 'index.html'))) {
 
 // The shared server's folder is emptied at the start, not at the end: on Windows, Playwright stops
 // the server without giving it a chance to clean up. The ports already rule out two runs at once
-// on one folder: each worktree has its own, and E2E_PORT_OFFSET moves the ports of a second run. A test that needs a server of its own, not set up yet, starts one on a new folder of its
-// own (E2E_DATA_DIR, fixtures.ts), which stays as it is when that server starts again.
+// on one folder, which is the worktree's own: a run from another worktree moves its ports with
+// E2E_PORT_OFFSET. A test that needs a server of its own, not set up yet, starts one on a new
+// folder of its own (E2E_DATA_DIR, fixtures.ts), which stays as it is when that server starts
+// again.
 const ownFolder = process.env.E2E_DATA_DIR;
 const dataDir = ownFolder ?? path.join(import.meta.dirname, '.data');
 if (ownFolder === undefined) rmSync(dataDir, { recursive: true, force: true });
