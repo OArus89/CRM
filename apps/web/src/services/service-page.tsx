@@ -2,9 +2,9 @@ import type { Service } from '@motoservice/contracts';
 import { ru } from '@motoservice/i18n';
 import { Alert, Button } from '@motoservice/ui';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { Link, useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate, useRouter } from '@tanstack/react-router';
 import { Archive, ArchiveRestore, ArrowLeft } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { isRefusal } from '../api/client.ts';
 import { restoreService, SERVICES_KEY, serviceQuery } from '../api/services.ts';
 import { useSignedIn } from '../auth/signed-in.ts';
@@ -12,6 +12,9 @@ import { usePathParam } from '../routes/route-params.ts';
 import { ArchiveDialog, type ArchiveOutcome } from './archive-dialog.tsx';
 import { ServiceDetails, ServiceForm } from './service-form.tsx';
 import { workshopCurrency } from './service-text.ts';
+
+/** The address of the form for a new service. */
+const NEW_SERVICE_PATH = '/settings/services/new';
 
 /**
  * What changing a service leaves: its page as the server answered, and the list and the
@@ -27,9 +30,12 @@ export function serviceChanged(queryClient: QueryClient, service: Service): void
 export function NewServicePage() {
   const { session } = useSignedIn();
   const navigate = useNavigate();
+  const router = useRouter();
   const queryClient = useQueryClient();
   const saved = (service: Service) => {
     serviceChanged(queryClient, service);
+    // A save that ends after the user left the form leaves them where they went.
+    if (router.state.location.pathname.replace(/\/+$/, '') !== NEW_SERVICE_PATH) return;
     // In place of the form, so that Back leads to the list rather than to the form, emptied.
     void navigate({
       to: '/settings/services/$serviceId',
@@ -84,6 +90,16 @@ export function ServicePage() {
   );
 }
 
+/**
+ * What the page shows: the service as this visit read it, or as a save, an archive or a restore
+ * left it; and the generation of its form, which each read again, archive and restore starts
+ * afresh.
+ */
+interface Shown {
+  readonly service: Service;
+  readonly generation: number;
+}
+
 function Card({
   serviceId,
   permissions,
@@ -95,30 +111,38 @@ function Card({
 }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  // Read again only when the page asks: a refresh meanwhile would move the ground under the form.
+  // Read as the page opens, even with the service in the cache from an earlier visit; then only
+  // when the page asks, since a read by itself would move the ground under the form.
   const service = useQuery({
     ...serviceQuery(serviceId),
+    refetchOnMount: 'always',
     staleTime: Number.POSITIVE_INFINITY,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
-  // Each save, reload, archive and restore starts the form over, from the service as it is now.
-  const [generation, setGeneration] = useState(0);
-  const [justSaved, setJustSaved] = useState(false);
+  const [shown, setShown] = useState<Shown | null>(null);
   const [archiving, setArchiving] = useState<Service | null>(null);
   const [changed, setChanged] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
   const text = ru.app.services.card;
 
-  const startOver = (saved: boolean) => {
-    setJustSaved(saved);
-    setGeneration((previous) => previous + 1);
+  // The page starts from the first read of this visit that succeeds, never from what an earlier
+  // visit left in the cache; after that, only what the page does itself moves it.
+  if (shown === null && service.isFetchedAfterMount && service.isSuccess) {
+    setShown({ service: service.data, generation: 0 });
+  }
+
+  /** The page starts over from NOW, with a form afresh, saying so if CHANGED_MEANWHILE by others. */
+  const startOver = (now: Service, changedMeanwhile = false) => {
+    setShown((previous) => ({ service: now, generation: (previous?.generation ?? 0) + 1 }));
+    setChanged(changedMeanwhile);
   };
 
   /** Someone else changed the service since the page read it: the page shows it as it is now. */
   const readAgain = () => {
     setChanged(true);
     void service.refetch().then((reread) => {
-      if (reread.isSuccess) startOver(false);
+      if (reread.isSuccess) startOver(reread.data, true);
     });
   };
 
@@ -127,15 +151,16 @@ function Card({
     onMutate: () => setChanged(false),
     onSuccess: (restored) => {
       serviceChanged(queryClient, restored);
-      startOver(false);
+      startOver(restored);
     },
     onError: (error) => {
       if (isRefusal(error, 'CONFLICT')) readAgain();
     },
   });
 
-  if (service.data === undefined) {
-    if (service.isError) {
+  if (shown === null) {
+    // Only this visit's read counts: the cache may hold an earlier one's failure, or its copy.
+    if (service.isError && service.isFetchedAfterMount) {
       if (isRefusal(service.error, 'NOT_FOUND')) {
         return <p className="text-sm text-muted-foreground">{text.notFound}</p>;
       }
@@ -151,8 +176,8 @@ function Card({
     return <p className="text-sm text-muted-foreground">{ru.app.loading}</p>;
   }
 
-  const shown = service.data;
-  const archived = shown.archivedAt !== null;
+  const current = shown.service;
+  const archived = current.archivedAt !== null;
   const canEdit = permissions.includes('services.edit');
   const canArchive = permissions.includes('services.archive');
 
@@ -160,7 +185,7 @@ function Card({
     setArchiving(null);
     if (outcome.kind === 'archived') {
       serviceChanged(queryClient, outcome.service);
-      startOver(false);
+      startOver(outcome.service);
     }
     if (outcome.kind === 'changed') readAgain();
   };
@@ -168,7 +193,13 @@ function Card({
   return (
     <>
       <div className="space-y-2">
-        <h1 className="text-2xl font-semibold tracking-tight break-words">{shown.name}</h1>
+        <h1
+          ref={heading}
+          tabIndex={-1}
+          className="text-2xl font-semibold tracking-tight break-words outline-none"
+        >
+          {current.name}
+        </h1>
         {archived && (
           <p>
             <span className="rounded bg-accent px-1.5 py-0.5 text-xs text-accent-foreground">
@@ -188,7 +219,7 @@ function Card({
       {canArchive && (
         <div className="flex flex-wrap gap-2">
           {archived ? (
-            <Button disabled={restoring.isPending} onClick={() => restoring.mutate(shown)}>
+            <Button disabled={restoring.isPending} onClick={() => restoring.mutate(current)}>
               <ArchiveRestore aria-hidden="true" />
               {restoring.isPending ? text.restoring : text.restore}
             </Button>
@@ -197,7 +228,7 @@ function Card({
               variant="outline"
               onClick={() => {
                 setChanged(false);
-                setArchiving(shown);
+                setArchiving(current);
               }}
             >
               <Archive aria-hidden="true" />
@@ -208,23 +239,26 @@ function Card({
       )}
       {!archived && canEdit ? (
         <ServiceForm
-          key={generation}
-          service={shown}
-          justSaved={justSaved}
+          key={shown.generation}
+          service={current}
           onSaved={(saved) => {
             serviceChanged(queryClient, saved);
-            startOver(true);
+            // The form has started over from it by itself, in place.
+            setShown((previous) => previous && { ...previous, service: saved });
+            setChanged(false);
           }}
           onCancel={() => void navigate({ to: '/settings/services' })}
           onReload={async () => {
-            const reloaded = await service.refetch();
-            if (!reloaded.isSuccess) return false;
-            startOver(false);
+            const reread = await service.refetch();
+            if (!reread.isSuccess) return false;
+            startOver(reread.data);
+            // The button that had the focus goes with the alert it was in: the heading takes it.
+            heading.current?.focus();
             return true;
           }}
         />
       ) : (
-        <ServiceDetails service={shown} currency={currency} />
+        <ServiceDetails service={current} currency={currency} />
       )}
       <ArchiveDialog service={archiving} onClose={closeArchive} />
     </>

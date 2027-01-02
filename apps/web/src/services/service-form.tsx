@@ -13,7 +13,7 @@ import { fill, formatMoney, ru } from '@motoservice/i18n';
 import { Alert, Button, Field, Input, Select, Textarea } from '@motoservice/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check } from 'lucide-react';
-import { useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { isRefusal, isTransient, ServerUnreachableError } from '../api/client.ts';
 import {
   createService,
@@ -109,20 +109,38 @@ function failureOf(error: unknown): Failure {
 }
 
 /**
+ * A button that is disabled while BUSY, such as Save while the form saves. The browser moves
+ * the focus off a button as it is disabled, to the page; so once BUSY ends, a focus still on the
+ * page goes back to the button, and the keyboard carries on from where it was.
+ */
+function useFocusKept(busy: boolean) {
+  const button = useRef<HTMLButtonElement>(null);
+  const wasBusy = useRef(busy);
+  useEffect(() => {
+    const ended = wasBusy.current && !busy;
+    wasBusy.current = busy;
+    const onPage = document.activeElement === null || document.activeElement === document.body;
+    if (ended && onPage) button.current?.focus();
+  }, [busy]);
+  return button;
+}
+
+/**
  * The form that creates a service, or edits SERVICE (docs/modules/services.md, Web). It shows
  * success only once the server has saved: a failure keeps what was typed (spec §15 case 11).
  */
 export function ServiceForm({
   service,
-  justSaved = false,
   onSaved,
   onCancel,
   onReload,
 }: {
   /** The service to edit, as the form starts from it; none to create one. */
   readonly service?: Service;
-  /** The form starts over from a save of its own: it says so, until something is typed. */
-  readonly justSaved?: boolean;
+  /**
+   * The server saved: a new service, or an edit, which the form then starts over from, in place,
+   * saying so until something is typed.
+   */
   readonly onSaved: (service: Service) => void;
   readonly onCancel: () => void;
   /**
@@ -135,14 +153,15 @@ export function ServiceForm({
   const queryClient = useQueryClient();
   const currency = workshopCurrency(session);
   // What the form started from, and the version it saves against: a service read again
-  // meanwhile never moves them, so that someone else's change answers CONFLICT.
-  const [base] = useState(service);
-  const [initial] = useState(() => (base === undefined ? NEW_VALUES : valuesOf(base)));
+  // meanwhile never moves them, so that someone else's change answers CONFLICT. Only the form's
+  // own save does, with what the server saved.
+  const [base, setBase] = useState(service);
+  const initial = base === undefined ? NEW_VALUES : valuesOf(base);
   const [values, setValues] = useState(initial);
   const [checked, setChecked] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [taken, setTaken] = useState<Taken | null>(null);
-  const [saved, setSaved] = useState(justSaved);
+  const [saved, setSaved] = useState(false);
   const [reloading, setReloading] = useState<'no' | 'yes' | 'failed'>('no');
   const attempt = useRef<Attempt | null>(null);
   // The categories in use, to suggest; the field takes any other all the same.
@@ -157,14 +176,17 @@ export function ServiceForm({
 
   const save = async ({ fields, key, uncertain }: Attempt): Promise<Service> => {
     if (base === undefined) return createService(createRequest(fields), key);
+    // An edit that changes nothing is sent all the same, as the version alone: only the server
+    // can tell that the service is still as the form started from it, and not changed or archived
+    // meanwhile, perhaps by a save of this form whose answer was lost.
     const changes = changesOf(fieldsOf(initial, base.price), fields);
-    if (Object.keys(changes).length === 0) return base;
     try {
       return await updateService(base.id, updateRequest(base.version, changes));
     } catch (error) {
       // A retry after a lost answer: if the first try saved, the version moved on, and the service
-      // as it is now holds the change, the user's own rather than someone else's.
-      if (uncertain && isRefusal(error, 'CONFLICT')) {
+      // as it is now holds the change, the user's own rather than someone else's. An edit that
+      // changes nothing never moves the version, so a CONFLICT it meets is someone else's.
+      if (uncertain && Object.keys(changes).length > 0 && isRefusal(error, 'CONFLICT')) {
         const now = await queryClient.fetchQuery({ ...serviceQuery(base.id), staleTime: 0 });
         if (holds(now, changes)) return now;
       }
@@ -191,7 +213,19 @@ export function ServiceForm({
       setTaken(null);
       setReloading('no');
     },
-    onSuccess: (savedService) => onSaved(savedService),
+    onSuccess: (savedService) => {
+      // An edit starts over from what the server saved, in place rather than as a new form: the
+      // status line that says so is the one a screen reader listens to already, and the focus
+      // stays where it was.
+      if (base !== undefined) {
+        setBase(savedService);
+        setValues(valuesOf(savedService));
+        setChecked(false);
+        setSaved(true);
+        attempt.current = null;
+      }
+      onSaved(savedService);
+    },
     onError: (error, fields) => {
       if (isRefusal(error, 'SERVICE_NAME_TAKEN')) {
         setTaken(takenOf(fields));
@@ -204,13 +238,15 @@ export function ServiceForm({
   const problems = checked ? problemsOf(values, currency) : {};
   // The input stays as it was sent until the server answers.
   const busy = saving.isPending;
+  const saveButton = useFocusKept(busy);
+  const reloadButton = useFocusKept(reloading === 'yes');
   // The clash the server found, while the name and category are still the ones it found it for.
   const clash = stillTaken(taken, values);
 
   const reload = (reloadService: () => Promise<boolean>) => {
     setReloading('yes');
     void reloadService().then((reloaded) => {
-      // Read again, the form starts over; else it stays as it is, with what was typed.
+      // Read again, the page starts the form over; else it stays as it is, with what was typed.
       if (!reloaded) setReloading('failed');
     });
   };
@@ -321,6 +357,7 @@ export function ServiceForm({
           {reloading === 'failed' && <p>{ru.app.services.card.loadFailed}</p>}
           {onReload !== undefined && (
             <Button
+              ref={reloadButton}
               variant="outline"
               disabled={reloading === 'yes'}
               onClick={() => reload(onReload)}
@@ -333,7 +370,7 @@ export function ServiceForm({
         failure !== null && <Alert variant="destructive">{failureText(failure)}</Alert>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" disabled={busy}>
+        <Button ref={saveButton} type="submit" disabled={busy}>
           {busy ? text.saving : text.save}
         </Button>
         <Button variant="outline" disabled={busy} onClick={onCancel}>

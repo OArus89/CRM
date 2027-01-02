@@ -1,5 +1,5 @@
 import { fill, formatMoney, ru } from '@motoservice/i18n';
-import type { Page, TestInfo } from '@playwright/test';
+import type { Page, Response, TestInfo } from '@playwright/test';
 import { expect, test } from '../fixtures.ts';
 import { heading, scan, scrollsSideways } from '../helpers.ts';
 
@@ -85,6 +85,19 @@ async function serviceOf(page: Page, serviceId: string): Promise<StoredService> 
   return (await response.json()) as StoredService;
 }
 
+/** Changes the service SERVICE_ID through the API, as someone else would while its page is open. */
+async function changeService(
+  page: Page,
+  serviceId: string,
+  changes: Partial<ServiceInput>,
+): Promise<void> {
+  const { version } = await serviceOf(page, serviceId);
+  const response = await page.request.patch(`/api/v1/services/${serviceId}`, {
+    data: { version, ...changes },
+  });
+  expect(response.status()).toBe(200);
+}
+
 /** Archives the service SERVICE_ID through the API, as the signed-in owner. */
 async function archiveService(page: Page, serviceId: string): Promise<void> {
   const { version } = await serviceOf(page, serviceId);
@@ -128,6 +141,17 @@ async function loseAnswers(
     return route.abort('failed');
   });
   return answer;
+}
+
+/** Saves the form on the page of the service SERVICE_ID: the server's answer to the edit it sends. */
+async function saveEdit(page: Page, serviceId: string): Promise<Response> {
+  const answered = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'PATCH' &&
+      new URL(response.url()).pathname === `/api/v1/services/${serviceId}`,
+  );
+  await page.getByRole('button', { name: form.save }).click();
+  return answered;
 }
 
 /**
@@ -237,17 +261,29 @@ test('a service is added, found by name and category, repriced, archived and res
   await expect(list.getByRole('listitem')).toHaveCount(1);
   await expect(row).toBeVisible();
 
-  // A new price, saved, and said to be saved until something is typed again.
+  // A new price, saved, and said to be saved until something is typed again: in the status line
+  // that was there before, which a screen reader announces as its text changes, with the focus
+  // back on the button, which saving disabled.
   await row.click();
   await expect(heading(page, name)).toBeVisible();
+  const status = page.locator('form').getByRole('status');
+  const statusLine = await status.elementHandle();
   await page.getByLabel(form.price).fill('1800');
-  await page.getByRole('button', { name: form.save }).click();
-  await expect(page.getByText(form.saved)).toBeVisible();
+  const save = page.getByRole('button', { name: form.save });
+  await save.click();
+  await expect(status).toHaveText(form.saved);
+  expect(await statusLine.evaluate((line) => line.isConnected)).toBe(true);
+  await expect(save).toBeFocused();
   await expect(page.getByLabel(form.price)).toHaveValue('1800,00');
   expect((await serviceOf(page, serviceId)).price).toBe(180_000);
   await page.getByLabel(form.description).fill('Synthetic description, longer');
   await expect(page.getByText(form.saved)).toBeHidden();
+
+  // Typed back, and sent by Enter, it changes nothing: the server says so, and the focus stays.
   await page.getByLabel(form.description).fill('Synthetic description');
+  await page.getByLabel(form.price).press('Enter');
+  await expect(status).toHaveText(form.saved);
+  await expect(page.getByLabel(form.price)).toBeFocused();
 
   // Archived, after the question, its page offers only restoring it, and shows it read-only.
   await page.getByRole('button', { name: card.archive, exact: true }).click();
@@ -300,6 +336,9 @@ test('a name an active service has in its category is refused, and saved in anot
   await expect(page.getByText(form.nameTaken)).toBeVisible();
   await expect(heading(page, form.createHeading)).toBeVisible();
   expect(await servicesNamed(page, name)).toEqual([engines]);
+  // The field says so to a screen reader too: it is invalid, and the message describes it.
+  await expect(page.getByLabel(form.name)).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByLabel(form.name)).toHaveAccessibleDescription(form.nameTaken);
 
   // In another category, the same name is another service.
   await page.getByLabel(form.category).fill(scooters);
@@ -353,11 +392,14 @@ test('a new service whose answer is lost keeps the input, says so, and is saved 
   // While it saves, what was sent can't change under it.
   await expect(page.getByRole('button', { name: form.saving })).toBeDisabled();
   await expect(page.getByLabel(form.name)).not.toBeEditable();
+  await expect(page.getByLabel(form.category)).not.toBeEditable();
   await expect(page.getByLabel(form.price)).not.toBeEditable();
   await expect(page.getByLabel(form.unit)).toBeDisabled();
+  await expect(page.getByLabel(form.description)).not.toBeEditable();
   answer();
 
   await expect(page.getByText(form.unreachable)).toBeVisible();
+  await expect(page.getByText(form.saved)).toHaveCount(0);
   await expect(heading(page, form.createHeading)).toBeVisible();
   await expect(page.getByLabel(form.name)).toHaveValue(name);
   await expect(page.getByLabel(form.price)).toHaveValue('750,50');
@@ -371,6 +413,81 @@ test('a new service whose answer is lost keeps the input, says so, and is saved 
   await expect(heading(page, name)).toBeVisible();
   expect(await servicesNamed(page, name)).toEqual([null]);
   expect((await serviceOf(page, openServiceId(page))).price).toBe(75_050);
+});
+
+test('a new service a proxy’s error answered once the server made it is saved once', async ({
+  page,
+}, testInfo) => {
+  const name = `E2E Bad gateway ${uniqueWord(testInfo)}`;
+  await page.goto('/settings/services/new');
+  await expect(heading(page, form.createHeading)).toBeVisible();
+  await page.getByLabel(form.name).fill(name);
+  await page.getByLabel(form.price).fill('5');
+
+  // The server makes the service, and a proxy on the way answers 502 in its place.
+  const createService = (url: URL) => url.pathname === '/api/v1/services';
+  await page.route(createService, async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    await route.fetch();
+    return route.fulfill({ status: 502, contentType: 'text/plain', body: 'Bad gateway' });
+  });
+  await page.getByRole('button', { name: form.save }).click();
+  await expect(page.getByText(form.failed)).toBeVisible();
+  await expect(page.getByText(form.saved)).toHaveCount(0);
+  await expect(heading(page, form.createHeading)).toBeVisible();
+  await expect(page.getByLabel(form.name)).toHaveValue(name);
+
+  // The same input again is the service the first try made: no second one.
+  await page.unroute(createService);
+  await page.getByRole('button', { name: form.save }).click();
+  await expect(heading(page, name)).toBeVisible();
+  expect(await servicesNamed(page, name)).toEqual([null]);
+});
+
+test('a new service saved after the user left the form leaves them where they went', async ({
+  page,
+}, testInfo) => {
+  const word = uniqueWord(testInfo);
+  const name = `E2E Left behind ${word}`;
+  await page.goto(`/settings/services?q=${word}`);
+  await expect(page.getByText(text.notFound)).toBeVisible();
+  await page.getByRole('link', { name: text.create }).click();
+  await expect(heading(page, form.createHeading)).toBeVisible();
+  await page.getByLabel(form.name).fill(name);
+  await page.getByLabel(form.price).fill('100');
+
+  // The server gets the new service only once the user has gone back to the list.
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    (url) => url.pathname === '/api/v1/services',
+    async (route) => {
+      if (route.request().method() === 'POST') await released;
+      return route.continue();
+    },
+  );
+  await page.getByRole('button', { name: form.save }).click();
+  await expect(page.getByRole('button', { name: form.saving })).toBeDisabled();
+  await page.goBack();
+  await expect(heading(page, text.heading)).toBeVisible();
+  release();
+
+  // Saved, it joins the list, which stays where the user is.
+  const list = page.getByRole('list', { name: text.listLabel });
+  await expect(list.getByRole('link', { name: new RegExp(name) })).toBeVisible();
+  await expect(heading(page, text.heading)).toBeVisible();
+  expect(await servicesNamed(page, name)).toEqual([null]);
+
+  // One who stays on the form goes to the new service, even at its address typed with a slash at
+  // the end.
+  const stayed = `E2E Stayed ${word}`;
+  await page.goto('/settings/services/new/');
+  await page.getByLabel(form.name).fill(stayed);
+  await page.getByLabel(form.price).fill('100');
+  await page.getByRole('button', { name: form.save }).click();
+  await expect(heading(page, stayed)).toBeVisible();
 });
 
 test('an edit whose answer is lost, sent again, is the edit it made', async ({
@@ -388,6 +505,7 @@ test('an edit whose answer is lost, sent again, is the edit it made', async ({
   await expect(page.getByLabel(form.price)).not.toBeEditable();
   answer();
   await expect(page.getByText(form.unreachable)).toBeVisible();
+  await expect(page.getByText(form.saved)).toHaveCount(0);
 
   // The first try saved, so the version moved on: the retry is no conflict with itself.
   await page.unroute(service);
@@ -407,36 +525,199 @@ test('an edit over someone else’s change is refused, and the form reads the se
   await page.getByLabel(form.price).fill('1200');
 
   // Someone else changes the service meanwhile.
-  const { version } = await serviceOf(page, serviceId);
-  const elsewhere = await page.request.patch(`/api/v1/services/${serviceId}`, {
-    data: { version, description: 'Changed elsewhere' },
-  });
-  expect(elsewhere.status()).toBe(200);
+  await changeService(page, serviceId, { description: 'Changed elsewhere' });
 
   await page.getByRole('button', { name: form.save }).click();
   await expect(page.getByText(form.conflict)).toBeVisible();
+  await expect(page.getByText(form.saved)).toHaveCount(0);
 
-  // Reading it again fails: the form stays as it is, with what was typed.
+  // Reading it again fails: the form stays as it is, with what was typed, and the focus goes back
+  // to the button, which reading disabled.
   const service = (url: URL) => url.pathname === `/api/v1/services/${serviceId}`;
   await page.route(service, (route) =>
     route.request().method() === 'GET' ? route.abort('failed') : route.continue(),
   );
-  await page.getByRole('button', { name: form.reload }).click();
+  const reload = page.getByRole('button', { name: form.reload });
+  await reload.click();
   await expect(page.getByText(card.loadFailed)).toBeVisible();
   await expect(page.getByLabel(form.price)).toHaveValue('1200');
+  await expect(reload).toBeFocused();
 
-  // Read again, the form starts over from the service as it is now.
+  // Read again, the form starts over from the service as it is now, and the heading takes the
+  // focus from the button, which went with its alert.
   await page.unroute(service);
-  await page.getByRole('button', { name: form.reload }).click();
+  await reload.click();
   await expect(page.getByLabel(form.description)).toHaveValue('Changed elsewhere');
   await expect(page.getByLabel(form.price)).toHaveValue('1000,00');
   await expect(page.getByText(form.conflict)).toBeHidden();
+  await expect(heading(page, name)).toBeFocused();
   await page.getByLabel(form.price).fill('1200');
   await page.getByRole('button', { name: form.save }).click();
   await expect(page.getByText(form.saved)).toBeVisible();
   const saved = await serviceOf(page, serviceId);
   expect(saved.price).toBe(120_000);
   expect(saved.description).toBe('Changed elsewhere');
+});
+
+test('the old price typed back after a lost answer gets the conflict, and never says saved', async ({
+  page,
+}, testInfo) => {
+  const name = `E2E Typed back ${uniqueWord(testInfo)}`;
+  const serviceId = await addService(page, { name, price: 100_000, unit: 'hour' });
+  await page.goto(`/settings/services/${serviceId}`);
+  await expect(page.getByLabel(form.price)).toHaveValue('1000,00');
+
+  // The server saves the new price, and its answer is lost.
+  await page.getByLabel(form.price).fill('1100');
+  const service = (url: URL) => url.pathname === `/api/v1/services/${serviceId}`;
+  const answer = await loseAnswers(page, service, 'PATCH');
+  await page.getByRole('button', { name: form.save }).click();
+  await expect(page.getByLabel(form.price)).not.toBeEditable();
+  answer();
+  await expect(page.getByText(form.unreachable)).toBeVisible();
+  await page.unroute(service);
+  expect(await serviceOf(page, serviceId)).toMatchObject({ price: 110_000, version: 2 });
+
+  // The old price typed back is no change from the service the form read, but the server has
+  // moved on: the save still asks it, with the version alone, and gets the conflict.
+  await page.getByLabel(form.price).fill('1000');
+  const refused = await saveEdit(page, serviceId);
+  expect(refused.status()).toBe(409);
+  expect(refused.request().postDataJSON()).toEqual({ version: 1 });
+  await expect(page.getByText(form.conflict)).toBeVisible();
+  await expect(page.getByText(form.saved)).toHaveCount(0);
+
+  // Read again, the form shows the price the server has, and the old one can be saved anew.
+  await page.getByRole('button', { name: form.reload }).click();
+  await expect(page.getByLabel(form.price)).toHaveValue('1100,00');
+  await expect(page.getByText(form.conflict)).toBeHidden();
+  await page.getByLabel(form.price).fill('1000');
+  await page.getByRole('button', { name: form.save }).click();
+  await expect(page.getByText(form.saved)).toBeVisible();
+  expect((await serviceOf(page, serviceId)).price).toBe(100_000);
+});
+
+test('a save without changes still asks the server, and says saved only once it confirms', async ({
+  page,
+}, testInfo) => {
+  const name = `E2E Unchanged ${uniqueWord(testInfo)}`;
+  const serviceId = await addService(page, { name, price: 100_000, unit: 'hour' });
+  await page.goto(`/settings/services/${serviceId}`);
+  await expect(heading(page, name)).toBeVisible();
+
+  // Nothing changed meanwhile: the server answers with the service as it is, and the form says so.
+  const confirmed = await saveEdit(page, serviceId);
+  expect(confirmed.status()).toBe(200);
+  expect(confirmed.request().postDataJSON()).toEqual({ version: 1 });
+  await expect(page.getByText(form.saved)).toBeVisible();
+
+  // Its answer lost, and the service changed elsewhere meanwhile: sent again, the save meets that
+  // change. It saved nothing of its own, so it never takes that change for its own.
+  const service = (url: URL) => url.pathname === `/api/v1/services/${serviceId}`;
+  const answer = await loseAnswers(page, service, 'PATCH');
+  await page.getByRole('button', { name: form.save }).click();
+  await expect(page.getByLabel(form.price)).not.toBeEditable();
+  answer();
+  await expect(page.getByText(form.unreachable)).toBeVisible();
+  await page.unroute(service);
+  await changeService(page, serviceId, { description: 'Changed elsewhere' });
+  const refused = await saveEdit(page, serviceId);
+  expect(refused.status()).toBe(409);
+  expect(refused.request().postDataJSON()).toEqual({ version: 1 });
+  await expect(page.getByText(form.conflict)).toBeVisible();
+  await expect(page.getByText(form.saved)).toHaveCount(0);
+  await page.getByRole('button', { name: form.reload }).click();
+  await expect(page.getByLabel(form.description)).toHaveValue('Changed elsewhere');
+
+  // Archived elsewhere while the page is open: the save is refused, and the form says why.
+  await archiveService(page, serviceId);
+  const refusedArchived = await saveEdit(page, serviceId);
+  expect(refusedArchived.status()).toBe(422);
+  expect(await refusedArchived.json()).toMatchObject({ error: { code: 'SERVICE_ARCHIVED' } });
+  expect(refusedArchived.request().postDataJSON()).toEqual({ version: 2 });
+  await expect(page.getByText(form.archived)).toBeVisible();
+  await expect(page.getByText(form.saved)).toHaveCount(0);
+
+  // Read again, the page shows it archived, and offers only restoring it.
+  await page.getByRole('button', { name: form.reload }).click();
+  await expect(page.getByText(card.archived, { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: card.restore })).toBeVisible();
+  await expect(page.getByRole('button', { name: form.save })).toHaveCount(0);
+  await expect(heading(page, name)).toBeFocused();
+});
+
+test('an archive over someone else’s change reads the service again, and says so until a save or a reload', async ({
+  page,
+}, testInfo) => {
+  const name = `E2E Changed meanwhile ${uniqueWord(testInfo)}`;
+  const serviceId = await addService(page, { name, price: 100_000, unit: 'hour' });
+  await page.goto(`/settings/services/${serviceId}`);
+  await expect(heading(page, name)).toBeVisible();
+  const archive = async () => {
+    await page.getByRole('button', { name: card.archive, exact: true }).click();
+    await page
+      .getByRole('dialog', { name: archiveDialog.heading })
+      .getByRole('button', { name: archiveDialog.confirm })
+      .click();
+  };
+
+  // The archive, over a change made elsewhere, is refused: the page reads the service again, and
+  // says it changed.
+  await changeService(page, serviceId, { description: 'Changed elsewhere' });
+  await archive();
+  await expect(page.getByText(card.changed)).toBeVisible();
+  await expect(page.getByLabel(form.description)).toHaveValue('Changed elsewhere');
+  expect((await serviceOf(page, serviceId)).archivedAt).toBeNull();
+
+  // Once a save goes through, the page is the service as it is, and no longer says it changed.
+  await page.getByLabel(form.price).fill('1100');
+  await page.getByRole('button', { name: form.save }).click();
+  await expect(page.getByText(form.saved)).toBeVisible();
+  await expect(page.getByText(card.changed)).toBeHidden();
+
+  // Nor once the form reads it again, after a save that met yet another change.
+  await changeService(page, serviceId, { description: 'Changed again' });
+  await archive();
+  await expect(page.getByText(card.changed)).toBeVisible();
+  await changeService(page, serviceId, { price: 130_000 });
+  await page.getByRole('button', { name: form.save }).click();
+  await expect(page.getByText(form.conflict)).toBeVisible();
+  await expect(page.getByText(form.saved)).toHaveCount(0);
+  await page.getByRole('button', { name: form.reload }).click();
+  await expect(page.getByLabel(form.price)).toHaveValue('1300,00');
+  await expect(page.getByText(card.changed)).toBeHidden();
+});
+
+test('a service opened again is read again, and never shown as an earlier read left it', async ({
+  page,
+}, testInfo) => {
+  const word = uniqueWord(testInfo);
+  const name = `E2E Read again ${word}`;
+  const serviceId = await addService(page, { name, price: 100_000, unit: 'hour' });
+  await page.goto(`/settings/services?q=${word}`);
+  const row = page
+    .getByRole('list', { name: text.listLabel })
+    .getByRole('link', { name: new RegExp(name) });
+  await row.click();
+  await expect(page.getByLabel(form.price)).toHaveValue('1000,00');
+
+  // Changed elsewhere meanwhile, it shows as it is now when it is opened again.
+  await page.goBack();
+  await changeService(page, serviceId, { price: 120_000 });
+  await row.click();
+  await expect(page.getByLabel(form.price)).toHaveValue('1200,00');
+
+  // A read that fails says so, rather than show what the page read before.
+  await page.goBack();
+  await changeService(page, serviceId, { price: 130_000 });
+  const service = (url: URL) => url.pathname === `/api/v1/services/${serviceId}`;
+  await page.route(service, (route) => route.abort('failed'));
+  await row.click();
+  await expect(page.getByText(card.loadFailed)).toBeVisible();
+  await expect(page.getByLabel(form.price)).toHaveCount(0);
+  await page.unroute(service);
+  await page.getByRole('button', { name: text.retry }).click();
+  await expect(page.getByLabel(form.price)).toHaveValue('1300,00');
 });
 
 test('a price that is none, below zero or above the highest is refused before it is sent', async ({
@@ -465,6 +746,9 @@ test('a price that is none, below zero or above the highest is refused before it
   await refused('100 50', form.priceInvalid);
   await refused('1500 rub', form.priceInvalid);
   await refused('-100', form.priceNegative);
+  // The field says so to a screen reader too: it is invalid, described by its hint and the message.
+  await expect(price).toHaveAttribute('aria-invalid', 'true');
+  await expect(price).toHaveAccessibleDescription(`${form.priceHint} ${form.priceNegative}`);
   const tooHigh = fill(form.priceTooHigh, { max: formatMoney(PRICE_MAX as Money, 'RUB') });
   await refused('100 000 000', tooHigh);
   await refused('99999999999999999999', tooHigh);
