@@ -33,7 +33,10 @@ export function VehiclePage() {
         {ru.app.vehicles.card.back}
       </Link>
       {session.permissions.includes('vehicles.read') ? (
+        // The router keeps this page when only the vehicle changes, as on Back: a card of its own
+        // for each, so that nothing open on one, such as a dialog, goes on over another.
         <Card
+          key={vehicleId}
           vehicleId={vehicleId}
           permissions={session.permissions}
           timeZone={workshopTimeZone(session)}
@@ -243,7 +246,9 @@ function Readings({
 
   const close = (outcome: ReadingOutcome) => {
     setAdding(false);
-    if (outcome.kind === 'saved') refresh();
+    // After any try, the server may hold a reading the card doesn't show: one whose answer was
+    // lost, too.
+    if (outcome.kind === 'saved' || outcome.tried) refresh();
   };
 
   return (

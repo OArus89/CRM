@@ -19,9 +19,13 @@ import { addReading } from '../api/vehicles.ts';
 import { parseReadingValue } from './reading-value.ts';
 import { readingTypeName, unitName } from './vehicle-text.ts';
 
-/** How the dialog ended: the reading the server saved, or the user changed their mind. */
+/**
+ * How the dialog ended: the reading the server saved, or the user changed their mind, whether or
+ * not a try was sent first. A try whose answer was lost may have added the reading all the same.
+ */
 export type ReadingOutcome =
-  { readonly kind: 'saved'; readonly reading: VehicleReading } | { readonly kind: 'cancelled' };
+  | { readonly kind: 'saved'; readonly reading: VehicleReading }
+  | { readonly kind: 'cancelled'; readonly tried: boolean };
 
 /**
  * Adding a reading (docs/modules/vehicles.md, The reading dialog): a mileage or engine-hours
@@ -342,7 +346,11 @@ function ReadingForm({
         </Alert>
       )}
       <div className="flex flex-wrap justify-end gap-2">
-        <Button variant="outline" disabled={busy} onClick={() => onClose({ kind: 'cancelled' })}>
+        <Button
+          variant="outline"
+          disabled={busy}
+          onClick={() => onClose({ kind: 'cancelled', tried: attempt.current !== null })}
+        >
           {text.cancel}
         </Button>
         <Button type="submit" disabled={busy}>

@@ -214,10 +214,11 @@ New catalog codes:
 - **Duplicate VIN:** «Техника с таким VIN уже есть», listing the matches with their clients and «в архиве» beside an archived one, «Открыть» on each, and «Всё равно сохранить».
 - **Scanning with a USB scanner:**
   - A scanned `MS1:vehicle:` label or VIN opens the vehicle, or lists the matches.
-  - A VIN that matches nothing offers «Добавить технику», with the VIN filled in (architecture §14).
+  - On a form, or with a dialog open, a scan never drops what was typed: the banner offers the vehicle with «Открыть» instead of opening it.
+  - A VIN that matches nothing offers «Добавить технику», with the VIN filled in (architecture §14), except on a form.
 - **Archiving asks first:** «Перенести технику в архив? Она пропадёт из поиска, а история сохранится.»
 - **Errors:**
-  - A network error keeps the input, in the form and in the reading dialog, as for clients.
+  - A network error keeps the input, in the form and in the reading dialog, as for clients, with the same words: «Нет связи с сервером: неизвестно, сохранилось ли. Нажмите «Сохранить» ещё раз, ничего не меняя, — копии не будет.»
   - A conflict: «Карточку техники уже изменили. Загрузите её заново и повторите правку.», with the button «Загрузить заново».
 
 ## App
@@ -272,7 +273,7 @@ Nothing in R1 prints a vehicle's `MS1:vehicle:` label yet. Labels print on A4 st
     - Given a vehicle of another workshop, when any route names it, then the answer is 404 `NOT_FOUND`, and it is never in a list, a scan or among duplicates.
 12. **Permissions:** Given a user without `vehicles.read`, when they call `GET /api/v1/vehicles`, a vehicle's card, its readings or the duplicate check, then they get 403 `FORBIDDEN`; `scan/resolve` answers them with no vehicle matches. The permission matrix covers every route.
 13. **Conflict:** Given two users who opened the same vehicle at one version, when both save, then the second gets 409 `CONFLICT`, and the first's change stays.
-14. **Network error:** Given the server is unreachable when the vehicle form or the reading dialog is saved, then it keeps its input and says nothing was saved (spec §15 case 11).
+14. **Network error:** Given the server is unreachable when the vehicle form or the reading dialog is saved, then it keeps its input, never says it saved, and says it can't tell whether it was saved (spec §15 case 11).
 
 ## Later
 

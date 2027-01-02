@@ -78,13 +78,21 @@ function NewForm({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const reading = clientId !== undefined && canReadClients;
-  const client = useQuery({ ...clientQuery(clientId ?? ''), enabled: reading });
+  // Read as the form opens, and not again by itself: the form takes the client only then.
+  const client = useQuery({
+    ...clientQuery(clientId ?? ''),
+    enabled: reading,
+    staleTime: Number.POSITIVE_INFINITY,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
   if (reading && client.isPending) {
     return <p className="text-sm text-muted-foreground">{ru.app.loading}</p>;
   }
   // The client the form was opened for, unread for now: never a form that quietly has none. One
-  // the server refuses, such as one it doesn't have, leaves the choice to the user.
-  if (reading && client.isError && isTransient(client.error)) {
+  // the server refuses, such as one it doesn't have, leaves the choice to the user. Once the form
+  // is open, a read that fails later keeps it, and what the user typed in it.
+  if (reading && client.data === undefined && client.isError && isTransient(client.error)) {
     return (
       <Alert variant="destructive" className="max-w-xl space-y-3">
         <p>{ru.app.vehicles.form.clientLoadFailed}</p>
@@ -120,7 +128,8 @@ export function EditVehiclePage() {
   return (
     <FormPage heading={ru.app.vehicles.form.editHeading}>
       {allowed ? (
-        <EditForm vehicleId={vehicleId} />
+        // A form of its own for each vehicle, should only the vehicle in the address change.
+        <EditForm key={vehicleId} vehicleId={vehicleId} />
       ) : (
         <p className="text-sm text-muted-foreground">{ru.app.vehicles.form.noEditPermission}</p>
       )}

@@ -2,7 +2,7 @@ import type { ScanResolveResponse } from '@motoservice/contracts';
 import { ru } from '@motoservice/i18n';
 import { buttonClasses } from '@motoservice/ui';
 import { useMutation, type UseMutationResult } from '@tanstack/react-query';
-import { Link, useNavigate, useRouter } from '@tanstack/react-router';
+import { Link, useLocation, useNavigate, useRouter } from '@tanstack/react-router';
 import { Plus, ScanBarcode, X } from 'lucide-react';
 import { useId, useState } from 'react';
 import { ServerResponseError, ServerUnreachableError } from '../api/client.ts';
@@ -18,6 +18,10 @@ const VEHICLE = 'vehicle';
 
 /** Pages whose input leaving them would drop: the forms that create and edit records. */
 const FORM_PAGE = /\/(?:new|edit)$/;
+
+function isFormPage(pathname: string): boolean {
+  return FORM_PAGE.test(pathname);
+}
 
 /**
  * The last code scanned on the page, and what the server says it refers to. A code that names one
@@ -44,7 +48,7 @@ export function useScanResolution() {
           const [only, ...others] = matches;
           if (only?.entity !== VEHICLE || others.length > 0) return;
           const typing =
-            FORM_PAGE.test(router.state.location.pathname) ||
+            isFormPage(router.state.location.pathname) ||
             document.querySelector('dialog[open]') !== null;
           if (typing) return;
           dismiss();
@@ -107,6 +111,7 @@ function Outcome({
   readonly onDismiss: () => void;
 }) {
   const { session } = useSignedIn();
+  const onForm = useLocation({ select: (location) => isFormPage(location.pathname) });
   if (resolution.isError) {
     return <p className="text-destructive">{errorMessage(resolution.error)}</p>;
   }
@@ -114,8 +119,10 @@ function Outcome({
     return <p className="text-muted-foreground">{ru.app.scan.searching}</p>;
   }
   if (resolution.data.matches.length === 0) {
-    // A VIN no vehicle has may be a new one's (architecture §14).
-    const offer = resolution.data.kind === 'vin' && session.permissions.includes('vehicles.create');
+    // A VIN no vehicle has may be a new one's (architecture §14). Not over a form, which leaving
+    // would drop what was typed: the new vehicle's too, which would open anew, empty.
+    const offer =
+      resolution.data.kind === 'vin' && session.permissions.includes('vehicles.create') && !onForm;
     return (
       <div className="space-y-2">
         <p className="text-muted-foreground">{ru.app.scan.noMatches}</p>

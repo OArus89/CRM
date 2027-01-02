@@ -141,7 +141,7 @@ New catalog codes in `packages/domain/src/permissions.ts`:
   - A user without `clients.read` can't ask the check route. The backstop's 409 then shows the dialog without the list.
 - **Archiving asks first:** «Перенести клиента в архив? Он пропадёт из поиска, а история сохранится.»
 - **Errors:**
-  - A network error keeps what was typed: «Не удалось сохранить: нет связи с сервером. Попробуйте снова.» (spec §15 case 11).
+  - A network error keeps what was typed, and says it can't tell whether the change was saved: «Нет связи с сервером: неизвестно, сохранилось ли. Нажмите «Сохранить» ещё раз, ничего не меняя, — копии не будет.» Sent again unchanged, the input is a retry (Rules → Retries), so nothing is saved twice (spec §15 case 11).
   - A conflict: «Карточку клиента уже изменили. Загрузите её заново и повторите правку.», with the button «Загрузить заново».
 
 ## App
@@ -171,7 +171,7 @@ In R1 the app reaches clients only through work orders. A work order carries its
 11. **A retried create:** Given a create that timed out on the client's side, when it is sent again with the same `Idempotency-Key`, then one client exists, and the second answer is that client. `operations` holds its id and none of its fields.
 12. **Paging:** Given 120 clients, when the list is read 50 at a time, then three pages hold each client once, in name order, and the third has no `nextCursor`. A cursor sent with another query gets 400 `BAD_REQUEST`.
 13. **Permissions:** Given a user without `clients.read`, when they call `GET /api/v1/clients` or the duplicate check, then they get 403 `FORBIDDEN`. The permission matrix covers every route.
-14. **Network error:** Given the server is unreachable when the form is saved, then the form keeps its input and says nothing was saved (spec §15 case 11).
+14. **Network error:** Given the server is unreachable when the form is saved, then the form keeps its input, never says it saved, and says it can't tell whether the change was saved (spec §15 case 11).
 15. **Another workshop:** Given a client of another workshop in the database, when a route names it in its path, then the answer is 404 `NOT_FOUND`, and it is never in a list or among duplicates (spec §15 case 2). A vehicle naming it in a body gets 422 `CLIENT_NOT_FOUND` ([vehicles](vehicles.md)).
 16. **The request log:** Given a search for a phone number, then the server's log records the request's path without the number.
 

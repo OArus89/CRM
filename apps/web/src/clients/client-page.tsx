@@ -36,7 +36,9 @@ export function ClientPage() {
         {ru.app.clients.card.back}
       </Link>
       {session.permissions.includes('clients.read') ? (
-        <Card clientId={clientId} permissions={session.permissions} />
+        // The router keeps this page when only the client changes, as on Back: a card of its own
+        // for each, so that nothing open on one, such as a dialog, goes on over another.
+        <Card key={clientId} clientId={clientId} permissions={session.permissions} />
       ) : (
         <p className="text-sm text-muted-foreground">{ru.app.clients.noPermission}</p>
       )}
