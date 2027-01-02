@@ -492,7 +492,7 @@ Spec §2 and §12 assume a hosted backend with RLS. In this edition:
   - It trusts only the pinned workshop CA, never the system CA store, for the server.
   - Cleartext traffic is disabled (network security config).
   - The device credential is encrypted with an Android Keystore key.
-  - The local cache holds the minimum and is wiped on sign-out and when the device is revoked.
+  - The local cache holds the minimum and is wiped on sign-out and when the device is revoked. The upload queue is kept apart from it, encrypted with a Keystore key, and may outlive a sign-out by up to 7 days (§13).
 - **Authentication** (`packages/api/src/platform/auth/`):
   - Local accounts (`users`). Passwords are hashed with scrypt from `node:crypto` (N = 2^15, r = 8, p = 1), stored with their parameters so that stronger ones can come later. A login is unique in the workshop whatever its case.
   - **Two credentials:** the device credential, from pairing, and the session token, from signing in. A phone pairs with the owner's code (§7.4); a browser pairs with its first sign-in, which gives it both (§7.3). Both are 256 random bits; the server keeps only their SHA-256, in `devices` and `sessions`. A pairing code, which a phone's QR code carries, is only good for 10 minutes and once (§7.3).
@@ -654,16 +654,20 @@ Everything else stays in the web UI on PCs.
     - A secret that no longer opens, such as after the key was lost, is forgotten, and the phone pairs or signs in again.
   - **Requests:** every request carries both, in `X-Motoservice-Device` and `X-Motoservice-Session`.
   - **What the server's answer ends:**
-    - `DEVICE_NOT_PAIRED`: the phone forgets the credential, the session token, the pinned server and the local cache, and says that the owner disconnected it.
-    - `UNAUTHENTICATED`: the phone forgets the token and the cache, and asks to sign in again.
+    - `DEVICE_NOT_PAIRED`: the phone forgets the credential, the session token, the pinned server, the local cache and every user's upload queue, and says that the owner disconnected it.
+    - `UNAUTHENTICATED`: the phone forgets the token and the cache, pauses that user's upload queue, and asks to sign in again.
     - An answer to a request sent before the phone paired or signed in anew changes nothing.
   - **Checks:** the app asks `GET /api/v1/auth/session` at start and whenever it comes back to the front, so a revocation or an ended session shows at once.
-  - **The local cache:** the app's cache directory, wiped whenever the session ends. An update being downloaded stays. Room joins it when it arrives.
+  - **The local cache:** the app's cache directory, wiped whenever the session ends. An update being downloaded stays. Room joins it when it arrives. The upload queue is the one thing that outlives a session (below).
   - **Signing out** ends the session on the server, and forgets it on the phone even when no server answers. The session then expires on the server.
-  - **«Отключить от сервера»** forgets the server and all the phone had from it, and ends the session if the server answers. The phone stays in the owner's list until the owner revokes it.
+  - **«Отключить от сервера»** forgets the server and all the phone had from it, the upload queue included, and ends the session if the server answers. With items waiting, it asks first. The phone stays in the owner's list until the owner revokes it.
 - A Room cache for lists.
 - **Upload queue:**
   - A WorkManager queue for photo uploads and postings, each carrying an idempotency key, so retries never double-post.
+  - Each item belongs to the user who made it, and is sent only under that user's session.
+  - **The one thing that outlives a session:** at sign-out the user keeps their waiting items for their next sign-in on the phone, or deletes them. Kept items still unsent 7 days after the sign-out are deleted.
+  - Its items are encrypted with an Android Keystore key, as the device credential is, in private storage that backups leave out.
+  - Its rules (retries, refusals, a stuck item) are in the [work orders](modules/work-orders.md) feature spec, under App.
   - Apart from this queue, nothing is created offline in v1 (spec §1.3).
 
 **Look and language**
