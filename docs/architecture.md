@@ -572,6 +572,7 @@ Rules:
   - A key belongs to the device that sent it. The same key with another request, or from another device, is refused with `IDEMPOTENCY_KEY_REUSED`, and never answered with a result meant for someone else.
 - **Paged lists:** a list that can grow without bound answers `{ items, nextCursor }`, a page at a time (`limit`, at most 200). The cursor is opaque and holds the last row's sort key and id, with the filters it was made for; a cursor sent with other filters is `BAD_REQUEST`.
 - **Possible duplicates:** a form asks a check route (such as `POST /clients/duplicates`) before saving and shows the matches. The save answers `POSSIBLE_DUPLICATE`, with no list, unless the request confirms, so that the `Error` response keeps its shape.
+- **Amounts:** an amount, such as a service's `price`, is a whole number of minor units (kopecks for RUB), in requests and responses alike: never a float or a decimal string. The session's `workshop.currency` names the workshop's currency.
 - **Server-side totals:** `packages/domain` computes all totals on the server. Clients never send totals.
 - **Change events:**
   - `GET /api/v1/events` (SSE) publishes `{ entity, id }` after each commit, and clients invalidate their cached data.

@@ -44,6 +44,18 @@ describe('presets', () => {
     }
   });
 
+  it('show the price list to the receptionist, the mechanic and finance, and let only the owner change it', () => {
+    for (const preset of ['receptionist', 'mechanic', 'finance'] as const) {
+      expect(presetPermissions(preset)).toContain('services.read');
+    }
+    expect(presetPermissions('seller').filter((code) => code.startsWith('services.'))).toEqual([]);
+    for (const preset of PRESETS.filter((name) => name !== 'owner')) {
+      for (const code of ['services.create', 'services.edit', 'services.archive'] as const) {
+        expect(presetPermissions(preset)).not.toContain(code);
+      }
+    }
+  });
+
   it('keep staff management with the owner', () => {
     for (const preset of PRESETS.filter((name) => name !== 'owner')) {
       expect(presetPermissions(preset)).not.toContain('users.manage');

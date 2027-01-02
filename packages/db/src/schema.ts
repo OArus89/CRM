@@ -13,6 +13,7 @@ import {
   sqliteTable,
   text,
   unique,
+  uniqueIndex,
 } from 'drizzle-orm/sqlite-core';
 
 /** The workshop the install serves (spec §10, `workshops`). Every business table refers to it. */
@@ -469,5 +470,54 @@ export const vehicleReadings = sqliteTable(
       table.takenOn,
       table.createdAt,
     ),
+  ],
+);
+
+/**
+ * The workshop's price list (spec §9.5, docs/modules/services.md): the services that a work
+ * order's labor lines are made from. A line copies the name, price and unit it was made with, so a
+ * change here never touches one. Nothing is deleted: archiving takes a service out of use.
+ */
+export const services = sqliteTable(
+  'services',
+  {
+    id: text('id').primaryKey(),
+    workshopId: text('workshop_id')
+      .notNull()
+      .references(() => workshops.id),
+    /** The name, on one line, as `singleLine` (packages/domain) keeps it. */
+    name: text('name').notNull(),
+    /** The name for search, uniqueness and order, as `nameKey` folds a client's name. */
+    nameKey: text('name_key').notNull(),
+    /** Free text on one line, such as a kind of work; null when the service has none. */
+    category: text('category'),
+    /**
+     * The category folded as the name is, and '' when there is none, so that uniqueness and the
+     * filter need no NULL handling. All the services with one key share one spelling.
+     */
+    categoryKey: text('category_key').notNull().default(''),
+    description: text('description'),
+    /** The base price in minor units of the workshop's currency, which a work order line copies. */
+    price: integer('price').notNull(),
+    /** A code of SERVICE_UNITS (packages/domain). No CHECK, so a release can add one. */
+    unit: text('unit').notNull(),
+    /** When it was archived; null while it is active. */
+    archivedAt: integer('archived_at'),
+    version: integer('version').notNull().default(1),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    // What composite foreign keys refer to, such as those of work order lines.
+    unique('services_workshop_id').on(table.workshopId, table.id),
+    check('services_name', sql`name <> ''`),
+    check('services_price', sql`price >= 0`),
+    // A category and its key come and go together; a category is never ''.
+    check('services_category', sql`(category IS NULL) = (category_key = '')`),
+    index('services_name_key').on(table.workshopId, table.nameKey, table.id),
+    // Two active services never share a name in a category; an archived one never clashes.
+    uniqueIndex('services_active_name')
+      .on(table.workshopId, table.categoryKey, table.nameKey)
+      .where(sql`archived_at IS NULL`),
   ],
 );

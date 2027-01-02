@@ -39,6 +39,14 @@ export const PERMISSIONS = [
    * with a reason, and change the mileage unit of a vehicle with mileage readings (spec §6).
    */
   'readings.lower',
+  /** See the price list, and pick a service for a work order line (docs/modules/services.md). */
+  'services.read',
+  /** Add a service to the price list. */
+  'services.create',
+  /** Edit a service, its price included. */
+  'services.edit',
+  /** Archive a service, and restore one from the archive. */
+  'services.archive',
 ] as const;
 
 export type PermissionCode = (typeof PERMISSIONS)[number];
@@ -76,13 +84,17 @@ const PRESET_PERMISSIONS: Readonly<Record<Exclude<Preset, 'owner'>, readonly Per
     'vehicles.edit',
     'vehicles.archive',
     'readings.create',
+    // Prices are the owner's to set (docs/modules/services.md, Permissions).
+    'services.read',
   ],
   // Spec §2 gives the mechanic work orders, not the client list: a work order carries what the
-  // app shows of its client. The mechanic has the vehicle in front of them, and records readings.
-  mechanic: ['scan.resolve', 'vehicles.read', 'readings.create'],
+  // app shows of its client. The mechanic has the vehicle in front of them, records readings, and
+  // adds labor lines from the price list.
+  mechanic: ['scan.resolve', 'vehicles.read', 'readings.create', 'services.read'],
   // A sale (R2) may need a new client.
   seller: ['scan.resolve', 'clients.read', 'clients.create', 'vehicles.read'],
-  finance: ['scan.resolve', 'clients.read', 'vehicles.read'],
+  // The price list, for reports by service later.
+  finance: ['scan.resolve', 'clients.read', 'vehicles.read', 'services.read'],
 };
 
 /** The permissions a preset holds. The owner's include those later releases add. */

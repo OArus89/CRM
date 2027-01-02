@@ -63,7 +63,7 @@ export interface Caller {
  */
 export function sessionOf(db: Sqlite, caller: Caller): Session {
   const workshop = ormOf(db)
-    .select({ name: workshops.name, timezone: workshops.timezone })
+    .select({ name: workshops.name, timezone: workshops.timezone, currency: workshops.currency })
     .from(workshops)
     .where(eq(workshops.id, caller.workshopId))
     .get();

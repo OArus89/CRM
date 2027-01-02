@@ -6,6 +6,7 @@ import { clientsRoutes } from './modules/clients/routes.ts';
 import { devicesRoutes } from './modules/devices/routes.ts';
 import { metaRoutes } from './modules/meta/routes.ts';
 import { scanRoutes } from './modules/scan/routes.ts';
+import { servicesRoutes } from './modules/services/routes.ts';
 import { setupRoutes } from './modules/setup/routes.ts';
 import { vehiclesRoutes } from './modules/vehicles/routes.ts';
 import type { ApiContext, ApiOptions } from './options.ts';
@@ -74,5 +75,6 @@ export async function registerApi(
   await app.register(backupsRoutes, { ...context, prefix: '/api/v1' });
   await app.register(clientsRoutes, { ...context, prefix: '/api/v1' });
   await app.register(vehiclesRoutes, { ...context, prefix: '/api/v1' });
+  await app.register(servicesRoutes, { ...context, prefix: '/api/v1' });
   return routes;
 }

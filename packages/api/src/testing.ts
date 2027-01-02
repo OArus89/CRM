@@ -27,6 +27,7 @@ import {
   normalizeLogin,
   phoneKey,
   registrationKey,
+  singleLine,
   titleKey,
   vinKey,
   type MileageUnit,
@@ -222,6 +223,70 @@ export function addReading(
       reason: reading.reason ?? null,
       authorId,
       createdAt: reading.createdAt ?? TEST_NOW,
+    })
+    .run();
+  return id;
+}
+
+/** What a test service may set; the rest gets synthetic values. */
+export interface TestService {
+  readonly name?: string;
+  readonly category?: string | null;
+  readonly description?: string | null;
+  /** In minor units: 1 500,00 unless given. */
+  readonly price?: number;
+  /** A code of SERVICE_UNITS, or any other, as a newer release might store. */
+  readonly unit?: string;
+  readonly archivedAt?: number | null;
+  readonly createdAt?: number;
+}
+
+/** How many services the factory has named itself. */
+let servicesNamed = 0;
+
+/**
+ * Adds a service to the price list, with the keys the server would compute, and returns its ID.
+ * Without a name, it gets one of its own: two active services in one category never share one.
+ */
+export function addService(db: Sqlite, workshopId: string, service: TestService = {}): string {
+  const id = newId(service.createdAt ?? TEST_NOW);
+  if (service.name === undefined) servicesNamed += 1;
+  // As the server stores them: the name and the category on one line, a category that folds to
+  // nothing as none, the spelling of another service with the same category key, and a blank
+  // description as none.
+  const name = singleLine(service.name ?? `Test service ${servicesNamed}`);
+  const typed =
+    service.category === undefined || service.category === null ? '' : singleLine(service.category);
+  const categoryKey = nameKey(typed);
+  const category =
+    categoryKey === ''
+      ? null
+      : (db
+          .prepare<[string, string], { category: string }>(
+            'SELECT category FROM services WHERE workshop_id = ? AND category_key = ? LIMIT 1',
+          )
+          .get(workshopId, categoryKey)?.category ?? typed);
+  const description =
+    service.description === undefined ||
+    service.description === null ||
+    service.description.trim() === ''
+      ? null
+      : service.description;
+  ormOf(db)
+    .insert(schema.services)
+    .values({
+      id,
+      workshopId,
+      name,
+      nameKey: nameKey(name),
+      category,
+      categoryKey,
+      description,
+      price: service.price ?? 150_000,
+      unit: service.unit ?? 'service',
+      archivedAt: service.archivedAt ?? null,
+      createdAt: service.createdAt ?? TEST_NOW,
+      updatedAt: service.createdAt ?? TEST_NOW,
     })
     .run();
   return id;

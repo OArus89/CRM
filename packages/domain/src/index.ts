@@ -6,6 +6,7 @@ export * from './reading-order.ts';
 export * from './scanned-code.ts';
 export * from './permissions.ts';
 export * from './search-keys.ts';
+export * from './services.ts';
 export * from './time-zone.ts';
 export * from './vehicles.ts';
 export * from './vin.ts';
