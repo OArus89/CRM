@@ -34,6 +34,16 @@ describe('presets', () => {
     }
   });
 
+  it('keep the client list from the mechanic, and readings out of order with the owner', () => {
+    expect(presetPermissions('mechanic')).not.toContain('clients.read');
+    expect(presetPermissions('mechanic')).toEqual(
+      expect.arrayContaining(['vehicles.read', 'readings.create']),
+    );
+    for (const preset of PRESETS.filter((name) => name !== 'owner')) {
+      expect(presetPermissions(preset)).not.toContain('readings.lower');
+    }
+  });
+
   it('keep staff management with the owner', () => {
     for (const preset of PRESETS.filter((name) => name !== 'owner')) {
       expect(presetPermissions(preset)).not.toContain('users.manage');

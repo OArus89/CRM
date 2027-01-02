@@ -37,7 +37,10 @@ describe('route walk', () => {
     ['signedIn: false', { config: { access: { signedIn: false } } }],
     ['an empty requires', { config: { access: { requires: [] } } }],
     ['a malformed permission code', { config: { access: { requires: ['Work orders'] } } }],
-    ['a code missing from the catalog', { config: { access: { requires: ['clients.read'] } } }],
+    [
+      'a code missing from the catalog',
+      { config: { access: { requires: ['work_orders.teleport'] } } },
+    ],
     ['both forms at once', { config: { access: { public: true, requires: ['scan.resolve'] } } }],
   ])('a route with %s stops the server from starting', async (_case, options) => {
     const bare = Fastify();

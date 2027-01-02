@@ -284,6 +284,31 @@ describe('kotlinClient api', () => {
     expect(text).toContain('            query = listOf("expand" to expand?.toString(), "q" to q),');
   });
 
+  it('passes header parameters, such as an Idempotency-Key, as strings', () => {
+    const text = api(
+      {
+        '/api/v1/things': {
+          post: {
+            operationId: 'createThing',
+            parameters: [
+              { name: 'idempotency-key', in: 'header', required: true, schema: { type: 'string' } },
+              { name: 'x-trace', in: 'header', schema: { type: 'string' } },
+            ],
+            responses: { '201': OK['200'] },
+          },
+        },
+      },
+      THING,
+    );
+
+    expect(text).toContain(
+      '    suspend fun createThing(idempotencyKey: String, xTrace: String? = null): Thing =',
+    );
+    expect(text).toContain(
+      '            requestHeaders = listOf("idempotency-key" to idempotencyKey, "x-trace" to xTrace),',
+    );
+  });
+
   it('leaves out an operation that takes a file, which only the web client sends', () => {
     const text = api(
       {
@@ -330,17 +355,30 @@ describe('kotlinClient api', () => {
   it.each<[string, OpenApiDocument['paths'], string]>([
     ['no operationId', { '/a': { get: { responses: OK } } }, 'no operationId'],
     [
-      'a header parameter',
+      'a cookie parameter',
       {
         '/a': {
           get: {
             operationId: 'a',
-            parameters: [{ name: 'x-key', in: 'header', schema: { type: 'string' } }],
+            parameters: [{ name: 'session', in: 'cookie', schema: { type: 'string' } }],
             responses: OK,
           },
         },
       },
-      'header parameters',
+      'cookie parameters',
+    ],
+    [
+      'a header that is not a string',
+      {
+        '/a': {
+          get: {
+            operationId: 'a',
+            parameters: [{ name: 'x-count', in: 'header', schema: { type: 'integer' } }],
+            responses: OK,
+          },
+        },
+      },
+      'the header x-count must be a string',
     ],
     [
       'an inline response schema',

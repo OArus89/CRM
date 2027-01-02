@@ -342,7 +342,7 @@ function apiFunction(method: string, path: string, operation: Operation): string
   };
 
   const parameters = (operation.parameters ?? []).map((parameter) => {
-    if (parameter.in !== 'path' && parameter.in !== 'query') {
+    if (parameter.in !== 'path' && parameter.in !== 'query' && parameter.in !== 'header') {
       throw new Error(`${where}: ${parameter.in} parameters are not supported yet`);
     }
     const type = kotlinType(parameter.schema ?? {}, `${where} ${parameter.name}`, noInline);
@@ -351,8 +351,18 @@ function apiFunction(method: string, path: string, operation: Operation): string
         `${where}: the parameter ${parameter.name} must be a string, number or boolean`,
       );
     }
-    const optional = parameter.in === 'query' && parameter.required !== true;
-    return { ...parameter, kotlinName: memberName(parameter.name, where), type, optional };
+    if (parameter.in === 'header' && type !== 'String') {
+      throw new Error(`${where}: the header ${parameter.name} must be a string`);
+    }
+    const optional = parameter.in !== 'path' && parameter.required !== true;
+    // A header's name, such as idempotency-key, becomes idempotencyKey.
+    const name =
+      parameter.in === 'header'
+        ? parameter.name
+            .toLowerCase()
+            .replace(/-([a-z0-9])/g, (_, next: string) => next.toUpperCase())
+        : parameter.name;
+    return { ...parameter, kotlinName: memberName(name, where), type, optional };
   });
 
   const bodySchema = operation.requestBody?.content?.['application/json']?.schema;
@@ -393,11 +403,16 @@ function apiFunction(method: string, path: string, operation: Operation): string
       return `${JSON.stringify(p.name)} to ${value}`;
     });
 
+  const headers = parameters
+    .filter((p) => p.in === 'header')
+    .map((p) => `${JSON.stringify(p.name)} to ${p.kotlinName}`);
+
   const call = responseType === 'Unit' ? 'send' : 'call';
   const arguments_ = [
     `method = ${JSON.stringify(method.toUpperCase())}`,
     `path = listOf(${segments.join(', ')})`,
     ...(query.length === 0 ? [] : [`query = listOf(${query.join(', ')})`]),
+    ...(headers.length === 0 ? [] : [`requestHeaders = listOf(${headers.join(', ')})`]),
     ...(bodyType === undefined ? [] : [`body = ApiBody(body, ${bodyType}.serializer())`]),
     ...(responseType === 'Unit' ? [] : [`response = ${responseType}.serializer()`]),
   ];

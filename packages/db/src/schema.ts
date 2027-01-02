@@ -316,3 +316,158 @@ export const pairingCodes = sqliteTable(
     index('pairing_codes_issuing_device').on(table.issuingDeviceId),
   ],
 );
+
+/**
+ * The workshop's clients, people and organizations (spec §9.2, docs/modules/clients.md). R1 never
+ * deletes one: archiving hides it, and keeps every document that names it.
+ */
+export const clients = sqliteTable(
+  'clients',
+  {
+    id: text('id').primaryKey(),
+    workshopId: text('workshop_id')
+      .notNull()
+      .references(() => workshops.id),
+    type: text('type').notNull(),
+    /** A person's full name or an organization's name, trimmed. */
+    name: text('name').notNull(),
+    /** The name for search, duplicates and order, as `nameKey` (packages/domain) folds it. */
+    nameKey: text('name_key').notNull(),
+    /** The main phone, as typed. */
+    phone: text('phone'),
+    /** The phone's digits, as `phoneKey` writes them; null when it has none. */
+    phoneKey: text('phone_key'),
+    /** Other phones, messengers or a contact person, as free text. */
+    contacts: text('contacts'),
+    email: text('email'),
+    address: text('address'),
+    notes: text('notes'),
+    /** When it was archived; null while it is active. */
+    archivedAt: integer('archived_at'),
+    version: integer('version').notNull().default(1),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    unique('clients_workshop_id').on(table.workshopId, table.id),
+    check('clients_type', sql`type IN ('individual', 'organization')`),
+    check('clients_name', sql`name <> ''`),
+    index('clients_name_key').on(table.workshopId, table.nameKey, table.id),
+    index('clients_phone_key').on(table.workshopId, table.phoneKey),
+  ],
+);
+
+/**
+ * The clients' own vehicles (spec §9.3, docs/modules/vehicles.md); the workshop's vehicles for
+ * sale are another table, in R3. R1 never deletes one: archiving hides it. Which fields a vehicle
+ * needs is the use case's rule, since spec §19 Q15 is open: every descriptive column allows null.
+ */
+export const vehicles = sqliteTable(
+  'vehicles',
+  {
+    id: text('id').primaryKey(),
+    workshopId: text('workshop_id')
+      .notNull()
+      .references(() => workshops.id),
+    /** The current client. A work order keeps the client it was made for. */
+    clientId: text('client_id').notNull(),
+    /** A code of VEHICLE_CATEGORIES (packages/domain). No CHECK, so a release can add one. */
+    category: text('category').notNull(),
+    make: text('make'),
+    model: text('model'),
+    /** The make and model for search and order, as `titleKey` folds them. */
+    titleKey: text('title_key').notNull(),
+    year: integer('year'),
+    /** The VIN or frame number as typed, in capitals. */
+    vin: text('vin'),
+    /** The VIN for search, duplicates and scanning, as `vinKey` writes it. */
+    vinKey: text('vin_key'),
+    /** The registration number as typed, in capitals. */
+    registration: text('registration'),
+    /** The registration number for search, as `registrationKey` writes it. */
+    registrationKey: text('registration_key'),
+    /** Engine displacement, in cm³. */
+    engineCc: integer('engine_cc'),
+    color: text('color'),
+    /** The unit of the vehicle's odometer, which new mileage readings take. */
+    mileageUnit: text('mileage_unit').notNull().default('km'),
+    notes: text('notes'),
+    /** When it was archived; null while it is active. */
+    archivedAt: integer('archived_at'),
+    version: integer('version').notNull().default(1),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    unique('vehicles_workshop_id').on(table.workshopId, table.id),
+    foreignKey({
+      columns: [table.workshopId, table.clientId],
+      foreignColumns: [clients.workshopId, clients.id],
+    }),
+    check('vehicles_mileage_unit', sql`mileage_unit IN ('km', 'mi')`),
+    index('vehicles_client').on(table.workshopId, table.clientId),
+    index('vehicles_title_key').on(table.workshopId, table.titleKey, table.id),
+    index('vehicles_vin_key').on(table.workshopId, table.vinKey),
+    index('vehicles_registration_key').on(table.workshopId, table.registrationKey),
+  ],
+);
+
+/**
+ * Mileage and engine-hours readings (spec §6, §9.3): separate histories, each in the order
+ * (taken_on, created_at, id). Append-only: triggers refuse UPDATE and DELETE, so a wrong reading
+ * is followed by a correct one. `source_id` has no foreign key, as in audit_log, so that adding a
+ * source never rebuilds the table, which would drop its triggers.
+ */
+export const vehicleReadings = sqliteTable(
+  'vehicle_readings',
+  {
+    id: text('id').primaryKey(),
+    workshopId: text('workshop_id')
+      .notNull()
+      .references(() => workshops.id),
+    vehicleId: text('vehicle_id').notNull(),
+    /** mileage or engine_hours. */
+    type: text('type').notNull(),
+    /** Mileage in whole units of `unit`; engine hours in tenths of an hour. */
+    value: integer('value').notNull(),
+    /** km or mi for mileage, as the vehicle's odometer was at entry; h for engine hours. */
+    unit: text('unit').notNull(),
+    /** The date of the reading, YYYY-MM-DD, in the workshop's time zone. */
+    takenOn: text('taken_on').notNull(),
+    /** Where it came from: manual in R1; work orders and storage contracts add their own. */
+    sourceType: text('source_type').notNull(),
+    /** The document it came from, once there are such sources. */
+    sourceId: text('source_id'),
+    /** Why it breaks the order of its history; required then. */
+    reason: text('reason'),
+    /** The user who entered it. */
+    authorId: text('author_id').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workshopId, table.vehicleId],
+      foreignColumns: [vehicles.workshopId, vehicles.id],
+    }),
+    foreignKey({
+      columns: [table.workshopId, table.authorId],
+      foreignColumns: [users.workshopId, users.id],
+    }),
+    check(
+      'vehicle_readings_unit',
+      sql`(type = 'mileage' AND unit IN ('km', 'mi')) OR (type = 'engine_hours' AND unit = 'h')`,
+    ),
+    check('vehicle_readings_value', sql`value >= 0`),
+    check(
+      'vehicle_readings_taken_on',
+      sql`taken_on GLOB '[0-9][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]'`,
+    ),
+    index('vehicle_readings_history').on(
+      table.workshopId,
+      table.vehicleId,
+      table.type,
+      table.takenOn,
+      table.createdAt,
+    ),
+  ],
+);
