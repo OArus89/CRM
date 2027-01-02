@@ -143,6 +143,7 @@ New catalog codes in `packages/domain/src/permissions.ts`:
 - **Errors:**
   - A network error keeps what was typed, and says it can't tell whether the change was saved: «Нет связи с сервером: неизвестно, сохранилось ли. Нажмите «Сохранить» ещё раз, ничего не меняя, — копии не будет.» Sent again unchanged, the input is a retry (Rules → Retries), so nothing is saved twice (spec §15 case 11).
   - A conflict: «Карточку клиента уже изменили. Загрузите её заново и повторите правку.», with the button «Загрузить заново».
+  - A save that changes nothing still asks the server, sending the `version` alone (Rules → An edit that changes nothing). If the client changed meanwhile, even by the user's own save whose answer was lost, it gets the conflict; if the client was archived meanwhile, «Клиента перенесли в архив. Верните его из архива, чтобы изменить.» The form says saved only once the server confirms (spec §15 case 11).
 
 ## App
 
@@ -178,6 +179,7 @@ The phone shows as typed. The button dials the number it starts with, such as +7
 14. **Network error:** Given the server is unreachable when the form is saved, then the form keeps its input, never says it saved, and says it can't tell whether the change was saved (spec §15 case 11).
 15. **Another workshop:** Given a client of another workshop in the database, when a route names it in its path, then the answer is 404 `NOT_FOUND`, and it is never in a list or among duplicates (spec §15 case 2). A vehicle naming it in a body gets 422 `CLIENT_NOT_FOUND` ([vehicles](vehicles.md)).
 16. **The request log:** Given a search for a phone number, then the server's log records the request's path without the number.
+17. **A save without changes:** Given a client changed or archived since the edit form read it, even by the user's own save whose answer was lost, when the form is saved with nothing changed, then it sends the `version` alone, and shows the conflict or that the client is archived, never the card as saved (spec §15 case 11).
 
 ## Later
 
