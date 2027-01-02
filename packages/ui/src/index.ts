@@ -15,6 +15,7 @@ export {
   Input,
   Radio,
   Select,
+  Textarea,
   type FieldControl,
   type FieldProps,
 } from './components/field.tsx';

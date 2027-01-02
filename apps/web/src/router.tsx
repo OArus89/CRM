@@ -3,6 +3,9 @@ import type { QueryClient } from '@tanstack/react-query';
 import { createRootRouteWithContext, createRoute, createRouter } from '@tanstack/react-router';
 import { AuthGate } from './auth/auth-gate.tsx';
 import { BackupsPage } from './backups/backups-page.tsx';
+import { EditClientPage, NewClientPage } from './clients/client-form-pages.tsx';
+import { ClientPage } from './clients/client-page.tsx';
+import { ClientsPage, clientsSearch } from './clients/clients-page.tsx';
 import { DevicesPage } from './devices/devices-page.tsx';
 import { AboutPage } from './routes/about-page.tsx';
 import { NotFoundPage } from './routes/not-found-page.tsx';
@@ -35,7 +38,23 @@ const routeTree = rootRoute.addChildren([
   placeholderRoute('/', ru.app.sections.home),
   placeholderRoute('/work-orders', ru.app.sections.workOrders),
   placeholderRoute('/calendar', ru.app.sections.calendar),
-  placeholderRoute('/clients', ru.app.sections.clients),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/clients',
+    validateSearch: clientsSearch,
+    component: ClientsPage,
+  }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/clients/new', component: NewClientPage }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/clients/$clientId',
+    component: ClientPage,
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/clients/$clientId/edit',
+    component: EditClientPage,
+  }),
   placeholderRoute('/vehicles', ru.app.sections.vehicles),
   placeholderRoute('/inventory', ru.app.sections.inventory),
   placeholderRoute('/sales', ru.app.sections.sales),

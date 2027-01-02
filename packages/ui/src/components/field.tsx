@@ -8,6 +8,11 @@ export function Input({ className, type = 'text', ...props }: ComponentProps<'in
   return <input type={type} className={cn('h-11', CONTROL, className)} {...props} />;
 }
 
+/** Text of several lines, such as an address or notes. */
+export function Textarea({ className, rows = 3, ...props }: ComponentProps<'textarea'>) {
+  return <textarea rows={rows} className={cn('min-h-20 py-2', CONTROL, className)} {...props} />;
+}
+
 /** A choice from a list: the browser's own, which works with any keyboard and screen reader. */
 export function Select({ className, ...props }: ComponentProps<'select'>) {
   return <select className={cn('h-11', CONTROL, className)} {...props} />;
