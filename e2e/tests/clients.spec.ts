@@ -1,7 +1,7 @@
 import { ru } from '@motoservice/i18n';
-import type { Page, TestInfo } from '@playwright/test';
+import type { Page, Response, TestInfo } from '@playwright/test';
 import { expect, test } from '../fixtures.ts';
-import { heading, scrollsSideways } from '../helpers.ts';
+import { answerTo, heading, loseAnswers, scrollsSideways } from '../helpers.ts';
 
 // The clients screens (docs/modules/clients.md, Web) on the shared server, which both widths use
 // at once: every test names its clients apart, and finds them by that name.
@@ -54,7 +54,24 @@ async function addClient(page: Page, client: { name: string; phone?: string }): 
   return ((await response.json()) as { id: string }).id;
 }
 
+/** The client CLIENT_ID as the server has it. */
+async function clientOf(
+  page: Page,
+  clientId: string,
+): Promise<{ phone: string | null; version: number }> {
+  const response = await page.request.get(`/api/v1/clients/${clientId}`);
+  expect(response.status()).toBe(200);
+  return (await response.json()) as { phone: string | null; version: number };
+}
+
 const form = ru.app.clients.form;
+
+/** Saves the form that edits the client CLIENT_ID: the server's answer to the edit it sends. */
+async function saveEdit(page: Page, clientId: string): Promise<Response> {
+  const answered = answerTo(page, 'PATCH', `/api/v1/clients/${clientId}`);
+  await page.getByRole('button', { name: form.save }).click();
+  return answered;
+}
 
 async function openNewClientForm(page: Page) {
   await page.goto('/clients');
@@ -232,4 +249,98 @@ test('a save whose answer is lost keeps the input, says it may not have saved, a
   await page.getByRole('button', { name: form.save }).click();
   await expect(heading(page, name)).toBeVisible();
   expect(await clientsNamed(page, name)).toBe(1);
+});
+
+test('the old phone typed back after a lost answer gets the conflict, and never says saved', async ({
+  page,
+}, testInfo) => {
+  const name = uniqueName(testInfo, 'Typed back');
+  const before = written(uniquePhone());
+  const after = written(uniquePhone());
+  const id = await addClient(page, { name, phone: before });
+  await page.goto(`/clients/${id}/edit`);
+  await expect(page.getByLabel(form.phone)).toHaveValue(before);
+
+  // The server saves the new phone, and its answer is lost.
+  await page.getByLabel(form.phone).fill(after);
+  const card = (url: URL) => url.pathname === `/api/v1/clients/${id}`;
+  const answer = await loseAnswers(page, card, 'PATCH');
+  await page.getByRole('button', { name: form.save }).click();
+  await expect(page.getByLabel(form.phone)).not.toBeEditable();
+  answer();
+  await expect(page.getByText(form.unreachable)).toBeVisible();
+  await page.unroute(card);
+  expect(await clientOf(page, id)).toMatchObject({ phone: after, version: 2 });
+
+  // The old phone typed back is no change from the client the form read, but the server has moved
+  // on: the save still asks it, with the version alone, and gets the conflict.
+  await page.getByLabel(form.phone).fill(before);
+  const refused = await saveEdit(page, id);
+  expect(refused.status()).toBe(409);
+  expect(refused.request().postDataJSON()).toEqual({ version: 1 });
+  await expect(page.getByText(form.conflict)).toBeVisible();
+  await expect(heading(page, form.editHeading)).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe(`/clients/${id}/edit`);
+
+  // Read again, the form shows the phone the server has, and the old one can be saved anew.
+  await page.getByRole('button', { name: form.reload }).click();
+  await expect(page.getByLabel(form.phone)).toHaveValue(after);
+  await expect(page.getByText(form.conflict)).toBeHidden();
+  await page.getByLabel(form.phone).fill(before);
+  await page.getByRole('button', { name: form.save }).click();
+  await expect(heading(page, name)).toBeVisible();
+  await expect(page.getByRole('link', { name: before })).toBeVisible();
+});
+
+test('a save without changes still asks the server, and says saved only once it confirms', async ({
+  page,
+}, testInfo) => {
+  const name = uniqueName(testInfo, 'Unchanged');
+  const id = await addClient(page, { name });
+  const edit = `/clients/${id}/edit`;
+
+  // Nothing changed meanwhile: the server answers with the client as it is, and the card opens.
+  await page.goto(edit);
+  await expect(page.getByLabel(form.name)).toHaveValue(name);
+  const confirmed = await saveEdit(page, id);
+  expect(confirmed.status()).toBe(200);
+  expect(confirmed.request().postDataJSON()).toEqual({ version: 1 });
+  await expect(heading(page, name)).toBeVisible();
+
+  // Its answer lost, and the client changed elsewhere meanwhile: sent again, the save meets that
+  // change. It saved nothing of its own, so it never takes that change for its own.
+  await page.goto(edit);
+  await expect(page.getByLabel(form.name)).toHaveValue(name);
+  const card = (url: URL) => url.pathname === `/api/v1/clients/${id}`;
+  const answer = await loseAnswers(page, card, 'PATCH');
+  await page.getByRole('button', { name: form.save }).click();
+  await expect(page.getByLabel(form.name)).not.toBeEditable();
+  answer();
+  await expect(page.getByText(form.unreachable)).toBeVisible();
+  await page.unroute(card);
+  const elsewhere = await page.request.patch(`/api/v1/clients/${id}`, {
+    data: { version: 1, notes: 'Changed elsewhere' },
+  });
+  expect(elsewhere.status()).toBe(200);
+  const refused = await saveEdit(page, id);
+  expect(refused.status()).toBe(409);
+  expect(refused.request().postDataJSON()).toEqual({ version: 1 });
+  await expect(page.getByText(form.conflict)).toBeVisible();
+  await expect(heading(page, form.editHeading)).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe(edit);
+  await page.getByRole('button', { name: form.reload }).click();
+  await expect(page.getByLabel(form.notes)).toHaveValue('Changed elsewhere');
+
+  // Archived elsewhere while the form is open: the save is refused, and the form says why.
+  const archived = await page.request.post(`/api/v1/clients/${id}/archive`, {
+    data: { version: 2 },
+  });
+  expect(archived.status()).toBe(200);
+  const refusedArchived = await saveEdit(page, id);
+  expect(refusedArchived.status()).toBe(422);
+  expect(await refusedArchived.json()).toMatchObject({ error: { code: 'CLIENT_ARCHIVED' } });
+  expect(refusedArchived.request().postDataJSON()).toEqual({ version: 2 });
+  await expect(page.getByText(form.archived)).toBeVisible();
+  await expect(heading(page, form.editHeading)).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe(edit);
 });
