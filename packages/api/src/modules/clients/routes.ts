@@ -7,24 +7,59 @@ import {
   clientParams,
   createClientRequest,
   errorResponse,
+  IDEMPOTENCY_KEY_HEADER,
   idempotencyHeaders,
   updateClientRequest,
   versionRequest,
 } from '@motoservice/contracts';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { ApiContext } from '../../options.ts';
+import { callerOf } from '../../platform/access.ts';
 import { ApiError } from '../../platform/errors.ts';
+import {
+  archiveClient,
+  createClient,
+  findDuplicates,
+  getClient,
+  listClients,
+  restoreClient,
+  updateClient,
+  type Archiving,
+} from './clients.ts';
 
-/** What a route answers until its use case lands (#111). */
-function notYet(): never {
-  throw new ApiError('NOT_IMPLEMENTED', 501, 'Not implemented yet (#111)');
+function notFound(): ApiError {
+  return new ApiError('NOT_FOUND', 404, 'No such client');
+}
+
+function conflict(): ApiError {
+  return new ApiError('CONFLICT', 409, 'The client changed since it was read; read it again');
+}
+
+function possibleDuplicate(): ApiError {
+  return new ApiError(
+    'POSSIBLE_DUPLICATE',
+    409,
+    'Another client has the same name or phone: nothing was saved. Show the matches of POST /clients/duplicates, then send confirmDuplicate: true to save anyway',
+  );
+}
+
+/** The client an archive or a restore answers with, or why it can't. */
+function archivingAnswer(result: Archiving) {
+  switch (result.kind) {
+    case 'done':
+      return result.client;
+    case 'not-found':
+      throw notFound();
+    case 'conflict':
+      throw conflict();
+  }
 }
 
 /**
  * Clients (spec §9.2, docs/modules/clients.md): the list and search, the duplicate check, and
  * creating, editing, archiving and restoring a client.
  */
-export const clientsRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
+export const clientsRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clock }) => {
   app.route({
     method: 'GET',
     url: '/clients',
@@ -38,7 +73,7 @@ export const clientsRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       querystring: clientListQuery,
       response: { 200: clientPage, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request) => listClients(db, callerOf(request).workshopId, request.query),
   });
 
   app.route({
@@ -54,7 +89,9 @@ export const clientsRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       body: clientDuplicatesRequest,
       response: { 200: clientDuplicates, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request) => ({
+      matches: findDuplicates(db, callerOf(request).workshopId, request.body),
+    }),
   });
 
   app.route({
@@ -71,7 +108,18 @@ export const clientsRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       body: createClientRequest,
       response: { 201: client, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request, reply) => {
+      const result = createClient(
+        db,
+        callerOf(request),
+        request.headers[IDEMPOTENCY_KEY_HEADER],
+        request.body,
+        clock(),
+      );
+      if (result.kind === 'possible-duplicate') throw possibleDuplicate();
+      void reply.code(201);
+      return result.client;
+    },
   });
 
   app.route({
@@ -87,7 +135,11 @@ export const clientsRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       params: clientParams,
       response: { 200: client, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request) => {
+      const found = getClient(db, callerOf(request).workshopId, request.params.clientId);
+      if (found === undefined) throw notFound();
+      return found;
+    },
   });
 
   app.route({
@@ -104,7 +156,31 @@ export const clientsRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       body: updateClientRequest,
       response: { 200: client, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request) => {
+      const result = updateClient(
+        db,
+        callerOf(request),
+        request.params.clientId,
+        request.body,
+        clock(),
+      );
+      switch (result.kind) {
+        case 'updated':
+          return result.client;
+        case 'not-found':
+          throw notFound();
+        case 'archived':
+          throw new ApiError(
+            'CLIENT_ARCHIVED',
+            422,
+            'The client is archived: restore it before changing it',
+          );
+        case 'conflict':
+          throw conflict();
+        case 'possible-duplicate':
+          throw possibleDuplicate();
+      }
+    },
   });
 
   app.route({
@@ -121,7 +197,16 @@ export const clientsRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       body: versionRequest,
       response: { 200: client, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request) =>
+      archivingAnswer(
+        archiveClient(
+          db,
+          callerOf(request),
+          request.params.clientId,
+          request.body.version,
+          clock(),
+        ),
+      ),
   });
 
   app.route({
@@ -138,7 +223,16 @@ export const clientsRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       body: versionRequest,
       response: { 200: client, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request) =>
+      archivingAnswer(
+        restoreClient(
+          db,
+          callerOf(request),
+          request.params.clientId,
+          request.body.version,
+          clock(),
+        ),
+      ),
   });
 
   return Promise.resolve();

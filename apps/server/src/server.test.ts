@@ -319,6 +319,46 @@ describe('pairing codes', () => {
   });
 });
 
+describe('the request log', () => {
+  it("records a search's path, without the phone number it searched for", async () => {
+    const logDataDir = await mkdtemp(path.join(os.tmpdir(), 'motoservice-server-log-'));
+    const lines: string[] = [];
+    const logged = await startServer({
+      profile: profile(logDataDir),
+      database: migratedDatabase(),
+      serverVersion: '1.4.0-canary.7',
+      logger: {
+        stream: {
+          write: (line: string) => {
+            lines.push(line);
+          },
+        },
+      },
+    });
+    try {
+      const search = `/api/v1/clients?query=${encodeURIComponent('+7 926 123-45-67')}`;
+      const response = await get(
+        `https://127.0.0.1:${logged.httpsPort}${search}`,
+        logged.caCertificatePem,
+      );
+      // Unpaired, but logged all the same.
+      expect(response.status).toBe(401);
+    } finally {
+      await logged.close();
+      await rm(logDataDir, { recursive: true, force: true });
+    }
+
+    expect(lines.map((line) => JSON.parse(line) as unknown)).toContainEqual(
+      expect.objectContaining({
+        msg: 'incoming request',
+        req: expect.objectContaining({ method: 'GET', url: '/api/v1/clients' }) as unknown,
+      }),
+    );
+    const log = lines.join('');
+    for (const secret of ['query=', '%2B7', '123-45-67']) expect(log).not.toContain(secret);
+  });
+});
+
 describe('workshop CA on disk', () => {
   it('is kept across restarts', async () => {
     const before = server.caFingerprint;
