@@ -24,7 +24,8 @@ CREATE TABLE `work_order_approvals` (
 	FOREIGN KEY (`workshop_id`,`recorded_by`) REFERENCES `users`(`workshop_id`,`id`) ON UPDATE no action ON DELETE no action,
 	CONSTRAINT "work_order_approvals_estimate_version" CHECK(estimate_version >= 1),
 	CONSTRAINT "work_order_approvals_amount" CHECK(amount >= 0),
-	CONSTRAINT "work_order_approvals_decision" CHECK(decision IN ('approved', 'declined'))
+	CONSTRAINT "work_order_approvals_decision" CHECK(decision IN ('approved', 'declined')),
+	CONSTRAINT "work_order_approvals_items" CHECK(json_valid(items))
 ) STRICT;
 --> statement-breakpoint
 CREATE UNIQUE INDEX `work_order_approvals_estimate_version` ON `work_order_approvals` (`work_order_id`,`estimate_version`);--> statement-breakpoint
@@ -83,7 +84,7 @@ CREATE TABLE `work_order_items` (
 	CONSTRAINT "work_order_items_performer" CHECK(kind = 'labor' OR performer_id IS NULL),
 	CONSTRAINT "work_order_items_name" CHECK(name <> ''),
 	CONSTRAINT "work_order_items_quantity" CHECK(quantity BETWEEN 1 AND 1000000),
-	CONSTRAINT "work_order_items_price" CHECK(price >= 0),
+	CONSTRAINT "work_order_items_price" CHECK(price BETWEEN 0 AND 9999999999),
 	CONSTRAINT "work_order_items_discount" CHECK(discount_bp BETWEEN 0 AND 10000),
 	CONSTRAINT "work_order_items_amount" CHECK((price IS NULL) = (amount IS NULL) AND ifnull(amount, 0) >= 0)
 ) STRICT;
@@ -100,7 +101,8 @@ CREATE TABLE `work_order_status_history` (
 	`created_at` integer NOT NULL,
 	FOREIGN KEY (`workshop_id`) REFERENCES `workshops`(`id`) ON UPDATE no action ON DELETE no action,
 	FOREIGN KEY (`workshop_id`,`work_order_id`) REFERENCES `work_orders`(`workshop_id`,`id`) ON UPDATE no action ON DELETE no action,
-	FOREIGN KEY (`workshop_id`,`author_id`) REFERENCES `users`(`workshop_id`,`id`) ON UPDATE no action ON DELETE no action
+	FOREIGN KEY (`workshop_id`,`author_id`) REFERENCES `users`(`workshop_id`,`id`) ON UPDATE no action ON DELETE no action,
+	CONSTRAINT "work_order_status_history_reason" CHECK(new_status NOT IN ('on_hold', 'cancelled') OR (comment IS NOT NULL AND comment <> ''))
 ) STRICT;
 --> statement-breakpoint
 CREATE INDEX `work_order_status_history_order` ON `work_order_status_history` (`workshop_id`,`work_order_id`,`created_at`);--> statement-breakpoint

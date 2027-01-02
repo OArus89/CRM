@@ -673,7 +673,8 @@ export const workOrderItems = sqliteTable(
     check('work_order_items_performer', sql`kind = 'labor' OR performer_id IS NULL`),
     check('work_order_items_name', sql`name <> ''`),
     check('work_order_items_quantity', sql`quantity BETWEEN 1 AND 1000000`),
-    check('work_order_items_price', sql`price >= 0`),
+    // The cap of a price, the price list's, on which the safe totals rest (WO-010).
+    check('work_order_items_price', sql`price BETWEEN 0 AND 9999999999`),
     check('work_order_items_discount', sql`discount_bp BETWEEN 0 AND 10000`),
     // An amount exactly while there is a price, and never below 0.
     check(
@@ -752,6 +753,11 @@ export const workOrderStatusHistory = sqliteTable(
       columns: [table.workshopId, table.authorId],
       foreignColumns: [users.workshopId, users.id],
     }),
+    // Putting an order on hold and cancelling it need a reason (decision 8).
+    check(
+      'work_order_status_history_reason',
+      sql`new_status NOT IN ('on_hold', 'cancelled') OR (comment IS NOT NULL AND comment <> '')`,
+    ),
     index('work_order_status_history_order').on(
       table.workshopId,
       table.workOrderId,
@@ -800,6 +806,7 @@ export const workOrderApprovals = sqliteTable(
     check('work_order_approvals_estimate_version', sql`estimate_version >= 1`),
     check('work_order_approvals_amount', sql`amount >= 0`),
     check('work_order_approvals_decision', sql`decision IN ('approved', 'declined')`),
+    check('work_order_approvals_items', sql`json_valid(items)`),
   ],
 );
 

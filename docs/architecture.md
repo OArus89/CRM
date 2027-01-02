@@ -463,6 +463,7 @@ manifests-seen.json  when the newest manifest of each channel was signed; an old
 - Triggers that `RAISE(ABORT)`:
   - on UPDATE or DELETE of `audit_log` and `stock_movements`;
   - on DELETE of posted or closed documents and of posted payments.
+- `PRAGMA recursive_triggers=ON`: without it, the row that `INSERT OR REPLACE` deletes fires no DELETE trigger, so a REPLACE would rewrite what those triggers keep. Every trigger only raises, so none recurses.
 - Unique constraints:
   - document number per workshop;
   - SKU per workshop, when present;

@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "13e1c458-e889-499c-bdcc-c77543b87e7c",
+  "id": "96436c1f-8eb3-4e40-969d-36f8193dbd72",
   "prevId": "96eeae6f-9305-4999-8c4c-0cf40028f13a",
   "tables": {
     "audit_log": {
@@ -1884,6 +1884,10 @@
         "work_order_approvals_decision": {
           "name": "work_order_approvals_decision",
           "value": "decision IN ('approved', 'declined')"
+        },
+        "work_order_approvals_items": {
+          "name": "work_order_approvals_items",
+          "value": "json_valid(items)"
         }
       }
     },
@@ -2332,7 +2336,7 @@
         },
         "work_order_items_price": {
           "name": "work_order_items_price",
-          "value": "price >= 0"
+          "value": "price BETWEEN 0 AND 9999999999"
         },
         "work_order_items_discount": {
           "name": "work_order_items_discount",
@@ -2462,7 +2466,12 @@
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
-      "checkConstraints": {}
+      "checkConstraints": {
+        "work_order_status_history_reason": {
+          "name": "work_order_status_history_reason",
+          "value": "new_status NOT IN ('on_hold', 'cancelled') OR (comment IS NOT NULL AND comment <> '')"
+        }
+      }
     },
     "work_orders": {
       "name": "work_orders",

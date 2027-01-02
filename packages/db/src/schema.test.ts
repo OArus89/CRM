@@ -98,6 +98,22 @@ describe('the committed migrations', () => {
       { action: 'workshop.created' },
     ]);
   });
+
+  it('refuse INSERT OR REPLACE over an audit entry, since the row it deletes fires the DELETE trigger', () => {
+    const { db, workshopId } = migratedDatabase();
+    const write = db.prepare(
+      "INSERT OR REPLACE INTO audit_log (id, workshop_id, at, action, entity_type, entity_id) VALUES ('a1', ?, 1, ?, 'workshop', ?)",
+    );
+    write.run(workshopId, 'workshop.created', workshopId);
+
+    // Only with recursive_triggers on, which openDatabase sets: else the entry is rewritten.
+    expect(() => write.run(workshopId, 'forged', workshopId)).toThrow(
+      'audit_log is append-only: its entries are never removed',
+    );
+    expect(db.prepare('SELECT action FROM audit_log').all()).toEqual([
+      { action: 'workshop.created' },
+    ]);
+  });
 });
 
 describe('clients, vehicles and readings', () => {
@@ -189,6 +205,14 @@ describe('clients, vehicles and readings', () => {
     expect(() => db.prepare('DELETE FROM vehicle_readings').run()).toThrow(
       'vehicle_readings is append-only: readings are never removed',
     );
+    // INSERT OR REPLACE deletes the reading it replaces, which the DELETE trigger refuses.
+    expect(() =>
+      db
+        .prepare(
+          'INSERT OR REPLACE INTO vehicle_readings (id, workshop_id, vehicle_id, type, value, unit, taken_on, source_type, author_id, created_at) SELECT id, workshop_id, vehicle_id, type, 1, unit, taken_on, source_type, author_id, created_at FROM vehicle_readings',
+        )
+        .run(),
+    ).toThrow('vehicle_readings is append-only: readings are never removed');
     expect(db.prepare('SELECT value FROM vehicle_readings').all()).toEqual([{ value: 100 }]);
   });
 });
@@ -328,12 +352,15 @@ describe('work orders', () => {
   function withWorkOrders() {
     const { db, workshopId } = migratedDatabase();
     const other = '0194b3a0-0000-7000-8000-000000000002';
-    const insert = (table: string, row: Row) => {
+    const write = (verb: string, table: string, row: Row) => {
       const columns = Object.keys(row);
       db.prepare(
-        `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
+        `${verb} INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
       ).run(...Object.values(row));
     };
+    const insert = (table: string, row: Row) => write('INSERT', table, row);
+    /** INSERT OR REPLACE, which deletes the row it replaces, if any, before it inserts. */
+    const replace = (table: string, row: Row) => write('INSERT OR REPLACE', table, row);
     insert('workshops', {
       id: other,
       name: 'Other workshop',
@@ -469,6 +496,7 @@ describe('work orders', () => {
       workshopId,
       other,
       insert,
+      replace,
       update,
       addOrder,
       addItem,
@@ -665,7 +693,7 @@ describe('work orders', () => {
       addItem({ id: 'i3', kind: 'material', service_id: null, name: 'Oil filter', unit: 'piece' });
     });
 
-    it('keep the quantity to 0.001 to 1,000 units, the price to 0 or more and the discount to 0 to 100%', () => {
+    it('keep the quantity to 0.001 to 1,000 units, the price to 0 to 99,999,999.99 and the discount to 0 to 100%', () => {
       const { update, addOrder, addItem } = withWorkOrders();
       addOrder();
       addItem();
@@ -675,16 +703,19 @@ describe('work orders', () => {
           /CHECK constraint failed: work_order_items_quantity/,
         );
       }
-      expect(() => update('work_order_items', 'price = -1, amount = 0')).toThrow(
-        /CHECK constraint failed: work_order_items_price/,
-      );
+      // The cap, the price list's, keeps every total a safe integer (WO-010).
+      for (const price of [-1, 10_000_000_000]) {
+        expect(() => update('work_order_items', `price = ${price}, amount = 0`)).toThrow(
+          /CHECK constraint failed: work_order_items_price/,
+        );
+      }
       for (const discount of [-1, 10_001]) {
         expect(() => update('work_order_items', `discount_bp = ${discount}`)).toThrow(
           /CHECK constraint failed: work_order_items_discount/,
         );
       }
       update('work_order_items', 'quantity = 1, price = 0, amount = 0, discount_bp = 10000');
-      update('work_order_items', 'quantity = 1000000, discount_bp = 0');
+      update('work_order_items', 'quantity = 1000000, price = 9999999999, discount_bp = 0');
     });
 
     it('hold an amount, of 0 or more, exactly while the line has a price (decision 3)', () => {
@@ -825,6 +856,67 @@ describe('work orders', () => {
         `${table} is append-only: ${what} never removed`,
       );
     }
+  });
+
+  it('refuse INSERT OR REPLACE, which would reopen a closed order or rewrite an entry', () => {
+    const { db, update, replace, addOrder, addHistory, addApproval, addComment } = withWorkOrders();
+    addOrder();
+    addHistory();
+    addApproval();
+    addComment();
+    addOrder({ id: 'w2', number: 2, status: 'ready' });
+    update('work_orders', `${FINAL.closed} WHERE id = 'w2'`);
+    const rowOf = (table: string, id: string) =>
+      db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(id) as Row;
+
+    // REPLACE deletes the row it replaces, and the DELETE triggers refuse that: they see it only
+    // with recursive_triggers on, which openDatabase sets.
+    expect(() =>
+      replace('work_orders', { ...rowOf('work_orders', 'w2'), status: 'ready', closed_at: null }),
+    ).toThrow('work_orders are never deleted');
+    for (const [table, id, what] of [
+      ['work_order_status_history', 'h1', 'its entries are'],
+      ['work_order_approvals', 'a1', 'approvals are'],
+      ['work_order_comments', 'm1', 'comments are'],
+    ] as const) {
+      expect(() => replace(table, { ...rowOf(table, id), created_at: 1 })).toThrow(
+        `${table} is append-only: ${what} never removed`,
+      );
+    }
+    expect(db.prepare("SELECT status, closed_at FROM work_orders WHERE id = 'w2'").get()).toEqual({
+      status: 'closed',
+      closed_at: 2,
+    });
+  });
+
+  it('put an order on hold, or cancel it, only with a reason (decision 8)', () => {
+    const { addOrder, addHistory } = withWorkOrders();
+    addOrder();
+
+    for (const status of ['on_hold', 'cancelled']) {
+      for (const comment of [null, '']) {
+        expect(
+          () => addHistory({ id: `h-${status}`, new_status: status, comment }),
+          `${status}, ${String(comment)}`,
+        ).toThrow(/CHECK constraint failed: work_order_status_history_reason/);
+      }
+      addHistory({ id: `h-${status}`, old_status: 'accepted', new_status: status, comment: 'Why' });
+    }
+    // Any other move takes a comment, or none.
+    addHistory();
+    addHistory({ id: 'h2', old_status: 'quality_check', new_status: 'ready', comment: 'Washed' });
+  });
+
+  it("keep an approval's lines to valid JSON", () => {
+    const { addOrder, addApproval } = withWorkOrders();
+    addOrder();
+
+    for (const items of ['', 'lines', '[{"id": "i1"']) {
+      expect(() => addApproval({ items }), items).toThrow(
+        /CHECK constraint failed: work_order_approvals_items/,
+      );
+    }
+    addApproval({ items: '[{"id":"i1","kind":"labor","name":"Oil change","amount":150000}]' });
   });
 
   it('take comments on an order in any status, a closed one too', () => {

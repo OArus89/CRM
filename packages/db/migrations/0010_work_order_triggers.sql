@@ -5,8 +5,14 @@
 -- later one. Comments, which never change the order's row, still join a closed or cancelled order.
 -- The status history, the approvals and the comments are append-only.
 --
--- A later migration that rebuilds one of these tables drops its triggers, and the triggers on the
--- other tables name work_orders: schema.test.ts lists every trigger expected after all migrations.
+-- A later migration that rebuilds one of these tables drops its triggers: schema.test.ts lists
+-- every trigger expected after all migrations, and fails on a missing one. Rebuilding work_orders
+-- must first drop the seven triggers on work_order_items, work_order_assignments and
+-- work_order_approvals, which read work_orders, and create them again after, or its
+-- ALTER TABLE ... RENAME fails: since SQLite 3.26 that parses every trigger again, and these name
+-- the table the rebuild has just dropped. A backfill that updates closed or cancelled orders, or
+-- their lines, assignments or approvals, must drop the *_when_final triggers it hits and create
+-- them again after.
 CREATE TRIGGER `work_orders_no_delete` BEFORE DELETE ON `work_orders`
 BEGIN
 	SELECT RAISE(ABORT, 'work_orders are never deleted: an order no longer wanted is cancelled');
