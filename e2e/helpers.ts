@@ -21,6 +21,7 @@ export async function scan(page: Page, text: string): Promise<boolean[]> {
     const acted = Array.from(characters, (character) => {
       if (character === ':') return press(character, 'Semicolon', true);
       if (character === ' ') return press(character, 'Space', false);
+      if (character === '-') return press(character, 'Minus', false);
       if (/\d/.test(character)) return press(character, `Digit${character}`, false);
       return press(
         character,

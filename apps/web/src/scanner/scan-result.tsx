@@ -1,28 +1,62 @@
 import type { ScanResolveResponse } from '@motoservice/contracts';
 import { ru } from '@motoservice/i18n';
+import { buttonClasses } from '@motoservice/ui';
 import { useMutation, type UseMutationResult } from '@tanstack/react-query';
-import { ScanBarcode, X } from 'lucide-react';
-import { useState } from 'react';
+import { Link, useLocation, useNavigate, useRouter } from '@tanstack/react-router';
+import { Plus, ScanBarcode, X } from 'lucide-react';
+import { useId, useState } from 'react';
 import { ServerResponseError, ServerUnreachableError } from '../api/client.ts';
 import { resolveScan } from '../api/scan.ts';
+import { useSignedIn } from '../auth/signed-in.ts';
 
 type Resolution = UseMutationResult<ScanResolveResponse, Error, string>;
 
-/** The last code scanned on the page, and what the server says it refers to. */
+type ScanMatch = ScanResolveResponse['matches'][number];
+
+/** The kind of record a vehicle is in a scan's matches (packages/contracts, scan.ts). */
+const VEHICLE = 'vehicle';
+
+/** Pages whose input leaving them would drop: the forms that create and edit records. */
+const FORM_PAGE = /\/(?:new|edit)$/;
+
+function isFormPage(pathname: string): boolean {
+  return FORM_PAGE.test(pathname);
+}
+
+/**
+ * The last code scanned on the page, and what the server says it refers to. A code that names one
+ * vehicle, by its workshop label or its VIN, opens it (docs/modules/vehicles.md, Scanning), unless
+ * that would drop what the user is typing: on a form, or with a dialog open, the banner offers it.
+ */
 export function useScanResolution() {
+  const navigate = useNavigate();
+  const router = useRouter();
   const [code, setCode] = useState<string | null>(null);
   const resolution = useMutation({ mutationFn: resolveScan });
+  const dismiss = () => {
+    setCode(null);
+    resolution.reset();
+  };
   return {
     code,
     resolution,
     resolve: (scanned: string) => {
       setCode(scanned);
-      resolution.mutate(scanned);
+      // Only the latest scan's answer acts: an earlier one answered later opens nothing.
+      resolution.mutate(scanned, {
+        onSuccess: ({ matches }) => {
+          const [only, ...others] = matches;
+          if (only?.entity !== VEHICLE || others.length > 0) return;
+          const typing =
+            isFormPage(router.state.location.pathname) ||
+            document.querySelector('dialog[open]') !== null;
+          if (typing) return;
+          dismiss();
+          void navigate({ to: '/vehicles/$vehicleId', params: { vehicleId: only.id } });
+        },
+      });
     },
-    dismiss: () => {
-      setCode(null);
-      resolution.reset();
-    },
+    dismiss,
   };
 }
 
@@ -53,7 +87,7 @@ export function ScanResult({
           )}
         </p>
         <p className="font-mono break-all">{code}</p>
-        <Outcome resolution={resolution} />
+        <Outcome code={code} resolution={resolution} onDismiss={onDismiss} />
       </div>
       <button
         type="button"
@@ -67,7 +101,17 @@ export function ScanResult({
   );
 }
 
-function Outcome({ resolution }: { readonly resolution: Resolution }) {
+function Outcome({
+  code,
+  resolution,
+  onDismiss,
+}: {
+  readonly code: string;
+  readonly resolution: Resolution;
+  readonly onDismiss: () => void;
+}) {
+  const { session } = useSignedIn();
+  const onForm = useLocation({ select: (location) => isFormPage(location.pathname) });
   if (resolution.isError) {
     return <p className="text-destructive">{errorMessage(resolution.error)}</p>;
   }
@@ -75,14 +119,57 @@ function Outcome({ resolution }: { readonly resolution: Resolution }) {
     return <p className="text-muted-foreground">{ru.app.scan.searching}</p>;
   }
   if (resolution.data.matches.length === 0) {
-    return <p className="text-muted-foreground">{ru.app.scan.noMatches}</p>;
+    // A VIN no vehicle has may be a new one's (architecture §14). Not over a form, which leaving
+    // would drop what was typed: the new vehicle's too, which would open anew, empty.
+    const offer =
+      resolution.data.kind === 'vin' && session.permissions.includes('vehicles.create') && !onForm;
+    return (
+      <div className="space-y-2">
+        <p className="text-muted-foreground">{ru.app.scan.noMatches}</p>
+        {offer && (
+          <Link
+            to="/vehicles/new"
+            search={{ vin: code.trim() }}
+            onClick={onDismiss}
+            className={buttonClasses('outline')}
+          >
+            <Plus aria-hidden="true" />
+            {ru.app.scan.addVehicle}
+          </Link>
+        )}
+      </div>
+    );
   }
   return (
-    <ul className="list-inside list-disc">
+    <ul className="space-y-2">
       {resolution.data.matches.map((match) => (
-        <li key={`${match.entity}:${match.id}`}>{match.title}</li>
+        <li key={`${match.entity}:${match.id}`}>
+          <Match match={match} onOpen={onDismiss} />
+        </li>
       ))}
     </ul>
+  );
+}
+
+/** A match, with «Open» where the page has a card for it: a vehicle's. */
+function Match({ match, onOpen }: { readonly match: ScanMatch; readonly onOpen: () => void }) {
+  const titleId = useId();
+  if (match.entity !== VEHICLE) return <span className="break-words">{match.title}</span>;
+  return (
+    <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <span id={titleId} className="break-words">
+        {match.title}
+      </span>
+      <Link
+        to="/vehicles/$vehicleId"
+        params={{ vehicleId: match.id }}
+        aria-describedby={titleId}
+        onClick={onOpen}
+        className={buttonClasses('outline')}
+      >
+        {ru.app.scan.open}
+      </Link>
+    </span>
   );
 }
 
