@@ -20,6 +20,7 @@ import ru.motoservice.crm.account.AccountState
 import ru.motoservice.crm.account.DeviceSecrets
 import ru.motoservice.crm.account.KeystoreCipher
 import ru.motoservice.crm.account.PreferenceSlots
+import ru.motoservice.crm.account.VEHICLES_READ
 import ru.motoservice.crm.api.ApiException
 import ru.motoservice.crm.api.generated.Meta
 import ru.motoservice.crm.api.generated.ScanResolution
@@ -28,6 +29,7 @@ import ru.motoservice.crm.pairing.PairedServer
 import ru.motoservice.crm.pairing.PairedServerStore
 import ru.motoservice.crm.pairing.PairingCode
 import ru.motoservice.crm.scan.ScannedCode
+import ru.motoservice.crm.scan.vehicleToOpen
 import ru.motoservice.crm.server.PairingResult
 import ru.motoservice.crm.server.ServerConnection
 import ru.motoservice.crm.server.isCertificateRefusal
@@ -35,8 +37,11 @@ import ru.motoservice.crm.server.pair
 import ru.motoservice.crm.update.AppUpdates
 import ru.motoservice.crm.update.UpdateCheck
 import ru.motoservice.crm.update.updateCheck
+import ru.motoservice.crm.vehicles.VehicleCardState
+import ru.motoservice.crm.vehicles.seenWith
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicLong
 
 sealed interface Screen {
     /** A screen that opens with nothing passed to it: [AppViewModel.open] opens it. */
@@ -68,9 +73,39 @@ sealed interface Screen {
     /** The app's version and the licences of its libraries (#44). */
     data object About : Plain
 
+    /**
+     * What the scanned [code] resolved to. [request]: the token of the request the screen waits for,
+     * or answered; an answer to any other request is late, and changes nothing.
+     */
     data class ScanResult(
         val code: ScannedCode,
         val outcome: ScanOutcome,
+        val request: Long = 0,
+    ) : Screen {
+        /**
+         * What shows once the server resolved the code to [outcome]: a vehicle, when it is the only
+         * match, opens at once, its card waiting for the load [load]; otherwise the matches show, to
+         * choose from (docs/modules/vehicles.md, App).
+         */
+        fun resolved(
+            outcome: ScanOutcome,
+            load: Long,
+        ): Screen {
+            val vehicle = (outcome as? ScanOutcome.Resolved)?.resolution?.let(::vehicleToOpen)
+            return if (vehicle == null) copy(outcome = outcome) else VehicleCard(vehicle.id, load = load)
+        }
+    }
+
+    /**
+     * The card of the vehicle [vehicleId], read-only, as a scan opened it. [matches]: the scan's
+     * matches the person chose it among, which Back returns to. [load]: the token of the load the
+     * card waits for, or shows; an answer to any other load is late, and changes nothing.
+     */
+    data class VehicleCard(
+        val vehicleId: String,
+        val card: VehicleCardState = VehicleCardState.Loading,
+        val matches: ScanResult? = null,
+        val load: Long = 0,
     ) : Screen
 }
 
@@ -113,6 +148,9 @@ data class UiState(
     /** A message for the home screen, such as why pairing failed. */
     val notice: Notice? = null,
 ) {
+    /** What the user signed in may do, once the server has said: the codes of packages/domain/src/permissions.ts. */
+    val permissions: Set<String>? get() = (account as? AccountState.SignedIn)?.permissions
+
     /** What the server says about this app: a newer one, or one it requires. */
     val updateCheck: UpdateCheck
         get() = (status as? ServerStatus.Online)?.let { updateCheck(it.meta, BuildConfig.VERSION_CODE.toLong()) } ?: UpdateCheck.NONE
@@ -121,8 +159,9 @@ data class UiState(
 /**
  * The state once the phone's account is [account]. When the owner revoked the phone or the server
  * ended the session, Home shows and says so, whatever was open; scanning, which needs someone
- * signed in, ends with any session. An unpaired phone shows no server, and a signed-in one no longer
- * needs what Home said before.
+ * signed in, ends with any session, and so does what a scan opened, such as a vehicle's card with
+ * its client. A vehicle's card shows only what the user may still see. An unpaired phone shows no
+ * server, and a signed-in one no longer needs what Home said before.
  */
 fun UiState.withAccount(account: AccountState): UiState {
     val next =
@@ -132,13 +171,27 @@ fun UiState.withAccount(account: AccountState): UiState {
             is AccountState.SignedOut -> copy(account = account)
         }
     val notice = accountNotice(account)
-    val scanning = next.screen is Screen.CodeScanner || next.screen is Screen.ScanResult
+    val scanning = next.screen is Screen.CodeScanner || next.screen is Screen.ScanResult || next.screen is Screen.VehicleCard
     return when {
         notice != null -> next.copy(screen = Screen.Home, notice = notice)
         scanning && account !is AccountState.SignedIn -> next.copy(screen = Screen.Home)
-        else -> next
+        else -> next.copy(screen = next.screen.seenWith(next.permissions))
     }
 }
+
+/**
+ * This screen as a user with [permissions] may see it, once the server has said: a vehicle's card
+ * goes Home without vehicles.read, and shows no client without clients.read.
+ */
+private fun Screen.seenWith(permissions: Set<String>?): Screen =
+    when {
+        this !is Screen.VehicleCard || permissions == null -> this
+        VEHICLES_READ !in permissions -> Screen.Home
+        else -> copy(card = card.seenWith(permissions))
+    }
+
+/** Where Back leads from this screen: from a vehicle's card, to the matches it was chosen among, if it was; otherwise Home. */
+val Screen.backTo: Screen get() = (this as? Screen.VehicleCard)?.matches ?: Screen.Home
 
 /**
  * The app's one screen state (architecture §13: MVVM). Pairing, signing in and scanning results show
@@ -155,6 +208,7 @@ class AppViewModel(
         )
     private var connection: ServerConnection? = null
     private var pairing: Job? = null
+    private val scans = AtomicLong()
     private val mutableState = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = mutableState.asStateFlow()
 
@@ -170,6 +224,9 @@ class AppViewModel(
 
     /** Signing in and out. */
     val session = SessionControls(viewModelScope, account, connection = { connection })
+
+    /** The cards of scanned vehicles. */
+    val vehicles = VehicleCards(viewModelScope, account, connection = { connection }, mutableState)
 
     init {
         viewModelScope.launch {
@@ -200,6 +257,12 @@ class AppViewModel(
     fun goHome() {
         pairing?.cancel()
         mutableState.update { it.copy(screen = Screen.Home) }
+    }
+
+    /** Back, where [Screen.backTo] leads. */
+    fun back() {
+        val previous = mutableState.value.screen.backTo
+        if (previous == Screen.Home) goHome() else mutableState.update { it.copy(screen = previous) }
     }
 
     /** A QR code read on the pairing scanner: the phone checks the server it names, then asks for a name. */
@@ -260,7 +323,8 @@ class AppViewModel(
 
     fun onCode(code: ScannedCode) {
         val connection = connection ?: return goHome()
-        mutableState.update { it.copy(screen = Screen.ScanResult(code, ScanOutcome.Resolving)) }
+        val resolving = Screen.ScanResult(code, ScanOutcome.Resolving, request = scans.incrementAndGet())
+        mutableState.update { it.copy(screen = resolving) }
         viewModelScope.launch {
             val outcome =
                 try {
@@ -271,11 +335,7 @@ class AppViewModel(
                 } catch (ignored: IOException) {
                     ScanOutcome.Unreachable
                 }
-            // Only if the person still waits for this code.
-            mutableState.update { state ->
-                val screen = state.screen
-                if (screen is Screen.ScanResult && screen.code == code) state.copy(screen = screen.copy(outcome = outcome)) else state
-            }
+            vehicles.showResolved(resolving, outcome)
         }
     }
 

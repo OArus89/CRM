@@ -146,7 +146,11 @@ New catalog codes in `packages/domain/src/permissions.ts`:
 
 ## App
 
-In R1 the app reaches clients only through work orders. A work order carries its client's name and phone, which the app shows read-only with a button to call. Creating and editing clients stays in the browser in R1.
+In R1 the app shows clients read-only, in two places, with a button to call:
+- **Work orders:** a work order carries its client's name and phone.
+- **The vehicle card a scan opens:** the vehicle carries its client's name, and the card reads `GET /api/v1/clients/{clientId}` for the phone. Both need `clients.read`, which the app checks before it asks.
+
+The phone shows as typed. The button dials the number it starts with, such as +7 495 123-45-67 of «+7 495 123-45-67 доб. 12», and shows only when there is one. Creating and editing clients stays in the browser in R1.
 
 ## Acceptance criteria
 

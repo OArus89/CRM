@@ -90,6 +90,49 @@
     <string name="result_unreachable">Сервер недоступен, код не отправлен.</string>
     <string name="result_failed">Сервер не смог обработать код (%1$s).</string>
     <string name="result_scan_again">Сканировать ещё</string>
+    <string name="result_vehicle_not_found">Техника с таким VIN не найдена.</string>
+    <plurals name="result_vehicles">
+        <item quantity="one">Найдена %1$s единица техники. Выберите нужную.</item>
+        <item quantity="few">Найдено %1$s единицы техники. Выберите нужную.</item>
+        <item quantity="many">Найдено %1$s единиц техники. Выберите нужную.</item>
+        <item quantity="other">Найдено %1$s единицы техники. Выберите нужную.</item>
+    </plurals>
+
+    <!-- A vehicle's card, as a scan opens it (docs/modules/vehicles.md, App). Numbers come
+         formatted, and a no-break space keeps a unit beside its number. -->
+    <string name="vehicle_loading">Загружаем карточку техники…</string>
+    <string name="vehicle_forbidden">У вас нет прав на просмотр техники.</string>
+    <string name="vehicle_unreachable">Сервер недоступен, карточка техники не загружена.</string>
+    <string name="vehicle_failed">Сервер не смог загрузить карточку техники (%1$s).</string>
+    <string name="vehicle_retry">Повторить</string>
+    <string name="vehicle_title_year">%1$s, %2$s</string>
+    <string name="vehicle_archived">Техника в архиве</string>
+    <string name="vehicle_vin">VIN/номер рамы</string>
+    <string name="vehicle_registration">Госномер</string>
+    <string name="vehicle_mileage">Пробег</string>
+    <string name="vehicle_mileage_none_km">Нет показаний в км</string>
+    <string name="vehicle_mileage_none_mi">Нет показаний в милях</string>
+    <string name="vehicle_engine_hours">Моточасы</string>
+    <string name="vehicle_client">Клиент</string>
+    <string name="vehicle_phone">Телефон</string>
+    <string name="vehicle_call">Позвонить</string>
+    <string name="vehicle_no_dialer">На этом устройстве нет приложения для звонков.</string>
+    <string name="vehicle_value_missing" translatable="false">—</string>
+    <string name="reading_km">%1$s\u00A0км</string>
+    <plurals name="reading_miles">
+        <item quantity="one">%1$s\u00A0миля</item>
+        <item quantity="few">%1$s\u00A0мили</item>
+        <item quantity="many">%1$s\u00A0миль</item>
+        <item quantity="other">%1$s\u00A0мили</item>
+    </plurals>
+    <string name="reading_hours">%1$s\u00A0ч</string>
+    <string name="reading_in_unit">%1$s\u00A0%2$s</string>
+    <string name="reading_taken_on">%1$s, %2$s</string>
+    <string name="category_motorcycle">Мотоцикл</string>
+    <string name="category_scooter">Скутер/мопед</string>
+    <string name="category_atv">Квадроцикл</string>
+    <string name="category_snowmobile">Снегоход</string>
+    <string name="category_other">Другое</string>
 
     <string name="update_available">Доступно обновление: версия %1$s.</string>
     <string name="update_required">Сервер работает только с более новой версией приложения. Обновите его до версии %1$s, чтобы продолжить работу.</string>
