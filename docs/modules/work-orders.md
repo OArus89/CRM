@@ -1,0 +1,463 @@
+# Work orders
+
+The feature spec for spec §9.4 ([spec/modules/work-orders.md](../spec/modules/work-orders.md)) in release R1, with what work orders carry of §9.5 price list, §9.6 maintenance and §9.7 tuning and tire service. Agent-workflow §3 says what a feature spec covers; the owner may revise any choice here, and the PR that changes one updates this file.
+
+Where the spec leaves a choice open, the rule here is the recommended default, marked "(decision N)". [Decisions for the owner](#decisions-for-the-owner) lists them with their options.
+
+Work orders build on [clients](clients.md), [vehicles](vehicles.md) and the price list, [services](services.md), specified alongside. Payments, the next module, and photos and documents (spec §9.14) come later in R1; this file says where they connect.
+
+## Scope
+
+| ID | Requirement | Priority | In R1 |
+|---|---|---|---|
+| WO-001 | A number unique within the workshop | P0 | Yes |
+| WO-002 | Link to the client and the client's vehicle | P0 | Yes |
+| WO-003 | Server-side check of the client/vehicle link | P0 | Yes, in `create_work_order` |
+| WO-004 | Type, status, intake date and planned due date | P0 | Yes |
+| WO-005 | Complaint, diagnostics and result | P0 | Yes, as text |
+| WO-006 | Labor lines with quantity and price | P0 | Yes: labor lines, and material lines without stock (decision 4) |
+| WO-007 | Responsible person and performers | P0 | Yes |
+| WO-008 | History of statuses and changes | P0 | Yes: the status history, and a change log from `audit_log` |
+| WO-009 | Estimate versioning and recording of the approval | P1 | Yes: `approve_estimate` is a spec §11 operation, and CLAUDE.md keeps the approved estimate apart from the actual total |
+| WO-010 | Actual total separate from the estimate | P0 | Yes |
+| WO-011 | Intake photos and attachments | P1 | With photos and documents (spec §9.14), later in R1 |
+| WO-012 | Work order PDF/printing | P1 | Yes: print views, and «Сохранить как PDF» (architecture §17) |
+| WO-013 | Quality check before handover | P1 | Yes: a required step before `ready` (decision 6) |
+| WO-014 | Service history after closing | P0 | Yes, on the vehicle's and the client's cards (VEH-007, CLI-004) |
+
+Also in R1: price-list lines with snapshots, quantity, price, discount and comment (spec §9.5); the maintenance history built from closed work orders (§9.6, P0); tuning and tire service as basic types (§9.7, P0). Their specialized fields are P1, under Later.
+
+## Data
+
+Every table is STRICT, with `workshop_id` and composite foreign keys on `(workshop_id, …)`, as in [clients](clients.md). Times are server epoch milliseconds. Money is INTEGER kopecks, quantities INTEGER thousandths, discounts INTEGER basis points.
+
+### `work_orders`
+
+R1 never deletes a work order. A draft no longer wanted is cancelled, so numbers leave no gaps.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | TEXT | `newId()` |
+| `workshop_id` | TEXT | FK to `workshops`. `UNIQUE (workshop_id, id)` |
+| `number` | INTEGER, not null | from `document_counters`. `UNIQUE (workshop_id, number)` (WO-001) |
+| `type` | TEXT, not null | a code of `WORK_ORDER_TYPES` in `packages/domain`: `repair`, `maintenance`, `tuning`, `tire_service`, `diagnostics` or `other`. No CHECK, as for vehicle categories: a type added later rebuilds no table |
+| `status` | TEXT, not null | one of the eleven statuses (CHECK) |
+| `held_from` | TEXT | the status an order on hold returns to: set exactly while `status` is `on_hold` (CHECK) |
+| `client_id` | TEXT, not null | FK `(workshop_id, client_id)` to `clients`. Fixed at creation (see Rules) |
+| `vehicle_id` | TEXT, not null | FK `(workshop_id, vehicle_id)` to `vehicles`. Fixed at creation |
+| `complaint` | TEXT | the complaint, or the task; at most 2,000 characters |
+| `condition` | TEXT | the condition at intake: damage, remarks, what was left with the vehicle; at most 2,000 |
+| `diagnostics` | TEXT | the findings; at most 4,000 |
+| `result` | TEXT | what was done, and the outcome; at most 4,000 |
+| `recommendations` | TEXT | declined work and the next service (spec §3.2); at most 2,000 |
+| `due_on` | TEXT | the planned due date, `YYYY-MM-DD` |
+| `total` | INTEGER, not null | the actual total (WO-010): the sum of the lines' amounts, which the server keeps up to date; frozen at closing |
+| `currency` | TEXT, not null | the workshop's currency at creation (architecture §9) |
+| `accepted_at` | INTEGER | the intake: when the order first became `accepted` |
+| `closed_at` | INTEGER | when it was closed, which is the handover |
+| `cancelled_at` | INTEGER | |
+| `created_by` | TEXT, not null | FK to `users` |
+| `version` | INTEGER | optimistic concurrency: every change to the order, its lines or its assignments raises it |
+| `created_at`, `updated_at` | INTEGER | |
+
+Indexes: `(workshop_id, status, number)`, `(workshop_id, client_id, number)` and `(workshop_id, vehicle_id, number)`.
+
+### `work_order_items`
+
+Labor and material lines (spec §9.5). A line of an open order can be changed and removed. Lines are listed in the order they were added, labor first.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id`, `workshop_id` | TEXT | as above |
+| `work_order_id` | TEXT, not null | FK to `work_orders` |
+| `kind` | TEXT, not null | `labor`, or `material`: a part, material or consumable (CHECK; decision 4) |
+| `service_id` | TEXT | the price-list service a labor line came from: FK to `services`. Null for a free-text line, and for every material line (CHECK) |
+| `name` | TEXT, not null | the service's name as it was (the snapshot), or the name typed; 1–200 characters |
+| `unit` | TEXT, not null | a code of `ITEM_UNITS`: the services' `service`, `hour`, `piece` and `set`, and `liter` for materials. No CHECK |
+| `quantity` | INTEGER, not null | thousandths, so 1.5 h is 1500; from 1 to 10,000,000 (10,000 units) |
+| `price` | INTEGER, not null | kopecks per unit: the service's price as it was, or the price typed; from 0 to 1,000,000,000 (10,000,000.00 ₽) |
+| `discount_bp` | INTEGER, not null | the discount in basis points, 0 to 10,000 (7.5% is 750); 0 by default |
+| `amount` | INTEGER, not null | the line's amount, which the server computes (see Rules) |
+| `comment` | TEXT | at most 1,000 characters |
+| `performer_id` | TEXT | who did the work: FK to `users`. Labor lines only (CHECK) |
+| `created_at`, `updated_at` | INTEGER | |
+
+Index: `(workshop_id, work_order_id)`.
+
+### `work_order_assignments`
+
+| Column | Type | Notes |
+|---|---|---|
+| `workshop_id` | TEXT | |
+| `work_order_id` | TEXT, not null | FK to `work_orders` |
+| `user_id` | TEXT, not null | FK to `users` |
+| `type` | TEXT, not null | `responsible` or `performer` (CHECK): the spec's assignment type |
+| `assigned_by` | TEXT, not null | FK to `users` |
+| `assigned_at` | INTEGER, not null | |
+
+The primary key is `(work_order_id, user_id, type)`; a partial unique index allows one `responsible` per order, and `(workshop_id, user_id)` serves «Мои заказы». Removing an assignment deletes its row; the audit log keeps who made the change, and when.
+
+### `work_order_status_history`
+
+Append-only: triggers refuse UPDATE and DELETE.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id`, `workshop_id` | TEXT | |
+| `work_order_id` | TEXT, not null | FK to `work_orders` |
+| `old_status` | TEXT | null for the status the order was created with |
+| `new_status` | TEXT, not null | |
+| `comment` | TEXT | the reason, required for `on_hold` and `cancelled`; at most 500 characters |
+| `author_id` | TEXT, not null | FK to `users` |
+| `created_at` | INTEGER, not null | |
+
+Index: `(workshop_id, work_order_id, created_at)`.
+
+### `work_order_approvals`
+
+The estimates the client decided on, one version each (WO-009). Append-only.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id`, `workshop_id` | TEXT | |
+| `work_order_id` | TEXT, not null | FK to `work_orders` |
+| `estimate_version` | INTEGER, not null | 1, 2, … per order: `UNIQUE (work_order_id, estimate_version)`. Not `version`, which elsewhere names a row's concurrency version |
+| `amount` | INTEGER, not null | the estimate: the order's total when the decision was recorded |
+| `items` | TEXT, not null | the lines as they were, as JSON: each line's id, kind, name, unit, quantity, price, discount and amount |
+| `decision` | TEXT, not null | `approved` or `declined` (CHECK) |
+| `method` | TEXT, not null | `in_person`, `phone` or `messenger`. No CHECK, so a signature can join them (decision 10) |
+| `comment` | TEXT | such as who agreed by phone; at most 500 characters |
+| `recorded_by` | TEXT, not null | FK to `users` |
+| `created_at` | INTEGER, not null | the date of the decision, as the server recorded it |
+
+### Comments, counters and triggers
+
+- **`work_order_comments`,** append-only: `id`, `workshop_id`, `work_order_id` (FK), `author_id` (FK to `users`), `text` (1–2,000 characters) and `created_at`.
+- **`document_counters`,** the per-workshop counters of document numbers (architecture §9): `workshop_id`, `document_type` (`work_order`; sales and storage contracts add their own) and `last_number`, with the primary key `(workshop_id, document_type)`.
+- **Triggers,** in a custom migration:
+  - `work_orders`: refuse DELETE, and refuse UPDATE of a row that is `closed` or `cancelled` (decision 7);
+  - `work_order_items` and `work_order_assignments`: refuse INSERT, UPDATE and DELETE while the order is `closed` or `cancelled`;
+  - `work_order_status_history`, `work_order_approvals` and `work_order_comments`: refuse UPDATE and DELETE.
+- **Readings:** `vehicle_readings.source_type` gains `work_order`, with the order's id as `source_id`, as [vehicles](vehicles.md) planned. The column has no CHECK, so only `READING_SOURCES` in `packages/domain` changes.
+
+## Rules
+
+### Numbers and types (WO-001, WO-004)
+
+- `create_work_order` takes the next number from `document_counters` in its own transaction, so a refused create takes none. Numbers start at 1 and show as «№ 125» (decision 1). A number is never reused: nothing is deleted, and a cancelled order keeps its number.
+- **Types:** the six of spec §9.4, named «Ремонт», «ТО», «Тюнинг», «Шиномонтаж», «Диагностика» and «Прочая услуга». A client shows a type it doesn't know as «Прочая услуга».
+- In R1 a type labels the order, for filters, the history and the print views. The web names the complaint by type: «Жалоба» for repair and diagnostics, «Желаемый результат» for tuning (spec §3.6), «Что нужно сделать» for the rest.
+- **Specialized parts** are P1, under Later: tire service per wheel and axle with the tire size and type, tuning's configuration and installed components, maintenance templates and intervals (spec §9.6, §9.7). Until then a line's name or comment carries the wheel and the size: «Замена покрышки, заднее колесо, 160/60 R17».
+
+### Intake: `create_work_order` (WO-002, WO-003)
+
+- **Required:** the client, the vehicle and the type. Spec §19 Q15 leaves open which fields intake needs for each kind of vehicle (architecture O12). So, as for vehicles, the use case holds the rule, and requiring more later needs no migration.
+- **Status:** a new order is `accepted` when the vehicle is here, which sets `accepted_at`, or a `draft` to finish later.
+- **The client–vehicle check (WO-003, spec §15 case 3),** in the transaction that creates the order:
+  - an unknown client is 422 `CLIENT_NOT_FOUND`, and an archived one 422 `CLIENT_ARCHIVED`;
+  - an unknown vehicle is 422 `VEHICLE_NOT_FOUND`, and an archived one 422 `VEHICLE_ARCHIVED`;
+  - a vehicle whose current client is someone else is 422 `VEHICLE_NOT_OF_CLIENT`.
+  - It holds at insert time, not through a foreign key: when the vehicle changes hands, its orders keep their client (architecture §9).
+- **Client and vehicle are fixed:** a wrong one is fixed by cancelling the order, with a reason, and creating another. Readings entered with the order stay in its vehicle's history, which is append-only.
+- **Readings at intake (spec §5 A):** the create may carry a mileage reading, an engine-hours reading, or both, dated today in the workshop's timezone, with the order as their source. They follow [vehicles](vehicles.md): they need `readings.create`, and one out of order needs `readings.lower` and a reason; otherwise nothing is saved (403 `FORBIDDEN`, 422 `REASON_REQUIRED`). Later readings come from the card (see API).
+- **Also at creation:** the complaint, the condition, the due date, and the assignees, which need `work_orders.assign` too.
+
+### Edits
+
+- An edit changes the type, the complaint, the condition, the diagnostics, the result, the recommendations and the due date of an open order, with its `version`. One that changes nothing answers with the order as it is, as for clients.
+- A closed order answers 422 `WORK_ORDER_CLOSED`, and a cancelled one 422 `WORK_ORDER_CANCELLED`, here and for every change below but comments and photos.
+- An open order keeps working after its client or vehicle is archived: archiving only stops new orders (spec §15 case 6).
+
+### Statuses: `change_work_order_status` (WO-004, WO-008)
+
+The statuses show as «Черновик», «Принят», «Диагностика», «Ожидает согласования», «Ожидает запчастей», «В работе», «Контроль качества», «Готов к выдаче», «Закрыт», «Приостановлен» and «Отменён».
+
+The work stages are `accepted`, `diagnostics`, `awaiting_approval`, `awaiting_parts` and `in_progress`. An order skips the stages it doesn't need: maintenance often goes from `accepted` to `in_progress`.
+
+| From | To |
+|---|---|
+| `draft` | `accepted` |
+| a work stage | any other work stage; `quality_check` |
+| `quality_check` | `ready`; a work stage, when the check fails |
+| `ready` | `closed`, by closing; a work stage, when the client finds something at handover |
+| a work stage, `quality_check` or `ready` | `on_hold`, with a reason |
+| `on_hold` | the status it was put on hold from; a work stage |
+| any status but `closed` and `cancelled` | `cancelled`, by cancelling, with a reason |
+
+- **The rules** live in `packages/domain` (architecture §9). Any other move is 422 `TRANSITION_NOT_ALLOWED`, and changes nothing.
+- **The quality check (WO-013):** `ready` is reached only through `quality_check` (decision 6), whose history entry records who passed it.
+- **Approval:** no status needs an approved estimate (decision 2).
+- **Each change** writes a `work_order_status_history` entry, with the old and new status, the author, the time and the comment, in the transaction that changes the status.
+- **On hold:** `held_from` keeps the status, and «Возобновить» goes back to it.
+- **`nextStatuses`:** the card lists the statuses this caller may move the order to now, closing and cancelling included, by the rules and their permissions. So the app needs no copy of the rules.
+- **Retries:** moving an order to the status it already has answers with the order as it is, whatever its version, as archiving a client does. Otherwise the `version` must match: 409 `CONFLICT`.
+- **Cancelling** needs `work_orders.cancel` (decision 8) and a reason, and sets `cancelled_at`. A cancelled order keeps its number, lines and history, leaves the open list, and is no part of the service history. Once payments exist, that module decides what an order with payments needs first.
+
+### Lines (WO-006, spec §9.5)
+
+- **Labor from the price list:** naming an active service copies its name, unit and price into the line, so a later change to the price list never changes the line. An unknown service is 422 `SERVICE_NOT_FOUND`, and an archived one 422 `SERVICE_ARCHIVED`.
+- **Free-text labor:** a name, unit and price of its own, for work the price list lacks (spec §5 B: operations "from a template or manually").
+- **Materials:** in R1 a part, material or consumable is a free-text line, with no product and no effect on stock (decision 4). Products, stock and the write-off to a work order (INV-004) come in R2, which decides how lines link to products; R1's lines stay as they are.
+- **Amounts,** in `packages/domain`, with one rounding per line (architecture §9):
+  - A line's amount is price × quantity / 1000 × (10,000 − discount) / 10,000, computed exactly (in BigInt, since the product outgrows safe integers) and rounded once, half up, to the kopeck. Its undiscounted amount is price × quantity / 1000, rounded the same way, and its discount is the difference. So 333.33 ₽ × 1 with 10% off is 29,999.7 kopecks, rounded to 300.00 ₽, with a discount of 33.33 ₽.
+  - The order's total is the sum of its lines' amounts, with no rounding of its own. The card also sums the undiscounted amounts and the discounts.
+  - Clients never send an amount or a total: no request schema has one.
+- **Prices and discounts (decision 3):** `work_orders.edit` adds, changes and removes lines. A caller without `work_orders.prices` as well:
+  - adds a price-list line at the list's price only: another price is 403 `FORBIDDEN`;
+  - gives no discount, and changes no price once a line exists;
+  - sets the price of a free-text line they add.
+- **Performers:** a labor line's performer must be assigned to the order: 422 `PERFORMER_NOT_ASSIGNED`. Unassigning someone later leaves their lines naming them.
+- **Limits:** at most 300 lines per order: 422 `TOO_MANY_ITEMS`. With the limits on price and quantity, every total stays within `Money`'s safe integers.
+- **Each line change** raises the order's `version`, recomputes its `total` and writes an audit entry, in one transaction. Lines have no done flags in R1.
+
+### Estimates: `approve_estimate` (WO-009, WO-010)
+
+Three amounts, stored apart (spec §6, CLAUDE.md):
+- **the proposed estimate:** the order's lines and total while the client decides, and the amount of each version recorded;
+- **the approved estimate:** the newest version in `work_order_approvals` whose decision is `approved`;
+- **the actual total:** `work_orders.total`, frozen at closing.
+
+- **Recording a decision** carries the order's `version`, so that the client decides on the lines the user saw, and an `Idempotency-Key`. It records the next version, with the total, the lines, the decision (`approved` or `declined`), the method, a comment, the author and the time. It works in any open status; an order without lines is 422 `ESTIMATE_EMPTY`.
+- **No status changes with it:** the user moves the order on as the client decided.
+- **Methods:** «Лично», «По телефону» or «В мессенджере». R1 captures no signature (spec §19 Q10; decision 10).
+- **Lines after approval** count in the actual total. The card marks «не согласовано» on each line missing from the newest approved version, or whose amount changed since, and shows the difference: «Сверх согласованного: +1 500,00 ₽». A new approval covers them as the next version; earlier versions never change.
+- **A declined estimate** leaves the order as it is: the user removes the lines the client declined, or cancels the order.
+
+### Assignments (WO-007)
+
+- **Who:** one responsible person, and up to 10 performers. One user can be both.
+- **Who can be assigned:** an active user who holds `work_orders.read`, so that they see the order: 422 `ASSIGNEE_NOT_ALLOWED` otherwise.
+- **Setting them:** one request replaces the responsible person and the performers, with the order's `version`. One that changes nothing answers with the order as it is, whatever its version, so a retry after a lost answer is safe.
+- **My orders:** the open orders a user is assigned to, as responsible person or performer: «Мои заказы» in the app, and a filter on the web.
+- **Required to close:** the responsible person (spec §17: a work order has one). Until one is assigned, the list shows «Не назначен».
+- **Audit:** each change records the users' ids, the author and the time (spec §6).
+
+### Comments and photos
+
+- **Comments:** text from a user with `work_orders.comment`, with an `Idempotency-Key`, so that the app's upload queue can retry; never changed or removed.
+- **Photos (WO-011)** come with photos and documents (spec §9.14), in its own feature spec later in R1: `attachments` of entity type `work_order`, of kinds such as intake, damage, before and after. Seeing an order shows its files, and attaching one needs `work_orders.comment`. Files are served only through `GET /api/v1/files/{id}` after those checks (spec §15 case 10), and the app uploads them through its queue. Until then the card has no photos.
+- **In any status:** comments and photos annotate an order and aren't part of the document, so a closed or cancelled order takes them too.
+
+### Closing: `close_work_order`
+
+- **From `ready` only** (otherwise 422 `TRANSITION_NOT_ALLOWED`), with the order's `version` and an `Idempotency-Key`.
+- **Required:** a responsible person: 422 `RESPONSIBLE_REQUIRED`. Spec §19 Q15 may add more.
+- **Effects,** in one transaction: `closed`, `closed_at`, the total frozen, a status history entry and an audit entry. The database then refuses any change to the order, its lines and its assignments.
+- **Closing isn't payment** (spec §9.4): it records none. Once payments exist, the card shows what was paid and the debt, from `register_payment`'s payments.
+- **Reopening:** none (decision 7). Rework is a new order; money is corrected by a refund, with payments.
+
+### Service history (WO-014, VEH-007, CLI-004)
+
+- **The vehicle's card,** «История обслуживания»: the vehicle's closed orders, whoever their client, since each vehicle has one digital history (spec §1). Newest first, with the closing date, number, type, the readings entered with the order, and the total.
+- **The client's card,** «Заказ-наряды»: the client's orders in every status.
+- Only closed orders are history (spec §3.2), never a draft or a cancelled order. Both cards read the list route with filters, within the caller's scope (decision 5).
+
+### Concurrency, retries and audit
+
+- **Versions:** every change to an order carries the `version` it read, and a mismatch answers 409 `CONFLICT` and changes nothing. Comments and approvals don't raise it.
+- **Keys:** creating an order, adding a line, recording a decision, closing and commenting take an `Idempotency-Key`, through `postOnce`, with the spec §11 names where there is one. `operations` keeps only the new record's id, and a retry answers with the record as it is now (architecture §11). The web keeps one key until the server confirms, as for clients.
+- **Transactions:** each mutation is one synchronous transaction.
+- **Audit:** every change writes an entry under the order (`entity_type` `work_order`, its id), in its transaction, with the author and the time: `work_order.created`, `.updated`, `.item_added`, `.item_changed`, `.item_removed`, `.assignments_changed`, `.status_changed`, `.estimate_recorded`, `.closed`, `.cancelled` and `.comment_added`.
+  - **With their values:** the type, the status, the client's and the vehicle's ids, the due date and the total; a line's kind, service, name, unit, quantity, price, discount, amount and performer; the assignees' ids; an estimate's version, decision, method and amount.
+  - **By name only,** as `[null, null]`, since they can hold personal data: the complaint, the condition, the diagnostics, the result, the recommendations, line comments, reasons, and the text of comments and approvals.
+
+## Permissions
+
+New catalog codes in `packages/domain/src/permissions.ts`:
+
+| Code | Lets the user |
+|---|---|
+| `work_orders.read` | see the work orders they are assigned to: the list, the card, the comments and the print views; and the closed orders of a vehicle with an open order assigned to them (decision 5). Every route that reads a work order requires it |
+| `work_orders.read_all` | see every work order. It widens `work_orders.read`, which a set needs as well |
+| `work_orders.create` | create a work order |
+| `work_orders.edit` | change an open order's fields, and add, change and remove its lines |
+| `work_orders.prices` | add a price-list line at another price, change a line's price, and give discounts (decision 3) |
+| `work_orders.assign` | set the responsible person and the performers |
+| `work_orders.status` | move an open order between statuses, on hold and back |
+| `work_orders.approve` | record the client's decision on an estimate |
+| `work_orders.close` | close a work order |
+| `work_orders.cancel` | cancel a work order (decision 8) |
+| `work_orders.comment` | add comments, and photos with the files module |
+| `audit.read` | see the audit log: here, a work order's change log. Spec §12 keeps audit under its own permission, and spec §2 gives it to the owner alone |
+
+| Preset | Codes |
+|---|---|
+| Owner | all |
+| Receptionist | every `work_orders.*` code |
+| Mechanic | `work_orders.read`, `work_orders.edit`, `work_orders.status`, `work_orders.comment` (decisions 3 and 5) |
+| Seller/storekeeper | none in R1. R2 decides what parts sales and the write-off to a work order need |
+| Finance | `work_orders.read`, `work_orders.read_all`: which orders were charged what |
+
+**Money on a work order (spec §15 case 1):**
+- **Prices and totals** are what the client is charged: the receptionist quotes them, and spec §9.15 gates only unpaid amounts. Whoever sees an order sees them.
+- **Finance fields** are the paid amount, the debt and the payments. The payments module adds them to the card and the list, and removes them from responses for a caller without its read permission.
+- **Cost fields:** none in R1. R2's lines from stock bring a cost, under a cost permission.
+
+## API
+
+| Route | Requires | Does |
+|---|---|---|
+| `GET /api/v1/work-orders` | `work_orders.read` | The list: see below |
+| `POST /api/v1/work-orders` | `work_orders.create`; `work_orders.assign` to name assignees; `readings.create` for readings | `create_work_order`. Requires an `Idempotency-Key` |
+| `GET /api/v1/work-orders/assignees` | `work_orders.read` | The users who can be assigned, in name order: `{ users: [{ id, name }] }` |
+| `GET /api/v1/work-orders/{workOrderId}` | `work_orders.read` | The card: see below |
+| `PATCH /api/v1/work-orders/{workOrderId}` | `work_orders.edit` | Changes the fields sent, with `version`. An empty string or null clears a text field |
+| `POST /api/v1/work-orders/{workOrderId}/items` | `work_orders.edit`, and `work_orders.prices` for another price or a discount | Adds a line: its `kind`, a `serviceId` or a `name`, `unit` and `price`, the `quantity`, and an optional `discountBp`, `comment` and `performerId`, with the order's `version`. Requires an `Idempotency-Key` |
+| `PATCH /api/v1/work-orders/{workOrderId}/items/{itemId}` | `work_orders.edit`, and `work_orders.prices` to change a price or a discount | Changes a line, with the order's `version`. Its kind and service never change |
+| `DELETE /api/v1/work-orders/{workOrderId}/items/{itemId}` | `work_orders.edit` | Removes a line, with the order's `version` as a query parameter |
+| `PUT /api/v1/work-orders/{workOrderId}/assignments` | `work_orders.assign` | `{ version, responsibleId, performerIds }`: replaces both |
+| `POST /api/v1/work-orders/{workOrderId}/status` | `work_orders.status` | `change_work_order_status`: `{ version, status, comment }`, to any status but `closed` and `cancelled` |
+| `POST /api/v1/work-orders/{workOrderId}/cancel` | `work_orders.cancel` | `{ version, reason }` |
+| `POST /api/v1/work-orders/{workOrderId}/approvals` | `work_orders.approve` | `approve_estimate`: `{ version, decision, method, comment }`. Requires an `Idempotency-Key` |
+| `GET /api/v1/work-orders/{workOrderId}/approvals` | `work_orders.read` | The versions, newest first, with their lines |
+| `POST /api/v1/work-orders/{workOrderId}/close` | `work_orders.close` | `close_work_order`: `{ version }`. Requires an `Idempotency-Key` |
+| `GET /api/v1/work-orders/{workOrderId}/comments` | `work_orders.read` | The comments, oldest first, with their authors |
+| `POST /api/v1/work-orders/{workOrderId}/comments` | `work_orders.comment` | Adds one: `{ text }`. Requires an `Idempotency-Key` |
+| `GET /api/v1/work-orders/{workOrderId}/changes` | `work_orders.read`, `audit.read` | The change log: the order's audit entries, newest first, with their authors |
+
+- **The list:**
+  - **Filters:** `query`, `status`, `type`, `assigneeId`, `clientId` and `vehicleId`, with `limit` and `cursor`. `status` takes status codes, comma-separated, or `open` (the default: every status but `closed` and `cancelled`) or `all`; `type` takes codes the same way, since the generated Kotlin client takes only plain query parameters. `assigneeId` is a user's id, or `me`.
+  - **`query`** finds an order by its number (digits, with an optional «№» or `#`, matched exactly), by its client as client search finds one (words of the name, digits of the phone), or by its vehicle as vehicle search finds one (VIN, registration, words of the make and model).
+  - **Scope:** a caller without `work_orders.read_all` gets only what `work_orders.read` shows them. **Paging** as for clients, newest first, by number: the cursor holds the last number.
+  - **Rows:** the id, number, type and status; the client's id and name; the vehicle's id, title and registration; the responsible person; the due date, and `overdue` when that date is past and the order is open but not yet `ready`; the intake and closing times; the total; the mileage and engine hours entered with the order.
+- **The card:** the order's fields and `version`; its client (id, name, phone, archived) and vehicle (id, make, model, year, VIN, registration, archived, newest readings), and the readings entered with it; its lines, each with its undiscounted amount, discount, amount and `approved` (whether the newest approved version holds it at that amount; null before any approval); the sums, the newest approved estimate and the newest decision; the assignees, the status history and `nextStatuses`.
+- **Numbers:** money, quantities and discounts cross the API as integers: kopecks, thousandths and basis points. The clients parse and format them through `packages/domain` and `packages/i18n`.
+- **Scanning (`POST /api/v1/scan/resolve`):** a workshop label `MS1:work_order:<id>` resolves to its order, in any status, for a caller who can see it; anyone else gets no match. The match's entity is `work_order`, as the app's scan code and tests already name it. Its title is the number, in digits, which the clients show as «Заказ-наряд № 125»: the server writes no Russian.
+- **Readings (vehicles module, additive):** `POST /api/v1/vehicles/{vehicleId}/readings` takes an optional `workOrderId`. The reading's source is then that order, which must be an open order of this vehicle that the caller can see: 422 `WORK_ORDER_NOT_FOUND` otherwise. Readings in responses gain `workOrderId`, null for one entered by hand.
+- **Errors:**
+  - An unknown id, another workshop's order, and an order outside the caller's scope are all 404 `NOT_FOUND`.
+  - New error codes, all 422: `VEHICLE_NOT_FOUND`, `VEHICLE_NOT_OF_CLIENT`, `TRANSITION_NOT_ALLOWED`, `WORK_ORDER_CLOSED`, `WORK_ORDER_CANCELLED`, `RESPONSIBLE_REQUIRED`, `ASSIGNEE_NOT_ALLOWED`, `PERFORMER_NOT_ASSIGNED`, `ESTIMATE_EMPTY`, `TOO_MANY_ITEMS` and `WORK_ORDER_NOT_FOUND`; and `SERVICE_NOT_FOUND` and `SERVICE_ARCHIVED`, unless [services](services.md) brings them first.
+  - Reused: `CLIENT_NOT_FOUND`, `CLIENT_ARCHIVED`, `VEHICLE_ARCHIVED`, `REASON_REQUIRED`, `CONFLICT` and `IDEMPOTENCY_KEY_REUSED`.
+
+## Web
+
+- **«Заказы», the list:**
+  - the search field «Номер, клиент, телефон, VIN или госномер»;
+  - the filters «Статус» («Открытые» by default, each status, «Закрытые», «Отменённые» or «Все»), «Тип» and «Исполнитель» («Мои», or a user);
+  - the button «Новый заказ».
+  - Rows show the number, the status, the type, the client, the vehicle and its registration, the responsible person, the due date, and the total. An overdue order's date is red, with «Просрочен». At 360 px the rows become cards.
+- **«Новый заказ-наряд»,** also from a client's or a vehicle's card, which fills in what it knows:
+  - «Клиент», a search picker, with «Новый клиент»; «Техника»: the client's active vehicles, with «Добавить технику». Picking a vehicle first fills in its client;
+  - «Тип», the complaint under its type's label, and «Состояние при приёмке»;
+  - «Пробег» and «Моточасы», with the newest reading beside them: «Последнее: 12 345 км, 01.12.2026». A value out of order asks for «Причина», as the vehicles' reading dialog does;
+  - «Плановый срок», «Ответственный» and «Исполнители»; «Принять технику», «Сохранить черновик» and «Отмена».
+  - The pickers need `clients.read` and `vehicles.read`, which the receptionist holds. The form works at 360 px, in one column.
+- **The card:**
+  - the title «Заказ-наряд № 125», the status, the type, «Принят 02.01.2027 10:15» and «Срок 05.01.2027»;
+  - the client as a link, with the phone; the vehicle as a link, with its VIN and registration; the readings entered with the order, and «Внести показание»;
+  - «Жалоба», «Состояние при приёмке», «Диагностика», «Результат» and «Рекомендации», with «Изменить»;
+  - «Работы» and «Запчасти и материалы»: each line's name, quantity and unit, price, discount, amount and performer, with «Добавить из прайс-листа», «Добавить работу» and «Добавить запчасть или материал». At 360 px each line is a card;
+  - «Итого без скидки», «Скидка» and «Итого»;
+  - «Согласование»: «Согласовано 02.01.2027 14:30, по телефону: 12 500,00 ₽», «Клиент отказался 02.01.2027» or «Смета не согласована»; «Сверх согласованного: +1 500,00 ₽», with «не согласовано» on those lines; «Зафиксировать решение клиента» and «Версии сметы»;
+  - «Ответственный» and «Исполнители», with «Изменить»;
+  - a button for each status in `nextStatuses`, such as «Принять технику», «В работу», «Ждём запчасти», «На контроль качества», «Готов к выдаче», «Приостановить» and «Возобновить», then «Закрыть заказ» and «Отменить заказ»;
+  - «Печать»: «Заказ-наряд», «Акт выполненных работ» or «Бирка»;
+  - «Комментарии», «История статусов», and «Журнал изменений» for a user with `audit.read`.
+  - A closed order says «Заказ закрыт 05.01.2027», and offers only printing and comments. A cancelled one says «Заказ отменён», with its reason.
+- **The line dialog:**
+  - «Услуга», a price-list picker, left empty for a free-text line; «Наименование», «Количество», «Единица» («усл.», «ч», «шт.», «компл.» or «л»), «Цена» and «Скидка, %»;
+  - «Исполнитель»: one of the order's assignees, by default its only performer, or else the responsible person; «Комментарий».
+  - Without `work_orders.prices`, a price-list line's price and every discount are read-only. Removing asks: «Удалить строку «Замена масла»?»
+- **The approval dialog:** «Смета: 12 500,00 ₽»; «Решение клиента»: «Согласовано» or «Отказ»; «Способ»: «Лично», «По телефону» or «В мессенджере»; «Комментарий», such as who agreed; «Зафиксировать».
+- **Status dialogs:** «Приостановить» and «Отменить заказ» ask for «Причина». Closing asks: «Закрыть заказ № 125? Итог 12 500,00 ₽ будет зафиксирован, и заказ больше нельзя будет изменить. Оплата учитывается отдельно.»
+- **Print views (WO-012):** HTML pages with `@page A4`, printed with `window.print()`, from whose dialog «Сохранить как PDF» makes a PDF (architecture §12).
+  - **«Заказ-наряд»,** in any status: the workshop's heading (decision 9) and «Заказ-наряд № 125 от 02.01.2027»; the client and phone; the vehicle with its VIN, registration and the readings at intake; the type, due date, responsible person, complaint and condition; the lines and sums, as «Предварительная стоимость» until the order is closed, and the approved estimate, if any; the signature lines «Технику сдал» and «Технику принял»; the order's QR label in a corner.
+  - **«Акт выполненных работ»,** for a `ready` or `closed` order: the lines under «Выполненные работы» and «Запчасти и материалы», and the sums; the result and the recommendations; the handover date once closed; the signature lines «Работы сдал» and «Работы принял». With payments, «Оплачено» and «Долг» for a user who may see them.
+  - **«Бирка»,** for the keys or the vehicle: the number, the vehicle and its registration, and the QR code of `MS1:work_order:<id>`, sized for a cell of an A4 sticker sheet (architecture O7). No client data: it hangs where anyone can read it.
+- **Other cards:** the vehicle's card gains «История обслуживания» and «Новый заказ», and the client's card «Заказ-наряды» and «Новый заказ».
+- **Scanning with a USB scanner:** a scanned `MS1:work_order:` label opens the card.
+- **Errors:**
+  - A network error keeps the input: «Не удалось сохранить: нет связи с сервером. Попробуйте снова.» (spec §15 case 11).
+  - A conflict: «Заказ уже изменили. Загрузите его заново и повторите правку.», with «Загрузить заново». `TRANSITION_NOT_ALLOWED`: «Этот переход уже недоступен: заказ изменили. Загрузите его заново.»
+  - `WORK_ORDER_CLOSED` and `WORK_ORDER_CANCELLED`: «Заказ закрыт, изменить его нельзя.» and «Заказ отменён, изменить его нельзя.»
+  - `VEHICLE_NOT_OF_CLIENT`: «Эта техника теперь у другого клиента. Выберите технику заново.» `RESPONSIBLE_REQUIRED`: «Назначьте ответственного, чтобы закрыть заказ.»
+  - A missing `work_orders.prices`: «Нет права менять цены и давать скидки. Обратитесь к владельцу.»
+
+## App
+
+The mobile workspace (architecture §13, O1), for users with `work_orders.read`:
+- **«Мои заказы»:** the open orders assigned to the user (`assigneeId=me`), newest first. Each row: «№ 125 · Honda CB500X · 1234 АВ 77», the status, and the due date, red when overdue. Empty: «Вам пока не назначено ни одного заказа».
+- **The card:** the number, status, type and dates; the client's name and phone, with «Позвонить»; the vehicle, with its VIN, registration and newest readings; the complaint, condition, diagnostics and result; the lines, read-only; the assignees, the comments and the status history.
+- **Status:** a button for each status in `nextStatuses` but closing and cancelling, which stay in the browser. «Приостановить» asks for «Причина». Success shows only once the server confirms; a conflict reloads the card and says «Заказ уже изменили. Проверьте и повторите».
+- **Comments:** «Комментарий» and «Отправить», through the upload queue with an `Idempotency-Key`. A comment shows «Ждёт отправки» until the server confirms it.
+- **Readings:** «Внести показание» posts to the vehicle with the order's id, through the queue.
+- **Photos,** with the files module: intake and before/after photos, downscaled on the phone (architecture §10), through the queue.
+- **Scanning:** a `MS1:work_order:` tag opens the card; one the user can't see says «Заказ не найден или не назначен вам». A VIN label opens the vehicle as now, and the vehicle lists its open orders that the user can see.
+- **Not in R1:** creating orders, editing fields or lines, assigning, approving, closing, cancelling and printing, which stay in the browser. Product scanning onto lines comes in R2.
+
+## Acceptance criteria
+
+1. **Intake:** Given an active client with an active vehicle whose newest mileage is 12,000 km, when a user with `work_orders.create` and `readings.create` creates an `accepted` repair order with a complaint and 12,345 km, then it gets the next number and `accepted_at`; the status history has `null → accepted` by them; the vehicle's history has 12,345 km with the order as its source; and `audit_log` has an entry without the complaint's text.
+2. **Numbers:** Given the last order is № 41, when two orders are created, then they are № 42 and № 43. When a create is refused, such as by the client–vehicle check, the next is still № 44. The database refuses a second № 42 in the workshop.
+3. **Another client's vehicle (spec §15 case 3):** Given a vehicle of client A, when an order is created for client B with it, then the answer is 422 `VEHICLE_NOT_OF_CLIENT`, and no order, number or reading is saved.
+4. **The vehicle changes hands:** Given a closed order for client A's vehicle, when the vehicle moves to client B, then the order still shows A, the vehicle's history still lists it, and B's card doesn't.
+5. **Archive (spec §15 case 6):** Given an archived client or vehicle, a new order gets 422 `CLIENT_ARCHIVED` or `VEHICLE_ARCHIVED`. Given a client archived with an open order and a closed one, both stay on its card, and the open one still moves on and closes.
+6. **A retried create (spec §15 case 5):** Given a create whose answer was lost, when it is sent again with the same `Idempotency-Key`, then one order exists, with one number and one reading, and the answer is that order. `operations` holds its id only.
+7. **Transitions:** Given an `accepted` order, when it goes to `in_progress`, `quality_check` and `ready`, then each move is saved with a history entry: the old and new status, the author and the time. When a `draft` is moved to `in_progress`, or an `in_progress` order to `ready`, the answer is 422 `TRANSITION_NOT_ALLOWED`, and nothing changes (decision 6).
+8. **On hold:** Given an `awaiting_parts` order, putting it on hold without a reason gets 422 `REASON_REQUIRED`. With one, it is saved with the reason, and «Возобновить» returns it to `awaiting_parts`.
+9. **A retried status change:** Given an order moved to `in_progress` by a request whose answer was lost, when the same request is sent again with the old version, then the answer is the order as it is, not a conflict.
+10. **Amounts:** Given lines of 333.33 ₽ × 1 with 10% off, 1,500.00 ₽ × 1.5 h, and 0.01 ₽ × 0.5, then their amounts are 300.00 ₽, 2,250.00 ₽ and 0.01 ₽, the discount is 33.33 ₽, and the total is 2,550.01 ₽. No request can set an amount or a total.
+11. **Snapshot:** Given a service «Замена масла» at 1,500.00 ₽, when a line is added from it, and the service is then renamed and repriced at 1,800.00 ₽, then the line keeps «Замена масла» and 1,500.00 ₽.
+12. **Prices (decision 3):** Given a mechanic assigned to an order, when they add a price-list line at another price, or any line with a discount, then they get 403 `FORBIDDEN`. When they add a free-text material line at 450.00 ₽, it is saved, and the receptionist can change its price.
+13. **Estimates:** Given an order totalling 10,000.00 ₽, when the receptionist records «Согласовано» by phone, then version 1 holds 10,000.00 ₽, the lines, the method, the author and the time. When a 1,500.00 ₽ line is then added, the card shows the approved 10,000.00 ₽, the total 11,500.00 ₽, and the new line as «не согласовано». A second approval is version 2, with 11,500.00 ₽; version 1 is unchanged, and the database refuses to change it.
+14. **An approval of old lines:** Given a user who read an order at version 5, when someone adds a line and the user then records an approval with version 5, then they get 409 `CONFLICT`, and no version is recorded.
+15. **Assignments and scope (decision 5):** Given a mechanic assigned as a performer, «Мои заказы» lists the order. An order they aren't assigned to is in neither their list nor their scans, and its card is 404 `NOT_FOUND`, unless it is a closed order of a vehicle with an open order assigned to them. Assigning a user without `work_orders.read` gets 422 `ASSIGNEE_NOT_ALLOWED`.
+16. **Closing:** Given a `ready` order with a responsible person, when it is closed, then it is `closed`, with `closed_at`, its total fixed and a history entry. Adding a line then gets 422 `WORK_ORDER_CLOSED`, the database refuses any change to the order, and no payment exists. Without a responsible person, closing gets 422 `RESPONSIBLE_REQUIRED`; from `in_progress`, 422 `TRANSITION_NOT_ALLOWED`.
+17. **A retried close (spec §15 case 5):** Given a close whose answer was lost, when it is sent again with its key, then the order is closed once, with one history entry.
+18. **Cancelling (decision 8):** Given a mechanic, cancelling gets 403 `FORBIDDEN`. Given the receptionist, cancelling without a reason gets 422 `REASON_REQUIRED`; with one, the order is `cancelled`, keeps its number and lines, leaves the open list, and isn't in its vehicle's history.
+19. **Service history:** Given a vehicle with a closed, a cancelled and an open order, its «История обслуживания» lists only the closed one, with the mileage entered with it, and the client's card lists all three, with their statuses.
+20. **Finance (spec §15 case 1):** Given the payments module, when a user without its read permission reads a work order or the list, then the response has no paid amount, debt or payments, and the UI shows none. Until then, no work-order response carries a finance or cost field.
+21. **Conflict:** Given two users who read an order at version 5, when one adds a line and the other then changes the complaint with version 5, then the second gets 409 `CONFLICT`, and the line stays.
+22. **Network error (spec §15 case 11):** Given the server is unreachable when the create form, a line, a status change or closing is saved, then the input stays, and nothing shows as saved. In the app, a comment shows «Ждёт отправки» until the server confirms it.
+23. **Another workshop (spec §15 case 2):** Given an order of another workshop, when any route names it, then the answer is 404 `NOT_FOUND`, and it is in no list, scan or history. A create naming another workshop's client or vehicle gets 422 `CLIENT_NOT_FOUND` or `VEHICLE_NOT_FOUND`; the composite foreign keys would refuse it anyway.
+24. **Scanning:** Given an order, when `MS1:WORK_ORDER:<id>` is scanned in any letter case by a user who can see it, then `scan/resolve` returns it, and the app opens its card.
+25. **Permissions:** the permission matrix covers every route and preset, and the change log needs `audit.read`.
+26. **Printing:** Given a closed order, its certificate prints the lines, the sums, the result and the handover date, without the menu. Its tag prints the number, the vehicle and a QR code that scans back to the order, and no client data.
+
+## Later
+
+- Tire service's own form: operations per wheel and axle, the tire size and type, and the link to inventory (spec §9.7, P1).
+- Tuning's configuration and installed components, recorded on the vehicle (spec §9.7, P1).
+- Maintenance templates and intervals, next-service recommendations (spec §9.6, P1; §16 puts templates in R4) and reminders (P2).
+- Products and stock on material lines, the write-off to a work order, and cost fields (R2).
+- Payments on the card and the list (the next module), and the dashboard's counts (spec §9.15).
+- Appointments that become work orders (spec §9.13).
+- Done flags on lines, standard labor hours and actual time (spec §9.5, P2), and mechanics' time and pay (spec §19 Q13).
+- Editing fields and lines in the app, and product scanning onto lines (R2).
+- Signatures on a phone (spec §19 Q10), and notifications to clients (Q11).
+- A setting for the first number (decision 1), and a link from rework to the order it corrects.
+
+## Decisions for the owner
+
+Each changes data or a flow. The rules above follow the recommended default until the owner decides.
+
+1. **The number format.**
+   - **Options:** (a) one sequence per workshop, from 1, shown as «№ 125»; (b) a sequence that restarts each year, «2027-15»; (c) a prefix and padding, «ЗН-000125».
+   - **Recommended:** (a). It never repeats, a search needs no year, and the printed documents carry the date anyway. A workshop moving from paper may want to start at, say, 1001: a setting for the first number can come when one asks.
+2. **An approved estimate before work.**
+   - **Options:** (a) not required: the card warns when the total exceeds the newest approved estimate, or none was recorded; (b) required before `awaiting_parts` and `in_progress`; (c) required above an amount the owner sets.
+   - **Recommended:** (a). Maintenance and tire service at list prices are agreed at intake, and a record for each adds a step to every order. The warning, the versions and the approved amount on the print keep the estimate and the total apart (spec §1.1).
+3. **Mechanics, lines and prices.**
+   - **Options:** (a) mechanics add and change lines, prices and discounts included; (b) they add and change lines, but only holders of `work_orders.prices` (owner, receptionist) change a price-list price or give a discount; (c) they add no lines, and report the work in comments; (d) as (b), and they see no money at all.
+   - **Recommended:** (b). Spec §2 gives the mechanic labor and materials, and discounts are where money leaks; every change is audited either way. (d) makes every money field of the contract nullable, so it must be chosen before the contracts PR.
+4. **Material lines in R1, without stock.**
+   - **Options:** (a) free-text material lines (name, quantity, unit, price), with no stock, which R2 links to products; (b) labor lines only until R2.
+   - **Recommended:** (a). A bill without its parts is incomplete: spec §21 wants materials recorded, and scenario A ends with payment or debt for the whole job.
+5. **Which work orders mechanics see.**
+   - **Options:** (a) those assigned to them, plus the closed orders of the vehicles of their open ones; (b) all of them.
+   - **Recommended:** (a). Spec §2 gives the mechanic their assigned orders, and the clients spec keeps the client list from them, while an order shows its client's name and phone. The exception shows them the history of the vehicle in front of them.
+6. **The quality check.**
+   - **Options:** (a) required before `ready`; (b) optional: a work stage may go straight to `ready`.
+   - **Recommended:** (a), as WO-013 asks. It costs one tap and records who checked the work, including the reassembly after diagnostics when the client declines the repair.
+7. **Reopening a closed order.**
+   - **Options:** (a) never; (b) with a `work_orders.reopen` of the owner's, with a reason, back to `ready`, in the history.
+   - **Recommended:** (a). A closed order is a document the client signed, with payments against its total: reopening would let it change under them. Rework is a new order, and money is corrected by a refund. (b) would need the trigger on closed orders to allow it.
+8. **Who may cancel.**
+   - **Options:** (a) a permission of its own, `work_orders.cancel`, for the owner and the receptionist; (b) anyone who may change statuses; (c) the owner alone.
+   - **Recommended:** (a): cancelling ends an order, which a mechanic doesn't decide. A reason is always required.
+9. **What the printed documents carry.**
+   - **Options:** (a) the workshop's name and a free-text block of details the owner types in Settings (address, phone, legal details), with signature lines and no legal terms; (b) templates the owner edits; (c) country-specific forms (spec §19 Q9).
+   - **Recommended:** (a): one text setting, `workshops.print_details`, which serves until Q9 is answered.
+10. **Signing estimates and certificates (spec §19 Q10).**
+    - **Options:** (a) on paper: the printed work order and certificate have signature lines, and approvals record their method; (b) a signature drawn on a phone or tablet, kept with the approval.
+    - **Recommended:** (a) for R1. (b) adds a method and a file to approvals, which their schema allows later.
