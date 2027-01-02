@@ -6,6 +6,7 @@ export {
   type VersionedRow,
   type VersionedTable,
 } from './concurrency.ts';
+export { isUniqueViolation } from './constraints.ts';
 export {
   backupDatabase,
   closeDatabase,
