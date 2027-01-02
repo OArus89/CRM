@@ -18,8 +18,8 @@ export interface PickedClient {
 
 /**
  * The vehicle form's client field (docs/modules/vehicles.md, Web): the client chosen, or a search
- * by name or phone among the active clients, which needs clients.read. ERROR says what is wrong with
- * the choice, such as a client archived meanwhile.
+ * by name or phone among the active clients, which needs clients.read. ERROR says what is wrong
+ * with the choice, such as a client archived meanwhile.
  */
 export function ClientPicker({
   value,

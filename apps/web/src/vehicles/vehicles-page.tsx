@@ -31,9 +31,9 @@ export function vehiclesSearch(search: Record<string, unknown>): VehiclesSearch 
 }
 
 /**
- * The vehicles section (docs/modules/vehicles.md, Web): the list, with its search by VIN, registration
- * number, make or model, the archive switch and the button that adds a vehicle. The server allows
- * the list only with vehicles.read.
+ * The vehicles section (docs/modules/vehicles.md, Web): the list, with its search by VIN,
+ * registration number, make or model, the archive switch and the button that adds a vehicle. The
+ * server allows the list only with vehicles.read.
  */
 export function VehiclesPage() {
   const { session } = useSignedIn();

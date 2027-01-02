@@ -293,6 +293,12 @@ test('readings go in order without a reason, and out of order only with one', as
   await reading.getByLabel(dialog.date).fill('2099-01-01');
   await reading.getByRole('button', { name: dialog.save }).click();
   await expect(reading.getByText(dialog.dateInFuture)).toBeVisible();
+  // So is one before the earliest model year.
+  await reading.getByLabel(dialog.date).fill('1899-12-31');
+  const tooEarly = fill(dialog.dateTooEarly, { date: formatCalendarDate('1900-01-01') });
+  await expect(reading.getByText(tooEarly)).toBeVisible();
+  await reading.getByRole('button', { name: dialog.save }).click();
+  await expect(reading.getByText(tooEarly)).toBeVisible();
   await reading.getByRole('button', { name: dialog.cancel }).click();
   await expect(history.getByRole('listitem')).toHaveCount(5);
 });

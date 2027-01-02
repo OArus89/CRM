@@ -5,6 +5,7 @@ import {
   READING_TYPES,
   readingNeighbours,
   readingPlace,
+  VEHICLE_YEAR_MIN,
   wallClock,
   type ReadingType,
 } from '@motoservice/domain';
@@ -17,7 +18,7 @@ import { addReading } from '../api/vehicles.ts';
 import { parseReadingValue } from './reading-value.ts';
 import { readingTypeName, unitName } from './vehicle-text.ts';
 
-/** How the dialog ended: the reading saved, as the server answered, or the user changed their mind. */
+/** How the dialog ended: the reading the server saved, or the user changed their mind. */
 export type ReadingOutcome =
   { readonly kind: 'saved'; readonly reading: VehicleReading } | { readonly kind: 'cancelled' };
 
@@ -71,6 +72,9 @@ interface Values {
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** The earliest date the server takes for a reading: the first day of the earliest model year. */
+const EARLIEST_DATE = `${VEHICLE_YEAR_MIN}-01-01`;
 
 type Failure = 'unreachable' | 'failed' | 'forbidden' | 'archived' | 'future';
 
@@ -131,13 +135,14 @@ function ReadingForm({
   const parsed = parseReadingValue(values.value, values.type);
   const dateValid = DATE.test(values.takenOn);
   const dateInFuture = dateValid && values.takenOn > today;
+  const dateTooEarly = dateValid && values.takenOn < EARLIEST_DATE;
   const neighbours = readingNeighbours(history ?? [], {
     type: values.type,
     unit,
     takenOn: values.takenOn,
   });
   const place =
-    parsed.kind === 'value' && dateValid && !dateInFuture
+    parsed.kind === 'value' && dateValid && !dateInFuture && !dateTooEarly
       ? readingPlace(parsed.value, neighbours)
       : 'in_order';
   const outOfOrder = place !== 'in_order' || reasonDemanded;
@@ -156,7 +161,9 @@ function ReadingForm({
     ? ru.app.form.required
     : dateInFuture
       ? text.dateInFuture
-      : undefined;
+      : dateTooEarly
+        ? fill(text.dateTooEarly, { date: formatCalendarDate(EARLIEST_DATE) })
+        : undefined;
   // The server's today may come sooner than the page's, as after midnight.
   const dateShown =
     (checked ? dateProblem : undefined) ?? (failure === 'future' ? text.dateInFuture : undefined);
@@ -249,6 +256,7 @@ function ReadingForm({
           <Input
             {...control}
             type="date"
+            min={EARLIEST_DATE}
             max={today}
             value={values.takenOn}
             onChange={(event) => change({ takenOn: event.target.value })}

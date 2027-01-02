@@ -293,7 +293,7 @@ function Readings({
   );
 }
 
-/** The history (VEH-005), newest first: each reading with its date, its unit, who entered it and why. */
+/** The history (VEH-005), newest first: each reading with its date, unit, author and reason. */
 function History({
   history,
   failed,

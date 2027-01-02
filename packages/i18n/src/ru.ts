@@ -414,6 +414,7 @@ export const ru = {
         tooLarge: 'Слишком большое значение.',
         date: 'Дата',
         dateInFuture: 'Дата показания не может быть позже сегодняшней.',
+        dateTooEarly: 'Дата показания не может быть раньше {date}.',
         /** A value below the reading before it; {reading} is that reading, such as «12 345 км». */
         lower: 'Это меньше предыдущего показания ({reading}, {date}). Укажите причину.',
         higher: 'Это больше следующего показания ({reading}, {date}). Укажите причину.',
