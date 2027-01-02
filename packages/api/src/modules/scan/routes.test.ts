@@ -2,7 +2,9 @@ import { errorResponse, scanResolveResponse } from '@motoservice/contracts';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
   addClient,
+  addUser,
   addVehicle,
+  addWorkOrder,
   addWorkshop,
   buildTestApi,
   signedInAs,
@@ -15,6 +17,8 @@ afterAll(() => app.close());
 
 const clientId = addClient(db, workshopId);
 const mechanic = await signedInAs(api, { login: 'mechanic', presets: ['mechanic'] });
+/** The owner, who creates the test work orders. */
+const ownerId = await addUser(db, workshopId, { login: 'scan-owner', presets: ['owner'] });
 
 async function resolve(code: string, headers = mechanic) {
   const response = await app.inject({
@@ -48,7 +52,83 @@ describe('POST /api/v1/scan/resolve', () => {
   });
 
   it('tells what kind of code it is; a label of records not built yet matches nothing', async () => {
-    expect(await resolve('MS1:work_order:7')).toEqual({ kind: 'workshop_label', matches: [] });
+    expect(await resolve('MS1:storage_location:7')).toEqual({
+      kind: 'workshop_label',
+      matches: [],
+    });
+  });
+});
+
+describe('scanning a work order (docs/modules/work-orders.md, criteria 21, 32 and 33)', () => {
+  const mechanicId = (() => {
+    const row = db
+      .prepare<[], { id: string }>("SELECT id FROM users WHERE login = 'mechanic'")
+      .get();
+    if (row === undefined) throw new Error('No mechanic');
+    return row.id;
+  })();
+  /** An order of a vehicle of its own, created by the owner. */
+  const addOrder = (order: { status?: 'closed' | 'cancelled'; performerIds?: string[] } = {}) =>
+    addWorkOrder(db, workshopId, {
+      clientId,
+      vehicleId: addVehicle(db, workshopId, clientId),
+      createdBy: ownerId,
+      ...order,
+    });
+
+  it('opens the order its label names, in any status and whatever the case of its letters', async () => {
+    const assigned = addOrder({ performerIds: [mechanicId] });
+    const number = db
+      .prepare<[string], { number: number }>('SELECT number FROM work_orders WHERE id = ?')
+      .get(assigned)?.number;
+    const match = { entity: 'work_order', id: assigned, title: String(number) };
+
+    expect(await resolve(`MS1:work_order:${assigned}`)).toEqual({
+      kind: 'workshop_label',
+      matches: [match],
+    });
+    expect(await resolve(`ms1:WORK_ORDER:${assigned.toUpperCase()}`)).toEqual({
+      kind: 'workshop_label',
+      matches: [match],
+    });
+    const owner = await signedInAs(api, { login: 'owner', presets: ['owner'] });
+    const closed = addOrder({ status: 'closed' });
+    const cancelled = addOrder({ status: 'cancelled' });
+    expect((await resolve(`MS1:work_order:${closed}`, owner)).matches).toMatchObject([
+      { entity: 'work_order', id: closed },
+    ]);
+    expect((await resolve(`MS1:work_order:${cancelled}`, owner)).matches).toMatchObject([
+      { entity: 'work_order', id: cancelled },
+    ]);
+  });
+
+  it("matches no order outside the caller's scope, of another workshop, or none", async () => {
+    const notTheirs = addOrder();
+    const otherWorkshop = addWorkshop(db, 'Other workshop');
+    const theirClient = addClient(db, otherWorkshop);
+    const theirs = addWorkOrder(db, otherWorkshop, {
+      clientId: theirClient,
+      vehicleId: addVehicle(db, otherWorkshop, theirClient),
+      createdBy: await addUser(db, otherWorkshop, { login: 'someone' }),
+    });
+    const owner = await signedInAs(api, { login: 'other-owner', presets: ['owner'] });
+
+    expect((await resolve(`MS1:work_order:${notTheirs}`)).matches).toEqual([]);
+    expect((await resolve(`MS1:work_order:${theirs}`, owner)).matches).toEqual([]);
+    expect((await resolve('MS1:work_order:no-such-order', owner)).matches).toEqual([]);
+  });
+
+  it('matches no order for a caller without work_orders.read', async () => {
+    const orderId = addOrder();
+    const headers = await signedInAs(api, {
+      login: 'order-scanner',
+      permissions: ['scan.resolve', 'vehicles.read'],
+    });
+
+    expect(await resolve(`MS1:work_order:${orderId}`, headers)).toEqual({
+      kind: 'workshop_label',
+      matches: [],
+    });
   });
 });
 

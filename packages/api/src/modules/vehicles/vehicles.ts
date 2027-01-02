@@ -164,7 +164,7 @@ const NEWEST_READINGS = `
   WHERE place = 1`;
 
 /** The newest reading of each history of the vehicles VEHICLE_IDS of WORKSHOP_ID, by vehicle. */
-function newestReadings(
+export function newestReadings(
   db: Sqlite,
   workshopId: string,
   vehicleIds: readonly string[],
@@ -256,7 +256,7 @@ function vehicleNow(db: Sqlite, caller: Caller, vehicleId: string): Vehicle {
 }
 
 /** What to show for a vehicle among matches: its make, model and year. */
-function titleOf(vehicle: {
+export function vehicleTitle(vehicle: {
   readonly make: string | null;
   readonly model: string | null;
   readonly year: number | null;
@@ -469,7 +469,7 @@ function searchable(key: string | null): string | null {
  * registration number holds the query, whatever its case, spacing and script. Undefined for a
  * query of nothing but spaces, which every vehicle matches.
  */
-function matching(query: string): SQL | undefined {
+export function vehicleSearch(query: string): SQL | undefined {
   const words = searchWords(query);
   if (words.length === 0) return undefined;
   const vin = searchable(vinKey(query));
@@ -500,7 +500,7 @@ export function listVehicles(db: Sqlite, caller: Caller, query: VehicleListQuery
     and(
       archived ? isNotNull(vehicles.archivedAt) : isNull(vehicles.archivedAt),
       query.clientId === undefined ? undefined : eq(vehicles.clientId, query.clientId),
-      query.query === undefined ? undefined : matching(query.query),
+      query.query === undefined ? undefined : vehicleSearch(query.query),
       after === undefined
         ? undefined
         : sql`(${vehicles.titleKey}, ${vehicles.id}) > (${after.key}, ${after.id})`,
@@ -537,7 +537,7 @@ export function findVehicleDuplicates(
     .all()
     .map((row) => ({
       id: row.id,
-      title: titleOf(row),
+      title: vehicleTitle(row),
       vin: row.vin,
       archived: row.archivedAt !== null,
       clientName: showsClients ? row.clientName : null,
@@ -763,5 +763,5 @@ export function scannedVehicles(db: Sqlite, workshopId: string, scanned: Scanned
     .where(and(eq(vehicles.workshopId, workshopId), isNull(vehicles.archivedAt), which))
     .orderBy(asc(vehicles.titleKey), asc(vehicles.id))
     .all()
-    .map((row) => ({ entity: 'vehicle', id: row.id, title: titleOf(row) }));
+    .map((row) => ({ entity: 'vehicle', id: row.id, title: vehicleTitle(row) }));
 }

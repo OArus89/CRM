@@ -6,6 +6,8 @@ import {
   DISCOUNT_BP_MAX,
   HOLDABLE_STATUSES,
   isItemUnit,
+  isOpenStatus,
+  isOverdue,
   isWorkOrderStatus,
   isWorkOrderType,
   ITEM_PRICE_MAX,
@@ -227,6 +229,39 @@ describe('nextStatuses', () => {
 
   it('gives none from a status this release does not know', () => {
     expect(nextStatuses({ status: 'teleported', heldFrom: null }, of('owner'))).toEqual([]);
+  });
+});
+
+describe('isOpenStatus', () => {
+  it('counts every status but closed and cancelled, and none this release does not know', () => {
+    expect(WORK_ORDER_STATUSES.filter(isOpenStatus)).toEqual(OPEN_WORK_ORDER_STATUSES);
+    expect(isOpenStatus('teleported')).toBe(false);
+  });
+});
+
+describe('isOverdue (criterion 40)', () => {
+  const today = '2027-01-02';
+  const due = (status: string, dueOn: string | null, heldFrom: string | null = null) =>
+    isOverdue({ status, heldFrom, dueOn }, today);
+
+  it('is an open order due before today', () => {
+    expect(due('in_progress', '2027-01-01')).toBe(true);
+    expect(due('draft', '2026-12-15')).toBe(true);
+    expect(due('on_hold', '2027-01-01', 'awaiting_parts')).toBe(true);
+  });
+
+  it('is no order due today or later, and none without a due date', () => {
+    expect(due('in_progress', today)).toBe(false);
+    expect(due('in_progress', '2027-01-03')).toBe(false);
+    expect(due('in_progress', null)).toBe(false);
+  });
+
+  it('is no order whose work is done: ready, on hold from ready, closed or cancelled', () => {
+    expect(due('ready', '2027-01-01')).toBe(false);
+    expect(due('on_hold', '2027-01-01', 'ready')).toBe(false);
+    expect(due('closed', '2027-01-01')).toBe(false);
+    expect(due('cancelled', '2027-01-01')).toBe(false);
+    expect(due('teleported', '2027-01-01')).toBe(false);
   });
 });
 

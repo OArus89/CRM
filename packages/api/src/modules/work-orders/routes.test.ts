@@ -68,39 +68,14 @@ function expectRefused(responses: readonly { statusCode: number; json: () => unk
   }
 }
 
-// The contracts of #158: #159 to #162 replace the stubs and these tests.
+// The contracts of #158: #160 to #162 replace the stubs and these tests, as #159 did its own.
 describe('the routes of work orders', () => {
   it('answer NOT_IMPLEMENTED until their use cases land, once a request passes its schema', async () => {
     const mechanic = await signedInAs(api, { login: 'mechanic', presets: ['mechanic'] });
-    const finance = await signedInAs(api, { login: 'finance', presets: ['finance'] });
 
     for (const response of [
-      await send('GET', '/api/v1/work-orders'),
-      // Finance reads work orders through work_orders.read_all, which implies work_orders.read.
-      await app.inject({ method: 'GET', url: '/api/v1/work-orders', headers: finance }),
-      await send(
-        'GET',
-        '/api/v1/work-orders?status=draft,accepted&type=repair,tuning&assigneeId=me',
-      ),
-      await send('GET', '/api/v1/work-orders?status=active&query=125&limit=200'),
-      await create({
-        ...intake,
-        complaint: 'Noise from the engine',
-        condition: 'Scratch on the tank',
-        dueOn: '2027-01-15',
-        responsibleId: 'a-user',
-        performerIds: ['a-user', 'a-user'],
-        readings: { mileage: { value: 12_345 }, engineHours: { value: 0, reason: 'New engine' } },
-      }),
-      await create({ ...intake, status: 'draft', readings: {} }),
+      // The assignees wait for the users module's activeUsersHolding (#153).
       await send('GET', '/api/v1/work-orders/assignees'),
-      await send('GET', ORDER),
-      await send('PATCH', ORDER, { version: 1, complaint: null, diagnostics: '', dueOn: null }),
-      await send('PUT', `${ORDER}/assignments`, {
-        version: 1,
-        responsibleId: null,
-        performerIds: [],
-      }),
       await addLine(labor),
       await addLine({
         version: 1,

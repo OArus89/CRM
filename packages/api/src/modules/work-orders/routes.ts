@@ -6,6 +6,7 @@ import {
   changeWorkOrderStatusRequest,
   createWorkOrderRequest,
   errorResponse,
+  IDEMPOTENCY_KEY_HEADER,
   idempotencyHeaders,
   recordWorkOrderApprovalRequest,
   removeWorkOrderItemQuery,
@@ -27,7 +28,14 @@ import {
 } from '@motoservice/contracts';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { ApiContext } from '../../options.ts';
+import { callerOf } from '../../platform/access.ts';
 import { ApiError } from '../../platform/errors.ts';
+import { setAssignments } from './assignments.ts';
+import { cardOf } from './card.ts';
+import { updateWorkOrder } from './edits.ts';
+import { createWorkOrder } from './intake.ts';
+import { listWorkOrders } from './list.ts';
+import { outcomeOf, type Outcome, type Refusal } from './orders.ts';
 
 /** What a route answers until the issue that implements its use case lands. */
 function notYet(issue: number): () => never {
@@ -49,11 +57,77 @@ const CARD = 'Answers with the card, as GET does: its version, its sums and next
 const OPEN_ONLY =
   'A closed or cancelled order is WORK_ORDER_CLOSED or WORK_ORDER_CANCELLED, and an order the caller does not see is NOT_FOUND.';
 
+/** The error a refusal of a use case answers. */
+function refusalError(refusal: Refusal): ApiError {
+  switch (refusal.kind) {
+    case 'not-found':
+      return new ApiError('NOT_FOUND', 404, 'No such work order');
+    case 'closed':
+      return new ApiError(
+        'WORK_ORDER_CLOSED',
+        422,
+        'The order is closed: nothing of it changes again but its comments',
+      );
+    case 'cancelled':
+      return new ApiError(
+        'WORK_ORDER_CANCELLED',
+        422,
+        'The order is cancelled: nothing of it changes again but its comments',
+      );
+    case 'conflict':
+      return new ApiError('CONFLICT', 409, 'The order changed since it was read; read it again');
+    case 'forbidden':
+      return new ApiError('FORBIDDEN', 403, `Missing permission: ${refusal.permission}`);
+    case 'invalid':
+      return new ApiError('VALIDATION_FAILED', 400, refusal.message);
+    case 'client-not-found':
+      return new ApiError('CLIENT_NOT_FOUND', 422, 'No such client');
+    case 'client-archived':
+      return new ApiError(
+        'CLIENT_ARCHIVED',
+        422,
+        'The client is archived: restore it, or choose another',
+      );
+    case 'vehicle-not-found':
+      return new ApiError('VEHICLE_NOT_FOUND', 422, 'No such vehicle');
+    case 'vehicle-archived':
+      return new ApiError(
+        'VEHICLE_ARCHIVED',
+        422,
+        'The vehicle is archived: restore it, or choose another',
+      );
+    case 'vehicle-not-of-client':
+      return new ApiError(
+        'VEHICLE_NOT_OF_CLIENT',
+        422,
+        'The vehicle belongs to another client: choose one of this client',
+      );
+    case 'assignee-not-allowed':
+      return new ApiError(
+        'ASSIGNEE_NOT_ALLOWED',
+        422,
+        'An assignee is not an active user who sees work orders: choose one of GET /work-orders/assignees',
+      );
+    case 'reason-required':
+      return new ApiError(
+        'REASON_REQUIRED',
+        422,
+        'A reading is lower than the one before it, or higher than the one after it: give a reason',
+      );
+  }
+}
+
+/** What a use case did, or the error its refusal answers. */
+function answer<T>(outcome: Outcome<T>): T {
+  if (outcome.kind !== 'done') throw refusalError(outcome);
+  return outcome.value;
+}
+
 /**
  * Work orders (spec §9.4, §9.5, docs/modules/work-orders.md): intake, the list and the card, the
  * order's fields, lines, assignments, statuses, estimates, closing, comments and histories.
  */
-export const workOrdersRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
+export const workOrdersRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clock }) => {
   app.route({
     method: 'GET',
     url: '/work-orders',
@@ -67,7 +141,7 @@ export const workOrdersRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       querystring: workOrderListQuery,
       response: { 200: workOrderPage, default: errorResponse },
     },
-    handler: notYet(CORE),
+    handler: (request) => listWorkOrders(db, callerOf(request), request.query, clock()),
   });
 
   app.route({
@@ -84,7 +158,16 @@ export const workOrdersRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       body: createWorkOrderRequest,
       response: { 201: workOrder, default: errorResponse },
     },
-    handler: notYet(CORE),
+    handler: (request, reply) => {
+      const created = answer(
+        createWorkOrder(db, callerOf(request), request.body, {
+          key: request.headers[IDEMPOTENCY_KEY_HEADER],
+          now: clock(),
+        }),
+      );
+      void reply.code(201);
+      return created;
+    },
   });
 
   app.route({
@@ -115,7 +198,8 @@ export const workOrdersRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       params: workOrderParams,
       response: { 200: workOrder, default: errorResponse },
     },
-    handler: notYet(CORE),
+    handler: (request) =>
+      answer(outcomeOf(() => cardOf(db, callerOf(request), request.params.workOrderId, clock()))),
   });
 
   app.route({
@@ -131,7 +215,10 @@ export const workOrdersRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       body: updateWorkOrderRequest,
       response: { 200: workOrder, default: errorResponse },
     },
-    handler: notYet(CORE),
+    handler: (request) =>
+      answer(
+        updateWorkOrder(db, callerOf(request), request.params.workOrderId, request.body, clock()),
+      ),
   });
 
   app.route({
@@ -147,7 +234,10 @@ export const workOrdersRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       body: setWorkOrderAssignmentsRequest,
       response: { 200: workOrder, default: errorResponse },
     },
-    handler: notYet(CORE),
+    handler: (request) =>
+      answer(
+        setAssignments(db, callerOf(request), request.params.workOrderId, request.body, clock()),
+      ),
   });
 
   app.route({
