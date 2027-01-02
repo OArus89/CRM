@@ -8,8 +8,7 @@ import { Plus, Search } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { clientsQuery } from '../api/clients.ts';
 import { useSignedIn } from '../auth/signed-in.ts';
-import { RefreshFailed, RowList } from '../lists/row-list.tsx';
-import { useRowsRead, type RowsRead } from '../lists/rows-read.ts';
+import { RowList } from '../lists/row-list.tsx';
 import { useSearchParams } from '../routes/route-params.ts';
 import { useSettled } from '../routes/use-settled.ts';
 
@@ -95,7 +94,6 @@ function ClientList() {
     // The rows found so far stay while the next search runs, rather than a blank list.
     placeholderData: keepPreviousData,
   });
-  const read = useRowsRead(clients);
   const text = ru.app.clients;
 
   return (
@@ -133,28 +131,17 @@ function ClientList() {
         </label>
       </div>
       {clients.data !== undefined ? (
-        <>
-          {read.failed && (
-            <RefreshFailed
-              message={text.refreshFailed}
-              retry={text.retry}
-              onRetry={() => void clients.refetch()}
-            />
-          )}
-          <Rows clients={clients.data.pages.flatMap((page) => page.items)} read={read}>
-            {asked !== '' ? text.notFound : archived ? text.emptyArchive : text.empty}
-          </Rows>
-          {clients.isFetchNextPageError && <Alert variant="destructive">{text.loadFailed}</Alert>}
-          {clients.hasNextPage && (
-            <Button
-              variant="outline"
-              disabled={!read.canShowMore}
-              onClick={() => void clients.fetchNextPage()}
-            >
-              {clients.isFetchingNextPage ? ru.app.loading : text.more}
-            </Button>
-          )}
-        </>
+        <RowList
+          source={clients}
+          text={text}
+          empty={asked !== '' ? text.notFound : archived ? text.emptyArchive : text.empty}
+        >
+          {clients.data.pages
+            .flatMap((page) => page.items)
+            .map((client) => (
+              <ClientRow key={client.id} client={client} />
+            ))}
+        </RowList>
       ) : clients.isError ? (
         <Alert variant="destructive" className="space-y-3">
           <p>{text.loadFailed}</p>
@@ -170,50 +157,32 @@ function ClientList() {
 }
 
 /**
- * The clients found, or EMPTY's text when there are none. While the server is asked for the rows,
- * as for another search or after a change, the ones shown stay, dimmed; so they do once reading
- * them again has failed, as READ says.
+ * A client found, as a row of the list: the name, with a mark for an organization, the phone, and
+ * the number of vehicles. At 360 px its parts wrap into a card.
  */
-function Rows({
-  clients,
-  read,
-  children: empty,
-}: {
-  readonly clients: readonly Client[];
-  readonly read: RowsRead;
-  readonly children: string;
-}) {
-  if (clients.length === 0) {
-    return (
-      <p className="text-sm text-muted-foreground">{read.placeholder ? ru.app.loading : empty}</p>
-    );
-  }
+function ClientRow({ client }: { readonly client: Client }) {
   return (
-    <RowList label={ru.app.clients.listLabel} read={read}>
-      {clients.map((client) => (
-        <li key={client.id}>
-          <Link
-            to="/clients/$clientId"
-            params={{ clientId: client.id }}
-            className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2"
-          >
-            <span className="flex min-w-0 flex-1 basis-56 flex-wrap items-center gap-x-2 font-medium">
-              <span className="min-w-0 break-words">{client.name}</span>
-              {client.type === 'organization' && (
-                <span className="rounded bg-accent px-1.5 py-0.5 text-xs font-normal text-accent-foreground">
-                  {ru.app.clients.organization}
-                </span>
-              )}
+    <li>
+      <Link
+        to="/clients/$clientId"
+        params={{ clientId: client.id }}
+        className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2"
+      >
+        <span className="flex min-w-0 flex-1 basis-56 flex-wrap items-center gap-x-2 font-medium">
+          <span className="min-w-0 break-words">{client.name}</span>
+          {client.type === 'organization' && (
+            <span className="rounded bg-accent px-1.5 py-0.5 text-xs font-normal text-accent-foreground">
+              {ru.app.clients.organization}
             </span>
-            {client.phone !== null && (
-              <span className="text-sm break-words text-muted-foreground">{client.phone}</span>
-            )}
-            <span className="text-sm text-muted-foreground">
-              {plural(client.vehicleCount, ru.app.clients.vehicleCount)}
-            </span>
-          </Link>
-        </li>
-      ))}
-    </RowList>
+          )}
+        </span>
+        {client.phone !== null && (
+          <span className="text-sm break-words text-muted-foreground">{client.phone}</span>
+        )}
+        <span className="text-sm text-muted-foreground">
+          {plural(client.vehicleCount, ru.app.clients.vehicleCount)}
+        </span>
+      </Link>
+    </li>
   );
 }

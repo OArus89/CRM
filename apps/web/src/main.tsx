@@ -28,11 +28,16 @@ const queryClient: QueryClient = new QueryClient({
   queryCache: new QueryCache({ onError: askAccessAgain }),
   mutationCache: new MutationCache({ onError: askAccessAgain }),
   defaultOptions: {
+    // Sent whatever the browser says of the network, rather than held until it says it is online:
+    // the server is on the LAN, which needs no internet, and a request that can't reach it fails,
+    // so that a lost connection shows within seconds rather than as a read or a save that waits.
     queries: {
+      networkMode: 'always',
       // One quick retry, so that a lost connection shows within seconds. A refusal stays one.
       retry: (failures, error) =>
         failures < 1 && !(error instanceof ServerResponseError && error.status < 500),
     },
+    mutations: { networkMode: 'always' },
   },
 });
 const router = createAppRouter(queryClient);

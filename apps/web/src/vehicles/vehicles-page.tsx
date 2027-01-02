@@ -8,8 +8,7 @@ import { Plus, Search } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { vehiclesQuery } from '../api/vehicles.ts';
 import { useSignedIn } from '../auth/signed-in.ts';
-import { RefreshFailed, RowList } from '../lists/row-list.tsx';
-import { useRowsRead, type RowsRead } from '../lists/rows-read.ts';
+import { RowList } from '../lists/row-list.tsx';
 import { useSearchParams } from '../routes/route-params.ts';
 import { useSettled } from '../routes/use-settled.ts';
 import { vehicleTitle } from './vehicle-text.ts';
@@ -100,7 +99,6 @@ function VehicleList() {
     // The rows found so far stay while the next search runs, rather than a blank list.
     placeholderData: keepPreviousData,
   });
-  const read = useRowsRead(vehicles);
   const text = ru.app.vehicles;
 
   return (
@@ -139,28 +137,17 @@ function VehicleList() {
         </label>
       </div>
       {vehicles.data !== undefined ? (
-        <>
-          {read.failed && (
-            <RefreshFailed
-              message={text.refreshFailed}
-              retry={text.retry}
-              onRetry={() => void vehicles.refetch()}
-            />
-          )}
-          <Rows vehicles={vehicles.data.pages.flatMap((page) => page.items)} read={read}>
-            {asked !== '' ? text.notFound : archived ? text.emptyArchive : text.empty}
-          </Rows>
-          {vehicles.isFetchNextPageError && <Alert variant="destructive">{text.loadFailed}</Alert>}
-          {vehicles.hasNextPage && (
-            <Button
-              variant="outline"
-              disabled={!read.canShowMore}
-              onClick={() => void vehicles.fetchNextPage()}
-            >
-              {vehicles.isFetchingNextPage ? ru.app.loading : text.more}
-            </Button>
-          )}
-        </>
+        <RowList
+          source={vehicles}
+          text={text}
+          empty={asked !== '' ? text.notFound : archived ? text.emptyArchive : text.empty}
+        >
+          {vehicles.data.pages
+            .flatMap((page) => page.items)
+            .map((vehicle) => (
+              <VehicleRow key={vehicle.id} vehicle={vehicle} />
+            ))}
+        </RowList>
       ) : vehicles.isError ? (
         <Alert variant="destructive" className="space-y-3">
           <p>{text.loadFailed}</p>
@@ -176,65 +163,38 @@ function VehicleList() {
 }
 
 /**
- * The vehicles found, or EMPTY's text when there are none. While the server is asked for the rows,
- * as for another search or after a change, the ones shown stay, dimmed; so they do once reading
- * them again has failed, as READ says. A row shows the make, model and year, the registration
- * number, the VIN, the client and the newest readings; at 360 px its parts wrap into a card.
+ * A vehicle found, as a row of the list: the make, model and year, the registration number, the
+ * VIN, the client and the newest readings. At 360 px its parts wrap into a card.
  */
-function Rows({
-  vehicles,
-  read,
-  children: empty,
-}: {
-  readonly vehicles: readonly Vehicle[];
-  readonly read: RowsRead;
-  readonly children: string;
-}) {
-  if (vehicles.length === 0) {
-    return (
-      <p className="text-sm text-muted-foreground">{read.placeholder ? ru.app.loading : empty}</p>
-    );
-  }
+function VehicleRow({ vehicle }: { readonly vehicle: Vehicle }) {
+  const latest = [vehicle.lastMileage, vehicle.lastEngineHours].filter(
+    (reading): reading is VehicleReading => reading !== null,
+  );
   return (
-    <RowList label={ru.app.vehicles.listLabel} read={read}>
-      {vehicles.map((vehicle) => {
-        const latest = [vehicle.lastMileage, vehicle.lastEngineHours].filter(
-          (reading): reading is VehicleReading => reading !== null,
-        );
-        return (
-          <li key={vehicle.id}>
-            <Link
-              to="/vehicles/$vehicleId"
-              params={{ vehicleId: vehicle.id }}
-              className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2"
-            >
-              <span className="min-w-0 flex-1 basis-56 font-medium break-words">
-                {vehicleTitle(vehicle)}
-              </span>
-              {vehicle.registration !== null && (
-                <span className="text-sm break-words text-muted-foreground">
-                  {vehicle.registration}
-                </span>
-              )}
-              {vehicle.vin !== null && (
-                <span className="font-mono text-sm break-all text-muted-foreground">
-                  {vehicle.vin}
-                </span>
-              )}
-              {vehicle.clientName !== null && (
-                <span className="text-sm break-words text-muted-foreground">
-                  {vehicle.clientName}
-                </span>
-              )}
-              {latest.map((reading) => (
-                <span key={reading.type} className="text-sm text-muted-foreground">
-                  {formatReading(reading.value, reading.unit)}
-                </span>
-              ))}
-            </Link>
-          </li>
-        );
-      })}
-    </RowList>
+    <li>
+      <Link
+        to="/vehicles/$vehicleId"
+        params={{ vehicleId: vehicle.id }}
+        className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2"
+      >
+        <span className="min-w-0 flex-1 basis-56 font-medium break-words">
+          {vehicleTitle(vehicle)}
+        </span>
+        {vehicle.registration !== null && (
+          <span className="text-sm break-words text-muted-foreground">{vehicle.registration}</span>
+        )}
+        {vehicle.vin !== null && (
+          <span className="font-mono text-sm break-all text-muted-foreground">{vehicle.vin}</span>
+        )}
+        {vehicle.clientName !== null && (
+          <span className="text-sm break-words text-muted-foreground">{vehicle.clientName}</span>
+        )}
+        {latest.map((reading) => (
+          <span key={reading.type} className="text-sm text-muted-foreground">
+            {formatReading(reading.value, reading.unit)}
+          </span>
+        ))}
+      </Link>
+    </li>
   );
 }

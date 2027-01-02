@@ -8,8 +8,7 @@ import { Plus, Search } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { serviceCategoriesQuery, servicesQuery } from '../api/services.ts';
 import { useSignedIn } from '../auth/signed-in.ts';
-import { RefreshFailed, RowList } from '../lists/row-list.tsx';
-import { useRowsRead, type RowsRead } from '../lists/rows-read.ts';
+import { RowList } from '../lists/row-list.tsx';
 import { useSearchParams } from '../routes/route-params.ts';
 import { useSettled } from '../routes/use-settled.ts';
 import { priceWithUnit, workshopCurrency } from './service-text.ts';
@@ -104,7 +103,6 @@ function ServiceList({ currency }: { readonly currency: string }) {
     // The rows found so far stay while the next search runs, rather than a blank list.
     placeholderData: keepPreviousData,
   });
-  const read = useRowsRead(services);
   const text = ru.app.services;
 
   return (
@@ -152,36 +150,23 @@ function ServiceList({ currency }: { readonly currency: string }) {
         </label>
       </div>
       {services.data !== undefined ? (
-        <>
-          {read.failed && (
-            <RefreshFailed
-              message={text.refreshFailed}
-              retry={text.retry}
-              onRetry={() => void services.refetch()}
-            />
-          )}
-          <Rows
-            services={services.data.pages.flatMap((page) => page.items)}
-            read={read}
-            currency={currency}
-          >
-            {asked !== '' || search.category !== undefined
+        <RowList
+          source={services}
+          text={text}
+          empty={
+            asked !== '' || search.category !== undefined
               ? text.notFound
               : archived
                 ? text.emptyArchive
-                : text.empty}
-          </Rows>
-          {services.isFetchNextPageError && <Alert variant="destructive">{text.loadFailed}</Alert>}
-          {services.hasNextPage && (
-            <Button
-              variant="outline"
-              disabled={!read.canShowMore}
-              onClick={() => void services.fetchNextPage()}
-            >
-              {services.isFetchingNextPage ? ru.app.loading : text.more}
-            </Button>
-          )}
-        </>
+                : text.empty
+          }
+        >
+          {services.data.pages
+            .flatMap((page) => page.items)
+            .map((service) => (
+              <ServiceRow key={service.id} service={service} currency={currency} />
+            ))}
+        </RowList>
       ) : services.isError ? (
         <Alert variant="destructive" className="space-y-3">
           <p>{text.loadFailed}</p>
@@ -233,44 +218,29 @@ function CategoryFilter({
 }
 
 /**
- * The services found, or EMPTY's text when there are none. While the server is asked for the rows,
- * as for another search or after a change, the ones shown stay, dimmed; so they do once reading
- * them again has failed, as READ says. A row shows the name, the category and the price with its
- * unit in a line; at 360 px, as a card, the name above the other two.
+ * A service found, as a row of the list: the name, the category and the price with its unit in a
+ * line, priced in CURRENCY; at 360 px, as a card, the name above the other two.
  */
-function Rows({
-  services,
-  read,
+function ServiceRow({
+  service,
   currency,
-  children: empty,
 }: {
-  readonly services: readonly Service[];
-  readonly read: RowsRead;
+  readonly service: Service;
   readonly currency: string;
-  readonly children: string;
 }) {
-  if (services.length === 0) {
-    return (
-      <p className="text-sm text-muted-foreground">{read.placeholder ? ru.app.loading : empty}</p>
-    );
-  }
   return (
-    <RowList label={ru.app.services.listLabel} read={read}>
-      {services.map((service) => (
-        <li key={service.id}>
-          <Link
-            to="/settings/services/$serviceId"
-            params={{ serviceId: service.id }}
-            className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-1 px-4 py-3 transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,12rem)_auto]"
-          >
-            <span className="col-span-2 font-medium break-words sm:col-span-1">{service.name}</span>
-            <span className="text-sm break-words text-muted-foreground">{service.category}</span>
-            <span className="text-right text-sm whitespace-nowrap">
-              {priceWithUnit(service, currency)}
-            </span>
-          </Link>
-        </li>
-      ))}
-    </RowList>
+    <li>
+      <Link
+        to="/settings/services/$serviceId"
+        params={{ serviceId: service.id }}
+        className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-1 px-4 py-3 transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,12rem)_auto]"
+      >
+        <span className="col-span-2 font-medium break-words sm:col-span-1">{service.name}</span>
+        <span className="text-sm break-words text-muted-foreground">{service.category}</span>
+        <span className="text-right text-sm whitespace-nowrap">
+          {priceWithUnit(service, currency)}
+        </span>
+      </Link>
+    </li>
   );
 }

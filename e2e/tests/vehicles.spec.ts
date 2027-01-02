@@ -1,7 +1,17 @@
 import { fill, formatCalendarDate, formatReading, ru } from '@motoservice/i18n';
 import type { Page, Response, TestInfo } from '@playwright/test';
 import { expect, OWNER, test, TIME_ZONE } from '../fixtures.ts';
-import { answerTo, heading, holdAnswers, loseAnswers, scan, scrollsSideways } from '../helpers.ts';
+import {
+  answerTo,
+  comeBack,
+  failListReads,
+  heading,
+  holdAnswers,
+  loseAnswers,
+  rowsArea,
+  scan,
+  scrollsSideways,
+} from '../helpers.ts';
 
 // The vehicles screens (docs/modules/vehicles.md, Web) on the shared server, which both widths use
 // at once: every test names its clients and makes apart, and gives each vehicle a VIN of its own.
@@ -230,7 +240,7 @@ test('a vehicle is added from its client’s card, and found by its VIN, plate o
     });
     await search.fill(query);
     await answered;
-    await expect(list).toHaveAttribute('aria-busy', 'false');
+    await expect(rowsArea(list)).toHaveAttribute('aria-busy', 'false');
     await expect(list.getByRole('listitem')).toHaveCount(1);
     await expect(list.getByRole('link', { name: new RegExp(make) })).toBeVisible();
   };
@@ -320,7 +330,7 @@ test('the new vehicle form keeps what was typed when its client can’t be read 
   const session = (response: { url: () => string }) =>
     new URL(response.url()).pathname === '/api/v1/auth/session';
   const reread = page.waitForResponse(session);
-  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  await comeBack(page);
   await reread;
   // Time for a read of the client and its one quick retry (main.tsx) to fail: nothing should show.
   await page.waitForTimeout(2_500);
@@ -330,7 +340,7 @@ test('the new vehicle form keeps what was typed when its client can’t be read 
   // Nor when the session ends and the user signs in again over the form, after which the page
   // reads all it shows again, the client too.
   await page.request.post('/api/v1/auth/sign-out');
-  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  await comeBack(page);
   const again = page.getByRole('dialog', { name: ru.app.auth.sessionEnded.heading });
   await again.getByLabel(ru.app.auth.signIn.login).fill(OWNER.login);
   await again.getByLabel(ru.app.auth.signIn.password).fill(OWNER.password);
@@ -548,7 +558,7 @@ test('a reading whose answer is lost, sent again, is added once', async ({ page 
       new URL(response.url()).pathname === `/api/v1/vehicles/${vehicleId}/readings` &&
       response.request().method() === 'GET',
   );
-  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  await comeBack(page);
   await reread;
   await reading.getByRole('button', { name: dialog.save }).click();
   await expect(reading).toBeHidden();
@@ -967,19 +977,35 @@ test('the list keeps its rows when reading them again fails, says so, and reads 
 
   // The list reads its rows again, as on coming back to the window, and the read fails.
   const listRead = (url: URL) => url.pathname === '/api/v1/vehicles';
-  await page.route(listRead, (route) =>
-    route.request().method() === 'GET' ? route.abort('failed') : route.continue(),
-  );
-  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
-  const notice = page.getByRole('alert').filter({ hasText: text.refreshFailed });
-  await expect(notice).toBeVisible();
-  await expect(list).toHaveAttribute('aria-busy', 'false');
+  await failListReads(page, listRead);
+  await comeBack(page);
+  const notice = page.getByRole('group', { name: text.refreshFailed });
+  await expect(notice.getByRole('alert')).toHaveText(text.refreshFailed);
+  await expect(rowsArea(list)).toHaveAttribute('aria-busy', 'false');
   await expect(row).toBeVisible();
 
+  // A retry from the keyboard reads them again, and takes the focus from the notice, which goes,
+  // to the list.
   await page.unroute(listRead);
   const read = answerTo(page, 'GET', '/api/v1/vehicles');
-  await notice.getByRole('button', { name: text.retry }).click();
+  await notice.getByRole('button', { name: text.retry }).press('Enter');
   expect((await read).status()).toBe(200);
   await expect(notice).toBeHidden();
+  await expect(list).toBeFocused();
   await expect(row).toBeVisible();
+
+  // A list that found nothing is marked busy too, and dimmed, while it reads its rows again; and
+  // says when that fails.
+  await page.goto(`/vehicles?q=${uniqueMake()}`);
+  const none = page.getByText(text.notFound);
+  await expect(none).toBeVisible();
+  const answer = await loseAnswers(page, listRead, 'GET');
+  await comeBack(page);
+  await expect(rowsArea(none)).toHaveAttribute('aria-busy', 'true');
+  await expect(rowsArea(none)).not.toHaveCSS('opacity', '1');
+  answer();
+  await expect(notice).toBeVisible();
+  await expect(rowsArea(none)).toHaveAttribute('aria-busy', 'false');
+  await expect(rowsArea(none)).toHaveCSS('opacity', '1');
+  await expect(none).toBeVisible();
 });
