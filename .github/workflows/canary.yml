@@ -25,37 +25,41 @@ defaults:
     shell: bash
 
 jobs:
-  # Which commit to release (release-process §5, step 0): the newest on main whose CI passed,
-  # usually the one this run is for. Then what it needs:
-  # - new: no release contains it yet;
-  # - resume: its own canary is the newest, but canary.json doesn't name it, because the run that
-  #   made it stopped partway: this run finishes it;
-  # - skip: a release already contains it. Releasing it again, after a re-run of an older CI run or
-  #   an older merge whose CI finished after a newer one's, would put older code out under a newer
-  #   version, and the servers would take it.
+  # One job, so that every attempt at it decides afresh what to do. "Re-run failed jobs" runs a
+  # failed job again with the outputs of the jobs it needs as they were, so a decision made in a job
+  # of its own would stand even after the attempt before had made the release, or a newer run had
+  # released a newer commit: the same commit would go out twice, or older code under a newer
+  # version (#137).
   # The repository is public, and this workflow runs with its secrets whoever opened the CI run, so
   # it acts only on CI runs of pushes to this repository, never on a pull request from a fork.
-  check:
+  canary:
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 60
     permissions:
-      contents: read
+      contents: write
       actions: read
-    outputs:
-      mode: ${{ steps.check.outputs.mode }}
-      version: ${{ steps.check.outputs.version }}
-      sha: ${{ steps.check.outputs.sha }}
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
+          # Every commit and tag, for the check and the version.
           fetch-depth: 0
+          # The publishing steps use gh with their own token; pnpm install gets none.
           persist-credentials: false
-      - id: check
+      # Which commit to release (release-process §5, step 0): the newest on main whose CI passed,
+      # usually the one this run is for. Then what it needs:
+      # - new: no release contains it yet;
+      # - resume: its own canary is the newest, but canary.json doesn't name it, because the run, or
+      #   the attempt, that made it stopped partway: this one finishes it;
+      # - skip: a release already contains it. Releasing it again, after a re-run of an older CI run or
+      #   an older merge whose CI finished after a newer one's, would put older code out under a newer
+      #   version, and the servers would take it. Every step after this one is then passed over.
+      - name: Check
+        id: check
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
@@ -72,7 +76,7 @@ jobs:
             fi
           done
           [ "$SHA" = "$HEAD_SHA" ] || echo "Releasing $SHA, the newest commit whose CI passed"
-          echo "sha=$SHA" >>"$GITHUB_OUTPUT"
+          echo "SHA=$SHA" >>"$GITHUB_ENV"
           containing=$(git tag --list 'v*' --contains "$SHA")
           if [ -z "$containing" ]; then
             echo "mode=new" >>"$GITHUB_OUTPUT"
@@ -106,34 +110,23 @@ jobs:
             echo "mode=resume" >>"$GITHUB_OUTPUT"
             echo "version=${own#v}" >>"$GITHUB_OUTPUT"
           fi
-
-  canary:
-    needs: check
-    if: needs.check.outputs.mode == 'new' || needs.check.outputs.mode == 'resume'
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    permissions:
-      contents: write
-    env:
-      SHA: ${{ needs.check.outputs.sha }}
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ needs.check.outputs.sha }}
-          # Every commit and tag, for the version.
-          fetch-depth: 0
-          # The publishing steps use gh with their own token; pnpm install gets none.
-          persist-credentials: false
+      - name: The commit to release
+        if: steps.check.outputs.mode != 'skip'
+        run: git checkout --quiet --detach "$SHA"
       - uses: pnpm/action-setup@v4
+        if: steps.check.outputs.mode != 'skip'
       - uses: actions/setup-node@v5
+        if: steps.check.outputs.mode != 'skip'
         with:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+        if: steps.check.outputs.mode != 'skip'
       - name: Version
+        if: steps.check.outputs.mode != 'skip'
         id: version
         env:
-          UNFINISHED: ${{ needs.check.outputs.version }}
+          UNFINISHED: ${{ steps.check.outputs.version }}
         run: |
           if [ -n "$UNFINISHED" ]; then
             echo "version=$UNFINISHED" | tee -a "$GITHUB_OUTPUT"
@@ -141,12 +134,15 @@ jobs:
             node packaging/next-version.ts | tee -a "$GITHUB_OUTPUT"
           fi
       - uses: actions/setup-java@v5
+        if: steps.check.outputs.mode != 'skip'
         with:
           distribution: temurin
           java-version: '21'
       # Also verifies the Gradle wrapper's checksum.
       - uses: gradle/actions/setup-gradle@v5
+        if: steps.check.outputs.mode != 'skip'
       - name: App
+        if: steps.check.outputs.mode != 'skip'
         working-directory: apps/android
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -156,6 +152,7 @@ jobs:
           ./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process assembleRelease \
             -PappVersion="$VERSION"
       - name: Sign the app
+        if: steps.check.outputs.mode != 'skip'
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -176,6 +173,7 @@ jobs:
           # The APK that ships.
           "$build_tools/zipalign" -c -P 16 4 "$apk"
       - name: The app's signing key
+        if: steps.check.outputs.mode != 'skip'
         # A phone installs an update only if it is signed with the key of the app it has. So a release
         # never ships an APK signed with any certificate but the one in packaging/app-signing.json.
         run: |
@@ -193,6 +191,7 @@ jobs:
             exit 1
           fi
       - name: Build
+        if: steps.check.outputs.mode != 'skip'
         env:
           MOTOSERVICE_VERSION: ${{ steps.version.outputs.version }}
           MOTOSERVICE_APK_DIR: apps/android/app/build/outputs/apk/release
@@ -201,6 +200,7 @@ jobs:
           pnpm package:linux
           cp dist/bundle/app/motoservice.apk "dist/motoservice-app-$MOTOSERVICE_VERSION.apk"
       - name: The release to update from
+        if: steps.check.outputs.mode != 'skip'
         id: old
         env:
           GH_TOKEN: ${{ github.token }}
@@ -237,11 +237,13 @@ jobs:
             echo "tarball=dist/motoservice-0.0.0-dev-linux-x64.tar.gz" >>"$GITHUB_OUTPUT"
           fi
       - name: A local feed with this build and a broken one
+        if: steps.check.outputs.mode != 'skip'
         env:
           MANIFEST_KEY: ${{ secrets.CANARY_MANIFEST_KEY }}
           VERSION: ${{ steps.version.outputs.version }}
         run: packaging/linux/make-feed.sh "dist/motoservice-$VERSION-linux-x64.tar.gz" dist/feed
       - name: Update path and rollback on systemd
+        if: steps.check.outputs.mode != 'skip'
         env:
           OLD: ${{ steps.old.outputs.tarball }}
         run: sudo packaging/linux/test-update.sh "$OLD" dist/feed
@@ -250,6 +252,7 @@ jobs:
           sudo journalctl -u motoservice --no-pager -n 300
           cat dist/feed/requests.log || true
       - name: Publish
+        if: steps.check.outputs.mode != 'skip'
         env:
           GH_TOKEN: ${{ github.token }}
           MANIFEST_KEY: ${{ secrets.CANARY_MANIFEST_KEY }}
