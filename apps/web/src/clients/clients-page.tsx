@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 import { clientsQuery } from '../api/clients.ts';
 import { useSignedIn } from '../auth/signed-in.ts';
 import { useSearchParams } from '../routes/route-params.ts';
+import { useSettled } from '../routes/use-settled.ts';
 
 /** How long the search waits after the last key before it asks the server. */
 const SEARCH_DELAY_MS = 300;
@@ -159,16 +160,6 @@ function ClientList() {
       )}
     </div>
   );
-}
-
-/** VALUE once it has stayed the same for DELAY milliseconds; at first, VALUE as it is. */
-function useSettled<T>(value: T, delay: number): T {
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(value), delay);
-    return () => clearTimeout(timer);
-  }, [value, delay]);
-  return settled;
 }
 
 /**
