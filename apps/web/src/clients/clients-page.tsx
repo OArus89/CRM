@@ -1,6 +1,7 @@
 import type { Client } from '@motoservice/contracts';
+import { CLIENT_NAME_MAX_LENGTH } from '@motoservice/domain';
 import { plural, ru } from '@motoservice/i18n';
-import { Alert, Button, buttonClasses, Checkbox, Input } from '@motoservice/ui';
+import { Alert, Button, buttonClasses, Checkbox, cn, Input } from '@motoservice/ui';
 import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Plus, Search } from 'lucide-react';
@@ -106,6 +107,7 @@ function ClientList() {
             aria-label={text.search}
             placeholder={text.search}
             value={typed}
+            maxLength={CLIENT_NAME_MAX_LENGTH}
             onChange={(event) => type(event.target.value)}
             className="pl-9"
           />
@@ -128,7 +130,10 @@ function ClientList() {
       </div>
       {clients.data !== undefined ? (
         <>
-          <Rows clients={clients.data.pages.flatMap((page) => page.items)}>
+          <Rows
+            clients={clients.data.pages.flatMap((page) => page.items)}
+            stale={clients.isPlaceholderData}
+          >
             {asked !== '' ? text.notFound : archived ? text.emptyArchive : text.empty}
           </Rows>
           {clients.isFetchNextPageError && <Alert variant="destructive">{text.loadFailed}</Alert>}
@@ -166,23 +171,34 @@ function useSettled<T>(value: T, delay: number): T {
   return settled;
 }
 
-/** The clients found, or EMPTY's text when there are none. */
+/**
+ * The clients found, or EMPTY's text when there are none. STALE ones were found for the search
+ * before, and stay, dimmed, until the server answers this one.
+ */
 function Rows({
   clients,
+  stale,
   children: empty,
 }: {
   readonly clients: readonly Client[];
+  readonly stale: boolean;
   readonly children: string;
 }) {
-  if (clients.length === 0) return <p className="text-sm text-muted-foreground">{empty}</p>;
+  if (clients.length === 0) {
+    return <p className="text-sm text-muted-foreground">{stale ? ru.app.loading : empty}</p>;
+  }
   return (
-    <ul aria-label={ru.app.clients.listLabel} className="divide-y rounded-lg border bg-card">
+    <ul
+      aria-label={ru.app.clients.listLabel}
+      aria-busy={stale}
+      className={cn('divide-y rounded-lg border bg-card transition-opacity', stale && 'opacity-60')}
+    >
       {clients.map((client) => (
         <li key={client.id}>
           <Link
             to="/clients/$clientId"
             params={{ clientId: client.id }}
-            className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+            className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2"
           >
             <span className="flex min-w-0 flex-1 basis-56 flex-wrap items-center gap-x-2 font-medium">
               <span className="min-w-0 break-words">{client.name}</span>

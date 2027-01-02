@@ -123,7 +123,7 @@ function Card({
         </p>
       </div>
       {changed && <Alert variant="destructive">{text.changed}</Alert>}
-      {restoring.isError && !isRefusal(restoring.error, 'CONFLICT') && (
+      {archived && restoring.isError && !isRefusal(restoring.error, 'CONFLICT') && (
         <Alert variant="destructive">{text.restoreFailed}</Alert>
       )}
       <div className="flex flex-wrap gap-2">
@@ -161,23 +161,27 @@ function Card({
               ),
             ]}
       </div>
-      <dl className="grid gap-4 rounded-lg border bg-card p-4">
-        {shown.phone !== null && (
-          <Detail term={ru.app.clients.form.phone}>
-            <a
-              href={`tel:${shown.phone.replace(/[^\d+]/g, '')}`}
-              className="inline-flex items-center gap-2 text-link underline-offset-4 hover:underline"
-            >
-              <Phone aria-hidden="true" className="size-4" />
-              {shown.phone}
-            </a>
-          </Detail>
-        )}
-        {shown.email !== null && <Detail term={text.email}>{shown.email}</Detail>}
-        {shown.contacts !== null && <Detail term={text.contacts}>{shown.contacts}</Detail>}
-        {shown.address !== null && <Detail term={text.address}>{shown.address}</Detail>}
-        {shown.notes !== null && <Detail term={text.notes}>{shown.notes}</Detail>}
-      </dl>
+      {[shown.phone, shown.email, shown.contacts, shown.address, shown.notes].some(
+        (detail) => detail !== null,
+      ) && (
+        <dl className="grid gap-4 rounded-lg border bg-card p-4">
+          {shown.phone !== null && (
+            <Detail term={ru.app.clients.form.phone}>
+              <a
+                href={`tel:${shown.phone.replace(/[^\d+]/g, '')}`}
+                className="inline-flex min-h-11 items-center gap-2 text-link underline-offset-4 hover:underline"
+              >
+                <Phone aria-hidden="true" className="size-4" />
+                {shown.phone}
+              </a>
+            </Detail>
+          )}
+          {shown.email !== null && <Detail term={text.email}>{shown.email}</Detail>}
+          {shown.contacts !== null && <Detail term={text.contacts}>{shown.contacts}</Detail>}
+          {shown.address !== null && <Detail term={text.address}>{shown.address}</Detail>}
+          {shown.notes !== null && <Detail term={text.notes}>{shown.notes}</Detail>}
+        </dl>
+      )}
       {permissions.includes('vehicles.read') && <Vehicles clientId={shown.id} />}
       <ArchiveDialog client={archiving} onClose={closeArchive} />
     </>
