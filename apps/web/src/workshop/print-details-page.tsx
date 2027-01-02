@@ -197,7 +197,8 @@ function PrintDetailsForm({
     } catch (error) {
       // A retry after a lost answer: if the first try saved, the version moved on, and the
       // workshop as it is now holds the change, the user's own rather than someone else's. A save
-      // that changes nothing never moves the version, so a CONFLICT it meets is someone else's.
+      // that changes nothing never moves the version, so a CONFLICT it meets is someone else's:
+      // it says so as it is, with nothing to read again, which holds would refuse anyway.
       if (uncertain && request.printDetails !== undefined && isRefusal(error, 'CONFLICT')) {
         const now = await queryClient.fetchQuery({ ...workshopSettingsQuery(), staleTime: 0 });
         if (holds(now, request)) return now;

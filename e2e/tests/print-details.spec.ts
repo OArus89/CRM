@@ -102,7 +102,8 @@ test.describe('on a server of its own', () => {
     await expect(page.getByText(text.saved)).toBeVisible();
     await expect(field).toHaveValue(details);
 
-    // The session has them at once, for the printed documents.
+    // The server's session has them at once, for the printed documents: this asks the server
+    // itself, not the page, whose own copy of the session the print views will show.
     const session = await page.request.get(`${base}/api/v1/auth/session`);
     expect(await session.json()).toMatchObject({ workshop: { printDetails: details } });
 
@@ -186,6 +187,72 @@ test.describe('on a server of its own', () => {
     await page.getByRole('button', { name: text.reload }).click();
     await expect(field).toHaveValue('Main street 2');
     await expect(page.getByText(text.conflict)).toBeHidden();
+  });
+
+  test('a save whose answer is lost never takes someone else’s change after it for its own', async ({
+    page,
+    freshServer,
+  }) => {
+    test.setTimeout(90_000);
+    await setUp(page, freshServer);
+    const base = freshServer.baseURL;
+    await page.goto(`${base}/settings/print-details`);
+    const field = page.getByLabel(text.field);
+    await expect(field).toHaveValue('');
+    await field.fill('Mine street 1');
+
+    // The server saves them, and its answer is lost; then someone else saves theirs.
+    const answer = await loseAnswers(page, workshopRoute, 'PATCH');
+    await page.getByRole('button', { name: text.save }).click();
+    await expect(field).not.toBeEditable();
+    answer();
+    await expect(page.getByText(text.unreachable)).toBeVisible();
+    await page.unroute(workshopRoute);
+    await changeDetails(page, base, 'Their street 2');
+
+    // Sent again unchanged, the save meets the conflict, and the details read again are theirs,
+    // not the change it sent: it is refused, and never says saved.
+    const refused = await save(page);
+    expect(refused.status()).toBe(409);
+    expect(refused.request().postDataJSON()).toMatchObject({ printDetails: 'Mine street 1' });
+    await expect(page.getByText(text.conflict)).toBeVisible();
+    await expect(page.getByText(text.saved)).toHaveCount(0);
+    await expect(field).toHaveValue('Mine street 1');
+  });
+
+  test('a save of no change whose answer is lost gets the conflict of a change made after it', async ({
+    page,
+    freshServer,
+  }) => {
+    test.setTimeout(90_000);
+    await setUp(page, freshServer);
+    const base = freshServer.baseURL;
+    const { version } = await settingsOf(page, base);
+    await page.goto(`${base}/settings/print-details`);
+    const field = page.getByLabel(text.field);
+    await expect(field).toHaveValue('');
+
+    // A save that changes nothing, whose answer is lost; then someone else saves theirs.
+    const answer = await loseAnswers(page, workshopRoute, 'PATCH');
+    await page.getByRole('button', { name: text.save }).click();
+    await expect(field).not.toBeEditable();
+    answer();
+    await expect(page.getByText(text.unreachable)).toBeVisible();
+    await page.unroute(workshopRoute);
+    await changeDetails(page, base, 'Their street 2');
+
+    // Sent again, the save can't have moved the version, so the conflict it meets is someone
+    // else's change: the form says so as it is, with nothing to read again, and never says saved.
+    let reads = 0;
+    page.on('request', (request) => {
+      if (request.method() === 'GET' && workshopRoute(new URL(request.url()))) reads += 1;
+    });
+    const refused = await save(page);
+    expect(refused.status()).toBe(409);
+    expect(refused.request().postDataJSON()).toEqual({ version });
+    await expect(page.getByText(text.conflict)).toBeVisible();
+    await expect(page.getByText(text.saved)).toHaveCount(0);
+    expect(reads).toBe(0);
   });
 
   test('a save over someone else’s change is refused, and the form reads the details again', async ({
@@ -336,6 +403,46 @@ test('a read of the print details that fails says so, and the retry shows the fo
   await page.getByRole('button', { name: text.retry }).click();
   await expect(page.getByLabel(text.field)).toBeEditable();
   await expect(page.getByText(text.loadFailed)).toHaveCount(0);
+});
+
+test('a read the server refuses, though the session grants the right, says the user lacks it', async ({
+  page,
+}) => {
+  // The right taken away since the session was read.
+  await page.route(workshopRoute, (route) =>
+    route.request().method() === 'GET'
+      ? route.fulfill({ status: 403, json: { error: { code: 'FORBIDDEN', message: 'FORBIDDEN' } } })
+      : route.continue(),
+  );
+  const read = answerTo(page, 'GET', WORKSHOP_PATH);
+  await page.goto('/settings/print-details');
+  expect((await read).status()).toBe(403);
+
+  await expect(page.getByText(text.noPermission)).toBeVisible();
+  await expect(page.getByLabel(text.field)).toHaveCount(0);
+  await expect(page.getByText(text.loadFailed)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: text.retry })).toHaveCount(0);
+});
+
+test('a save the server refuses for want of the right says so, and keeps the text', async ({
+  page,
+}) => {
+  // The right taken away since the page read the print details.
+  await page.route(workshopRoute, (route) =>
+    route.request().method() === 'PATCH'
+      ? route.fulfill({ status: 403, json: { error: { code: 'FORBIDDEN', message: 'FORBIDDEN' } } })
+      : route.continue(),
+  );
+  await page.goto('/settings/print-details');
+  const field = page.getByLabel(text.field);
+  await expect(field).toBeEditable();
+  await field.fill('Main street 1');
+
+  expect((await save(page)).status()).toBe(403);
+  await expect(page.getByRole('alert').filter({ hasText: text.noPermission })).toBeVisible();
+  await expect(page.getByText(text.saved)).toHaveCount(0);
+  await expect(field).toHaveValue('Main street 1');
+  await expect(field).toBeEditable();
 });
 
 test('a scan on the print details page never drops what was typed', async ({ page }, testInfo) => {

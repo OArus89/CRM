@@ -1,5 +1,6 @@
 import type { UpdateWorkshopSettingsRequest, WorkshopSettings } from '@motoservice/contracts';
 import { ormOf, recordAudit, schema, transaction, type Sqlite } from '@motoservice/db';
+import { normalizeLineBreaks } from '@motoservice/domain';
 import { and, eq } from 'drizzle-orm';
 import type { Caller } from '../../platform/auth/caller.ts';
 import { refusals, type Outcome as OutcomeOf } from '../../platform/refusals.ts';
@@ -34,13 +35,14 @@ function rowOf(db: Sqlite, workshopId: string): WorkshopRow {
 }
 
 /**
- * Print details as the workshop keeps them (docs/modules/work-orders.md, Data): the text SENT
- * without the blank lines and spaces around it, which print as nothing, or null for none, and for
- * a text that holds only those. The schema trims it already; this keeps the use case to the rule
- * whoever calls it.
+ * Print details as the workshop keeps them (docs/modules/work-orders.md, Data): the text SENT with
+ * each line break as \n, and without the blank lines and spaces around it, which print as nothing;
+ * or null for none, and for a text that holds only those. The schema does both already; this keeps
+ * the use case to the rule whoever calls it, and a save that changes nothing from answering as a
+ * change.
  */
 function printDetailsOf(sent: string | null): string | null {
-  const text = sent === null ? '' : sent.trim();
+  const text = sent === null ? '' : normalizeLineBreaks(sent).trim();
   return text === '' ? null : text;
 }
 

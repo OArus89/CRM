@@ -33,6 +33,12 @@ describe('printDetailsOf', () => {
     expect(printDetailsOf('')).toBeNull();
     expect(printDetailsOf(' \n\t\n ')).toBeNull();
   });
+
+  it('writes each line break as \\n, as the server keeps them', () => {
+    expect(printDetailsOf('Main street 1\r\nPhone\rTax number\r\n')).toBe(
+      'Main street 1\nPhone\nTax number',
+    );
+  });
 });
 
 describe('fitsLimits', () => {
@@ -48,6 +54,12 @@ describe('fitsLimits', () => {
     expect(fitsLimits('x'.repeat(1001))).toBe(false);
     expect(fitsLimits(lines(11))).toBe(false);
     expect(fitsLimits(`${lines(9)}\n\nLast`)).toBe(false);
+  });
+
+  it('counts a line break as one character, as the server does, however it is written', () => {
+    const most = `${lines(10)}${'x'.repeat(1000 - lines(10).length)}`;
+    expect(fitsLimits(most.replaceAll('\n', '\r\n'))).toBe(true);
+    expect(fitsLimits(`${most}x`.replaceAll('\n', '\r\n'))).toBe(false);
   });
 });
 
@@ -75,7 +87,7 @@ describe('updateRequest', () => {
     expect(requestOf(settings(), 'Main street 1\nPhone')).toEqual({ version: 4 });
     expect(requestOf(settings(), '\nMain street 1\nPhone  ')).toEqual({ version: 4 });
     expect(requestOf(settings({ printDetails: null }), ' ')).toEqual({ version: 4 });
-    // Details another client saved with \r\n, as the field shows them.
+    // Details with \r\n in them, which the server no longer keeps, as the field shows them.
     const saved = settings({ printDetails: 'Main street 1\r\nPhone' });
     expect(requestOf(saved, textOf(saved.printDetails))).toEqual({ version: 4 });
   });
@@ -89,5 +101,12 @@ describe('holds', () => {
     expect(holds(settings({ printDetails: null }), { version: 4, printDetails: null })).toBe(true);
     expect(holds(settings(), { version: 4, printDetails: 'Main street 2' })).toBe(false);
     expect(holds(settings(), { version: 4, printDetails: null })).toBe(false);
+  });
+
+  it('never takes a CONFLICT that a request with the version alone met for its own save', () => {
+    // A save that changes nothing never moves the version: whatever the workshop holds, someone
+    // else changed it.
+    expect(holds(settings({ version: 5 }), { version: 4 })).toBe(false);
+    expect(holds(settings({ printDetails: null, version: 5 }), { version: 4 })).toBe(false);
   });
 });

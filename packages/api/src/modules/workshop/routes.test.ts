@@ -161,13 +161,26 @@ describe('saving the print details (criterion 46)', () => {
     }
   });
 
-  it('keeps the text as typed, without the blank lines and spaces around it', async () => {
-    const typed = `\n\n  ${ADDRESS}\r\n\r\n   Phone  \t\n\n`;
+  it('keeps the text as typed, each line break as \\n, without the blank lines and spaces around it', async () => {
+    const typed = `\n\n  ${ADDRESS}\r\n\r\n   Phone\rTax number  \t\r\n\n`;
 
     const answer = await saved({ version: 1, printDetails: typed });
 
-    expect(answer.printDetails).toBe(`${ADDRESS}\r\n\r\n   Phone`);
-    expect(stored().printDetails).toBe(`${ADDRESS}\r\n\r\n   Phone`);
+    expect(answer.printDetails).toBe(`${ADDRESS}\n\n   Phone\nTax number`);
+    expect(stored().printDetails).toBe(`${ADDRESS}\n\n   Phone\nTax number`);
+  });
+
+  it('counts a line break as one character, however it is written', async () => {
+    const tenLines = lines(PRINT_DETAILS_MAX_LINES).join('\n');
+    // 1,000 characters on 10 lines, the last one filled out.
+    const most = `${tenLines}${'x'.repeat(PRINT_DETAILS_MAX_LENGTH - tenLines.length)}`;
+    const sent = most.replaceAll('\n', '\r\n');
+    expect(sent.length).toBe(PRINT_DETAILS_MAX_LENGTH + PRINT_DETAILS_MAX_LINES - 1);
+
+    const answer = await saved({ version: 1, printDetails: sent });
+
+    expect(answer.printDetails).toBe(most);
+    expect(stored().printDetails).toBe(most);
   });
 
   it('takes 1,000 characters on 10 lines, with blank lines around them, which count for nothing', async () => {
@@ -203,6 +216,9 @@ describe('saving the print details (criterion 46)', () => {
       { version: 2, printDetails: DETAILS },
       // The same text once the blank lines and spaces around it are gone.
       { version: 2, printDetails: `\n ${DETAILS} \n` },
+      // The same text with its line breaks written otherwise.
+      { version: 2, printDetails: DETAILS.replaceAll('\n', '\r\n') },
+      { version: 2, printDetails: DETAILS.replaceAll('\n', '\r') },
       // Leaving them out keeps them.
       { version: 2 },
     ]) {
@@ -281,8 +297,8 @@ describe('the limits (criterion 46)', () => {
       { version: 1, printDetails: 'x'.repeat(PRINT_DETAILS_MAX_LENGTH + 1) },
       { version: 1, printDetails: lines(PRINT_DETAILS_MAX_LINES + 1).join('\n') },
       { version: 1, printDetails: lines(PRINT_DETAILS_MAX_LINES + 1).join('\r\n') },
-      // A blank line inside prints, so it counts.
-      { version: 1, printDetails: `${lines(PRINT_DETAILS_MAX_LINES).join('\n')}\n\nLast` },
+      // A blank line inside prints, so it counts: 11 lines, though only 10 hold text.
+      { version: 1, printDetails: `${lines(PRINT_DETAILS_MAX_LINES - 1).join('\n')}\n\nLast` },
       { printDetails: DETAILS },
       { version: '1', printDetails: DETAILS },
       { version: 1, printDetails: 42 },
