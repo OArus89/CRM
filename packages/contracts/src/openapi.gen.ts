@@ -175,7 +175,7 @@ export interface paths {
         put?: never;
         /**
          * What a scanned code refers to: a workshop label, a VIN or a barcode
-         * @description A workshop label names one record, a VIN may match vehicles, and a barcode may match products (architecture §11). Until those records exist, every code resolves to no matches.
+         * @description A workshop label names one record, a VIN may match vehicles, and a barcode may match products (architecture §11). A vehicle label, or a VIN or barcode equal to an active vehicle's VIN, resolves to that vehicle for a caller with vehicles.read; products follow in R2.
          */
         post: operations["resolveScan"];
         delete?: never;
@@ -789,7 +789,7 @@ export interface components {
             type: "mileage" | "engine_hours";
             /** @description Mileage in whole units of the vehicle's mileage unit; engine hours in tenths of an hour */
             value: number;
-            /** @description The date of the reading, YYYY-MM-DD, no later than today in the workshop's time zone */
+            /** @description The date of the reading, YYYY-MM-DD: from 1900-01-01 to today in the workshop's time zone */
             takenOn: string;
             /** @description Why the reading is lower than the one before it, or higher than the one after it: needed then, with readings.lower. A blank one is none: REASON_REQUIRED */
             reason?: string;
@@ -1961,7 +1961,7 @@ export interface operations {
     listVehicles: {
         parameters: {
             query?: {
-                /** @description Finds vehicles whose VIN or registration number holds it, in any case and script, or with every word of it in their make and model */
+                /** @description Finds vehicles with every word of it in their make and model, in any order and case; or, with 3 letters and digits or more, vehicles whose VIN or registration number holds them, in any case, spacing and script */
                 query?: string;
                 /** @description Lists only this client's vehicles */
                 clientId?: string;

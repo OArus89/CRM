@@ -14,7 +14,7 @@ data class AddReadingRequestInput(
      */
     val value: Long,
     /**
-     * The date of the reading, YYYY-MM-DD, no later than today in the workshop's time zone
+     * The date of the reading, YYYY-MM-DD: from 1900-01-01 to today in the workshop's time zone
      */
     val takenOn: String,
     /**

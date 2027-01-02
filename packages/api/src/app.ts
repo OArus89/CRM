@@ -69,7 +69,7 @@ export async function registerApi(
   await app.register(metaRoutes, { ...options, prefix: '/api/v1' });
   await app.register(setupRoutes, { ...context, prefix: '/api/v1' });
   await app.register(authRoutes, { ...context, prefix: '/api/v1' });
-  await app.register(scanRoutes, { prefix: '/api/v1' });
+  await app.register(scanRoutes, { ...context, prefix: '/api/v1' });
   await app.register(devicesRoutes, { ...context, prefix: '/api/v1' });
   await app.register(backupsRoutes, { ...context, prefix: '/api/v1' });
   await app.register(clientsRoutes, { ...context, prefix: '/api/v1' });
