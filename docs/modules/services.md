@@ -80,6 +80,8 @@ A new table, `services`. Nothing is deleted: archiving takes a service out of us
 - **A change to a service:** an edit changes the price and the unit of the lines made from then on. Lines already in work orders keep what they copied (spec §9.5), and so do approved estimates.
 - **Concurrency:** an edit, an archive and a restore each carry the `version` the service read. A mismatch answers 409 `CONFLICT` and overwrites nothing.
 - **An edit that changes nothing**, as the server would store each field it sends, answers with the service as it is: no new `version` and no audit entry, as for clients. Its `version` must still match.
+  - The name is stored as `singleLine` leaves it. Spaces around it, and characters that show as nothing, change nothing; another case, or other spacing inside it, is a change.
+  - A category respelled while another service has its key changes nothing (Categories).
 - **Retries:**
   - Creating takes an `Idempotency-Key`, through `postOnce`. The uniqueness check runs inside it, after the lookup of the stored result. A 409 rolls back and is never stored, so the same key works once the clash is gone.
   - `operations` keeps only the new service's id.
@@ -179,7 +181,7 @@ None in R1: the app shows a work order's lines with what they copied. If work or
 7. **A price change:**
    - Given a service at «1 500,00 ₽», when its price is changed to «1 800,00 ₽», then its `version` goes up, and the audit entry holds both prices.
    - Once work orders exist, a line made from it before keeps «1 500,00 ₽» (spec §9.5).
-8. **An edit that changes nothing:** Given a service, when an edit sends its name in another case and spacing, then the answer is the service as it was, with the same `version` and no audit entry.
+8. **An edit that changes nothing:** Given a service in «ТО», and another service in «ТО», when an edit sends its name with spaces around it and a zero-width space in it, its category as «то», and its price and unit as they are, then the answer is the service as it was, with the same `version` and no audit entry. Its name in another case, or with two spaces between its words, gets a new `version` and an audit entry.
 9. **Archive:**
    - Given an archived service, then the default list, search and the categories leave it out, and the archive shows it.
    - Editing it answers 422 `SERVICE_ARCHIVED`, and restoring it brings it back.
