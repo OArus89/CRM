@@ -34,6 +34,13 @@ interface SecretCipher {
         sealed: ByteArray,
         slot: String,
     ): ByteArray
+
+    /**
+     * Deletes the key, so the next [seal] makes a new one and nothing sealed before opens again.
+     *
+     * @throws GeneralSecurityException or [java.security.ProviderException] when the Keystore can't.
+     */
+    fun deleteKey()
 }
 
 /** The key that sealed the phone's secrets is gone, so nothing it sealed opens again. */
@@ -79,10 +86,11 @@ class KeystoreCipher(
         return cipher.doFinal(sealed, IV_BYTES, sealed.size - IV_BYTES)
     }
 
-    private fun existingKey(): SecretKey? {
-        val keyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
-        return keyStore.getKey(alias, null) as? SecretKey
-    }
+    override fun deleteKey() = keyStore().deleteEntry(alias)
+
+    private fun existingKey(): SecretKey? = keyStore().getKey(alias, null) as? SecretKey
+
+    private fun keyStore(): KeyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
 
     private fun newKey(): SecretKey {
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)

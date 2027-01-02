@@ -78,7 +78,23 @@ class DeviceSecrets(
 
     fun forgetSession() = slots.write(SESSION, null)
 
-    fun forgetAll() = slots.clear()
+    /**
+     * Removes every slot, and deletes the key as far as the Keystore lets it, so that the next secret
+     * is sealed with a new key: a key the Keystore can no longer use goes with what it sealed, and
+     * pairing again works (#69).
+     *
+     * @throws IOException when it can't remove the slots.
+     */
+    fun forgetAll() {
+        try {
+            cipher.deleteKey()
+        } catch (ignored: GeneralSecurityException) {
+            // The slots go all the same; a key that stays seals the next secret, if it still can.
+        } catch (ignored: ProviderException) {
+            // Likewise.
+        }
+        slots.clear()
+    }
 
     private fun write(
         slot: String,
@@ -96,22 +112,14 @@ class DeviceSecrets(
 
     private fun read(slot: String): String? {
         val stored = slots.read(slot) ?: return null
-        val opened =
+        val sealed =
             try {
-                cipher.open(Base64.getDecoder().decode(stored), slot)
+                Base64.getDecoder().decode(stored)
             } catch (ignored: IllegalArgumentException) {
                 // Not Base64: written by something else.
                 null
-            } catch (ignored: AEADBadTagException) {
-                // Changed, cut short, or sealed for another slot or with another key.
-                null
-            } catch (ignored: LostKeyException) {
-                null
-            } catch (error: ProviderException) {
-                // How some Keystores report a failure, which may pass like any other; the caller
-                // handles GeneralSecurityException.
-                throw GeneralSecurityException("The Keystore failed to open the $slot", error)
             }
+        val opened = sealed?.let { open(it, slot) }
         if (opened == null) {
             try {
                 slots.write(slot, null)
@@ -122,6 +130,28 @@ class DeviceSecrets(
         }
         return String(opened, Charsets.UTF_8)
     }
+
+    /**
+     * What [cipher] opens of [sealed], or null if it never will.
+     *
+     * @throws GeneralSecurityException when the Keystore fails otherwise, which may pass.
+     */
+    private fun open(
+        sealed: ByteArray,
+        slot: String,
+    ): ByteArray? =
+        try {
+            cipher.open(sealed, slot)
+        } catch (ignored: AEADBadTagException) {
+            // Changed, cut short, or sealed for another slot or with another key.
+            null
+        } catch (ignored: LostKeyException) {
+            null
+        } catch (error: ProviderException) {
+            // How some Keystores report a failure, which may pass like any other; the caller
+            // handles GeneralSecurityException.
+            throw GeneralSecurityException("The Keystore failed to open the $slot", error)
+        }
 
     private companion object {
         const val CREDENTIAL = "device_credential"

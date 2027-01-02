@@ -79,17 +79,45 @@ class DeviceSecretsTest {
     }
 
     @Test
-    fun `forgetting the session keeps the credential, and forgetting all keeps nothing`() {
+    fun `an IllegalArgumentException from the Keystore isn't read as text that isn't Base64, and the secret stays`() {
+        secrets.saveCredential(CREDENTIAL)
+        val stored = slots.values.toMap()
+        // keystore2's answer to an operation used at once from two threads.
+        cipher.failure = { IllegalThreadStateException("Cannot update the same operation concurrently.") }
+        cipher.failingOnce += "device_credential"
+
+        assertThrows(IllegalThreadStateException::class.java) { secrets.credential }
+        assertEquals(stored, slots.values)
+        assertEquals(CREDENTIAL, secrets.credential)
+    }
+
+    @Test
+    fun `forgetting the session keeps the credential and the key, and forgetting all keeps neither`() {
         secrets.saveCredential(CREDENTIAL)
         secrets.saveSessionToken(TOKEN)
 
         secrets.forgetSession()
         assertNull(secrets.sessionToken)
         assertEquals(CREDENTIAL, secrets.credential)
+        assertEquals(0, cipher.keyDeletions)
 
         secrets.forgetAll()
         assertNull(secrets.credential)
         assertEquals(emptyMap<String, String>(), slots.values)
+        assertEquals(1, cipher.keyDeletions)
+    }
+
+    @Test
+    fun `a key the Keystore fails to delete still leaves no slot behind`() {
+        for (failure in listOf(KeyStoreException("Failed to delete entry"), ProviderException("Keystore operation failed"))) {
+            secrets.saveCredential(CREDENTIAL)
+            secrets.saveSessionToken(TOKEN)
+            cipher.deleteFailure = { failure }
+
+            secrets.forgetAll()
+
+            assertEquals("$failure", emptyMap<String, String>(), slots.values)
+        }
     }
 
     @Test

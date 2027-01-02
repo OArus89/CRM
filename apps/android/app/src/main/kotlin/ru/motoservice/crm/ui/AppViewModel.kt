@@ -222,8 +222,9 @@ class AppViewModel(
             onServerChanged = { refreshStatus(quietly = true) },
         )
 
-    /** Signing in and out. */
-    val session = SessionControls(viewModelScope, account, connection = { connection })
+    /** Signing in and out, and reading the phone's secrets again; once they open, the phone connects as after a start. */
+    val session =
+        SessionControls(viewModelScope, account, connection = { connection }, onSecretsRead = { connect(it, ServerStatus.Checking) })
 
     /** The cards of scanned vehicles. */
     val vehicles = VehicleCards(viewModelScope, account, connection = { connection }, mutableState)

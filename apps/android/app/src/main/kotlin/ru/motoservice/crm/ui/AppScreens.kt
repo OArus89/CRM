@@ -57,10 +57,12 @@ fun MotoServiceApp(viewModel: AppViewModel) {
     val update by viewModel.updates.state.collectAsStateWithLifecycle()
     val session by viewModel.session.state.collectAsStateWithLifecycle()
     if (state.screen != Screen.Home) BackHandler(onBack = viewModel::back)
-    // Back in front: the server may have updated, or the person may have let the app install apps.
+    // Back in front: the server may have updated, the person may have let the app install apps, or a
+    // Keystore that failed may work again.
     LifecycleResumeEffect(viewModel) {
         viewModel.refreshStatus(quietly = true)
         viewModel.updates.onResume()
+        viewModel.session.readSecretsAgain()
         onPauseOrDispose { }
     }
     // Android's confirmation for an update, opened once, whichever screen shows.
@@ -171,9 +173,12 @@ private fun PairedServerPanel(
                 { viewModel.open(Screen.CodeScanner) },
                 viewModel.session::signOut,
             )
-        // A restart reads the secrets again; disconnecting, below, stays for a failure that doesn't pass.
-        AccountState.SecretsUnavailable ->
+        // Retrying, or coming back to the app, reads the secrets again. Disconnecting, below, deletes
+        // the key with them, for a failure that doesn't pass.
+        AccountState.SecretsUnavailable -> {
             Text(stringResource(R.string.account_secrets_unavailable), style = MaterialTheme.typography.titleMedium)
+            WideButton(R.string.retry, viewModel.session::readSecretsAgain)
+        }
         // Only until the account's state catches up with the server just read or paired.
         is AccountState.Unpaired -> Unit
     }

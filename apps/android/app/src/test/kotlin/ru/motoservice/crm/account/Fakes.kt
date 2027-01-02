@@ -10,13 +10,15 @@ import ru.motoservice.crm.pairing.PairedServer
 import ru.motoservice.crm.pairing.ServerStore
 import ru.motoservice.crm.server.ServerApi
 import java.io.IOException
+import java.security.InvalidKeyException
 import java.security.ProviderException
 import javax.crypto.AEADBadTagException
 
 /**
  * Seals by reversing the bytes behind the slot's name: no secret at all, but what it seals doesn't
  * read as typed, and opens only for its slot. [lostKey] makes it fail as a Keystore that lost its
- * key; [refusing], as one that refuses to seal; [failingOnce], as one that fails for a moment.
+ * key; [refusing], as one that refuses to seal; [failingOnce], as one that fails for a moment;
+ * [brokenKey], as one whose key no longer works.
  */
 class FakeCipher : SecretCipher {
     var lostKey = false
@@ -28,11 +30,21 @@ class FakeCipher : SecretCipher {
     /** How the Keystore reports such a failure. */
     var failure: () -> Exception = { ProviderException("The Keystore is busy") }
 
+    /** Sealing and opening fail, as with a key the Keystore can no longer use, until the key is deleted. */
+    var brokenKey = false
+
+    /** What deleting the key throws, if it fails. */
+    var deleteFailure: (() -> Exception)? = null
+
+    /** How many times the key was deleted. */
+    var keyDeletions = 0
+
     override fun seal(
         plain: ByteArray,
         slot: String,
     ): ByteArray {
         if (refusing) throw ProviderException("The Keystore is busy")
+        if (brokenKey) throw InvalidKeyException("Keystore operation failed")
         return prefix(slot) + plain.reversedArray()
     }
 
@@ -41,12 +53,20 @@ class FakeCipher : SecretCipher {
         slot: String,
     ): ByteArray {
         if (lostKey) throw LostKeyException("The key is gone")
+        if (brokenKey) throw InvalidKeyException("Keystore operation failed")
         if (failingOnce.remove(slot)) throw failure()
         val prefix = prefix(slot)
         if (sealed.size < prefix.size || !sealed.copyOfRange(0, prefix.size).contentEquals(prefix)) {
             throw AEADBadTagException("Sealed for another slot")
         }
         return sealed.copyOfRange(prefix.size, sealed.size).reversedArray()
+    }
+
+    override fun deleteKey() {
+        deleteFailure?.let { throw it() }
+        keyDeletions++
+        // The next seal makes a new key, which works.
+        brokenKey = false
     }
 
     private fun prefix(slot: String) = slot.toByteArray() + 0

@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import ru.motoservice.crm.R
 import ru.motoservice.crm.account.Account
+import ru.motoservice.crm.account.AccountState
+import ru.motoservice.crm.pairing.PairedServer
 import ru.motoservice.crm.server.ServerApi
 
 /** What signing in and out shows on the home screen: a request under way, and what the last one ended with. */
@@ -20,11 +22,14 @@ data class SessionState(
  * Signing in and out from the home screen (AUTH-001), a part of the view model with a state of its
  * own, as [ru.motoservice.crm.update.AppUpdates] is. A refusal or a lost connection says what
  * happened; the form keeps what was typed, and shows success only once the server signed the user in.
+ * While the Keystore fails to open the phone's secrets, it reads them again, and hands the server to
+ * [onSecretsRead] once they open (#69).
  */
 class SessionControls(
     private val scope: CoroutineScope,
     private val account: Account,
     private val connection: () -> ServerApi?,
+    private val onSecretsRead: (PairedServer) -> Unit,
 ) {
     private val mutableState = MutableStateFlow(SessionState())
     val state: StateFlow<SessionState> = mutableState.asStateFlow()
@@ -54,6 +59,16 @@ class SessionControls(
                 val answered = account.signOut(connection)
                 mutableState.value = SessionState(notice = if (answered) null else Notice.Text(R.string.sign_out_offline))
             }
+    }
+
+    /**
+     * Reads the phone's secrets again while the Keystore fails to open them
+     * ([AccountState.SecretsUnavailable]): whenever the app comes back to the front, and when the
+     * person asks to.
+     */
+    fun readSecretsAgain() {
+        if (account.state.value != AccountState.SecretsUnavailable || job?.isActive == true) return
+        job = scope.launch { account.load(again = true)?.let(onSecretsRead) }
     }
 
     /** Forgets what the last request ended with, as once the phone is unpaired. */

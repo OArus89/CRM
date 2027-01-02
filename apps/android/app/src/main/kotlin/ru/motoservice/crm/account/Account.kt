@@ -46,9 +46,9 @@ sealed interface AccountState {
     }
 
     /**
-     * Paired, but at the start the Keystore failed to open the credential or the session token, as
-     * it does now and then for a moment on some phones. The phone keeps everything as it was, the
-     * local cache too, for the next start to read; disconnecting still forgets it all (#69).
+     * Paired, but the Keystore failed to open the credential or the session token, as it does now
+     * and then for a moment on some phones. The phone keeps everything as it was, the local cache
+     * too, for [Account.load] to read again; disconnecting forgets it all, the key too (#69).
      */
     data object SecretsUnavailable : AccountState
 }
@@ -110,9 +110,14 @@ class Account(
      * open, is forgotten, and the phone pairs anew. When the Keystore fails to open the credential or
      * the session token for now, the phone keeps everything and returns the server all the same:
      * [AccountState.SecretsUnavailable].
+     *
+     * Read [again], it reads only in that state, and returns the server only once they open: null
+     * while the Keystore still fails, and in any other state.
      */
-    suspend fun load(): PairedServer? =
+    suspend fun load(again: Boolean = false): PairedServer? =
         changes.withLock {
+            // Checked here, so that reading again never follows a disconnection.
+            if (again && state.value != AccountState.SecretsUnavailable) return@withLock null
             val server = withContext(io) { servers.load() }
             val (credential, token) =
                 try {
@@ -123,12 +128,14 @@ class Account(
                         credential to credential?.let { secrets.sessionToken }
                     }
                 } catch (ignored: GeneralSecurityException) {
-                    // It may pass: everything stays as it is, the cache too, for the next start.
+                    // It may pass: everything stays as it is, the cache too, for the next try.
                     mutableState.value = AccountState.SecretsUnavailable
-                    return@withLock server
+                    return@withLock if (again) null else server
                 }
             if (server == null || credential == null) {
                 forgetEach(io, secrets::forgetAll, servers::clear, wipeCache)
+                // Read again, it can find the pairing gone, as when the key is.
+                mutableState.value = AccountState.Unpaired()
                 return@withLock null
             }
             // Signed out, the phone holds no cache, whatever ended the session: a token that will
@@ -275,6 +282,7 @@ class Account(
             changes.withLock {
                 val kept =
                     stored(io) {
+                        // The old key goes too, so that the credential is sealed with a new one.
                         secrets.forgetAll()
                         secrets.saveCredential(credential)
                         servers.save(server)

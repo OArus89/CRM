@@ -4,6 +4,7 @@
     <string name="app_name" translatable="false">MotoService</string>
     <string name="back">Назад</string>
     <string name="cancel">Отмена</string>
+    <string name="retry">Повторить</string>
     <string name="open_settings">Открыть настройки</string>
 
     <string name="home_not_paired">Телефон ещё не подключён к серверу мастерской</string>
@@ -52,7 +53,7 @@
 
     <string name="account_revoked">Телефон отключён от сервера мастерской. Чтобы работать на нём, попросите владельца подключить его снова.</string>
     <string name="account_session_ended">Сеанс закончился. Войдите снова.</string>
-    <string name="account_secrets_unavailable">Телефон не смог прочитать свои ключи. Подключение к серверу сохранено: перезапустите приложение, а если не поможет — перезагрузите телефон.</string>
+    <string name="account_secrets_unavailable">Телефон не смог открыть сохранённые ключи шифрования. Подключение к серверу сохранено. Нажмите «Повторить». Если не поможет, перезагрузите телефон, а если и это не поможет — отключите телефон от сервера и попросите у владельца новый код.</string>
 
     <string name="sign_in_title">Вход</string>
     <string name="sign_in_login">Логин</string>
@@ -105,7 +106,6 @@
     <string name="vehicle_forbidden">У вас нет прав на просмотр техники.</string>
     <string name="vehicle_unreachable">Сервер недоступен, карточка техники не загружена.</string>
     <string name="vehicle_failed">Сервер не смог загрузить карточку техники (%1$s).</string>
-    <string name="vehicle_retry">Повторить</string>
     <string name="vehicle_title_year">%1$s, %2$s</string>
     <string name="vehicle_archived">Техника в архиве</string>
     <string name="vehicle_vin">VIN/номер рамы</string>
