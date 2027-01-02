@@ -36,12 +36,15 @@ Spec §2 also asks for:
 
 **This module adds:** the use cases and routes in `packages/api/src/modules/users/`; changing one's own password; «Настройки» → «Сотрудники» in the web; the app's password change screen; and the carry-over of passwords and permission sets on a restore (#87). It needs no migration.
 
-**And changes two things R0 built:**
+**And changes four things R0 built:**
 - **`isSetUp`** (`packages/api/src/modules/setup/set-up.ts`) holds while any user has chosen a password (`must_change_password = 0`).
   - With temporary passwords for staff, that could one day be nobody: after the server command of decision 2 resets the only owner's password, or after a restore brings back passwords reset since (#87). The server would then wait for its setup again, and finishing it revokes every other device.
   - So it also holds for a server whose setup finished: one whose audit log has `setup.finished`, as every server set up since #93 has, or one with a user who has a recovery code, as every server set up before #93 gave its owner.
-  - It reads backups too (`madeAfterSetup`), so a backup of such a server still restores.
+  - **Checked in this order,** each only where its column exists, since `madeAfterSetup` reads backups of any version: a user with `must_change_password = 0`; a user with a `recovery_code_hash`; an audit entry `setup.finished`, looked up by its entity (`workshop`, the workshop's id) through the audit index, since `GET /setup` is public. A database from before migration 0005 keeps its fallback: it is set up once it holds a workshop.
+  - `madeAfterSetup` calls it too, so a backup of such a server still restores.
 - **The web's gate** shows the setup only while the server waits for it (see Web). Today it shows the setup to anyone with a password to change.
+- **A restore** carries over more, and refuses a backup that would leave the workshop without an owner (Rules → Restores and going back).
+- **The backups' confirmation limit** (`packages/api/src/modules/backups/routes.ts`) moves to the platform, as the one limit on guesses of a signed-in user's own password (Rules → Passwords).
 
 ## Data
 
@@ -54,11 +57,11 @@ No new table or column.
   - `status`: `active` or `deactivated` (CHECK).
   - `must_change_password`: set by a create and a reset, and cleared when the user chooses their own.
   - `version`: raised by every change this module makes, the user's own password change included.
-  - `recovery_code_hash`: only servers before #93 have one. This module never reads or writes it.
+  - `recovery_code_hash`: only servers before #93 have one. This module never writes it; `isSetUp` reads it.
 - **`permission_sets`:** the five preset rows the setup made for the workshop, and the sets it makes (decision 1). A set of its own has a `name`, and its codes in `permission_set_permissions`.
 - **`user_permission_sets`:** one to ten sets per user.
 - **`sessions`:** read for the card. Written (`ended_at`) by a deactivation, a reset, a password change and ending a session.
-- **`pairing_codes`:** a deactivation expires the user's unused codes.
+- **`pairing_codes`:** a deactivation expires the unused codes the user asked for (`created_by`).
 
 ## Rules
 
@@ -77,14 +80,21 @@ No new table or column.
 - **Length:** 8 to 1,024 characters (`PASSWORD_MIN_LENGTH`, `PASSWORD_MAX_LENGTH`), as at the setup; 400 `VALIDATION_FAILED` otherwise. R1 has no other rule.
 - **Hashing:** scrypt (`hashPassword`), before the transaction, since nothing is awaited inside one.
 - **Temporary passwords:** a create and a reset set `must_change_password`.
-  - Until the user chooses their own, they reach only the routes `servedBeforePasswordChange`: the session, signing out and changing the password (and the setup's, which answer `ALREADY_SET_UP`).
-  - Every other route answers 403 `PASSWORD_CHANGE_REQUIRED` (R0's guard), and the session says `passwordChangeRequired`.
+  - Until the user chooses their own, every route that is neither public nor served before a password change (`servedBeforePasswordChange`, such as the session, signing out and changing the password) answers 403 `PASSWORD_CHANGE_REQUIRED` (R0's guard).
+  - The session says `passwordChangeRequired`.
 - **Changing one's own password** (`POST /api/v1/auth/change-password`) takes the current password and the new one.
-  - **A wrong current password** answers 403 `WRONG_PASSWORD`. Five in 15 minutes, per user and per device, answer 429 `RATE_LIMITED` with `Retry-After`, as a restore's confirmation does (architecture §15).
+  - **A wrong current password** answers 403 `WRONG_PASSWORD`.
+  - **One limit** covers every check of a signed-in user's own password: changing it, decision 4's confirmation and a restore's confirmation. Five wrong in 15 minutes, per user and per device, answer 429 `RATE_LIMITED` with `Retry-After`. The backups' throttle moves to the platform.
   - **A new password equal to the current one** answers 422 `SAME_PASSWORD`, so a temporary password can't stay.
-  - **What it does:** it keeps the new hash, clears `must_change_password` and raises the user's `version`. The user's other sessions end, and the one that asked goes on, as when the owner finishes the setup. The answer is the session.
-  - **A retry after a lost answer:** when the current password sent no longer matches, but the new one does, the answer is the session, and nothing changes. A request that matches neither counts as a wrong password.
+  - **What it does:** it keeps the new hash, clears `must_change_password` and raises the user's `version`. The user's other sessions end, and the one that asked goes on, as when the owner finishes the setup. Unlike the setup's finish, it unpairs no device. The answer is the session.
+  - **A retry after a lost answer:** the change takes an `Idempotency-Key`, through `postOnce` (operation `change_password`).
+    - The request it compares leaves out both passwords, and `operations` keeps only the user's id.
+    - The key is looked up before the current password is checked, so a retry of a change that went through answers the session as it is now.
+    - Otherwise the current password is checked as usual: one that no longer matches answers 403 `WRONG_PASSWORD` and counts.
+    - Inside the transaction the server also checks that the stored hash is still the one it verified, as sign-in does.
+    - The web and the app keep one key until the server confirms or the input changes.
   - **Before the setup:** while the server waits for it, the answer is 409 `SETUP_REQUIRED`. The owner a new server made chooses a password by finishing the setup, which also names the workshop and revokes the devices that signed in as admin meanwhile.
+  - **In safe mode:** 503 `SAFE_MODE`: the route isn't `servedInSafeMode`.
 
 ### Creating a user (AUTH-002)
 
@@ -115,7 +125,9 @@ No new table or column.
   - ends all the user's sessions, so that their next request, on any device, answers 401 `UNAUTHENTICATED`.
 - **Then** the user signs in with the temporary password and chooses their own.
 - **Not one's own password:** 409 `OWN_ACCOUNT`. One's own is changed with the current one.
-- **A retry after a lost answer:** when the user must change their password and the one sent already is it, the answer is the user as it is, whatever the `version`. The server checks it against the stored hash before the transaction.
+- **A retry after a lost answer:** when the user must change their password and the one sent already is it, the answer is the user as it is, whatever the `version`. Resending the same temporary password on purpose does nothing either.
+  - The server checks it against the stored hash before the transaction, and inside the transaction that the hash is unchanged; otherwise it is handled as any reset, with the `version`.
+  - It is the one check that can spare a stale `version` its 409. For an owner it comes only after the confirmation (decision 4), so it never tests an owner's temporary password unconfirmed.
 - **A deactivated user's password** can be reset too. They still can't sign in until they are reactivated.
 - **The only owner's lost password:** decision 2.
 
@@ -124,7 +136,7 @@ No new table or column.
 - **Deactivating,** with the `version`, is one transaction:
   - the status becomes `deactivated`, and the `version` goes up;
   - every session of the user ends (`ended_at`), so that a reactivation never brings one back. `authenticate` would refuse them anyway, at their next request;
-  - the unused pairing codes the user asked for expire, as when a device is revoked.
+  - the unused pairing codes the user asked for expire: those whose `created_by` is the user, where revoking a device expires those it issued.
 - **Signing in** is then refused as a wrong password is: 401 `INVALID_CREDENTIALS`, after the same scrypt work (R0). So the sign-in never tells anyone that the account exists.
 - **Nothing is deleted.** Every record that names the user keeps naming them, with their current display name: readings' authors, audit entries, and work orders' assignments, status history and comments.
 - **What stays:**
@@ -136,24 +148,28 @@ No new table or column.
 
 ### The last owner
 
-- The workshop always keeps at least one active user with the owner preset, which alone holds `users.manage`: sets the workshop makes never do (decision 1). So nobody can lock the workshop out of managing its staff.
+- The workshop always keeps at least one active user with the owner preset, which alone holds `users.manage`: sets the workshop makes never do (decision 6). So nobody can lock the workshop out of managing its staff.
 - Taking the owner preset from its last active holder, or deactivating them, answers 409 `LAST_OWNER` and changes nothing. The check runs inside the transaction, on the state after the change.
+- An active owner who still has a temporary password counts too. If that password is lost, decision 2's command is the way back.
 
 ### Confirming with one's own password (decision 4)
 
-- **What needs it:** a change to who the active owners are, or to an owner's password. The caller's own password goes in `callerPassword` for:
+- **What needs it:** a change to who the active owners are, or to an owner's password or login. The caller's own password goes in `callerPassword` for:
   - creating a user with the owner preset;
   - giving the owner preset, or taking it;
   - deactivating or reactivating a user who holds it;
-  - resetting such a user's password.
-- **A missing one** answers 403 `WRONG_PASSWORD`, and so does a wrong one, which counts toward the limit of changing one's own password: five in 15 minutes, per user and per device. The web knows beforehand when the field is needed.
-- **Why:** someone who walks up to an owner's unattended PC can't make themselves an owner, or lock the owner out. A mechanic's account needs no confirmation.
+  - resetting such a user's password, or changing their login.
+- **Order:** 404 `NOT_FOUND`, then 409 `CONFLICT` for a stale `version`, then the confirmation, and only then the reset's retry check. A reset's 409 waits for that check, which alone can spare it (Resetting a password).
+  - A missing `callerPassword` answers 403 `PASSWORD_CONFIRMATION_REQUIRED` and doesn't count. A wrong one answers 403 `WRONG_PASSWORD` and counts toward the one limit (Passwords).
+  - A `callerPassword` that a change doesn't need is ignored.
+  - A create checks it before `postOnce`, retries included: the web keeps «Ваш пароль» with the rest of the input.
+- **Why:** someone who walks up to an owner's unattended PC can't make themselves an owner, or lock the owner out by deactivating them, resetting their password or renaming their login. A mechanic's account needs no confirmation.
 
 ### The caller, checked again
 
 - Each use case reads its caller again inside its transaction: a live session and an active user; and, but for changing one's own password, no password to change and `users.manage`.
 - **Why:** a request's authentication and its transaction are apart, since the password's scrypt runs between them, and two owners may act on each other at once.
-- A caller who lost any of these meanwhile gets 401 `UNAUTHENTICATED` or 403 `FORBIDDEN`, as the route guard would, and nothing changes. So of two owners who deactivate each other at once, one stays active.
+- A caller who lost any of these meanwhile gets 401 `UNAUTHENTICATED`, 403 `PASSWORD_CHANGE_REQUIRED` or 403 `FORBIDDEN`, as the route guard would, and nothing changes. So of two owners who deactivate each other at once, exactly one succeeds.
 
 ### Sessions (AUTH-007)
 
@@ -177,8 +193,8 @@ No new table or column.
 ### Sets the workshop makes (decision 1)
 
 - **A set** has a name and codes.
-  - **The name:** one line, 1–60 characters, unique in the workshop by `nameKey`: 409 `PERMISSION_SET_NAME_TAKEN`. The unique index catches only an exact repeat.
-  - **The codes:** one or more codes of the catalog, never `users.manage` (400 `VALIDATION_FAILED`). Managing staff stays with the owner preset, and the last-owner rule needs nothing more.
+  - **The name:** one line, 1–60 characters, unique in the workshop by `nameKey`: 409 `PERMISSION_SET_NAME_TAKEN`. The unique index catches only an exact repeat. The presets' names live in the string catalogs, where the server can't see them, so the web refuses a name that matches a preset's under `nameKey`, such as «механик».
+  - **The codes:** one or more codes of the catalog, never the owner's: `users.manage`, `devices.manage`, `backups.manage` and `backups.restore` (400 `VALIDATION_FAILED`). Staff, devices and backups stay with the owner preset, which decision 4 guards (decision 6).
 - **Given alongside presets:** a receptionist holds «Приёмщик / администратор», and a set «Показания задним числом» with `readings.lower` adds what [vehicles](vehicles.md) keeps for the owner.
 - **Editing** a set's name and codes takes its `version`. Its holders get the new codes at their next request. An edit that changes nothing answers with the set as it is.
 - **Deleting:**
@@ -204,10 +220,16 @@ No new table or column.
 - **What happens now:** a restore (architecture §15) and going back by hand (ADR 0002) put an earlier database in place. Their finish already ends every session, expires the pairing codes, and takes access away again from the devices revoked and the users deactivated since.
 - **What this module adds:** the finish (`carryOverOf`, `carryOverOfGoingBack`) also carries over, for each user both databases know:
   - the password hash and `must_change_password` of the replaced database, the newer one. A password changed or reset since still works, and the old one doesn't;
-  - the sets taken away since. A set the user no longer holds there is taken from them, a code removed from a set since is removed again, and a set deleted since is taken from its holders. Nothing is ever gained.
-- **The audit log** records each change, as it records the devices the finish revokes.
-- **Never without an owner:** carrying over could leave no active user with the owner preset, such as when the owner who took over was added after the backup. Then the users who hold the preset in the restored data keep it and stay active, and the server's log says so.
-- **Going back:** no migration changes what it reads. An older version reads the newer database's `users` and sets as they are.
+  - their login too, set in two passes so that swapped logins don't collide;
+  - the sets taken away since. A set the user no longer holds there is taken from them, and a code removed from a set since is removed again. Nothing is ever gained.
+- **A damaged hash:** a hash that isn't a well-formed `scrypt$N$r$p$salt$key` is skipped; that user keeps the backup's.
+- **The audit log** records each change with no author, as the finish records `user.deactivated`: `user.password_carried_over`, `user.updated` for a login, `user.permission_sets_changed` and `permission_set.updated`.
+- **Where nothing carries over:** a replaced database the finish can't read, as in safe mode; one of another workshop ("both databases know" means the same user id in the same `workshops.id`); and going back by hand to a release before this module. The backup's passwords and sets then stand, and the latest-restore notice says so, except after going back to such a release, whose finish knows nothing of it.
+- **The requester keeps their access:** as the requesting device stays paired, the user who asked for the restore keeps, when the backup knows them, their current status and, of their current sets, those the backup has (`user.carried_over` in the audit log).
+- **Never without an owner (decision 5):** when the restore is requested, the server works out the carry-over against the current database.
+  - If no active user with the owner preset would remain, it answers 409 `RESTORE_LEAVES_NO_OWNER` and nothing changes; the user should choose a newer backup.
+  - If a change made between the request and the restart would still leave none, the restored data's owners stay active, the audit log records it, and the latest-restore notice says so.
+- **Going back:** no migration changes what it reads. An older version reads the newer database's `users` and sets as they are. Going back by hand can't be refused, so when its carry-over would leave no owner, the restored data's owners stay active, as above.
 
 ### Audit
 
@@ -226,6 +248,10 @@ No new table or column.
 | `user.deactivated`, `user.reactivated` | | `status`, before and after |
 | `auth.session_ended` | the owner ends a session | none |
 | `permission_set.created`, `.updated`, `.deleted` | decision 1 | `name` and `permissions`, with their values: they hold no personal data |
+| `user.password_carried_over` | a restore's finish carries a password over | `mustChangePassword`, before and after |
+| `user.carried_over` | a restore's finish keeps the requester's access | `status` and `permissionSets`, where they changed |
+
+A restore's finish writes its entries with no author, `user.updated`, `user.permission_sets_changed` and `permission_set.updated` included.
 
 ## Permissions
 
@@ -238,7 +264,7 @@ No new table or column.
 | Owner | `users.manage`, as every code |
 | Receptionist, Mechanic, Seller/storekeeper, Finance | none |
 
-Sets the workshop makes never hold `users.manage` (decision 1).
+Sets the workshop makes never hold the owner's codes: `users.manage`, `devices.manage`, `backups.manage` and `backups.restore` (decision 6).
 
 ## API
 
@@ -253,7 +279,7 @@ Sets the workshop makes never hold `users.manage` (decision 1).
 | `POST /api/v1/users/{userId}/reactivate` | `users.manage` | `{ version, callerPassword? }` |
 | `POST /api/v1/users/{userId}/sessions/{sessionId}/end` | `users.manage` | Ends one of the user's sessions, and answers the card |
 | `GET /api/v1/permission-sets` | `users.manage` | The sets a user can be given: `{ sets: [PermissionSet] }`, the presets first, in the catalog's order, then the workshop's by name |
-| `POST /api/v1/auth/change-password` | signed in, and served before a password change | `{ currentPassword, newPassword }`; answers the session |
+| `POST /api/v1/auth/change-password` | signed in, and served before a password change | `{ currentPassword, newPassword }`. Requires an `Idempotency-Key`. Answers the session |
 
 With decision 1:
 
@@ -268,16 +294,17 @@ With decision 1:
   - **The card, `User`:** the summary, with `lastSeenAt`, `sessions`, `createdAt` and `updatedAt`.
     - Each session: `id`, `device` (`{ id, kind, name }`), `signedInAt`, `lastSeenAt`, and `current`, whether it is the caller's.
   - **`PermissionSet`:** `id`, `preset`, `name`, `permissions` (the codes, a preset's from the code), `holders` (`[{ id, displayName, status }]`) and `version`.
-  - Every change answers with the card, and the password change with the session, as sign-in does.
+  - Every change to a user answers with the card, and the password change with the session, as sign-in does. Decision 1's routes answer the set, or 204.
 - **No paging:** a workshop has tens of users and sets at most. Each list is a named object, so it can gain a cursor later.
 - **Ids in the path:** an unknown one, or one of another workshop, is 404 `NOT_FOUND`: a user, or a set. So is a session that isn't the user's.
 - **Errors:**
-  - New: `LOGIN_TAKEN`, `LAST_OWNER`, `OWN_ACCOUNT` and `SETUP_REQUIRED` (409); `PERMISSION_SET_NOT_FOUND` and `SAME_PASSWORD` (422).
+  - New: `LOGIN_TAKEN`, `LAST_OWNER`, `OWN_ACCOUNT` and `SETUP_REQUIRED` (409); `PERMISSION_SET_NOT_FOUND` and `SAME_PASSWORD` (422); `PASSWORD_CONFIRMATION_REQUIRED` (403, decision 4).
+  - New for `POST /api/v1/backups/{name}/restore`: `RESTORE_LEAVES_NO_OWNER` (409, decision 5).
   - New with decision 1: `PERMISSION_SET_NAME_TAKEN` and `PERMISSION_SET_IN_USE` (409); `PRESET_READ_ONLY` (422).
   - Reused: `WRONG_PASSWORD` (403), `RATE_LIMITED` (429), `CONFLICT`, `NOT_FOUND`, `VALIDATION_FAILED`, `IDEMPOTENCY_KEY_REUSED` and `PASSWORD_CHANGE_REQUIRED`.
 - **Additive only:** sign-in, sign-out, the session and the setup keep their shapes, and the setup keeps answering `CONFLICT` for a login taken.
   - `Session.passwordChangeRequired` and the message of `PASSWORD_CHANGE_REQUIRED` describe staff with a temporary password too, and name `POST /auth/change-password`. oasdiff accepts a new description.
-  - The routes of decision 1 join the contract only once the owner decides, since a route in `/api/v1` can never leave it.
+  - The routes of decision 1 join the contract only once the owner decides, since a route in `/api/v1` can never leave it. So does `callerPassword`: with decision 4 (a), it stays out.
 - **No user enumeration:**
   - Sign-in answers an unknown login, a deactivated user and a wrong password alike (R0).
   - Changing a password concerns only the caller's own account.
@@ -290,7 +317,7 @@ With decision 1:
 
 - **Where:** «Настройки» → «Сотрудники», with the hint «Сотрудники мастерской: учётные записи, права и пароли», for a user with `users.manage`. Without it, the page says «У вас нет права управлять сотрудниками.»
 - **The list:**
-  - the intro «Кто входит в MotoService и что каждому можно. Права складываются из всех наборов, выданных сотруднику.»;
+  - the intro «Кто работает в MotoService и что каждому можно. Права складываются из всех наборов, выданных сотруднику.»;
   - the button «Новый сотрудник», and the switch «Отключённые»;
   - the link «Наборы прав» (decision 1).
   - Rows show the name, the login, the sets («Механик · Приёмщик / администратор»), «Временный пароль» while the user must change theirs, «Последний вход 02.01.2027, 10:15» or «Входов ещё не было», and «Это вы» on the caller's own row. At 360 px the rows become cards.
@@ -302,7 +329,7 @@ With decision 1:
 
 - **Who:** the name, then «Логин: ivan.petrov» and «Права: Механик».
 - **State:**
-  - a deactivated user: «Учётная запись отключена: войти с неё нельзя.»;
+  - a deactivated user: «Учётная запись отключена: войти под ней нельзя.»;
   - a temporary password: «Временный пароль: при входе MotoService попросит сменить его.»;
   - «Последний вход 02.01.2027, 10:15» or «Входов ещё не было», and «Последняя работа 02.01.2027, 11:40», as the devices list says it.
 - **«Где выполнен вход»:** each session's «Компьютер» or «Телефон» and device name, «Вход 02.01.2027, 10:15» and «Последняя работа 02.01.2027, 11:40».
@@ -310,21 +337,22 @@ With decision 1:
   - None: «Сейчас вход не выполнен ни на одном устройстве.»
   - A network error: «Нет связи с сервером, и неизвестно, завершён ли сеанс. Проверьте сеть и попробуйте снова.» Any other failure: «Не удалось завершить сеанс. Попробуйте снова.»
 - **Actions:** «Изменить», «Сбросить пароль», and «Отключить», or «Включить» for a deactivated user.
-  - On the caller's own card, only «Изменить», with «Свой пароль меняют в меню: «Сменить пароль».»
+  - On the caller's own card, only «Изменить», with «Свой пароль можно сменить в меню: «Сменить пароль».»
+- **Loading:** a failure says «Не удалось загрузить карточку сотрудника.», with «Повторить». A 404 says «Сотрудник не найден.»
 
 ### The forms
 
 - **«Новый сотрудник»:**
   - «Имя», with the hint «Так сотрудника увидят в заказ-нарядах и журналах, например Иван Петров.»;
   - «Логин», with the hint «Буквы, цифры и знаки . _ - @, не длиннее 64 знаков. Заглавные и строчные буквы не различаются.»;
-  - «Временный пароль», shown as typed, with the button «Придумать» and the hint «Не короче 8 знаков. При первом входе MotoService попросит сменить его.» «Придумать» fills in three groups of four letters and digits, such as 7KQ4-M2XD-9H3B, from the alphabet of pairing codes, which has no look-alike characters;
-  - «Права»: a checkbox for each set, with its hint (see below);
+  - «Временный пароль», shown as typed, with the button «Придумать» and the hint «Не короче 8 знаков. При первом входе MotoService попросит сменить его.» «Придумать» fills in three groups of four letters and digits, such as 7KQ4-M2XD-9H3B, from the alphabet of pairing codes, which has no look-alike characters, with `crypto.getRandomValues`: 60 bits;
+  - «Права»: a checkbox for each set, with its hint (see below). If the sets can't be loaded: «Не удалось загрузить наборы прав.», with «Повторить»;
   - «Сохранить» and «Отмена».
 - **After a create,** the card opens with «Сотрудник добавлен. Передайте логин «ivan.petrov» и временный пароль 7KQ4-M2XD-9H3B: при первом входе MotoService попросит придумать свой.» The password shows only until the page is left; no answer of the server carries it.
 - **«Изменить данные сотрудника»:** «Имя», «Логин» and «Права», with «Сохранить» and «Отмена».
   - A changed login adds the hint «Входить нужно будет с новым логином.»
   - Unticking one's own owner preset asks first: «Снять с себя права владельца? Вы сразу потеряете доступ к сотрудникам, настройкам и резервным копиям. Вернуть права сможет только другой владелец.», with «Снять права» and «Отмена».
-- **«Ваш пароль» (decision 4):** a form or a dialog asks for the caller's own password when it changes who the active owners are, or an owner's password, with the hint «Изменение касается прав владельца, поэтому подтвердите его своим паролем.»
+- **«Ваш пароль» (decision 4):** a form or a dialog asks for the caller's own password when it changes who the active owners are, or an owner's password or login, with the hint «Изменение касается прав владельца, поэтому подтвердите его своим паролем.» Should the server still answer `PASSWORD_CONFIRMATION_REQUIRED`, the field appears with «Подтвердите изменение своим паролем.»
 - **All forms** work at 360 px, in one column, with large checkboxes.
 
 ### The preset names
@@ -332,7 +360,7 @@ With decision 1:
 | Preset | Name | Hint |
 |---|---|---|
 | `owner` | «Владелец» | «Все права: сотрудники, настройки, финансы, отчёты и восстановление из резервной копии» |
-| `receptionist` | «Приёмщик / администратор» | «Клиенты, техника, календарь, заказ-наряды, продажи, разрешённые оплаты» |
+| `receptionist` | «Приёмщик / администратор» | «Клиенты, техника, календарь, заказ-наряды, продажи, приём оплаты» |
 | `mechanic` | «Механик» | «Назначенные заказ-наряды: работы, материалы, комментарии, показания» |
 | `seller` | «Продавец / кладовщик» | «Каталог, остатки, поступления, резервы, продажи» |
 | `finance` | «Финансовый пользователь» | «Платежи, возвраты и финансовые отчёты» |
@@ -366,7 +394,9 @@ The hints describe each role as spec §2 does; its codes grow to match as the mo
 ### Errors
 
 - **Under the fields:**
+  - no name: «Укажите имя.»;
   - a login taken: «Этот логин уже занят. Выберите другой.»;
+  - a login too long: «Логин должен быть не длиннее 64 знаков.»;
   - a login with other characters: «В логине могут быть только буквы, цифры и знаки . _ - @.»;
   - a short password: «Пароль должен быть не короче 8 знаков.»;
   - two passwords that differ: «Пароли не совпадают.»;
@@ -385,7 +415,16 @@ The hints describe each role as spec §2 does; its codes grow to match as the mo
   - resetting: «Нет связи с сервером: неизвестно, сброшен ли пароль. Нажмите «Сбросить пароль» ещё раз, ничего не меняя.»;
   - deactivating or reactivating: «Нет связи с сервером: неизвестно, сохранилось ли. Нажмите кнопку ещё раз.»;
   - changing one's own: «Нет связи с сервером: неизвестно, сменился ли пароль. Нажмите «Сменить пароль» ещё раз, ничего не меняя.»
-- **Anything else:** «Не удалось сохранить. Попробуйте снова.»
+- **Anything else:** the clients' words, «Не удалось сохранить из-за ошибки на сервере. Попробуйте снова.»
+
+### Restores
+
+- **The setup's restore** (`setup.restore.intro` in `packages/i18n/src/ru.ts`): its last sentence, «Затем войдите с логином и паролем из этой копии.», becomes «Затем войдите как обычно. Сотрудников, добавленных после этой копии, в ней нет.»
+- **Safe mode** (`setup.restore.safeModeKept`): the same sentence becomes «Затем войдите как обычно, а если не получится — с логином и паролем, которые действовали на момент копии.»
+- **«Резервные копии»,** on 409 `RESTORE_LEAVES_NO_OWNER` (decision 5): «В этой копии нет владельца, который может войти сейчас: все её владельцы с тех пор отключены или лишились прав. Выберите более новую копию.»
+- **The latest-restore notice** (`backups.lastRestore`) adds a sentence:
+  - where nothing carried over: «Пароли и права сотрудников взяты из копии: их более поздние изменения не перенесены.»;
+  - where the restored data's owners stayed active: «Владельцы из копии снова включены и с правами владельца: иначе в MotoService не осталось бы владельца.»
 
 ### «Наборы прав» (decision 1)
 
@@ -396,7 +435,8 @@ The hints describe each role as spec §2 does; its codes grow to match as the mo
   - the button «Новый набор».
 - **The form:** «Название», with the hint «Например: Старший механик»; «Права», with a checkbox for each code, grouped by area; «Сохранить» and «Отмена»; «Удалить набор» for a set nobody holds, which asks «Удалить набор «Старший механик»?».
 - **Errors:**
-  - «Набор с таким названием уже есть.»;
+  - a load that fails: «Не удалось загрузить наборы прав.», with «Повторить»;
+  - a name taken, a preset's included: «Набор с таким названием уже есть.»;
   - «Этот набор есть у сотрудников: сначала уберите его у них.»;
   - «Отметьте хотя бы одно право.»;
   - a conflict: «Набор уже изменили. Загрузите его заново и повторите правку.»;
@@ -412,7 +452,9 @@ The hints describe each role as spec §2 does; its codes grow to match as the mo
 | «Мастерская» | `scan.resolve` | «Поиск по отсканированному коду» |
 | «Мастерская» | `devices.manage` | «Подключение и отключение устройств» |
 | «Мастерская» | `backups.manage`, `backups.restore` | «Резервные копии: просмотр, создание и скачивание», «Восстановление из резервной копии» |
-| «Мастерская» | `users.manage` | «Управление сотрудниками»: listed in the owner preset, never offered for a set |
+| «Мастерская» | `users.manage` | «Управление сотрудниками» |
+
+The owner's codes, `devices.manage`, `backups.manage`, `backups.restore` and `users.manage`, are listed in the owner preset and never offered for a set (decision 6).
 
 ## App
 
@@ -421,12 +463,15 @@ The hints describe each role as spec §2 does; its codes grow to match as the mo
   - «Текущий пароль», «Новый пароль» and «Новый пароль ещё раз», with large touch targets;
   - «Сохранить пароль», and «Выйти».
   - Errors: «Пароль должен быть не короче 8 знаков.», «Пароли не совпадают.», «Неверный пароль.», «Новый пароль должен отличаться от текущего.», and «Слишком много неверных паролей. Попробуйте снова через %1$d минут.» as a plural.
-  - A network error: «Нет связи с сервером: неизвестно, сменился ли пароль. Нажмите «Сохранить пароль» ещё раз, ничего не меняя.»
+  - It sends the change with an `Idempotency-Key`, kept until the server confirms or the input changes. A network error says «Нет связи с сервером: неизвестно, сменился ли пароль. Нажмите «Сохранить пароль» ещё раз, ничего не меняя.»
   - Success shows Home only once the server confirms.
 - **A deactivated user, or a reset:** the app's next request, or its check of the session at start and whenever it comes to the front, answers `UNAUTHENTICATED`.
   - The app forgets the session token and wipes the local cache, as it already does (architecture §13), and says «Сеанс закончился. Войдите снова.»
   - It can't tell a deactivation from a session that ran out, since the server never says. Signing in then gets «Неверный логин или пароль.», or, after a reset, the temporary password works.
   - The phone stays paired, so the next person signs in on it.
+- **The upload queue** of [work orders](work-orders.md) (PR #132, App) follows the session:
+  - On 401 `UNAUTHENTICATED` or 403 `PASSWORD_CHANGE_REQUIRED`, that user's queued items pause until they sign in again. Kept items still unsent 7 days later are deleted, and a revocation drops them.
+  - So a deactivation, a reset, or a password change on another device ends the session, and the items pause. They never upload under another person's session.
 - **A shared phone:** Home says «Вы вошли как Иван Петров.» The next person presses «Выйти», which wipes the cache, and signs in (R0). PIN, fingerprint and switching users: decision 3.
 - **Permissions:** a 403 `FORBIDDEN` makes the app read the session again, so what it offers follows the sets the owner changed.
 - **An older app** doesn't know `passwordChangeRequired`: for a user with a temporary password, every request but the session's answers 403 `PASSWORD_CHANGE_REQUIRED`, which it shows as an error. That user changes the password in a browser first, or the phone updates its app from the server. Everyone else's app works as before.
@@ -436,7 +481,7 @@ The hints describe each role as spec §2 does; its codes grow to match as the mo
 
 1. **Create:** Given the owner, when they create «Иван Петров» with the login «Ivan.Petrov», a temporary password and the mechanic preset, then the list shows the user with the login «ivan.petrov» and «Механик». `audit_log` has `user.created` with the owner as its author, and none of the login, the name, the password or its hash.
 2. **A temporary password:**
-   - Given that user, when they sign in with the temporary password, then the session says `passwordChangeRequired`, and every route but the session, signing out and changing the password answers 403 `PASSWORD_CHANGE_REQUIRED`.
+   - Given that user, when they sign in with the temporary password, then the session says `passwordChangeRequired`, and every route that is neither public nor served before a password change answers 403 `PASSWORD_CHANGE_REQUIRED`.
    - The web shows «Смена пароля», not the setup, and `POST /api/v1/setup/finish` answers `ALREADY_SET_UP`.
    - When they change it, then the routes the mechanic preset allows answer, and `GET /api/v1/setup` still says `needed: false`.
    - The app shows «Смена пароля» after the sign-in, and Home once the server confirms the change.
@@ -444,38 +489,45 @@ The hints describe each role as spec §2 does; its codes grow to match as the mo
 4. **Passwords:**
    - A temporary password of 7 characters answers 400 `VALIDATION_FAILED`.
    - Changing a password to the same one answers 422 `SAME_PASSWORD`.
-   - A wrong current password answers 403 `WRONG_PASSWORD`, and the sixth wrong one in 15 minutes 429 `RATE_LIMITED` with `Retry-After`.
+   - A wrong current password answers 403 `WRONG_PASSWORD`.
+   - Wrong passwords count together, whether typed to change one's own, to confirm under decision 4 or to confirm a restore: the sixth in 15 minutes, for the user or the device, answers 429 `RATE_LIMITED` with `Retry-After`.
 5. **A retried create:** Given a create that timed out on the client's side, when it is sent again with the same `Idempotency-Key`, even with another password, then one user exists, and the second answer is that user. `operations` holds its id, and nothing computed from the password.
-6. **Deactivation ends sessions:** Given a mechanic signed in on a phone and a PC, with a reading they entered, when the owner deactivates them, then:
-   - the next request of each device answers 401 `UNAUTHENTICATED`, and their sessions have `ended_at`;
-   - signing in answers 401 `INVALID_CREDENTIALS`, as a wrong password does;
-   - their unused pairing codes no longer pair;
-   - the reading still names them, and they aren't among the assignable users;
-   - the app wipes its cache and says «Сеанс закончился. Войдите снова.»
-7. **Reactivation:** Given that mechanic reactivated, then their old password signs them in, and their old session tokens still answer 401 `UNAUTHENTICATED`.
+6. **Deactivation ends sessions:**
+   - Given a mechanic signed in on a phone and a PC, with a reading they entered, when the owner deactivates them, then the next request of each device answers 401 `UNAUTHENTICATED`, and their sessions have `ended_at`.
+   - Signing in then answers 401 `INVALID_CREDENTIALS`, as a wrong password does.
+   - The reading still names them, and they aren't among the assignable users.
+   - The app wipes its cache and says «Сеанс закончился. Войдите снова.»
+   - Given a second owner with an unused pairing code, when they are deactivated, the code no longer pairs.
+7. **Reactivation:** Given that mechanic reactivated, then their old password signs them in, and their old session tokens still answer 401 `UNAUTHENTICATED`. Deactivating a deactivated user, or reactivating an active one, with a stale `version`, answers with the user as it is and writes no audit entry.
 8. **The last owner:**
    - Given one active owner, when they untick their own owner preset, then the answer is 409 `LAST_OWNER`, and nothing changes.
    - Given two owners, either may deactivate the other, and neither may deactivate themselves: 409 `OWN_ACCOUNT`.
-   - Given two owners who deactivate each other at once, one of them stays active.
+   - Given two owners who deactivate each other at once, exactly one succeeds; the other answers 401 `UNAUTHENTICATED`.
 9. **Reset:**
    - Given a mechanic signed in on a phone, when the owner resets their password, then the phone's next request answers 401 `UNAUTHENTICATED`.
    - The new temporary password signs them in and requires a change, and the old password fails. `audit_log` has `user.password_reset`, with no password.
    - The same reset sent again with the old `version` answers with the user, not a conflict.
    - The owner's own reset answers 409 `OWN_ACCOUNT`.
-10. **The setup stays done:** Given owners A and B who reset each other's passwords at once, then at least one of them keeps their own password, and `GET /api/v1/setup` says `needed: false`. Given only the audit log's `setup.finished`, with every user's password temporary, it still says `needed: false`.
+10. **The setup stays done:** Given owners A and B who reset each other's passwords at once, then exactly one reset goes through, and `GET /api/v1/setup` says `needed: false`. With every user's password temporary, it still says `needed: false` given the audit log's `setup.finished`, or given a user with a recovery code; and `madeAfterSetup` accepts a backup in that state.
 11. **Permissions change at once:** Given a receptionist signed in, when the owner replaces «Приёмщик / администратор» with «Механик», then:
     - their next `GET /api/v1/clients` answers 403 `FORBIDDEN`, and no session ends;
     - `user.permission_sets_changed` records the sets before and after;
     - after that refusal, the web's clients list says «У вас нет права просматривать клиентов.», with no new sign-in.
-12. **One's own password:** Given a user signed in on a PC and a phone, when they change their password on the PC, then the phone's next request answers 401 `UNAUTHENTICATED`, and the PC stays signed in. Sent again after a lost answer, the change answers the session.
+12. **One's own password:** Given a user signed in on a PC and a phone, when they change their password on the PC, then the phone's next request answers 401 `UNAUTHENTICATED`, and the PC stays signed in. Sent again with its `Idempotency-Key` after a lost answer, the change answers the session and changes nothing. Given a user whose password is still the old one, a change with the fields swapped, under a new key, answers 403 `WRONG_PASSWORD`, which counts.
 13. **Before the setup:** Given a new server, the owner `admin` changing the password through `POST /api/v1/auth/change-password` gets 409 `SETUP_REQUIRED`, and the setup stays needed.
-14. **Sessions on the card:** Given a mechanic signed in on two devices, then their card lists both, with their device names. When the owner ends one, its next request answers 401 `UNAUTHENTICATED`, and the other still works. A session that has ended or run out isn't listed.
+14. **Sessions on the card:** Given a mechanic signed in on two devices, then their card lists both, with their device names. When the owner ends one, its next request answers 401 `UNAUTHENTICATED`, and the other still works. Ending it again answers with the card as it is. A session that has ended or run out isn't listed.
 15. **Confirmation (decision 4):**
-    - Given an owner, when they give another user the owner preset without `callerPassword`, or with a wrong one, then the answer is 403 `WRONG_PASSWORD`, and nothing changes. With theirs, it is saved.
-    - Creating a mechanic needs no confirmation.
+    - Given an owner, when they give another user the owner preset without `callerPassword`, then the answer is 403 `PASSWORD_CONFIRMATION_REQUIRED`, which doesn't count; with a wrong one, 403 `WRONG_PASSWORD`, which counts toward the one limit. Nothing changes either way. With theirs, it is saved.
+    - Deactivating another owner, resetting their password and changing their login answer the same without `callerPassword`. Creating a mechanic needs none.
+    - A stale `version` answers 409 `CONFLICT` before any confirmation, a reset's retry aside: an owner's reset resent with its old `version` still needs the confirmation, and only then does the retry check answer with the user.
 16. **Conflict and no change:** Given two owners who opened the same user at version 3, when the first saves and then the second saves, then the second gets 409 `CONFLICT`. An edit that sends the login in capitals and the same sets answers with the user as it was, with the same `version` and no audit entry.
-17. **Assignable users:** Given an active mechanic, a deactivated mechanic and an active seller, then `activeUsersHolding(…, 'work_orders.read')` lists only the active mechanic. Once the owner takes that mechanic's preset away, it lists nobody.
-18. **A restore (#87):** Given a backup made before a user's password was changed and before a set was taken from them, when it is restored, then the new password works and the old one doesn't, and the set stays taken. Given a backup whose only owner was deactivated since, by an owner added after it, that owner stays active after the restore. Going back by hand behaves the same.
+17. **Assignable users:** Given the owner, an active mechanic, a deactivated mechanic and an active seller, then `activeUsersHolding(…, 'readings.create')` lists the owner and the active mechanic, in name order. Once the owner replaces that mechanic's preset with the seller's, it lists the owner alone.
+18. **A restore (#87):**
+    - Given a backup made before a user's password was changed, their login changed and a set was taken from them, when it is restored, then the new password and login work, the old ones don't, the set stays taken, and a code removed from a set since stays removed. Going back by hand to a release with this module behaves the same.
+    - Given a backup whose only owner was deactivated since, by an owner added after it, the restore is refused with 409 `RESTORE_LEAVES_NO_OWNER`, and nothing changes.
+    - The requester, when the backup knows them, keeps their status and, of their sets, those the backup has, with `user.carried_over` in the audit log.
+    - A malformed hash in the replaced database is skipped, and that user keeps the backup's.
+    - Restored in safe mode, the backup's passwords and sets stand, and the latest-restore notice says so.
 19. **The audit log:** no entry of this module holds a password, a hash, a login or a display name.
 20. **Permission matrix:** every route of this module, for every preset, an unpaired device and a signed-out one. Only the owner preset reaches the users and sets routes. Every signed-in user, one with a temporary password included, reaches `POST /api/v1/auth/change-password`.
 21. **Another workshop:** Given a user and a set of another workshop in the database, then every route naming the user in its path answers 404 `NOT_FOUND`, and neither is ever listed. An edit naming the set answers 422 `PERMISSION_SET_NOT_FOUND`.
@@ -483,8 +535,10 @@ The hints describe each role as spec §2 does; its codes grow to match as the mo
 23. **Sets the workshop makes (decision 1):**
     - Given a set «Показания задним числом» with `readings.lower`, when the owner gives it to a receptionist, then their next out-of-order reading is accepted with a reason.
     - When the owner takes `readings.lower` out of the set, then the receptionist's next such reading answers 403 `FORBIDDEN`.
-    - A set with `users.manage` answers 400 `VALIDATION_FAILED`. Deleting a set someone holds answers 409 `PERMISSION_SET_IN_USE`, and editing a preset 422 `PRESET_READ_ONLY`.
+    - A set with any of the owner's codes, `users.manage`, `devices.manage`, `backups.manage` or `backups.restore`, answers 400 `VALIDATION_FAILED` (decision 6). Deleting a set someone holds answers 409 `PERMISSION_SET_IN_USE`, and editing a preset 422 `PRESET_READ_ONLY`.
+    - A second set named «показания задним числом» answers 409 `PERMISSION_SET_NAME_TAKEN`, and the web refuses «Механик» as a set's name.
     - A test fails on a catalog code without a Russian name.
+24. **The previous stable app:** given a user with a temporary password, its requests but the session's answer 403 `PASSWORD_CHANGE_REQUIRED`, and the phone still downloads the new app from the server.
 
 ## Later
 
@@ -494,6 +548,7 @@ The hints describe each role as spec §2 does; its codes grow to match as the mo
 - A temporary password that expires unused.
 - Signing oneself out everywhere else, and ending all of a user's sessions without a reset.
 - Refusing common or leaked passwords.
+- Erasing a former employee's personal data, if decision 7 asks for it.
 
 ## Decisions for the owner
 
@@ -501,7 +556,7 @@ Each changes data or a flow. The rules above follow the recommended default unti
 
 1. **Permission sets the workshop makes.**
    - **Options:**
-     - (a) in R1, as this module's last issues, after the ones work orders need: named sets of chosen codes, given alongside the presets, never with `users.manage`;
+     - (a) in R1, as this module's last issues, after the ones work orders need: named sets of chosen codes, given alongside the presets, never with the owner's codes (decision 6);
      - (b) after R1;
      - (c) never: presets only.
    - **Recommended:** (a). [Vehicles](vehicles.md) keeps `readings.lower` for the owner, and tells a workshop that finds this too strict to give the receptionist a set with it. [Services](services.md) leaves price changes to the owner, and [work orders](work-orders.md) keep `work_orders.prices` and `work_orders.read_all` from mechanics, whom a senior mechanic may outgrow. Without sets of its own, a workshop can grant any of these only through the owner preset, which gives everything, staff and restores included.
@@ -515,21 +570,36 @@ Each changes data or a flow. The rules above follow the recommended default unti
    - **Options:** (a) a feature spec of their own for the app shell, later in R1; (b) in this module.
    - **Recommended:** (a). A shared phone works today: sign out, sign in, and the cache goes with the session. A PIN needs its own design: where it is kept and checked, how many tries it gets, what it unlocks, and when the app locks. And it blocks nothing in work orders.
 4. **Confirming changes to owners with one's own password.**
-   - **Options:** (a) no confirmation: the audit log records who did it; (b) the caller's password for a change to who the active owners are, or to an owner's password, as for a restore.
+   - **Options:** (a) no confirmation: the audit log records who did it; (b) the caller's password for a change to who the active owners are, or to an owner's password or login, as for a restore.
    - **Recommended:** (b). Otherwise someone at an owner's unattended PC can give themselves the owner preset, then deactivate the owner. It costs a field in the rare forms that touch owners.
+5. **A restore that would leave no owner able to sign in.**
+   - **Options:** (a) refuse it with 409 `RESTORE_LEAVES_NO_OWNER`, so that the owner chooses a newer backup; (b) bring the backup's owners back, active and with the owner preset.
+   - **Recommended:** (a). Under (b), an owner who was let go and deactivated by an owner added since comes back as the only active owner, with the password they know, while the owner who restored can't sign in. Only a change made after the request can still leave no owner; the backup's owners then stay active, and the notice says so.
+6. **The owner's codes in sets the workshop makes.**
+   - **Options:** (a) never: `users.manage`, `devices.manage`, `backups.manage` and `backups.restore` stay with the owner preset, and a set holding one answers 400 `VALIDATION_FAILED`; (b) any but `users.manage`, where giving a user a set that holds one, or editing a set to hold one, needs decision 4's confirmation.
+   - **Recommended:** (a). A backup holds every client's personal data and every staff password hash, a paired phone is a way in, and a restore wipes what was written since: each is worth as much as the owner preset, which decision 4 guards.
+7. **Former staff's personal data.**
+   - **Options:** (a) not erased in R1: a former employee's name stays in the history, as a client's does; (b) erased on request.
+   - **Recommended:** (a). Spec §12 leaves retention and deletion to a legal review before launch, and [clients](clients.md) leaves erasing a client's data open for the same reason. If that review asks for it, erasing would come after R1, together with the clients', as one feature: the name and login of a deactivated user blanked, and the row kept, so that the history keeps its author.
 
 ## Issues
 
-1. **Contracts: users.** The zod schemas, the route stubs with their permission codes, answering 501, and the new error codes. The new descriptions of `passwordChangeRequired` and `PASSWORD_CHANGE_REQUIRED`. The regenerated `openapi.json` and TypeScript and Kotlin clients, and test factories for users. No migration. Without decision 1's routes.
+1. **Contracts: users.** The zod schemas, the route stubs with their permission codes, answering 501, and the new error codes. The `Idempotency-Key` of changing a password. The new descriptions of `passwordChangeRequired`, `PASSWORD_CHANGE_REQUIRED` and `POST /backups/{name}/restore`, which gains `RESTORE_LEAVES_NO_OWNER`. The regenerated `openapi.json` and TypeScript and Kotlin clients, and test factories for users. No migration. Without decision 1's routes, and, with decision 4 (a), without `callerPassword`.
 2. **Server: users** (after 1):
-   - the use cases and routes, with the caller checked again, the last-owner rule, the confirmation and the password limit;
-   - `activeUsersHolding` and `isSetUp`;
-   - the carry-over of #87, which it closes;
+   - the use cases and routes, with the caller checked again, the last-owner rule and the confirmation;
+   - the one password limit: the backups' throttle (`packages/api/src/modules/backups/routes.ts`) moves to the platform, shared by changing one's own password, decision 4's confirmation and a restore's;
+   - `activeUsersHolding`;
+   - `isSetUp`, with the description of `GET /setup`'s `needed` and of `POST /setup/finish` (`packages/api/src/modules/setup/routes.ts`), and the comments on `SetupStage` and `isSetUp` (`set-up.ts`);
+   - the carry-over of #87, which it closes, with the requester's access and the refusal of a restore that would leave no owner;
    - tests, with the permission matrix;
-   - architecture §7.5, §10 and §17, and "This edition" notes in [spec/modules/auth.md](../spec/modules/auth.md) on AUTH-002 (no invitations) and AUTH-006 (a reset by the owner), as AUTH-005 and AUTH-007 have.
-3. **Web: «Сотрудники»** (after 2): the list, the card, the forms and dialogs, «Сменить пароль», the gate's password screen, a fresh session after `FORBIDDEN`, the preset names, and E2E tests at 1366 and 360 px.
-4. **App: a temporary password** (after 2): the password screen, reading the session again after `FORBIDDEN` and `PASSWORD_CHANGE_REQUIRED`, the strings, and unit and instrumented tests.
-5. **Sets the workshop makes** (decision 1, after 2): their contracts and server, then the web, with the names of every code in `packages/i18n` and the test that every code has one.
-6. **The server command for a lost password** (decision 2, after 2): the command in the bundle, a wrapper that `install.sh` installs, and a test in CI's package job.
+   - the docs:
+     - architecture §7.5, §8 step 7, §10, §15 and §17;
+     - release-process §8, which gains: "From the release with staff accounts (#87), also each user's `login`, `password_hash` and `must_change_password`, and their permission sets (`user_permission_sets`, `permission_sets`, `permission_set_permissions`).";
+     - the glossary's outdated code names (`roles`, `member_roles`, `role_permissions`);
+     - "This edition" notes in [spec/modules/auth.md](../spec/modules/auth.md) on AUTH-002 (no invitations) and AUTH-006 (a reset by the owner), as AUTH-005 and AUTH-007 have.
+3. **Web: «Сотрудники»** (after 2): the list, the card, the forms and dialogs, «Сменить пароль», the gate's password screen, a fresh session after `FORBIDDEN`, the preset names, the restore copy (Web → Restores: `setup.restore.intro`, `setup.restore.safeModeKept`, `RESTORE_LEAVES_NO_OWNER` and the latest-restore notice), and E2E tests at 1366 and 360 px.
+4. **App: a temporary password** (after 2): the password screen, with its `Idempotency-Key`; reading the session again after `FORBIDDEN` and `PASSWORD_CHANGE_REQUIRED`; the strings; and unit and instrumented tests. The upload queue pauses in its own issue (work orders).
+5. **Sets the workshop makes** (decision 1, after 2): their contracts and server, never with the owner's codes (decision 6); then the web, with the names of every code in `packages/i18n`, the test that every code has one, and the refusal of a preset's name.
+6. **The server command for a lost password** (decision 2, after 2): the command in the bundle, a wrapper that `install.sh` installs, and a test in CI's package job. It runs as the service user, since run as root it can leave root-owned `-wal` and `-shm` files, and uses `BEGIN IMMEDIATE` with the busy timeout, since the server keeps running.
 
 Work orders' contracts can follow issue 1. Their assignees route needs issue 2's `activeUsersHolding`.
