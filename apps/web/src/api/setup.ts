@@ -5,7 +5,7 @@ import type {
 } from '@motoservice/contracts';
 import type { paths } from '@motoservice/contracts/openapi-types';
 import { queryOptions } from '@tanstack/react-query';
-import { api, call, isTransient, refusalOf, ServerUnreachableError } from './client.ts';
+import { api, call, isTransient, refusalOf, ServerUnreachableError, untimedApi } from './client.ts';
 
 /** What the setup's queries are kept under: the state, and the backups listed with it. */
 export const SETUP_KEY = ['setup'] as const;
@@ -53,7 +53,8 @@ type BackupUpload = paths['/api/v1/setup/backups']['post'];
  * POST /api/v1/setup/backups: uploads the backup FILE, for a restore in place of the setup or in
  * safe mode (architecture §15), as the owner signed in as admin. The server answers once it has
  * checked the file, and lists it from then on. ON_SENT hears how many bytes of it are sent:
- * through XMLHttpRequest, which tells, as fetch doesn't. It fails as `call` does.
+ * through XMLHttpRequest, which tells, as fetch doesn't. It fails as `call` does, but has no
+ * timeout, since a big file takes long to send and check.
  */
 export function uploadBackupAtSetup(
   file: File,
@@ -85,8 +86,9 @@ export function uploadBackupAtSetup(
 /**
  * POST /api/v1/setup/restore: as the owner signed in as admin, asks the server to restore a backup
  * in place of its setup, or in safe mode. The browser gets a device cookie, which the restored data
- * pairs; once the server has checked the backup, it answers, then restarts and restores it.
+ * pairs; once the server has checked the backup, it answers, then restarts and restores it. The
+ * check takes as long as the backup is big: the call has no timeout.
  */
 export function restoreAtSetup(body: SetupRestoreRequest) {
-  return call(() => api.POST('/api/v1/setup/restore', { body }));
+  return call(() => untimedApi.POST('/api/v1/setup/restore', { body }));
 }
