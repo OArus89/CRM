@@ -154,6 +154,22 @@ unpack "$2" second
 v1=$(jq -r .version "$work/first/bundle/bundle.json")
 v2=$(jq -r .version "$work/second/bundle/bundle.json")
 
+echo "--- Releases for other systems are refused, before anything changes"
+other=$work/other-system
+cp -a "$work/first" "$other"
+# The release for the other architecture: x64 on arm64, and arm64 on x64 (ADR 0003).
+case $(dpkg --print-architecture) in
+  amd64) other_platform=linux-arm64 ;;
+  *) other_platform=linux-x64 ;;
+esac
+jq --arg platform "$other_platform" '.platform = $platform' "$work/first/bundle/bundle.json" \
+  >"$other/bundle/bundle.json"
+refused "a release for $other_platform" "this release is for $other_platform" "$other/install.sh"
+jq '.platform = "linux-riscv64"' "$work/first/bundle/bundle.json" >"$other/bundle/bundle.json"
+refused "a release for a platform install.sh doesn't know" \
+  "bundle.json names no platform this install.sh knows: linux-riscv64" "$other/install.sh"
+rm -rf "$other"
+
 echo "--- The production image: installed and enabled, not started"
 # A minimal Ubuntu lacks libatomic1, which the release's Node.js needs. The runner has it, so it is
 # taken away, leaving what depends on it as it is, for install.sh to put back.

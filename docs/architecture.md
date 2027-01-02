@@ -161,7 +161,7 @@ Record any later decision in `docs/adr/NNNN-title.md`.
   - public-domain certificates (need DNS infrastructure we run; possible later, §18).
 
 **D8. Supported platforms:**
-- **Server:** Linux x64 with systemd. Ubuntu LTS and Debian stable are tested in CI. linux-arm64 builds and passes the same CI jobs (ADR 0003); releases ship it once the owner decides to (O6, #107).
+- **Server:** Linux x64 with systemd. Ubuntu LTS and Debian stable are tested in CI. linux-arm64 builds, and passes the TypeScript tests, the install test and the update path on arm64 runners (ADR 0003); releases ship it once the owner decides to (O6, #107).
 - **PC clients:** Chrome and Edge on Windows 10/11.
 - **Phones:** Android 8.0+ (O10).
 - The Windows server is deferred (§18).
@@ -369,7 +369,7 @@ A feed is where a server reads channel manifests and bundles. Both kinds serve t
    - It verifies the manifest's Ed25519 signature against public keys built into the server (`apps/server/src/updates/keys.ts`). Each key belongs to one channel, so the canary key can't vouch for `stable.json`.
    - **Format:** a manifest is an envelope: `{"signed": "<the manifest, as a JSON string>", "signatures": [{"keyId": …, "signature": …}]}`. A signature covers the UTF-8 bytes of `signed` exactly as served, so nothing needs canonicalizing. Several signatures let a new key sign beside the old one until every server knows it.
    - **Stale copies:** each manifest carries `issuedAt`, when it was signed. A server remembers the newest it has seen of each channel (`manifests-seen.json`) and refuses an older one, so a replayed copy can't undo a pause or a lower rollout.
-   - **Choice:** the newest version that is newer than its own, hasn't failed here, isn't paused, needs no newer `minimumVersion`, has a build for this platform (`linux-x64`), and whose rollout includes this server: `hash(installId, version) mod 100 < rolloutPercent`, with the ID from `install-id` (§9).
+   - **Choice:** the newest version that is newer than its own, hasn't failed here, isn't paused, needs no newer `minimumVersion`, has a build for this platform (`linux-x64`, or `linux-arm64` on an arm64 server, from `process.arch`), and whose rollout includes this server: `hash(installId, version) mod 100 < rolloutPercent`, with the ID from `install-id` (§9).
 2. **Download:**
    - The tarball goes into `versions/` under a temporary name. The server follows every redirect itself: each address must be HTTPS (or this machine, for tests), and only those on the feed's own origin get the feed token. So GitHub's redirect for a moved repository keeps it, and its redirect to its file host goes without it.
    - Its size and SHA-256 from the signed manifest are checked. Its `bundle/` is unpacked into `versions/<new>/` and flushed to disk before `pending.json` names it.

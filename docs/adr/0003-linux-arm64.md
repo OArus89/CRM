@@ -27,7 +27,7 @@ Checked in January 2027, with Node 26.15.1 and better-sqlite3 13.2.0:
 - **Size:** without the app, the tarball is 55.4 MB for arm64 and 55.9 MB for x64.
 - **libatomic:** Node's arm64 build needs `libatomic.so.1`, like the x64 one.
 - **What had to change:** the bundle build, `install.sh` and the test scripts, which all named linux-x64 outright. No server code changed.
-- **CI:** GitHub's `ubuntu-24.04-arm` runners, free for public repositories, ran the same jobs as the x64 ones and passed:
+- **CI:** GitHub's `ubuntu-24.04-arm` runners, free for public repositories, ran the TypeScript tests, the install test and the update path, as the x64 runners do, and passed:
 
 | Job | linux-arm64 | linux-x64 |
 |---|---|---|
@@ -54,7 +54,9 @@ Checked in January 2027, with Node 26.15.1 and better-sqlite3 13.2.0:
 
 - **`install.sh`:**
   - It reads the release's platform from `bundle.json`, without the release's Node runtime, which runs on no other platform.
-  - It refuses a machine of another architecture, and installs libatomic1 for the release's one.
+  - It compares the platform with the system's architecture, as dpkg gives it, rather than the kernel's. A Raspberry Pi can run a 32-bit system on a 64-bit kernel, and `install.sh` refuses that, saying a 64-bit system is needed.
+  - It installs libatomic1 for the release's architecture.
 - **The test scripts:** `make-feed.sh` and `test-update.sh` take the platform from the release, and `test-install.sh` takes libatomic's architecture from the machine.
 - **CI:** three jobs run on arm64 runners, in parallel with the x64 ones.
 - **Hardware:** the reference box stays an x64 mini PC with an SSD (O6).
+- **Updates on arm64:** until releases ship arm64 (#107), the channel manifests list only linux-x64. An arm64 server installed from a local build logs that a release has no linux-arm64 build, and doesn't update itself.

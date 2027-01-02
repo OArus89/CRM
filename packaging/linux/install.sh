@@ -632,15 +632,24 @@ if ! { [ -x "$NODE" ] && [ -f "$HERE/launcher/launcher.mjs" ] && [ -f "$HERE/mot
   [ -f "$HERE/bundle/bundle.json" ]; }; then
   fail "$HERE is not a complete release; unpack the whole tarball and run install.sh from it"
 fi
-# The platform the release is for, read without its Node runtime, which runs on no other (ADR 0003).
-platform=$(sed -n 's/^[[:space:]]*"platform":[[:space:]]*"\([a-z0-9-]*\)".*$/\1/p' "$HERE/bundle/bundle.json")
+# The platform the release is for, read without its Node runtime, which runs on no other (ADR 0003),
+# from the bundle.json that packaging/build-bundle.ts writes.
+platform=$(sed -n 's/.*"platform":[[:space:]]*"\([a-z0-9-]*\)".*/\1/p' "$HERE/bundle/bundle.json")
 case $platform in
-  linux-x64) machine=x86_64 LIBATOMIC=libatomic1:amd64 ;;
-  linux-arm64) machine=aarch64 LIBATOMIC=libatomic1:arm64 ;;
+  linux-x64) architecture=amd64 ;;
+  linux-arm64) architecture=arm64 ;;
   *) fail "bundle.json names no platform this install.sh knows: ${platform:-none}" ;;
 esac
-readonly LIBATOMIC
-[ "$(uname -m)" = "$machine" ] || fail "this release is for $platform ($machine) machines, not $(uname -m)"
+readonly LIBATOMIC=libatomic1:$architecture
+# The system's architecture, not the kernel's: a Raspberry Pi can run a 32-bit system on a 64-bit
+# kernel.
+system=$(dpkg --print-architecture)
+if [ "$system" != "$architecture" ]; then
+  case $system in
+    armhf | armel | i386) fail "this release is for $platform ($architecture) systems, and this one is 32-bit $system: MotoService needs a 64-bit system" ;;
+    *) fail "this release is for $platform ($architecture) systems, and this one is $system" ;;
+  esac
+fi
 # The checks below run on the release's Node runtime, which needs libatomic, missing from a minimal
 # Ubuntu or Debian. Installing it is the one change made before them.
 if [ "$(dpkg-query -W -f="\${db:Status-Status}" "$LIBATOMIC" 2>/dev/null)" != installed ]; then
