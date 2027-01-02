@@ -19,7 +19,7 @@ data class AddReadingRequestInput(
     val takenOn: String,
     /**
      * Why the reading is lower than the one before it, or higher than the one after it: needed
-     * then, with readings.lower
+     * then, with readings.lower. A blank one is none: REASON_REQUIRED
      */
     val reason: String? = null,
 )
@@ -883,7 +883,8 @@ data class UpdateVehicleRequestInput(
      */
     val notes: String? = null,
     /**
-     * Why the mileage unit changes, when the vehicle already has mileage readings
+     * Why the mileage unit changes, when the vehicle already has mileage readings. A blank one is
+     * none: REASON_REQUIRED
      */
     val reason: String? = null,
     /**
@@ -938,6 +939,11 @@ data class Vehicle(
      * The newest engine-hours reading; null when there is none
      */
     val lastEngineHours: VehicleReading?,
+    /**
+     * Whether the vehicle has mileage readings in any unit: changing its mileage unit then needs
+     * readings.lower and a reason. lastMileage is null after a unit change, though readings exist
+     */
+    val hasMileageReadings: Boolean,
     /**
      * When the vehicle was archived, in epoch milliseconds; null while active
      */

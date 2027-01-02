@@ -1,14 +1,12 @@
+import {
+  CLIENT_EMAIL_MAX_LENGTH,
+  CLIENT_NAME_MAX_LENGTH,
+  CLIENT_PHONE_MAX_LENGTH,
+  CLIENT_TEXT_MAX_LENGTH,
+  CLIENT_TYPES,
+} from '@motoservice/domain';
 import { z } from 'zod';
 import { archivedQuery, nextCursor, pageQuery } from './common.ts';
-
-/** What a client is: a person or an organization (spec §9.2). */
-export const CLIENT_TYPES = ['individual', 'organization'] as const;
-
-export const CLIENT_NAME_MAX_LENGTH = 200;
-export const CLIENT_PHONE_MAX_LENGTH = 100;
-export const CLIENT_EMAIL_MAX_LENGTH = 100;
-/** The longest free text a client holds: other contacts, the address and notes. */
-export const CLIENT_TEXT_MAX_LENGTH = 2000;
 
 const ID = z.string().min(1).max(64);
 
