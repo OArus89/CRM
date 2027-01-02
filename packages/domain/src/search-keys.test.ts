@@ -5,6 +5,7 @@ import {
   phoneQueryKeys,
   registrationKey,
   searchWords,
+  singleLine,
   titleKey,
   vinKey,
 } from './search-keys.ts';
@@ -36,6 +37,27 @@ describe('nameKey', () => {
     // Full-width Latin letters, as some input methods type them.
     expect(nameKey('\uff2d\uff4f\uff54\uff4f')).toBe('moto');
   });
+
+  it('drops the characters that show as nothing, as a name pasted from a website carries', () => {
+    // A zero-width space, a soft hyphen, a byte order mark, and direction marks.
+    for (const invisible of ['\u200b', '\u00ad', '\ufeff', '\u200e', '\u200f', '\u202e']) {
+      expect(nameKey(PYOTR_IVANOV.replace('\u0432', `\u0432${invisible}`))).toBe(PYOTR_IVANOV_KEY);
+    }
+  });
+
+  it('parts words at control characters', () => {
+    expect(nameKey('Ivanov\u0001Petr')).toBe('ivanov petr');
+    expect(nameKey('Ivanov\u0000\u007fPetr')).toBe('ivanov petr');
+  });
+});
+
+describe('singleLine', () => {
+  it('keeps what the user saw, without unseen characters, on one line, trimmed', () => {
+    expect(singleLine(' Honda\u200b CB500X\u00ad ')).toBe('Honda CB500X');
+    expect(singleLine('Ivanov\tPetr\r\n')).toBe('Ivanov Petr');
+    // Case, spacing and compatibility characters stay as typed: only the keys fold them.
+    expect(singleLine('\uff2dOTO  Club')).toBe('\uff2dOTO  Club');
+  });
 });
 
 describe('searchWords', () => {
@@ -46,6 +68,10 @@ describe('searchWords', () => {
 });
 
 describe('titleKey', () => {
+  it('folds unseen characters out of the make and the model', () => {
+    expect(titleKey('\u200eHonda', 'CB\u200b500X')).toBe(titleKey('Honda', 'CB500X'));
+  });
+
   it('joins the make and the model, folded', () => {
     expect(titleKey('Honda', 'CB500X')).toBe('honda cb500x');
     expect(titleKey(URAL, null)).toBe(URAL_KEY);

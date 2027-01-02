@@ -116,8 +116,9 @@ export interface TestClient {
 /** Adds a client, with the keys the server would compute, and returns its ID. */
 export function addClient(db: Sqlite, workshopId: string, client: TestClient = {}): string {
   const id = newId(client.createdAt ?? TEST_NOW);
-  const name = client.name ?? 'Test Client';
-  const phone = client.phone ?? null;
+  // As the server stores them: the name trimmed, a blank phone as none.
+  const name = (client.name ?? 'Test Client').trim();
+  const phone = client.phone?.trim() ? client.phone.trim() : null;
   ormOf(db)
     .insert(schema.clients)
     .values({

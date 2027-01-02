@@ -620,9 +620,8 @@
             "maxLength": 2000
           },
           "reason": {
-            "description": "Why the mileage unit changes, when the vehicle already has mileage readings",
+            "description": "Why the mileage unit changes, when the vehicle already has mileage readings. A blank one is none: REASON_REQUIRED",
             "type": "string",
-            "minLength": 1,
             "maxLength": 500
           },
           "confirmDuplicate": {
@@ -677,9 +676,8 @@
             "description": "The date of the reading, YYYY-MM-DD, no later than today in the workshop's time zone"
           },
           "reason": {
-            "description": "Why the reading is lower than the one before it, or higher than the one after it: needed then, with readings.lower",
+            "description": "Why the reading is lower than the one before it, or higher than the one after it: needed then, with readings.lower. A blank one is none: REASON_REQUIRED",
             "type": "string",
-            "minLength": 1,
             "maxLength": 500
           }
         },
@@ -1615,6 +1613,10 @@
               }
             ]
           },
+          "hasMileageReadings": {
+            "type": "boolean",
+            "description": "Whether the vehicle has mileage readings in any unit: changing its mileage unit then needs readings.lower and a reason. lastMileage is null after a unit change, though readings exist"
+          },
           "archivedAt": {
             "nullable": true,
             "description": "When the vehicle was archived, in epoch milliseconds; null while active",
@@ -1655,6 +1657,7 @@
           "notes",
           "lastMileage",
           "lastEngineHours",
+          "hasMileageReadings",
           "archivedAt",
           "version",
           "createdAt",
@@ -2541,7 +2544,7 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 1000
+              "maxLength": 2000
             },
             "in": "query",
             "name": "cursor",
@@ -2929,7 +2932,7 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 1000
+              "maxLength": 2000
             },
             "in": "query",
             "name": "cursor",

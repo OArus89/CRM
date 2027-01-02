@@ -37,7 +37,7 @@ export const pageQuery = {
   cursor: z
     .string()
     .min(1)
-    .max(1000)
+    .max(2000)
     .optional()
     .describe(
       "The previous page's nextCursor, to read the page after it, with the same filters. A cursor sent with other filters gets BAD_REQUEST: start again from the first page.",

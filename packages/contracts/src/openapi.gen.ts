@@ -770,7 +770,7 @@ export interface components {
             mileageUnit?: "km" | "mi";
             /** @description An empty string or null clears it. In an edit, leave it out to keep it as it is. */
             notes?: string | null;
-            /** @description Why the mileage unit changes, when the vehicle already has mileage readings */
+            /** @description Why the mileage unit changes, when the vehicle already has mileage readings. A blank one is none: REASON_REQUIRED */
             reason?: string;
             /** @description Save even though another vehicle has the same VIN, as the user chose after the duplicate check. Without it, such a VIN gets POSSIBLE_DUPLICATE, and nothing is saved. */
             confirmDuplicate?: boolean;
@@ -791,7 +791,7 @@ export interface components {
             value: number;
             /** @description The date of the reading, YYYY-MM-DD, no later than today in the workshop's time zone */
             takenOn: string;
-            /** @description Why the reading is lower than the one before it, or higher than the one after it: needed then, with readings.lower */
+            /** @description Why the reading is lower than the one before it, or higher than the one after it: needed then, with readings.lower. A blank one is none: REASON_REQUIRED */
             reason?: string;
         };
         SessionWorkshop: {
@@ -1073,6 +1073,8 @@ export interface components {
             lastMileage: components["schemas"]["VehicleReading"] | null;
             /** @description The newest engine-hours reading; null when there is none */
             lastEngineHours: components["schemas"]["VehicleReading"] | null;
+            /** @description Whether the vehicle has mileage readings in any unit: changing its mileage unit then needs readings.lower and a reason. lastMileage is null after a unit change, though readings exist */
+            hasMileageReadings: boolean;
             /** @description When the vehicle was archived, in epoch milliseconds; null while active */
             archivedAt: number | null;
             /** @description The version to send back with a change */

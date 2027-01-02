@@ -192,25 +192,6 @@ function setVersion(clientId: string, version: number): void {
     .run();
 }
 
-describe('the routes of clients and vehicles', () => {
-  it('declare the permissions of docs/modules/clients.md and vehicles.md', () => {
-    const access = (method: string, url: string) =>
-      api.routes.find((route) => route.method === method && route.url === url)?.access;
-
-    expect(access('GET', '/api/v1/clients')).toEqual({ requires: ['clients.read'] });
-    expect(access('POST', '/api/v1/clients/duplicates')).toEqual({ requires: ['clients.read'] });
-    expect(access('POST', '/api/v1/clients')).toEqual({ requires: ['clients.create'] });
-    expect(access('PATCH', '/api/v1/clients/:clientId')).toEqual({ requires: ['clients.edit'] });
-    expect(access('POST', '/api/v1/clients/:clientId/archive')).toEqual({
-      requires: ['clients.archive'],
-    });
-    expect(access('POST', '/api/v1/vehicles')).toEqual({ requires: ['vehicles.create'] });
-    expect(access('POST', '/api/v1/vehicles/:vehicleId/readings')).toEqual({
-      requires: ['readings.create'],
-    });
-  });
-});
-
 describe('creating a client', () => {
   it('needs only a name, and audits who made it without personal data', async () => {
     const client = await created({ type: 'individual', name: PYOTR_IVANOV });

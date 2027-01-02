@@ -26,7 +26,8 @@ export function pageLimit(limit: number | undefined): number {
 /**
  * The cursor a client sends back for the page after CURSOR. It is opaque to clients: base64url
  * JSON, with a digest of the FILTERS it was made for, so that a cursor sent with other filters is
- * refused rather than read as if it fit them.
+ * refused rather than read as if it fit them. Give the FILTERS the list's name too, such as
+ * `{ list: 'clients', query, archived }`, so that one list never reads another's cursor.
  */
 export function encodeCursor(cursor: PageCursor, filters: unknown): string {
   return Buffer.from(

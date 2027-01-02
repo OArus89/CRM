@@ -19,13 +19,32 @@ const CYRILLIC_LOOKALIKES =
 /** The Latin capitals they look like, in the same order. */
 const LATIN_LOOKALIKES = 'ABEKMHOPCTYX';
 
+/** Format characters, such as a zero-width space, a soft hyphen or a direction mark: unseen. */
+const INVISIBLE = /\p{Cf}/gu;
+
+/** Control characters, such as a tab or a line break, which part words. */
+const CONTROL = /\p{Cc}/gu;
+
 /**
- * TEXT folded for search and order: compatibility characters made plain (NFKC), lowercased, io as
- * ie, and every run of whitespace one space, trimmed.
+ * TEXT as a one-line field keeps it: without the characters that show as nothing, with each
+ * control character, such as a pasted tab or line break, as a space, and trimmed. The server keeps
+ * names, phones, makes and models so, so that what is stored is what the user saw.
+ */
+export function singleLine(text: string): string {
+  return text.replace(INVISIBLE, '').replace(CONTROL, ' ').trim();
+}
+
+/**
+ * TEXT folded for search and order: compatibility characters made plain (NFKC), without the
+ * characters that show as nothing, lowercased, io as ie, and every run of whitespace or control
+ * characters one space, trimmed. So a name pasted with a zero-width space finds and matches the
+ * same name typed by hand.
  */
 export function textKey(text: string): string {
   return text
     .normalize('NFKC')
+    .replace(INVISIBLE, '')
+    .replace(CONTROL, ' ')
     .toLowerCase()
     .replaceAll(SMALL_IO, SMALL_IE)
     .replace(/\s+/gu, ' ')
