@@ -68,12 +68,22 @@ test('a client is created with a name and a phone, and found by either', async (
   await page.getByRole('link', { name: ru.app.clients.card.back }).click();
   const search = page.getByRole('searchbox', { name: ru.app.clients.search });
   const list = page.getByRole('list', { name: ru.app.clients.listLabel });
-  // By a word of the name, in another case.
-  await search.fill(name.split(' ').at(-1)?.toUpperCase() ?? '');
-  await expect(list.getByRole('link', { name: new RegExp(name) })).toBeVisible();
+  // The rows found so far stay while a search runs: wait for the server's answer to this one.
+  const found = async (query: string) => {
+    const answered = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === '/api/v1/clients' && url.searchParams.get('query') === query;
+    });
+    await search.fill(query);
+    await answered;
+    await expect(list.getByRole('listitem')).toHaveCount(1);
+    await expect(list.getByRole('link', { name: new RegExp(name) })).toBeVisible();
+  };
+  // By the last words of the name, in another case and order.
+  const [tag, suffix] = name.split(' ').slice(-2);
+  await found(`${suffix} ${tag}`.toUpperCase());
   // By the phone, written with 8 and without its last digits.
-  await search.fill(`8 ${phone.slice(0, 3)} ${phone.slice(3, 7)}`);
-  await expect(list.getByRole('link', { name: new RegExp(name) })).toBeVisible();
+  await found(`8 ${phone.slice(0, 3)} ${phone.slice(3, 7)}`);
   expect(await scrollsSideways(page)).toBe(false);
 
   // The search stays in the address, for Back from a client's card.
@@ -135,7 +145,7 @@ test('an archived client leaves the list and search, and comes back when restore
   const search = page.getByRole('searchbox', { name: ru.app.clients.search });
   await search.fill(name);
   await expect(page.getByText(ru.app.clients.notFound)).toBeVisible();
-  await page.getByLabel(ru.app.clients.archive).check();
+  await page.getByLabel(ru.app.clients.archive, { exact: true }).check();
   const list = page.getByRole('list', { name: ru.app.clients.listLabel });
   await list.getByRole('link', { name: new RegExp(name) }).click();
 

@@ -71,25 +71,23 @@ function ClientList() {
     setTyped(query);
   }, [query]);
 
-  useEffect(() => {
-    const wanted = typed.trim();
-    if (wanted === query) return;
-    const timer = setTimeout(() => {
-      pushed.current = wanted;
-      void navigate({
-        to: '/clients',
-        search: (previous: ClientsSearch) => ({
-          ...previous,
-          q: wanted === '' ? undefined : wanted,
-        }),
-        replace: true,
-      });
-    }, SEARCH_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [typed, query, navigate]);
+  // The address follows every key, so that Back from a client's card brings back exactly what was
+  // typed; the server is asked once the typing pauses.
+  const type = (text: string) => {
+    setTyped(text);
+    const wanted = text.trim();
+    if (wanted === pushed.current) return;
+    pushed.current = wanted;
+    void navigate({
+      to: '/clients',
+      search: (previous: ClientsSearch) => ({ ...previous, q: wanted === '' ? undefined : wanted }),
+      replace: true,
+    });
+  };
+  const asked = useSettled(query, SEARCH_DELAY_MS);
 
   const clients = useInfiniteQuery({
-    ...clientsQuery(query, archived),
+    ...clientsQuery(asked, archived),
     // The rows found so far stay while the next search runs, rather than a blank list.
     placeholderData: keepPreviousData,
   });
@@ -108,7 +106,7 @@ function ClientList() {
             aria-label={text.search}
             placeholder={text.search}
             value={typed}
-            onChange={(event) => setTyped(event.target.value)}
+            onChange={(event) => type(event.target.value)}
             className="pl-9"
           />
         </div>
@@ -131,7 +129,7 @@ function ClientList() {
       {clients.data !== undefined ? (
         <>
           <Rows clients={clients.data.pages.flatMap((page) => page.items)}>
-            {query !== '' ? text.notFound : archived ? text.emptyArchive : text.empty}
+            {asked !== '' ? text.notFound : archived ? text.emptyArchive : text.empty}
           </Rows>
           {clients.isFetchNextPageError && <Alert variant="destructive">{text.loadFailed}</Alert>}
           {clients.hasNextPage && (
@@ -156,6 +154,16 @@ function ClientList() {
       )}
     </div>
   );
+}
+
+/** VALUE once it has stayed the same for DELAY milliseconds; at first, VALUE as it is. */
+function useSettled<T>(value: T, delay: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), delay);
+    return () => clearTimeout(timer);
+  }, [value, delay]);
+  return settled;
 }
 
 /** The clients found, or EMPTY's text when there are none. */
