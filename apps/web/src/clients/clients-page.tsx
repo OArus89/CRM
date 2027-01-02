@@ -1,13 +1,15 @@
 import type { Client } from '@motoservice/contracts';
 import { CLIENT_NAME_MAX_LENGTH } from '@motoservice/domain';
 import { plural, ru } from '@motoservice/i18n';
-import { Alert, Button, buttonClasses, Checkbox, cn, Input } from '@motoservice/ui';
+import { Alert, Button, buttonClasses, Checkbox, Input } from '@motoservice/ui';
 import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Plus, Search } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { clientsQuery } from '../api/clients.ts';
 import { useSignedIn } from '../auth/signed-in.ts';
+import { RefreshFailed, RowList } from '../lists/row-list.tsx';
+import { useRowsRead, type RowsRead } from '../lists/rows-read.ts';
 import { useSearchParams } from '../routes/route-params.ts';
 import { useSettled } from '../routes/use-settled.ts';
 
@@ -93,6 +95,7 @@ function ClientList() {
     // The rows found so far stay while the next search runs, rather than a blank list.
     placeholderData: keepPreviousData,
   });
+  const read = useRowsRead(clients);
   const text = ru.app.clients;
 
   return (
@@ -131,17 +134,21 @@ function ClientList() {
       </div>
       {clients.data !== undefined ? (
         <>
-          <Rows
-            clients={clients.data.pages.flatMap((page) => page.items)}
-            stale={clients.isPlaceholderData}
-          >
+          {read.failed && (
+            <RefreshFailed
+              message={text.refreshFailed}
+              retry={text.retry}
+              onRetry={() => void clients.refetch()}
+            />
+          )}
+          <Rows clients={clients.data.pages.flatMap((page) => page.items)} read={read}>
             {asked !== '' ? text.notFound : archived ? text.emptyArchive : text.empty}
           </Rows>
           {clients.isFetchNextPageError && <Alert variant="destructive">{text.loadFailed}</Alert>}
           {clients.hasNextPage && (
             <Button
               variant="outline"
-              disabled={clients.isFetchingNextPage}
+              disabled={!read.canShowMore}
               onClick={() => void clients.fetchNextPage()}
             >
               {clients.isFetchingNextPage ? ru.app.loading : text.more}
@@ -163,27 +170,26 @@ function ClientList() {
 }
 
 /**
- * The clients found, or EMPTY's text when there are none. STALE ones were found for the search
- * before, and stay, dimmed, until the server answers this one.
+ * The clients found, or EMPTY's text when there are none. While the server is asked for the rows,
+ * as for another search or after a change, the ones shown stay, dimmed; so they do once reading
+ * them again has failed, as READ says.
  */
 function Rows({
   clients,
-  stale,
+  read,
   children: empty,
 }: {
   readonly clients: readonly Client[];
-  readonly stale: boolean;
+  readonly read: RowsRead;
   readonly children: string;
 }) {
   if (clients.length === 0) {
-    return <p className="text-sm text-muted-foreground">{stale ? ru.app.loading : empty}</p>;
+    return (
+      <p className="text-sm text-muted-foreground">{read.placeholder ? ru.app.loading : empty}</p>
+    );
   }
   return (
-    <ul
-      aria-label={ru.app.clients.listLabel}
-      aria-busy={stale}
-      className={cn('divide-y rounded-lg border bg-card transition-opacity', stale && 'opacity-60')}
-    >
+    <RowList label={ru.app.clients.listLabel} read={read}>
       {clients.map((client) => (
         <li key={client.id}>
           <Link
@@ -208,6 +214,6 @@ function Rows({
           </Link>
         </li>
       ))}
-    </ul>
+    </RowList>
   );
 }

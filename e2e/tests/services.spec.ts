@@ -1,7 +1,7 @@
 import { fill, formatMoney, ru } from '@motoservice/i18n';
 import type { Page, Response, TestInfo } from '@playwright/test';
 import { expect, test } from '../fixtures.ts';
-import { heading, scan, scrollsSideways } from '../helpers.ts';
+import { answerTo, heading, loseAnswers, scan, scrollsSideways } from '../helpers.ts';
 
 // The price list screens (docs/modules/services.md, Web) on the shared server, which both widths
 // use at once: every test names its services and categories apart, and finds them by those names.
@@ -120,38 +120,26 @@ async function servicesNamed(page: Page, name: string): Promise<(string | null)[
 /** The id of the service whose page is open. */
 const openServiceId = (page: Page): string => new URL(page.url()).pathname.split('/').at(-1) ?? '';
 
-/**
- * Loses the answers to the requests of METHOD to the addresses MATCHES picks, as a dropped
- * connection loses them: the server gets each and acts on it, and the page hears nothing back
- * until the returned function is called, then the connection fails. Undo it with page.unroute.
- */
-async function loseAnswers(
-  page: Page,
-  matches: (url: URL) => boolean,
-  method: string,
-): Promise<() => void> {
-  let answer!: () => void;
-  const answered = new Promise<void>((resolve) => {
-    answer = resolve;
-  });
-  await page.route(matches, async (route) => {
-    if (route.request().method() !== method) return route.continue();
-    await route.fetch();
-    await answered;
-    return route.abort('failed');
-  });
-  return answer;
-}
-
 /** Saves the form on the page of the service SERVICE_ID: the server's answer to the edit it sends. */
 async function saveEdit(page: Page, serviceId: string): Promise<Response> {
-  const answered = page.waitForResponse(
-    (response) =>
-      response.request().method() === 'PATCH' &&
-      new URL(response.url()).pathname === `/api/v1/services/${serviceId}`,
-  );
+  const answered = answerTo(page, 'PATCH', `/api/v1/services/${serviceId}`);
   await page.getByRole('button', { name: form.save }).click();
   return answered;
+}
+
+/** The list's requests for its rows, the first page and any after it. */
+const listRead = (url: URL): boolean => url.pathname === '/api/v1/services';
+
+/** Fails the list's reads of its rows that MATCH, as a dropped connection fails them. */
+async function failListReads(page: Page, matches: (url: URL) => boolean): Promise<void> {
+  await page.route(matches, (route) =>
+    route.request().method() === 'GET' ? route.abort('failed') : route.continue(),
+  );
+}
+
+/** The page reads again what it shows, as when the user comes back to its window. */
+async function comeBack(page: Page): Promise<void> {
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
 }
 
 /**
@@ -196,12 +184,17 @@ test('a service is added, found by name and category, repriced, archived and res
   expect(await scrollsSideways(page)).toBe(false);
 
   // A new service is for the job as a whole, unless the user says otherwise. The name and the
-  // price are needed: saving without them says so, and sends nothing.
+  // price are needed: saving without them says so, sends nothing, and takes the focus to the
+  // first field that says so, whichever that is.
   await expect(page.getByLabel(form.unit)).toHaveValue('service');
   await page.getByRole('button', { name: form.save }).click();
   await expect(page.getByText(ru.app.form.required)).toHaveCount(2);
-
+  await expect(page.getByLabel(form.name)).toBeFocused();
   await page.getByLabel(form.name).fill(name);
+  await page.getByRole('button', { name: form.save }).click();
+  await expect(page.getByText(ru.app.form.required)).toHaveCount(1);
+  await expect(page.getByLabel(form.price)).toBeFocused();
+
   await page.getByLabel(form.category).fill(category);
   await page.getByLabel(form.price).fill('1 500');
   await page.getByLabel(form.unit).selectOption({ label: text.unitNames.hour });
@@ -336,9 +329,11 @@ test('a name an active service has in its category is refused, and saved in anot
   await expect(page.getByText(form.nameTaken)).toBeVisible();
   await expect(heading(page, form.createHeading)).toBeVisible();
   expect(await servicesNamed(page, name)).toEqual([engines]);
-  // The field says so to a screen reader too: it is invalid, and the message describes it.
+  // The field says so to a screen reader too: it is invalid, the message describes it, and it
+  // has the focus.
   await expect(page.getByLabel(form.name)).toHaveAttribute('aria-invalid', 'true');
   await expect(page.getByLabel(form.name)).toHaveAccessibleDescription(form.nameTaken);
+  await expect(page.getByLabel(form.name)).toBeFocused();
 
   // In another category, the same name is another service.
   await page.getByLabel(form.category).fill(scooters);
@@ -814,7 +809,7 @@ test('a row of the list is a card at 360 px, and a line on a PC', async ({ page 
   }
 });
 
-test('the list shows 50 services at a time, and the rest on request', async ({
+test('the list shows 50 services at a time, the rest on request, and keeps them all when a read fails', async ({
   page,
 }, testInfo) => {
   const word = uniqueWord(testInfo);
@@ -829,9 +824,84 @@ test('the list shows 50 services at a time, and the rest on request', async ({
   await page.goto(`/settings/services?q=${word}`);
   const list = page.getByRole('list', { name: text.listLabel });
   await expect(list.getByRole('listitem')).toHaveCount(50);
-  await page.getByRole('button', { name: text.more }).click();
+  const more = page.getByRole('button', { name: text.more });
+  const notice = page.getByRole('alert').filter({ hasText: text.refreshFailed });
+
+  // The rows read again, as on coming back to the window, and the read fails: they stay, under
+  // the notice, and the next page waits, since they may be out of date where it would go on.
+  await failListReads(page, listRead);
+  await comeBack(page);
+  await expect(notice).toBeVisible();
+  await expect(list.getByRole('listitem')).toHaveCount(50);
+  await expect(more).toBeDisabled();
+  await page.unroute(listRead);
+  await notice.getByRole('button', { name: text.retry }).click();
+  await expect(notice).toBeHidden();
+
+  await more.click();
   await expect(list.getByRole('listitem')).toHaveCount(51);
-  await expect(page.getByRole('button', { name: text.more })).toHaveCount(0);
+  await expect(more).toHaveCount(0);
+
+  // Both pages read again, the second fails: the rows of both stay, under the notice.
+  const later = (url: URL) => listRead(url) && url.searchParams.has('cursor');
+  await failListReads(page, later);
+  const first = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return listRead(url) && !url.searchParams.has('cursor');
+  });
+  await comeBack(page);
+  expect((await first).status()).toBe(200);
+  await expect(notice).toBeVisible();
+  await expect(list.getByRole('listitem')).toHaveCount(51);
+  await page.unroute(later);
+  await notice.getByRole('button', { name: text.retry }).click();
+  await expect(notice).toBeHidden();
+  await expect(list).toHaveAttribute('aria-busy', 'false');
+  await expect(list.getByRole('listitem')).toHaveCount(51);
+});
+
+test('the list a save leaves out of date keeps its rows while they are read again, and says when that fails', async ({
+  page,
+}, testInfo) => {
+  const word = uniqueWord(testInfo);
+  const name = `E2E Read after a save ${word}`;
+  await addService(page, { name, price: 100_000, unit: 'hour' });
+  await page.goto(`/settings/services?q=${word}`);
+  const list = page.getByRole('list', { name: text.listLabel });
+  const row = list.getByRole('link', { name: new RegExp(name) });
+  await expect(row).toContainText(priceWithUnit(100_000, 'hour'));
+
+  // A new price, saved on the service's page, leaves the list to read its rows again.
+  await row.click();
+  await page.getByLabel(form.price).fill('1200');
+  await page.getByRole('button', { name: form.save }).click();
+  await expect(page.getByText(form.saved)).toBeVisible();
+
+  // Back on the list, the rows it showed stay, dimmed and busy, while it reads them again.
+  const answer = await loseAnswers(page, listRead, 'GET');
+  await page.goBack();
+  await expect(list).toHaveAttribute('aria-busy', 'true');
+  await expect(list).not.toHaveCSS('opacity', '1');
+  await expect(row).toContainText(priceWithUnit(100_000, 'hour'));
+
+  // The read fails: they stay, dimmed, under a notice that says they may be out of date, as the
+  // price shows they are.
+  answer();
+  const notice = page.getByRole('alert').filter({ hasText: text.refreshFailed });
+  await expect(notice).toBeVisible();
+  await expect(list).toHaveAttribute('aria-busy', 'false');
+  await expect(list).not.toHaveCSS('opacity', '1');
+  await expect(row).toContainText(priceWithUnit(100_000, 'hour'));
+
+  // Read again on request, with the connection back, they are as the server has them.
+  await page.unroute(listRead);
+  const read = answerTo(page, 'GET', '/api/v1/services');
+  await notice.getByRole('button', { name: text.retry }).click();
+  expect((await read).status()).toBe(200);
+  await expect(notice).toBeHidden();
+  await expect(list).toHaveAttribute('aria-busy', 'false');
+  await expect(list).toHaveCSS('opacity', '1');
+  await expect(row).toContainText(priceWithUnit(120_000, 'hour'));
 });
 
 test('a unit this client doesn’t know shows as a unit in general, and a save keeps it', async ({

@@ -121,6 +121,7 @@ New catalog codes in `packages/domain/src/permissions.ts`:
   - the switch «Архив»;
   - the button «Новый клиент».
   - Rows show the name, the phone, «Организация» for an organization, and the number of vehicles. At 360 px the rows become cards.
+  - While the list asks the server for its rows, for another search, after a change or on coming back to the window, the rows shown stay, dimmed, and the list is marked busy for screen readers. If reading them again fails, they stay, dimmed, under «Не удалось обновить список клиентов. Возможно, он устарел.» with «Повторить», and «Показать ещё» waits until they are read again.
 - **The client card:**
   - the name, the type, the phone as a `tel:` link, and the email;
   - the sections «Другие контакты», «Адрес» and «Заметки»;
@@ -134,6 +135,7 @@ New catalog codes in `packages/domain/src/permissions.ts`:
   - «Телефон», «Другие контакты», «Эл. почта», «Адрес» and «Заметки»;
   - «Сохранить» and «Отмена».
   - It works at 360 px, in one column.
+  - Saving with errors moves the focus to the first field that has one.
 - **The duplicate dialog:**
   - «Похоже, такой клиент уже есть», listing the matches with their phones, and «в архиве» beside an archived one;
   - «Открыть» on each match;

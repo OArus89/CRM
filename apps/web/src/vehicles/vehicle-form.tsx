@@ -32,6 +32,7 @@ import {
   vehicleQuery,
 } from '../api/vehicles.ts';
 import { useSignedIn } from '../auth/signed-in.ts';
+import { useFirstInvalidFocus } from '../forms/use-first-invalid-focus.ts';
 import { workshopTimeZone } from '../setup/time-zones.ts';
 import { ClientPicker, type PickedClient } from './client-picker.tsx';
 import { DuplicatesDialog, type FoundDuplicates } from './duplicates-dialog.tsx';
@@ -289,6 +290,7 @@ export function VehicleForm({
   const [failure, setFailure] = useState<Failure | null>(null);
   const [reloading, setReloading] = useState<'no' | 'yes' | 'failed'>('no');
   const attempt = useRef<Attempt | null>(null);
+  const [form, focusFirstInvalid] = useFirstInvalidFocus();
   const text = ru.app.vehicles.form;
 
   const unitChanged = base !== undefined && values.mileageUnit !== initial.mileageUnit;
@@ -384,6 +386,7 @@ export function VehicleForm({
       if (isRefusal(error, 'REASON_REQUIRED')) {
         // The reason field shows, and says it is needed.
         setReasonDemanded(true);
+        focusFirstInvalid();
         return;
       }
       setFailure(failureOf(error));
@@ -412,7 +415,10 @@ export function VehicleForm({
     event.preventDefault();
     setChecked(true);
     const blocking = problemsOf(values, maxYear, unitNeedsReason && canLower);
-    if (Object.keys(blocking).length > 0 || unitForbidden) return;
+    if (Object.keys(blocking).length > 0 || unitForbidden) {
+      focusFirstInvalid();
+      return;
+    }
     saving.mutate(false);
   };
 
@@ -436,7 +442,7 @@ export function VehicleForm({
 
   return (
     <>
-      <form noValidate onSubmit={submit} className="max-w-xl space-y-4">
+      <form ref={form} noValidate onSubmit={submit} className="max-w-xl space-y-4">
         <ClientPicker
           value={values.client}
           onChange={(client) => change({ client })}

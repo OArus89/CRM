@@ -1,13 +1,15 @@
 import type { Vehicle, VehicleReading } from '@motoservice/contracts';
 import { VEHICLE_MAKE_MAX_LENGTH } from '@motoservice/domain';
 import { formatReading, ru } from '@motoservice/i18n';
-import { Alert, Button, buttonClasses, Checkbox, cn, Input } from '@motoservice/ui';
+import { Alert, Button, buttonClasses, Checkbox, Input } from '@motoservice/ui';
 import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Plus, Search } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { vehiclesQuery } from '../api/vehicles.ts';
 import { useSignedIn } from '../auth/signed-in.ts';
+import { RefreshFailed, RowList } from '../lists/row-list.tsx';
+import { useRowsRead, type RowsRead } from '../lists/rows-read.ts';
 import { useSearchParams } from '../routes/route-params.ts';
 import { useSettled } from '../routes/use-settled.ts';
 import { vehicleTitle } from './vehicle-text.ts';
@@ -98,6 +100,7 @@ function VehicleList() {
     // The rows found so far stay while the next search runs, rather than a blank list.
     placeholderData: keepPreviousData,
   });
+  const read = useRowsRead(vehicles);
   const text = ru.app.vehicles;
 
   return (
@@ -137,17 +140,21 @@ function VehicleList() {
       </div>
       {vehicles.data !== undefined ? (
         <>
-          <Rows
-            vehicles={vehicles.data.pages.flatMap((page) => page.items)}
-            stale={vehicles.isPlaceholderData}
-          >
+          {read.failed && (
+            <RefreshFailed
+              message={text.refreshFailed}
+              retry={text.retry}
+              onRetry={() => void vehicles.refetch()}
+            />
+          )}
+          <Rows vehicles={vehicles.data.pages.flatMap((page) => page.items)} read={read}>
             {asked !== '' ? text.notFound : archived ? text.emptyArchive : text.empty}
           </Rows>
           {vehicles.isFetchNextPageError && <Alert variant="destructive">{text.loadFailed}</Alert>}
           {vehicles.hasNextPage && (
             <Button
               variant="outline"
-              disabled={vehicles.isFetchingNextPage}
+              disabled={!read.canShowMore}
               onClick={() => void vehicles.fetchNextPage()}
             >
               {vehicles.isFetchingNextPage ? ru.app.loading : text.more}
@@ -169,29 +176,27 @@ function VehicleList() {
 }
 
 /**
- * The vehicles found, or EMPTY's text when there are none. STALE ones were found for the search
- * before, and stay, dimmed, until the server answers this one. A row shows the make, model and
- * year, the registration number, the VIN, the client and the newest readings; at 360 px its parts
- * wrap into a card.
+ * The vehicles found, or EMPTY's text when there are none. While the server is asked for the rows,
+ * as for another search or after a change, the ones shown stay, dimmed; so they do once reading
+ * them again has failed, as READ says. A row shows the make, model and year, the registration
+ * number, the VIN, the client and the newest readings; at 360 px its parts wrap into a card.
  */
 function Rows({
   vehicles,
-  stale,
+  read,
   children: empty,
 }: {
   readonly vehicles: readonly Vehicle[];
-  readonly stale: boolean;
+  readonly read: RowsRead;
   readonly children: string;
 }) {
   if (vehicles.length === 0) {
-    return <p className="text-sm text-muted-foreground">{stale ? ru.app.loading : empty}</p>;
+    return (
+      <p className="text-sm text-muted-foreground">{read.placeholder ? ru.app.loading : empty}</p>
+    );
   }
   return (
-    <ul
-      aria-label={ru.app.vehicles.listLabel}
-      aria-busy={stale}
-      className={cn('divide-y rounded-lg border bg-card transition-opacity', stale && 'opacity-60')}
-    >
+    <RowList label={ru.app.vehicles.listLabel} read={read}>
       {vehicles.map((vehicle) => {
         const latest = [vehicle.lastMileage, vehicle.lastEngineHours].filter(
           (reading): reading is VehicleReading => reading !== null,
@@ -230,6 +235,6 @@ function Rows({
           </li>
         );
       })}
-    </ul>
+    </RowList>
   );
 }

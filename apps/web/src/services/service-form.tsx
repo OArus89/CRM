@@ -22,6 +22,7 @@ import {
   updateService,
 } from '../api/services.ts';
 import { useSignedIn } from '../auth/signed-in.ts';
+import { useFirstInvalidFocus } from '../forms/use-first-invalid-focus.ts';
 import { readPrice, type PriceReading } from './price.ts';
 import {
   changesOf,
@@ -164,6 +165,7 @@ export function ServiceForm({
   const [saved, setSaved] = useState(false);
   const [reloading, setReloading] = useState<'no' | 'yes' | 'failed'>('no');
   const attempt = useRef<Attempt | null>(null);
+  const [form, focusFirstInvalid] = useFirstInvalidFocus();
   // The categories in use, to suggest; the field takes any other all the same.
   const categories = useQuery(serviceCategoriesQuery());
   const suggestions = useId();
@@ -229,6 +231,7 @@ export function ServiceForm({
     onError: (error, fields) => {
       if (isRefusal(error, 'SERVICE_NAME_TAKEN')) {
         setTaken(takenOf(fields));
+        focusFirstInvalid();
         return;
       }
       setFailure(failureOf(error));
@@ -255,7 +258,10 @@ export function ServiceForm({
     event.preventDefault();
     setChecked(true);
     const price = readPrice(values.price);
-    if (Object.keys(problemsOf(values, currency)).length > 0 || price.kind !== 'price') return;
+    if (Object.keys(problemsOf(values, currency)).length > 0 || price.kind !== 'price') {
+      focusFirstInvalid();
+      return;
+    }
     setSaved(false);
     saving.mutate(fieldsOf(values, price.price));
   };
@@ -272,7 +278,7 @@ export function ServiceForm({
   };
 
   return (
-    <form noValidate onSubmit={submit} className="max-w-xl space-y-4">
+    <form ref={form} noValidate onSubmit={submit} className="max-w-xl space-y-4">
       <Field label={text.name} error={problems.name ?? (clash ? text.nameTaken : undefined)}>
         {(control) => (
           <Input

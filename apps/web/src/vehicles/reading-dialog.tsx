@@ -16,6 +16,7 @@ import { useMutation } from '@tanstack/react-query';
 import { useRef, useState, type FormEvent } from 'react';
 import { isRefusal, ServerUnreachableError } from '../api/client.ts';
 import { addReading } from '../api/vehicles.ts';
+import { useFirstInvalidFocus } from '../forms/use-first-invalid-focus.ts';
 import { parseReadingValue } from './reading-value.ts';
 import { readingTypeName, unitName } from './vehicle-text.ts';
 
@@ -151,6 +152,7 @@ function ReadingForm({
   // The server wants a reason the history shown here didn't call for: it holds more readings.
   const [reasonDemanded, setReasonDemanded] = useState(false);
   const attempt = useRef<Attempt | null>(null);
+  const [form, focusFirstInvalid] = useFirstInvalidFocus();
   const text = ru.app.vehicles.readingDialog;
 
   const change = (patch: Partial<Values>) => {
@@ -227,6 +229,7 @@ function ReadingForm({
         // The history changed meanwhile: read it again, and ask for the reason.
         setReasonDemanded(true);
         onStale();
+        focusFirstInvalid();
         return;
       }
       const shown = failureOf(error);
@@ -241,6 +244,8 @@ function ReadingForm({
         onStale();
       }
       setFailure(shown);
+      // The server's today came sooner than the page's: the date says so.
+      if (shown === 'future') focusFirstInvalid();
     },
   });
   // The input stays as it was sent until the server answers.
@@ -249,8 +254,15 @@ function ReadingForm({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setChecked(true);
-    if (parsed.kind !== 'value' || dateProblem !== undefined || reasonProblem !== undefined) return;
-    if (outOfOrder && !canLower) return;
+    if (
+      parsed.kind !== 'value' ||
+      dateProblem !== undefined ||
+      reasonProblem !== undefined ||
+      (outOfOrder && !canLower)
+    ) {
+      focusFirstInvalid();
+      return;
+    }
     saving.mutate(bodyOf(values, parsed.value));
   };
 
@@ -268,7 +280,7 @@ function ReadingForm({
   const forbiddenShown = showPlace && !canLower;
 
   return (
-    <form noValidate onSubmit={submit} className="space-y-4 p-6">
+    <form ref={form} noValidate onSubmit={submit} className="space-y-4 p-6">
       <h2 className="text-lg font-semibold">{text.heading}</h2>
       <fieldset className="space-y-2">
         <legend className="text-sm font-medium">{text.type}</legend>

@@ -179,9 +179,11 @@ test('a vehicle is added from its client’s card, and found by its VIN, plate o
   await expect(page.getByLabel(form.client, { exact: true })).toHaveText(owner);
   expect(await scrollsSideways(page)).toBe(false);
 
-  // Beside the client, only the make is needed: saving without it says so, and sends nothing.
+  // Beside the client, only the make is needed: saving without it says so, sends nothing, and
+  // takes the focus to it.
   await page.getByRole('button', { name: form.save }).click();
   await expect(page.getByText(ru.app.form.required)).toBeVisible();
+  await expect(page.getByLabel(form.make)).toBeFocused();
 
   await page.getByLabel(form.category).selectOption({ label: text.categories.scooter });
   await page.getByLabel(form.make).fill(make);
@@ -380,7 +382,8 @@ test('readings go in order without a reason, and out of order only with one', as
   // The newest is still the one dated last.
   await expect(page.getByText(latest('mileage', 12_345, 'km', '2026-12-01'))).toBeVisible();
 
-  // Lower than the reading before it: the dialog says which, and asks why.
+  // Lower than the reading before it: the dialog says which, and asks why, in the field that
+  // takes the focus.
   await open();
   await reading.getByLabel(valueLabel('km')).fill('12000');
   await reading.getByRole('button', { name: dialog.save }).click();
@@ -389,7 +392,7 @@ test('readings go in order without a reason, and out of order only with one', as
     date: formatCalendarDate('2026-12-01'),
   });
   await expect(reading.getByText(prompt)).toBeVisible();
-  await expect(reading.getByLabel(dialog.reason)).toBeVisible();
+  await expect(reading.getByLabel(dialog.reason)).toBeFocused();
   // Not without the reason.
   await reading.getByRole('button', { name: dialog.save }).click();
   await expect(reading.getByText(ru.app.form.required)).toBeVisible();
@@ -410,12 +413,13 @@ test('readings go in order without a reason, and out of order only with one', as
   await expect(reading).toBeHidden();
   await expect(page.getByText(latest('engine_hours', 500, 'h', workshopToday()))).toBeVisible();
 
-  // A date after today is refused before it is sent.
+  // A date after today is refused before it is sent, and the date takes the focus.
   await open();
   await reading.getByLabel(valueLabel('km')).fill('13000');
   await reading.getByLabel(dialog.date).fill('2099-01-01');
   await reading.getByRole('button', { name: dialog.save }).click();
   await expect(reading.getByText(dialog.dateInFuture)).toBeVisible();
+  await expect(reading.getByLabel(dialog.date)).toBeFocused();
   // So is one before the earliest model year.
   await reading.getByLabel(dialog.date).fill('1899-12-31');
   const tooEarly = fill(dialog.dateTooEarly, { date: formatCalendarDate('1900-01-01') });
@@ -773,6 +777,7 @@ test('the mileage unit changes after mileage readings only with a reason', async
   await expect(page.getByText(form.unitReasonHint)).toBeVisible();
   await page.getByRole('button', { name: form.save }).click();
   await expect(page.getByText(ru.app.form.required)).toBeVisible();
+  await expect(page.getByLabel(form.unitReason)).toBeFocused();
   await page.getByLabel(form.unitReason).fill('Bought in the USA');
   await page.getByRole('button', { name: form.save }).click();
 
@@ -897,4 +902,33 @@ test('a scanned VIN or label opens its vehicle, and an unknown VIN offers a new 
   await expect(result.getByRole('link', { name: ru.app.scan.addVehicle })).toHaveCount(0);
   await expect(page.getByLabel(form.make)).toHaveValue('Typed make');
   await expect(page.getByLabel(form.vin)).toHaveValue(unknown);
+});
+
+test('the list keeps its rows when reading them again fails, says so, and reads them again on request', async ({
+  page,
+}, testInfo) => {
+  const make = uniqueMake();
+  await addVehicle(page, { clientId: await addClient(page, uniqueName(testInfo, 'Listed')), make });
+  await page.goto(`/vehicles?q=${make}`);
+  const list = page.getByRole('list', { name: text.listLabel });
+  const row = list.getByRole('link', { name: new RegExp(make) });
+  await expect(row).toBeVisible();
+
+  // The list reads its rows again, as on coming back to the window, and the read fails.
+  const listRead = (url: URL) => url.pathname === '/api/v1/vehicles';
+  await page.route(listRead, (route) =>
+    route.request().method() === 'GET' ? route.abort('failed') : route.continue(),
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  const notice = page.getByRole('alert').filter({ hasText: text.refreshFailed });
+  await expect(notice).toBeVisible();
+  await expect(list).toHaveAttribute('aria-busy', 'false');
+  await expect(row).toBeVisible();
+
+  await page.unroute(listRead);
+  const read = answerTo(page, 'GET', '/api/v1/vehicles');
+  await notice.getByRole('button', { name: text.retry }).click();
+  expect((await read).status()).toBe(200);
+  await expect(notice).toBeHidden();
+  await expect(row).toBeVisible();
 });
