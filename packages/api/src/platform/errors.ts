@@ -1,4 +1,5 @@
 import type { ErrorCode, ErrorResponse } from '@motoservice/contracts';
+import { IdempotencyKeyReusedError } from '@motoservice/db';
 import type { FastifyInstance } from 'fastify';
 import {
   hasZodFastifySchemaValidationErrors,
@@ -34,6 +35,10 @@ export function installErrorHandlers(app: FastifyInstance): void {
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof ApiError) {
       return reply.status(error.statusCode).send(errorBody(error.code, error.message));
+    }
+    // A client's bug: the key of another request, or of another device (postOnce).
+    if (error instanceof IdempotencyKeyReusedError) {
+      return reply.status(422).send(errorBody('IDEMPOTENCY_KEY_REUSED', error.message));
     }
     if (hasZodFastifySchemaValidationErrors(error)) {
       return reply
