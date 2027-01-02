@@ -433,7 +433,7 @@ manifests-seen.json  when the newest manifest of each channel was signed; an old
 
 **Conventions**
 - **IDs:** UUIDv7 text primary keys, time-ordered and safe for a later merge into a shared database.
-- **Document numbers:** human-readable numbers come from a per-workshop counter table. The counter is incremented in the same transaction that creates the document.
+- **Document numbers:** human-readable numbers come from a per-workshop counter table, `document_counters`, with a row per workshop and type of document, such as `work_order`. The counter is incremented in the same transaction that creates the document, so a refused create takes no number.
 - **Workshop ID:** every business table has `workshop_id` (spec §10.2), even though one install serves one workshop.
 - **Money:**
   - Stored as INTEGER minor units, with a currency code on the document.
@@ -463,6 +463,7 @@ manifests-seen.json  when the newest manifest of each channel was signed; an old
 - Triggers that `RAISE(ABORT)`:
   - on UPDATE or DELETE of `audit_log` and `stock_movements`;
   - on DELETE of posted or closed documents and of posted payments.
+- `PRAGMA recursive_triggers=ON`: without it, the row that `INSERT OR REPLACE` deletes fires no DELETE trigger, so a REPLACE would rewrite what those triggers keep. Every trigger only raises, so none recurses.
 - Unique constraints:
   - document number per workshop;
   - SKU per workshop, when present;
@@ -518,7 +519,7 @@ Spec §2 and §12 assume a hosted backend with RLS. In this edition:
     - otherwise `requires: [<permission codes>]`, codes of the permission catalog.
   - A test walks the registered routes and fails on any route without a valid declaration; registering one stops the server from starting. The plain-HTTP bootstrap server can register only public routes.
   - **At request time**, before any handler runs: no paired device is 401 `DEVICE_NOT_PAIRED`, no live session 401 `UNAUTHENTICATED`, a password still to change 403 `PASSWORD_CHANGE_REQUIRED`, and a missing permission 403 `FORBIDDEN`, naming it. A server in safe mode answers 503 `SAFE_MODE` first, on every route under `/api/` but meta, the setup's state and its list of backups, and, to a browser, signing in and those that restore a backup (§15).
-  - **The permission catalog and the presets** live in code (`packages/domain/src/permissions.ts`). A user holds one or more `permission_sets`: a preset (owner, receptionist, mechanic, seller, finance), whose permissions come from the code so that a release can extend them, or a set the workshop made, listed in `permission_set_permissions`. The owner preset holds every permission. A code or a preset the running release doesn't know, as after going back to an older one, grants nothing.
+  - **The permission catalog and the presets** live in code (`packages/domain/src/permissions.ts`). A user holds one or more `permission_sets`: a preset (owner, receptionist, mechanic, seller, finance), whose permissions come from the code so that a release can extend them, or a set the workshop made, listed in `permission_set_permissions`. The owner preset holds every permission. A code or a preset the running release doesn't know, as after going back to an older one, grants nothing. A code may imply others (`IMPLIED_PERMISSIONS`): the server gives a caller the codes their sets hold and the codes those imply, so `work_orders.read_all` alone reads work orders, though each of their routes requires `work_orders.read`.
   - Permission-matrix tests (every route × every role preset, plus an unpaired device and a signed-out one) replace the spec's RLS tests (`packages/api/src/permission-matrix.test.ts`).
   - When the caller lacks the permission, the server removes finance and cost fields from responses (spec §15, critical case 1).
 - **Audit:**

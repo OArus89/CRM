@@ -6,6 +6,7 @@ import {
   isPreset,
   normalizeLogin,
   presetPermissions,
+  withImpliedPermissions,
   type PermissionCode,
 } from '@motoservice/domain';
 import type { Credentials } from './credentials.ts';
@@ -63,7 +64,12 @@ export interface Caller {
  */
 export function sessionOf(db: Sqlite, caller: Caller): Session {
   const workshop = ormOf(db)
-    .select({ name: workshops.name, timezone: workshops.timezone, currency: workshops.currency })
+    .select({
+      name: workshops.name,
+      timezone: workshops.timezone,
+      currency: workshops.currency,
+      printDetails: workshops.printDetails,
+    })
     .from(workshops)
     .where(eq(workshops.id, caller.workshopId))
     .get();
@@ -152,7 +158,11 @@ export function authenticate(
   };
 }
 
-/** Every permission a user holds through their sets: presets' from the code, others' from rows. */
+/**
+ * Every permission a user holds through their sets, presets' from the code and others' from rows,
+ * with the codes those imply, such as work_orders.read for work_orders.read_all
+ * (docs/modules/work-orders.md, Permissions).
+ */
 export function permissionsOf(
   db: Sqlite,
   workshopId: string,
@@ -185,7 +195,7 @@ export function permissionsOf(
       granted.add(permission);
     }
   }
-  return granted;
+  return withImpliedPermissions(granted);
 }
 
 /**

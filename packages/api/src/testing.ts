@@ -10,6 +10,7 @@ import {
   ormOf,
   planMigrations,
   schema,
+  transaction,
   type Sqlite,
 } from '@motoservice/db';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -23,20 +24,25 @@ import { hashPassword, hashToken, newToken } from './platform/auth/secrets.ts';
 import {
   DEFAULT_OWNER,
   ENGINE_HOURS_UNIT,
+  lineAmounts,
   nameKey,
   normalizeLogin,
+  orderSums,
   phoneKey,
   PRESETS,
   registrationKey,
   singleLine,
   titleKey,
   vinKey,
+  WORK_ORDER_COUNTER,
   type MileageUnit,
   type PermissionCode,
   type Preset,
   type ReadingType,
   type UserStatus,
   type VehicleCategory,
+  type WorkOrderItemKind,
+  type WorkOrderStatus,
 } from '@motoservice/domain';
 
 export const TEST_SERVER_VERSION = '1.4.0-canary.7';
@@ -204,6 +210,8 @@ export interface TestReading {
   readonly takenOn: string;
   readonly reason?: string | null;
   readonly createdAt?: number;
+  /** The work order it was entered with; by hand unless given. */
+  readonly workOrderId?: string;
 }
 
 /** Adds a reading of a vehicle, entered by a user, and returns its ID. */
@@ -226,7 +234,9 @@ export function addReading(
       value: reading.value,
       unit: reading.unit ?? (type === 'mileage' ? 'km' : ENGINE_HOURS_UNIT),
       takenOn: reading.takenOn,
-      sourceType: 'manual',
+      ...(reading.workOrderId === undefined
+        ? { sourceType: 'manual' }
+        : { sourceType: 'work_order', sourceId: reading.workOrderId }),
       reason: reading.reason ?? null,
       authorId,
       createdAt: reading.createdAt ?? TEST_NOW,
@@ -297,6 +307,224 @@ export function addService(db: Sqlite, workshopId: string, service: TestService 
     })
     .run();
   return id;
+}
+
+/** What a test line may set; a labor line typed by hand, 1 × 1,500.00, unless given. */
+export interface TestWorkOrderItem {
+  readonly kind?: WorkOrderItemKind;
+  /** The service of a labor line from the price list; none unless given. */
+  readonly serviceId?: string;
+  readonly name?: string;
+  /** A code of ITEM_UNITS, or any other, as a newer release might store. */
+  readonly unit?: string;
+  /** In thousandths: 1 unit unless given. */
+  readonly quantity?: number;
+  /** In minor units: 1,500.00 unless given; null for a line without a price. */
+  readonly price?: number | null;
+  readonly discountBp?: number;
+  readonly comment?: string | null;
+  readonly performerId?: string | null;
+  readonly createdAt?: number;
+}
+
+/** What a test work order may set; an accepted repair order unless given. */
+export interface TestWorkOrder {
+  readonly clientId: string;
+  /** A vehicle of the client, as create_work_order checks (WO-003). */
+  readonly vehicleId: string;
+  /** The user who created it. */
+  readonly createdBy: string;
+  /** A code of WORK_ORDER_TYPES, or any other, as a newer release might store. */
+  readonly type?: string;
+  readonly status?: WorkOrderStatus;
+  /** For an order on hold, the status it was held from: accepted unless given. */
+  readonly heldFrom?: WorkOrderStatus;
+  /** The reason of an order on hold or cancelled, in its status history. */
+  readonly reason?: string;
+  /** The intake: at creation for every status but draft unless given; null for a draft cancelled. */
+  readonly acceptedAt?: number | null;
+  readonly complaint?: string | null;
+  readonly condition?: string | null;
+  readonly diagnostics?: string | null;
+  readonly result?: string | null;
+  readonly recommendations?: string | null;
+  readonly dueOn?: string | null;
+  readonly responsibleId?: string;
+  readonly performerIds?: readonly string[];
+  /** Its lines, added before it is closed or cancelled. */
+  readonly items?: readonly TestWorkOrderItem[];
+  readonly createdAt?: number;
+}
+
+/** Adds LINE to the open work order WORK_ORDER_ID, with the amounts the server computes. */
+function insertWorkOrderItem(
+  db: Sqlite,
+  workshopId: string,
+  workOrderId: string,
+  line: TestWorkOrderItem,
+): string {
+  const at = line.createdAt ?? TEST_NOW;
+  const id = newId(at);
+  const kind = line.kind ?? 'labor';
+  const price = line.price === undefined ? 150_000 : line.price;
+  const quantity = line.quantity ?? 1000;
+  const discountBp = line.discountBp ?? 0;
+  ormOf(db)
+    .insert(schema.workOrderItems)
+    .values({
+      id,
+      workshopId,
+      workOrderId,
+      kind,
+      serviceId: line.serviceId ?? null,
+      name: line.name ?? (kind === 'labor' ? 'Test labor' : 'Test part'),
+      unit: line.unit ?? (kind === 'labor' ? 'service' : 'piece'),
+      quantity,
+      price,
+      discountBp,
+      amount: price === null ? null : lineAmounts({ price, quantity, discountBp }).amount,
+      comment: line.comment ?? null,
+      performerId: line.performerId ?? null,
+      createdAt: at,
+      updatedAt: at,
+    })
+    .run();
+  return id;
+}
+
+/** The total of the work order WORK_ORDER_ID's priced lines (WO-010). */
+function totalOf(db: Sqlite, workOrderId: string): number {
+  const lines = db
+    .prepare<[string], { price: number | null; quantity: number; discountBp: number }>(
+      'SELECT price, quantity, discount_bp AS discountBp FROM work_order_items WHERE work_order_id = ?',
+    )
+    .all(workOrderId);
+  return orderSums(lines).total;
+}
+
+/**
+ * Adds a work order as the server would leave it, numbered from the workshop's counter, with its
+ * lines and its total, its assignees, and a status history entry for the status it has, and
+ * returns its ID. A closed or cancelled order gets its lines and assignees before it ends, since
+ * the database freezes them then.
+ */
+export function addWorkOrder(db: Sqlite, workshopId: string, order: TestWorkOrder): string {
+  const at = order.createdAt ?? TEST_NOW;
+  const id = newId(at);
+  const status = order.status ?? 'accepted';
+  const acceptedAt =
+    order.acceptedAt === undefined ? (status === 'draft' ? null : at) : order.acceptedAt;
+  // Open until the end: closing and cancelling write the row in one UPDATE (decision 7).
+  const openStatus =
+    status === 'closed'
+      ? 'ready'
+      : status === 'cancelled'
+        ? acceptedAt === null
+          ? 'draft'
+          : 'accepted'
+        : status;
+  return transaction(db, () => {
+    const counter = db
+      .prepare<[string, string], { lastNumber: number }>(
+        `INSERT INTO document_counters (workshop_id, document_type, last_number) VALUES (?, ?, 1)
+         ON CONFLICT (workshop_id, document_type) DO UPDATE SET last_number = last_number + 1
+         RETURNING last_number AS lastNumber`,
+      )
+      .get(workshopId, WORK_ORDER_COUNTER);
+    const workshop = db
+      .prepare<[string], { currency: string }>('SELECT currency FROM workshops WHERE id = ?')
+      .get(workshopId);
+    if (counter === undefined || workshop === undefined) throw new Error('No such workshop');
+    const orm = ormOf(db);
+    orm
+      .insert(schema.workOrders)
+      .values({
+        id,
+        workshopId,
+        number: counter.lastNumber,
+        type: order.type ?? 'repair',
+        status: openStatus,
+        heldFrom: openStatus === 'on_hold' ? (order.heldFrom ?? 'accepted') : null,
+        clientId: order.clientId,
+        vehicleId: order.vehicleId,
+        complaint: order.complaint ?? null,
+        condition: order.condition ?? null,
+        diagnostics: order.diagnostics ?? null,
+        result: order.result ?? null,
+        recommendations: order.recommendations ?? null,
+        dueOn: order.dueOn ?? null,
+        total: 0,
+        currency: workshop.currency,
+        acceptedAt: openStatus === 'draft' ? null : acceptedAt,
+        createdBy: order.createdBy,
+        createdAt: at,
+        updatedAt: at,
+      })
+      .run();
+    const assignees = [
+      ...(order.responsibleId === undefined
+        ? []
+        : [{ userId: order.responsibleId, type: 'responsible' }]),
+      ...[...new Set(order.performerIds ?? [])].map((userId) => ({ userId, type: 'performer' })),
+    ];
+    for (const { userId, type } of assignees) {
+      orm
+        .insert(schema.workOrderAssignments)
+        .values({
+          workshopId,
+          workOrderId: id,
+          userId,
+          type,
+          assignedBy: order.createdBy,
+          assignedAt: at,
+        })
+        .run();
+    }
+    for (const line of order.items ?? []) insertWorkOrderItem(db, workshopId, id, line);
+    const needsReason = status === 'on_hold' || status === 'cancelled';
+    orm
+      .insert(schema.workOrderStatusHistory)
+      .values({
+        id: newId(at),
+        workshopId,
+        workOrderId: id,
+        oldStatus: null,
+        newStatus: status,
+        comment: needsReason ? (order.reason ?? 'Test reason') : null,
+        authorId: order.createdBy,
+        createdAt: at,
+      })
+      .run();
+    db.prepare(
+      `UPDATE work_orders SET total = ?, status = ?, closed_at = ?, cancelled_at = ? WHERE id = ?`,
+    ).run(
+      totalOf(db, id),
+      status,
+      status === 'closed' ? at : null,
+      status === 'cancelled' ? at : null,
+      id,
+    );
+    return id;
+  });
+}
+
+/**
+ * Adds a line to the open work order WORK_ORDER_ID, with the amounts the server computes, raises
+ * the order's version and total, as a line change does, and returns the line's ID.
+ */
+export function addWorkOrderItem(
+  db: Sqlite,
+  workshopId: string,
+  workOrderId: string,
+  line: TestWorkOrderItem = {},
+): string {
+  return transaction(db, () => {
+    const id = insertWorkOrderItem(db, workshopId, workOrderId, line);
+    db.prepare(
+      'UPDATE work_orders SET total = ?, version = version + 1, updated_at = ? WHERE id = ?',
+    ).run(totalOf(db, workOrderId), line.createdAt ?? TEST_NOW, workOrderId);
+    return id;
+  });
 }
 
 /** scrypt is slow on purpose, so the test password is hashed once. */

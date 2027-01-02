@@ -596,6 +596,72 @@ export const ru = {
         failed: 'Не удалось перенести услугу в архив. Попробуйте снова.',
       },
     },
+    /**
+     * The names of the codes of the permission catalog (packages/domain, permissions.ts), by area,
+     * in the order the permission sets list them (docs/modules/users.md, «Наборы прав»). Each
+     * module's contracts name the codes it adds: a test fails on a code without a name.
+     */
+    permissions: {
+      areas: {
+        workOrders: {
+          name: 'Заказ-наряды',
+          codes: {
+            'work_orders.read': 'Просмотр своих заказ-нарядов',
+            'work_orders.read_all': 'Просмотр всех заказ-нарядов',
+            'work_orders.create': 'Создание заказ-нарядов и приёмка техники',
+            'work_orders.edit': 'Изменение заказ-нарядов и строк, без цен',
+            'work_orders.prices': 'Цены и скидки в заказ-нарядах',
+            'work_orders.assign': 'Назначение ответственного и исполнителей',
+            'work_orders.status': 'Смена статусов заказ-нарядов',
+            'work_orders.approve': 'Решение клиента по смете',
+            'work_orders.close': 'Закрытие заказ-нарядов',
+            'work_orders.cancel': 'Отмена заказ-нарядов',
+            'work_orders.comment': 'Комментарии к заказ-нарядам',
+          },
+        },
+        clients: {
+          name: 'Клиенты',
+          codes: {
+            'clients.read': 'Просмотр клиентов',
+            'clients.create': 'Добавление клиентов',
+            'clients.edit': 'Изменение клиентов',
+            'clients.archive': 'Архив клиентов',
+          },
+        },
+        vehicles: {
+          name: 'Техника',
+          codes: {
+            'vehicles.read': 'Просмотр техники',
+            'vehicles.create': 'Добавление техники',
+            'vehicles.edit': 'Изменение техники, в том числе смена клиента',
+            'vehicles.archive': 'Архив техники',
+            'readings.create': 'Внесение показаний пробега и моточасов',
+            'readings.lower': 'Показания не по порядку и смена единиц пробега',
+          },
+        },
+        services: {
+          name: 'Прайс-лист',
+          codes: {
+            'services.read': 'Просмотр прайс-листа',
+            'services.create': 'Добавление услуг',
+            'services.edit': 'Изменение услуг и цен',
+            'services.archive': 'Архив услуг',
+          },
+        },
+        workshop: {
+          name: 'Мастерская',
+          codes: {
+            'scan.resolve': 'Поиск по отсканированному коду',
+            'workshop.edit': 'Реквизиты для печати',
+            'audit.read': 'Журнал изменений',
+            'devices.manage': 'Подключение и отключение устройств',
+            'backups.manage': 'Резервные копии: просмотр, создание и скачивание',
+            'backups.restore': 'Восстановление из резервной копии',
+            'users.manage': 'Управление сотрудниками',
+          },
+        },
+      },
+    },
     notFound: {
       heading: 'Страница не найдена',
       backHome: 'На главную',

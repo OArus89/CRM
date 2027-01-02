@@ -148,6 +148,15 @@ export const vehicleReading = z
     authorId: z.string().describe('The user who entered it'),
     authorName: z.string().describe("That user's display name"),
     createdAt: z.number().int().describe('When it was entered, in epoch milliseconds'),
+    workOrderId: z
+      .string()
+      .nullable()
+      // Added after the first release, so optional: a newer app still reads an older server's
+      // answer, which has none.
+      .optional()
+      .describe(
+        'The work order the reading was entered with; null for one entered by hand. Older servers send none',
+      ),
   })
   .meta({ id: 'VehicleReading' });
 
@@ -267,6 +276,14 @@ export const addReadingRequest = z
       .optional()
       .describe(
         'Why the reading is lower than the one before it, or higher than the one after it: needed then, with readings.lower. A blank one is none: REASON_REQUIRED',
+      ),
+    workOrderId: z
+      .string()
+      .min(1)
+      .max(64)
+      .optional()
+      .describe(
+        'The work order the reading is entered with: an open order of this vehicle that the caller sees, or WORK_ORDER_NOT_FOUND. Leave it out for a reading entered by hand',
       ),
   })
   .meta({ id: 'AddReadingRequest' });

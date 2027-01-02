@@ -173,6 +173,22 @@ describe('permissionsOf', () => {
     );
   });
 
+  it('adds the codes that the codes held imply: reading every work order reads work orders', async () => {
+    const db = migratedDatabase();
+    const workshopId = addWorkshop(db);
+    const finance = await addUser(db, workshopId, { login: 'finance', presets: ['finance'] });
+    const custom = await addUser(db, workshopId, {
+      login: 'custom',
+      permissions: ['work_orders.read_all'],
+    });
+
+    expect(permissionsOf(db, workshopId, finance).has('work_orders.read')).toBe(true);
+    expect([...permissionsOf(db, workshopId, custom)].sort()).toEqual([
+      'work_orders.read',
+      'work_orders.read_all',
+    ]);
+  });
+
   it('grants nothing for a preset or a permission this release does not know', async () => {
     const db = migratedDatabase();
     const workshopId = addWorkshop(db);

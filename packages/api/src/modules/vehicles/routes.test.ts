@@ -17,6 +17,7 @@ import {
   addReading,
   addUser,
   addVehicle,
+  addWorkOrder,
   addWorkshop,
   buildTestApi,
   signedInAs,
@@ -964,6 +965,8 @@ describe('readings', () => {
       authorId: userId('mechanic'),
       authorName: 'mechanic',
       createdAt: TEST_NOW,
+      // Entered by hand, with no work order.
+      workOrderId: null,
     });
     expect(vehicleReading.parse(hours.json())).toMatchObject({ value: 500, unit: 'h' });
     expect(changesIn(auditOf(added.id)[0])).toEqual({
@@ -1225,6 +1228,48 @@ describe('readings', () => {
       [inMiles, 'mi'],
     ]);
     expect(new Set(history.map(({ authorName }) => authorName))).toEqual(new Set(['author']));
+  });
+
+  it('name the work order a reading was entered with, and none for one entered by hand', async () => {
+    const vehicleId = addVehicle(api.db, api.workshopId, clientId);
+    const authorId = await addUser(api.db, api.workshopId, { login: 'author' });
+    const workOrderId = addWorkOrder(api.db, api.workshopId, {
+      clientId,
+      vehicleId,
+      createdBy: authorId,
+    });
+    const byHand = addReading(api.db, api.workshopId, vehicleId, authorId, {
+      value: 100,
+      takenOn: '2026-11-01',
+    });
+    const withOrder = addReading(api.db, api.workshopId, vehicleId, authorId, {
+      value: 200,
+      takenOn: '2026-12-01',
+      workOrderId,
+    });
+
+    const history = await historyOf(vehicleId);
+
+    expect(history.map(({ id, workOrderId }) => [id, workOrderId])).toEqual([
+      [withOrder, workOrderId],
+      [byHand, null],
+    ]);
+    expect((await card(vehicleId)).lastMileage).toMatchObject({ id: withOrder, workOrderId });
+  });
+
+  it('answer NOT_IMPLEMENTED for a reading with a work order until #162, and store nothing', async () => {
+    const vehicleId = addVehicle(api.db, api.workshopId, clientId);
+
+    const response = await addReadingTo(vehicleId, {
+      type: 'mileage',
+      value: 100,
+      takenOn: '2026-12-01',
+      workOrderId: 'an-order',
+    });
+
+    expect(response.statusCode).toBe(501);
+    expect(errorCode(response)).toBe('NOT_IMPLEMENTED');
+    expect(await historyOf(vehicleId)).toEqual([]);
   });
 });
 

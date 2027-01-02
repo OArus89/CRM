@@ -6,11 +6,12 @@ import { backupDatabase, integrityProblems, openDatabaseToRead } from './databas
 import { temporaryDatabase, temporaryDirectory } from './test-support.ts';
 
 describe('openDatabase', () => {
-  it('uses WAL, enforces foreign keys and waits for a lock', () => {
+  it('uses WAL, enforces foreign keys, fires triggers for what REPLACE deletes and waits for a lock', () => {
     const db = temporaryDatabase();
 
     expect(db.pragma('journal_mode', { simple: true })).toBe('wal');
     expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
+    expect(db.pragma('recursive_triggers', { simple: true })).toBe(1);
     expect(db.pragma('synchronous', { simple: true })).toBe(1);
     expect(db.pragma('busy_timeout', { simple: true })).toBe(5000);
   });

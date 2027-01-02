@@ -119,6 +119,9 @@ export interface ReadingRow {
   readonly authorId: string;
   readonly authorName: string;
   readonly createdAt: number;
+  /** Where it came from: manual, or work_order, whose id is then the source id. */
+  readonly sourceType: string;
+  readonly sourceId: string | null;
 }
 
 /** A reading as a client sees it. */
@@ -133,6 +136,8 @@ export function readingOf(row: ReadingRow): VehicleReading {
     authorId: row.authorId,
     authorName: row.authorName,
     createdAt: row.createdAt,
+    // docs/modules/work-orders.md, API: a reading entered with a work order names it.
+    workOrderId: row.sourceType === 'work_order' ? row.sourceId : null,
   };
 }
 
@@ -141,11 +146,13 @@ export function readingOf(row: ReadingRow): VehicleReading {
  * (taken_on, created_at, id). One query for a whole page of vehicles, in plain SQL.
  */
 const NEWEST_READINGS = `
-  SELECT id, vehicleId, type, value, unit, takenOn, reason, authorId, authorName, createdAt
+  SELECT id, vehicleId, type, value, unit, takenOn, reason, authorId, authorName, createdAt,
+    sourceType, sourceId
   FROM (
     SELECT r.id AS id, r.vehicle_id AS vehicleId, r.type AS type, r.value AS value,
       r.unit AS unit, r.taken_on AS takenOn, r.reason AS reason, r.author_id AS authorId,
-      u.display_name AS authorName, r.created_at AS createdAt,
+      u.display_name AS authorName, r.created_at AS createdAt, r.source_type AS sourceType,
+      r.source_id AS sourceId,
       row_number() OVER (
         PARTITION BY r.vehicle_id, r.type, r.unit
         ORDER BY r.taken_on DESC, r.created_at DESC, r.id DESC
