@@ -83,13 +83,13 @@ apt_busy() {
     pgrep -x 'apt|apt-get|dpkg' >/dev/null 2>&1
 }
 
-# Installs libatomic1 for x86-64, which the release's Node runtime needs. The package lists are
-# fetched only when the install fails without them, as on a fresh image. apt-get waits for the dpkg
-# lock but not for the lists and archives locks, which apt-daily can hold for minutes, so while apt
-# is busy it keeps trying, for up to half an hour.
+# Installs LIBATOMIC, libatomic1 for the release's architecture, which its Node runtime needs. The
+# package lists are fetched only when the install fails without them, as on a fresh image. apt-get
+# waits for the dpkg lock but not for the lists and archives locks, which apt-daily can hold for
+# minutes, so while apt is busy it keeps trying, for up to half an hour.
 install_libatomic() {
   local deadline=$((SECONDS + 1800)) told=false
-  local install=(apt_get install --no-install-recommends libatomic1:amd64)
+  local install=(apt_get install --no-install-recommends "$LIBATOMIC")
   until "${install[@]}" 2>/dev/null || { apt_get update 2>/dev/null && "${install[@]}" 2>/dev/null; }; do
     if ! apt_busy || [ "$SECONDS" -ge "$deadline" ]; then
       # Once more, showing why it fails.
@@ -628,13 +628,22 @@ case " $os_ids " in
   *" ubuntu "* | *" debian "*) ;;
   *) fail "$os_name is not supported; MotoService supports Ubuntu and Debian" ;;
 esac
-[ "$(uname -m)" = x86_64 ] || fail "this release is for x86-64 machines, not $(uname -m)"
-if ! { [ -x "$NODE" ] && [ -f "$HERE/launcher/launcher.mjs" ] && [ -f "$HERE/motoservice.service" ]; }; then
+if ! { [ -x "$NODE" ] && [ -f "$HERE/launcher/launcher.mjs" ] && [ -f "$HERE/motoservice.service" ] &&
+  [ -f "$HERE/bundle/bundle.json" ]; }; then
   fail "$HERE is not a complete release; unpack the whole tarball and run install.sh from it"
 fi
+# The platform the release is for, read without its Node runtime, which runs on no other (ADR 0003).
+platform=$(sed -n 's/^[[:space:]]*"platform":[[:space:]]*"\([a-z0-9-]*\)".*$/\1/p' "$HERE/bundle/bundle.json")
+case $platform in
+  linux-x64) machine=x86_64 LIBATOMIC=libatomic1:amd64 ;;
+  linux-arm64) machine=aarch64 LIBATOMIC=libatomic1:arm64 ;;
+  *) fail "bundle.json names no platform this install.sh knows: ${platform:-none}" ;;
+esac
+readonly LIBATOMIC
+[ "$(uname -m)" = "$machine" ] || fail "this release is for $platform ($machine) machines, not $(uname -m)"
 # The checks below run on the release's Node runtime, which needs libatomic, missing from a minimal
 # Ubuntu or Debian. Installing it is the one change made before them.
-if [ "$(dpkg-query -W -f="\${db:Status-Status}" libatomic1:amd64 2>/dev/null)" != installed ]; then
+if [ "$(dpkg-query -W -f="\${db:Status-Status}" "$LIBATOMIC" 2>/dev/null)" != installed ]; then
   step "Installing libatomic1, which the release's Node.js needs"
   install_libatomic || fail "apt-get could not install libatomic1; install it, then run install.sh again"
 fi
@@ -646,9 +655,9 @@ import fs from "node:fs";
 const bundle = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
 console.log(`${bundle.version},${bundle.platform}`);
 ' "$HERE/bundle/bundle.json")
-IFS=, read -r version platform <<<"$release"
+IFS=, read -r version bundle_platform <<<"$release"
 [[ $version =~ $VERSION_PATTERN ]] || fail "bundle.json names no valid version: $version"
-[ "$platform" = linux-x64 ] || fail "this release is for $platform, not linux-x64"
+[ "$bundle_platform" = "$platform" ] || fail "bundle.json names two platforms: $platform and $bundle_platform"
 
 finish_died_install
 

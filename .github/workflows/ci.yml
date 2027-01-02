@@ -204,7 +204,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        # linux-arm64 too (ADR 0003): among the tests, a bundle for the machine opens a database.
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -246,8 +247,19 @@ jobs:
   package:
     needs: changes
     if: needs.changes.outputs.typescript == 'true'
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each platform on its own machines (ADR 0003).
+        include:
+          - runner: ubuntu-latest
+            platform: linux-x64
+          - runner: ubuntu-24.04-arm
+            platform: linux-arm64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
+    env:
+      MOTOSERVICE_PLATFORM: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
@@ -256,7 +268,9 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: shellcheck packaging/linux/install.sh packaging/linux/test-install.sh
+      # The scripts are the same on both: checked once.
+      - if: matrix.platform == 'linux-x64'
+        run: shellcheck packaging/linux/install.sh packaging/linux/test-install.sh
       - name: Build two releases
         run: |
           MOTOSERVICE_VERSION=0.1.0-canary.1 pnpm package:linux
@@ -265,8 +279,8 @@ jobs:
       - name: Install, upgrade, roll back and stop on systemd
         run: >-
           sudo packaging/linux/test-install.sh
-          dist/motoservice-0.1.0-canary.1-linux-x64.tar.gz
-          dist/motoservice-0.1.0-canary.2-linux-x64.tar.gz
+          "dist/motoservice-0.1.0-canary.1-$MOTOSERVICE_PLATFORM.tar.gz"
+          "dist/motoservice-0.1.0-canary.2-$MOTOSERVICE_PLATFORM.tar.gz"
       - if: failure()
         run: sudo journalctl -u motoservice --no-pager -n 300
 
@@ -276,8 +290,18 @@ jobs:
   update-path:
     needs: changes
     if: needs.changes.outputs.updates == 'true'
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            platform: linux-x64
+          - runner: ubuntu-24.04-arm
+            platform: linux-arm64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
+    env:
+      MOTOSERVICE_PLATFORM: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
@@ -286,7 +310,8 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: shellcheck packaging/linux/make-feed.sh packaging/linux/test-update.sh
+      - if: matrix.platform == 'linux-x64'
+        run: shellcheck packaging/linux/make-feed.sh packaging/linux/test-update.sh
       # The real canary key never reaches PR CI, where the branch's code runs before review:
       # canary.yml tests the update path with it after the merge. This job's builds trust a key
       # made for the run instead of canary-1.
@@ -309,9 +334,11 @@ jobs:
       - name: A local feed with the second, and one that never gets ready
         run: |
           MANIFEST_KEY=$(cat "$RUNNER_TEMP/canary.pem") packaging/linux/make-feed.sh \
-            dist/motoservice-0.1.0-canary.2-linux-x64.tar.gz dist/feed
+            "dist/motoservice-0.1.0-canary.2-$MOTOSERVICE_PLATFORM.tar.gz" dist/feed
       - name: Update path and rollback on systemd
-        run: sudo packaging/linux/test-update.sh dist/motoservice-0.1.0-canary.1-linux-x64.tar.gz dist/feed
+        run: >-
+          sudo packaging/linux/test-update.sh
+          "dist/motoservice-0.1.0-canary.1-$MOTOSERVICE_PLATFORM.tar.gz" dist/feed
       - if: failure()
         run: |
           sudo journalctl -u motoservice --no-pager -n 300

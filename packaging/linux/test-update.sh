@@ -84,6 +84,7 @@ releases=("$work"/motoservice-*/)
 [ -d "${releases[0]}" ] || fail "$1 holds no motoservice-* folder"
 release=${releases[0]%/}
 old=$(jq -r .version "$release/bundle/bundle.json")
+platform=$(jq -r .platform "$release/bundle/bundle.json")
 new=$(version_of "$feed_dir/canary-new.json")
 broken=$(version_of "$feed_dir/canary-broken.json")
 
@@ -105,7 +106,7 @@ echo "--- It updates itself to $new"
 eventually 300 "the API serves $new" serves "$new"
 expect "$new is current, after $old" "$(jq -c '[.current, .previous]' "$STATE")" \
   "[\"$new\",\"$old\"]"
-grep -qF "GET /files/motoservice-$new-linux-x64.tar.gz 200" "$feed_dir/requests.log" ||
+grep -qF "GET /files/motoservice-$new-$platform.tar.gz 200" "$feed_dir/requests.log" ||
   fail "the tarball was not downloaded from the feed's file host"
 echo "ok: the tarball came from the feed's file host"
 # Its own binary of better-sqlite3 loaded, or it would not have started.

@@ -1,6 +1,8 @@
-// `pnpm bundle`: the self-contained server bundle for linux-x64 (architecture §6) in dist/bundle/,
-// and the launcher in dist/launcher/. MOTOSERVICE_VERSION names the release (0.0.0-dev by default).
-// The bundle directory becomes /opt/motoservice/versions/<version>/ on the server.
+// `pnpm bundle`: the self-contained server bundle (architecture §6) in dist/bundle/, and the
+// launcher in dist/launcher/. MOTOSERVICE_VERSION names the release (0.0.0-dev by default), and
+// MOTOSERVICE_PLATFORM the machines it runs on: linux-x64 (the default) or linux-arm64 (ADR 0003).
+// Any machine builds either. The bundle directory becomes /opt/motoservice/versions/<version>/ on
+// the server.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -12,7 +14,9 @@ import { bundleLauncher, bundleServer } from './esbuild.ts';
 import runtime from './node-runtime.json' with { type: 'json' };
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const PLATFORM = 'linux-x64';
+/** The platforms a bundle can be for: those node-runtime.json pins a Node runtime for. */
+type Platform = keyof typeof runtime.sha256;
+const PLATFORM = platformToBuild(process.env.MOTOSERVICE_PLATFORM || 'linux-x64');
 /** What the canary and stable pipelines produce (release-process §4), or a local build. */
 const VERSION = /^(?:\d+\.\d+\.\d+(?:-canary\.\d+)?|0\.0\.0-dev)$/;
 
@@ -47,6 +51,14 @@ await writeFile(
   `${JSON.stringify({ version, platform: PLATFORM, node: runtime.version, commit: commit() }, null, 2)}\n`,
 );
 console.log(`Bundle ${version} (${PLATFORM}) in ${path.relative(ROOT, bundleDir)}`);
+
+function platformToBuild(platform: string): Platform {
+  if (!Object.hasOwn(runtime.sha256, platform)) {
+    const known = Object.keys(runtime.sha256).join(' or ');
+    throw new Error(`MOTOSERVICE_PLATFORM must be ${known}, not ${platform}`);
+  }
+  return platform as Platform;
+}
 
 /** Node's official build for PLATFORM, downloaded once and checked against the pinned SHA-256. */
 async function extractNodeRuntime(target: string): Promise<void> {
