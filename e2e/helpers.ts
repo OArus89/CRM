@@ -1,10 +1,18 @@
 // Page helpers the specs share.
 import { ru } from '@motoservice/i18n';
-import type { Page } from '@playwright/test';
+import type { Page, Response } from '@playwright/test';
 import { narrow } from './fixtures.ts';
 
 /** The page's title: its one level-one heading. */
 export const heading = (page: Page, name: string) => page.getByRole('heading', { level: 1, name });
+
+/** The server's answer to the page's next request of METHOD to PATH. */
+export function answerTo(page: Page, method: string, path: string): Promise<Response> {
+  return page.waitForResponse(
+    (response) =>
+      response.request().method() === method && new URL(response.url()).pathname === path,
+  );
+}
 
 /**
  * Types TEXT and Enter as a USB scanner does: every key within a millisecond, as a US keyboard
@@ -31,6 +39,29 @@ export async function scan(page: Page, text: string): Promise<boolean[]> {
     });
     return [...acted, press('Enter', 'Enter', false)];
   }, text);
+}
+
+/**
+ * Loses the answers to the requests of METHOD to the addresses MATCHES picks, as a dropped
+ * connection loses them: the server gets each and acts on it, and the page hears nothing back
+ * until the returned function is called, then the connection fails. Undo it with page.unroute.
+ */
+export async function loseAnswers(
+  page: Page,
+  matches: (url: URL) => boolean,
+  method: string,
+): Promise<() => void> {
+  let answer!: () => void;
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route(matches, async (route) => {
+    if (route.request().method() !== method) return route.continue();
+    await route.fetch();
+    await answered;
+    return route.abort('failed');
+  });
+  return answer;
 }
 
 /**

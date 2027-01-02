@@ -1,7 +1,7 @@
 import { fill, formatCalendarDate, formatReading, ru } from '@motoservice/i18n';
-import type { Page, TestInfo } from '@playwright/test';
+import type { Page, Response, TestInfo } from '@playwright/test';
 import { expect, OWNER, test, TIME_ZONE } from '../fixtures.ts';
-import { heading, scan, scrollsSideways } from '../helpers.ts';
+import { answerTo, heading, loseAnswers, scan, scrollsSideways } from '../helpers.ts';
 
 // The vehicles screens (docs/modules/vehicles.md, Web) on the shared server, which both widths use
 // at once: every test names its clients and makes apart, and gives each vehicle a VIN of its own.
@@ -111,10 +111,20 @@ async function addVehicle(
 }
 
 /** The vehicle VEHICLE_ID as the server has it. */
-async function vehicleOf(page: Page, vehicleId: string): Promise<{ version: number }> {
+async function vehicleOf(
+  page: Page,
+  vehicleId: string,
+): Promise<{ color: string | null; version: number }> {
   const response = await page.request.get(`/api/v1/vehicles/${vehicleId}`);
   expect(response.status()).toBe(200);
-  return (await response.json()) as { version: number };
+  return (await response.json()) as { color: string | null; version: number };
+}
+
+/** Saves the form that edits the vehicle VEHICLE_ID: the server's answer to the edit it sends. */
+async function saveEdit(page: Page, vehicleId: string): Promise<Response> {
+  const answered = answerTo(page, 'PATCH', `/api/v1/vehicles/${vehicleId}`);
+  await page.getByRole('button', { name: form.save }).click();
+  return answered;
 }
 
 /** Adds a mileage reading through the API, as the signed-in owner. */
@@ -138,29 +148,6 @@ async function searched(page: Page, query: string): Promise<unknown[]> {
   const response = await page.request.get(`/api/v1/vehicles?query=${encodeURIComponent(query)}`);
   expect(response.ok()).toBe(true);
   return ((await response.json()) as { items: unknown[] }).items;
-}
-
-/**
- * Loses the answers to the requests of METHOD to the addresses MATCHES picks, as a dropped
- * connection loses them: the server gets each and acts on it, and the page hears nothing back
- * until the returned function is called, then the connection fails. Undo it with page.unroute.
- */
-async function loseAnswers(
-  page: Page,
-  matches: (url: URL) => boolean,
-  method: string,
-): Promise<() => void> {
-  let answer!: () => void;
-  const answered = new Promise<void>((resolve) => {
-    answer = resolve;
-  });
-  await page.route(matches, async (route) => {
-    if (route.request().method() !== method) return route.continue();
-    await route.fetch();
-    await answered;
-    return route.abort('failed');
-  });
-  return answer;
 }
 
 /** The reading dialog's value, labelled with the unit the reading takes. */
@@ -667,6 +654,105 @@ test('an edit over someone else’s change is refused, and the form reads the ve
   await expect(heading(page, make)).toBeVisible();
   await expect(page.getByText('Changed elsewhere')).toBeVisible();
   await expect(page.getByText('Blue')).toBeVisible();
+});
+
+test('the old colour typed back after a lost answer gets the conflict, and never says saved', async ({
+  page,
+}, testInfo) => {
+  const make = uniqueMake();
+  const vehicleId = await addVehicle(page, {
+    clientId: await addClient(page, uniqueName(testInfo, 'Typed back')),
+    make,
+    color: 'Red',
+  });
+  await page.goto(`/vehicles/${vehicleId}/edit`);
+  await expect(page.getByLabel(form.color)).toHaveValue('Red');
+
+  // The server saves the new colour, and its answer is lost.
+  await page.getByLabel(form.color).fill('Green');
+  const card = (url: URL) => url.pathname === `/api/v1/vehicles/${vehicleId}`;
+  const answer = await loseAnswers(page, card, 'PATCH');
+  await page.getByRole('button', { name: form.save }).click();
+  await expect(page.getByLabel(form.color)).not.toBeEditable();
+  answer();
+  await expect(page.getByText(form.unreachable)).toBeVisible();
+  await page.unroute(card);
+  expect(await vehicleOf(page, vehicleId)).toMatchObject({ color: 'Green', version: 2 });
+
+  // The old colour typed back is no change from the vehicle the form read, but the server has
+  // moved on: the save still asks it, with the version alone, and gets the conflict.
+  await page.getByLabel(form.color).fill('Red');
+  const refused = await saveEdit(page, vehicleId);
+  expect(refused.status()).toBe(409);
+  expect(refused.request().postDataJSON()).toEqual({ version: 1 });
+  await expect(page.getByText(form.conflict)).toBeVisible();
+  await expect(heading(page, form.editHeading)).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe(`/vehicles/${vehicleId}/edit`);
+
+  // Read again, the form shows the colour the server has, and the old one can be saved anew.
+  await page.getByRole('button', { name: form.reload }).click();
+  await expect(page.getByLabel(form.color)).toHaveValue('Green');
+  await expect(page.getByText(form.conflict)).toBeHidden();
+  await page.getByLabel(form.color).fill('Red');
+  await page.getByRole('button', { name: form.save }).click();
+  await expect(heading(page, make)).toBeVisible();
+  await expect(page.getByText('Red', { exact: true })).toBeVisible();
+});
+
+test('a save without changes still asks the server, and says saved only once it confirms', async ({
+  page,
+}, testInfo) => {
+  const make = uniqueMake();
+  const vehicleId = await addVehicle(page, {
+    clientId: await addClient(page, uniqueName(testInfo, 'Unchanged')),
+    make,
+  });
+  const edit = `/vehicles/${vehicleId}/edit`;
+
+  // Nothing changed meanwhile: the server answers with the vehicle as it is, and the card opens.
+  await page.goto(edit);
+  await expect(page.getByLabel(form.make)).toHaveValue(make);
+  const confirmed = await saveEdit(page, vehicleId);
+  expect(confirmed.status()).toBe(200);
+  expect(confirmed.request().postDataJSON()).toEqual({ version: 1 });
+  await expect(heading(page, make)).toBeVisible();
+
+  // Its answer lost, and the vehicle changed elsewhere meanwhile: sent again, the save meets that
+  // change. It saved nothing of its own, so it never takes that change for its own.
+  await page.goto(edit);
+  await expect(page.getByLabel(form.make)).toHaveValue(make);
+  const card = (url: URL) => url.pathname === `/api/v1/vehicles/${vehicleId}`;
+  const answer = await loseAnswers(page, card, 'PATCH');
+  await page.getByRole('button', { name: form.save }).click();
+  await expect(page.getByLabel(form.make)).not.toBeEditable();
+  answer();
+  await expect(page.getByText(form.unreachable)).toBeVisible();
+  await page.unroute(card);
+  const elsewhere = await page.request.patch(`/api/v1/vehicles/${vehicleId}`, {
+    data: { version: 1, notes: 'Changed elsewhere' },
+  });
+  expect(elsewhere.status()).toBe(200);
+  const refused = await saveEdit(page, vehicleId);
+  expect(refused.status()).toBe(409);
+  expect(refused.request().postDataJSON()).toEqual({ version: 1 });
+  await expect(page.getByText(form.conflict)).toBeVisible();
+  await expect(heading(page, form.editHeading)).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe(edit);
+  await page.getByRole('button', { name: form.reload }).click();
+  await expect(page.getByLabel(form.notes)).toHaveValue('Changed elsewhere');
+
+  // Archived elsewhere while the form is open: the save is refused, and the form says why.
+  const archived = await page.request.post(`/api/v1/vehicles/${vehicleId}/archive`, {
+    data: { version: 2 },
+  });
+  expect(archived.status()).toBe(200);
+  const refusedArchived = await saveEdit(page, vehicleId);
+  expect(refusedArchived.status()).toBe(422);
+  expect(await refusedArchived.json()).toMatchObject({ error: { code: 'VEHICLE_ARCHIVED' } });
+  expect(refusedArchived.request().postDataJSON()).toEqual({ version: 2 });
+  await expect(page.getByText(form.archived)).toBeVisible();
+  await expect(heading(page, form.editHeading)).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe(edit);
 });
 
 test('the mileage unit changes after mileage readings only with a reason', async ({
