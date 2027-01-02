@@ -133,7 +133,7 @@ describe('the routes of users', () => {
     }
   });
 
-  it('refuse a create, or a change of one own password, without an Idempotency-Key', async () => {
+  it("refuse a create, or a change of one's own password, without an Idempotency-Key", async () => {
     for (const response of [
       await create(newUser(), {}),
       await changeOwn({ currentPassword: TEST_PASSWORD, newPassword: 'New password 2027' }, {}),
