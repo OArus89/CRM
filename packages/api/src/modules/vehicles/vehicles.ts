@@ -45,6 +45,7 @@ import {
 } from 'drizzle-orm';
 import type { Caller } from '../../platform/auth/caller.ts';
 import { decodeCursor, pageLimit, pageOf } from '../../platform/paging.ts';
+import { refusals, type Outcome as OutcomeOf } from '../../platform/refusals.ts';
 
 const { clients, vehicleReadings, vehicles, workshops } = schema;
 
@@ -65,37 +66,19 @@ export type Refusal =
   | { readonly kind: 'reason-required'; readonly subject: 'reading' | 'mileage-unit' };
 
 /** What a use case did, or why it refused. */
-export type Outcome<T> = { readonly kind: 'done'; readonly value: T } | Refusal;
+export type Outcome<T> = OutcomeOf<T, Refusal>;
 
-/** A refusal thrown out of a transaction, which rolls it back; `outcomeOf` catches it. */
-class Refused extends Error {
-  override readonly name = 'Refused';
-  readonly refusal: Refusal;
-
-  constructor(refusal: Refusal) {
-    super(`Refused: ${refusal.kind}`);
-    this.refusal = refusal;
-  }
-}
+const vehicleRefusals = refusals<Refusal>();
 
 /**
  * Refuses, with REFUSAL. Thrown out of a transaction, or out of `postOnce`, it rolls back what
  * the use case did, and nothing is kept for its Idempotency-Key, so that a retry, such as with
  * confirmDuplicate, runs anew.
  */
-export function refuse(refusal: Refusal): never {
-  throw new Refused(refusal);
-}
+export const refuse: (refusal: Refusal) => never = vehicleRefusals.refuse;
 
 /** What WORK returns, or the refusal it threw with `refuse`. */
-export function outcomeOf<T>(work: () => T): Outcome<T> {
-  try {
-    return { kind: 'done', value: work() };
-  } catch (error) {
-    if (error instanceof Refused) return error.refusal;
-    throw error;
-  }
-}
+export const outcomeOf: <T>(work: () => T) => Outcome<T> = vehicleRefusals.outcomeOf;
 
 /** The Idempotency-Key a posting came with, and the server's time of it. */
 export interface PostingKey {

@@ -1,6 +1,7 @@
 import {
   createServiceRequest,
   errorResponse,
+  IDEMPOTENCY_KEY_HEADER,
   idempotencyHeaders,
   service,
   serviceCategories,
@@ -12,18 +13,64 @@ import {
 } from '@motoservice/contracts';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { ApiContext } from '../../options.ts';
+import { callerOf } from '../../platform/access.ts';
 import { ApiError } from '../../platform/errors.ts';
+import {
+  createService,
+  getService,
+  listServiceCategories,
+  listServices,
+  setServiceArchived,
+  updateService,
+  type Outcome,
+  type Refusal,
+} from './services.ts';
 
-/** What a route answers until its use case lands (#128). */
-function notYet(): never {
-  throw new ApiError('NOT_IMPLEMENTED', 501, 'Not implemented yet (#128)');
+/** The error a refusal of a use case answers. */
+function refusalError(refusal: Refusal): ApiError {
+  switch (refusal.kind) {
+    case 'not-found':
+      return new ApiError('NOT_FOUND', 404, 'No such service');
+    case 'service-archived':
+      return new ApiError(
+        'SERVICE_ARCHIVED',
+        422,
+        'The service is archived: restore it before changing it',
+      );
+    case 'conflict':
+      return new ApiError('CONFLICT', 409, 'The service changed since it was read; read it again');
+    case 'name-taken':
+      return new ApiError(
+        'SERVICE_NAME_TAKEN',
+        409,
+        'An active service in the same category has this name, whatever its case and spacing: nothing was saved',
+      );
+    case 'blank-name':
+      return new ApiError(
+        'VALIDATION_FAILED',
+        400,
+        'name has nothing to see in it: a service needs a name',
+      );
+    case 'blank-category':
+      return new ApiError(
+        'VALIDATION_FAILED',
+        400,
+        'category has nothing to see in it: leave it out to list every category',
+      );
+  }
+}
+
+/** What a use case did, or the error its refusal answers. */
+function answer<T>(outcome: Outcome<T>): T {
+  if (outcome.kind !== 'done') throw refusalError(outcome);
+  return outcome.value;
 }
 
 /**
  * Services, the price list (spec §9.5, docs/modules/services.md): the list and search, the
  * categories in use, and creating, editing, archiving and restoring a service.
  */
-export const servicesRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
+export const servicesRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clock }) => {
   app.route({
     method: 'GET',
     url: '/services',
@@ -37,7 +84,7 @@ export const servicesRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       querystring: serviceListQuery,
       response: { 200: servicePage, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request) => answer(listServices(db, callerOf(request).workshopId, request.query)),
   });
 
   app.route({
@@ -52,7 +99,7 @@ export const servicesRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       tags: ['services'],
       response: { 200: serviceCategories, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request) => listServiceCategories(db, callerOf(request).workshopId),
   });
 
   app.route({
@@ -69,7 +116,19 @@ export const servicesRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       body: createServiceRequest,
       response: { 201: service, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request, reply) => {
+      const created = answer(
+        createService(
+          db,
+          callerOf(request),
+          request.headers[IDEMPOTENCY_KEY_HEADER],
+          request.body,
+          clock(),
+        ),
+      );
+      void reply.code(201);
+      return created;
+    },
   });
 
   app.route({
@@ -84,7 +143,8 @@ export const servicesRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       params: serviceParams,
       response: { 200: service, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request) =>
+      answer(getService(db, callerOf(request).workshopId, request.params.serviceId)),
   });
 
   app.route({
@@ -101,7 +161,8 @@ export const servicesRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       body: updateServiceRequest,
       response: { 200: service, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request) =>
+      answer(updateService(db, callerOf(request), request.params.serviceId, request.body, clock())),
   });
 
   app.route({
@@ -118,7 +179,16 @@ export const servicesRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       body: versionRequest,
       response: { 200: service, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request) =>
+      answer(
+        setServiceArchived(
+          db,
+          callerOf(request),
+          request.params.serviceId,
+          { archive: true, version: request.body.version },
+          clock(),
+        ),
+      ),
   });
 
   app.route({
@@ -135,7 +205,16 @@ export const servicesRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       body: versionRequest,
       response: { 200: service, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request) =>
+      answer(
+        setServiceArchived(
+          db,
+          callerOf(request),
+          request.params.serviceId,
+          { archive: false, version: request.body.version },
+          clock(),
+        ),
+      ),
   });
 
   return Promise.resolve();
