@@ -6,7 +6,7 @@ export interface RowsQuery {
   readonly isFetching: boolean;
   readonly isFetchingNextPage: boolean;
   readonly isRefetchError: boolean;
-  readonly errorUpdateCount: number;
+  readonly errorUpdatedAt: number;
 }
 
 /**
@@ -27,10 +27,10 @@ export interface RowsRead {
    */
   readonly dimmed: boolean;
   /**
-   * How many reads of the list's rows had failed when the last one that failed ended: a notice
-   * tells each failure anew.
+   * When the last read of the list's rows that failed ended, as the query has it: a notice tells
+   * each failure anew, of whichever search.
    */
-  readonly failures: number;
+  readonly failedAt: number;
   /** The next page is read. */
   readonly loadingMore: boolean;
   /**
@@ -42,13 +42,13 @@ export interface RowsRead {
 }
 
 /** What the last read of a list's rows that ended left, as useRowsRead keeps it. */
-export type RowsBefore = Pick<RowsRead, 'failed' | 'failures'>;
+export type RowsBefore = Pick<RowsRead, 'failed' | 'failedAt'>;
 
 /**
  * How QUERY's rows stand, with BEFORE, what the last read of them that ended left. While a read is
  * in flight, the query still reports the error of whatever read failed before it, even of a next
  * page, whose rows the list holds as they were; so until it ends, the last read that ended stands,
- * with its count of failures, which the query of another search starts again from none.
+ * with when it failed, which the query of another search has not.
  */
 export function rowsRead(query: RowsQuery, before: RowsBefore): RowsRead {
   // The next page's own read changes none of the rows shown: its button says it loads.
@@ -60,7 +60,7 @@ export function rowsRead(query: RowsQuery, before: RowsBefore): RowsRead {
     busy,
     failed,
     dimmed: busy,
-    failures: ended && failed ? query.errorUpdateCount : before.failures,
+    failedAt: ended && failed ? query.errorUpdatedAt : before.failedAt,
     loadingMore: query.isFetchingNextPage,
     canShowMore: ended && !failed,
   };
@@ -68,11 +68,11 @@ export function rowsRead(query: RowsQuery, before: RowsBefore): RowsRead {
 
 /** How the rows of the list QUERY stand, remembering what the last read of them that ended left. */
 export function useRowsRead(query: RowsQuery): RowsRead {
-  const [before, setBefore] = useState<RowsBefore>({ failed: false, failures: 0 });
+  const [before, setBefore] = useState<RowsBefore>({ failed: false, failedAt: 0 });
   const read = rowsRead(query, before);
   // Once a read ends, what it found stands while the next one is in flight.
-  if (read.failed !== before.failed || read.failures !== before.failures) {
-    setBefore({ failed: read.failed, failures: read.failures });
+  if (read.failed !== before.failed || read.failedAt !== before.failedAt) {
+    setBefore({ failed: read.failed, failedAt: read.failedAt });
   }
   return read;
 }

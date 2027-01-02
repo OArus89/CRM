@@ -7,17 +7,17 @@ const SETTLED: RowsQuery = {
   isFetching: false,
   isFetchingNextPage: false,
   isRefetchError: false,
-  errorUpdateCount: 0,
+  errorUpdatedAt: 0,
 };
 
 /** A read of all the rows again, as after a change, or on coming back to the window. */
 const REREADING: RowsQuery = { ...SETTLED, isFetching: true };
 
 /** A read of all the rows again that failed: the query keeps the rows it had. */
-const REREAD_FAILED: RowsQuery = { ...SETTLED, isRefetchError: true, errorUpdateCount: 1 };
+const REREAD_FAILED: RowsQuery = { ...SETTLED, isRefetchError: true, errorUpdatedAt: 1 };
 
 /** What a list that has just opened has left from reads before: nothing. */
-const OPENED: RowsBefore = { failed: false, failures: 0 };
+const OPENED: RowsBefore = { failed: false, failedAt: 0 };
 
 /**
  * The rows' read after each of QUERIES in turn, from a list that has just opened, as useRowsRead
@@ -27,7 +27,7 @@ function walk(...queries: RowsQuery[]): RowsRead[] {
   let before = OPENED;
   return queries.map((query) => {
     const read = rowsRead(query, before);
-    before = { failed: read.failed, failures: read.failures };
+    before = { failed: read.failed, failedAt: read.failedAt };
     return read;
   });
 }
@@ -39,7 +39,7 @@ describe('rowsRead', () => {
       busy: false,
       failed: false,
       dimmed: false,
-      failures: 0,
+      failedAt: 0,
       loadingMore: false,
       canShowMore: true,
     });
@@ -51,7 +51,7 @@ describe('rowsRead', () => {
       busy: true,
       failed: false,
       dimmed: true,
-      failures: 0,
+      failedAt: 0,
       loadingMore: false,
       canShowMore: false,
     });
@@ -63,7 +63,7 @@ describe('rowsRead', () => {
       busy: true,
       failed: false,
       dimmed: true,
-      failures: 0,
+      failedAt: 0,
       loadingMore: false,
       canShowMore: false,
     });
@@ -75,7 +75,7 @@ describe('rowsRead', () => {
       busy: false,
       failed: false,
       dimmed: false,
-      failures: 0,
+      failedAt: 0,
       loadingMore: true,
       canShowMore: false,
     });
@@ -87,7 +87,7 @@ describe('rowsRead', () => {
       busy: false,
       failed: true,
       dimmed: false,
-      failures: 1,
+      failedAt: 1,
       loadingMore: false,
       canShowMore: false,
     });
@@ -97,14 +97,14 @@ describe('rowsRead', () => {
     const [failed, retrying, failedAgain, retryingAgain, through] = walk(
       REREAD_FAILED,
       // The query still reports the error while the retry is in flight.
-      { ...REREADING, isRefetchError: true, errorUpdateCount: 1 },
-      { ...REREAD_FAILED, errorUpdateCount: 2 },
-      { ...REREADING, isRefetchError: true, errorUpdateCount: 2 },
-      { ...SETTLED, errorUpdateCount: 2 },
+      { ...REREADING, isRefetchError: true, errorUpdatedAt: 1 },
+      { ...REREAD_FAILED, errorUpdatedAt: 2 },
+      { ...REREADING, isRefetchError: true, errorUpdatedAt: 2 },
+      { ...SETTLED, errorUpdatedAt: 2 },
     );
-    expect(failed).toMatchObject({ failed: true, busy: false, dimmed: false, failures: 1 });
-    expect(retrying).toMatchObject({ failed: true, busy: true, dimmed: true, failures: 1 });
-    expect(failedAgain).toMatchObject({ failed: true, busy: false, dimmed: false, failures: 2 });
+    expect(failed).toMatchObject({ failed: true, busy: false, dimmed: false, failedAt: 1 });
+    expect(retrying).toMatchObject({ failed: true, busy: true, dimmed: true, failedAt: 1 });
+    expect(failedAgain).toMatchObject({ failed: true, busy: false, dimmed: false, failedAt: 2 });
     expect(retryingAgain).toMatchObject({ failed: true, busy: true, dimmed: true });
     expect(through).toMatchObject({ failed: false, busy: false, dimmed: false, canShowMore: true });
   });
@@ -113,9 +113,9 @@ describe('rowsRead', () => {
     // The query reports a failed next page as no failed read of the rows; but once all of them
     // are read again, it reports that error as one of theirs while the read is in flight.
     const [nextPageFailed, reread, rereadFailed] = walk(
-      { ...SETTLED, errorUpdateCount: 1 },
-      { ...REREADING, isRefetchError: true, errorUpdateCount: 1 },
-      { ...REREAD_FAILED, errorUpdateCount: 2 },
+      { ...SETTLED, errorUpdatedAt: 1 },
+      { ...REREADING, isRefetchError: true, errorUpdatedAt: 1 },
+      { ...REREAD_FAILED, errorUpdatedAt: 2 },
     );
     expect(nextPageFailed).toMatchObject({ failed: false, dimmed: false, canShowMore: true });
     expect(reread).toMatchObject({ failed: false, busy: true, dimmed: true, canShowMore: false });
@@ -129,8 +129,20 @@ describe('rowsRead', () => {
       { ...REREADING, isPlaceholderData: true },
       SETTLED,
     );
-    expect(failed).toMatchObject({ failed: true, failures: 1 });
-    expect(searching).toMatchObject({ failed: true, failures: 1, placeholder: true, busy: true });
+    expect(failed).toMatchObject({ failed: true, failedAt: 1 });
+    expect(searching).toMatchObject({ failed: true, failedAt: 1, placeholder: true, busy: true });
     expect(found).toMatchObject({ failed: false, placeholder: false, busy: false });
+  });
+
+  it('tells a failure of another search anew, though that search had failed as often', () => {
+    // Each search's query counts its own failures: the first of each would be told as one.
+    const [first, searching, second] = walk(
+      { ...REREAD_FAILED, errorUpdatedAt: 1_000 },
+      { ...REREADING, isRefetchError: true, errorUpdatedAt: 900 },
+      { ...REREAD_FAILED, errorUpdatedAt: 2_000 },
+    );
+    expect(first).toMatchObject({ failed: true, failedAt: 1_000 });
+    expect(searching).toMatchObject({ failed: true, failedAt: 1_000 });
+    expect(second).toMatchObject({ failed: true, failedAt: 2_000 });
   });
 });

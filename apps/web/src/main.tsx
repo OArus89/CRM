@@ -33,6 +33,9 @@ const queryClient: QueryClient = new QueryClient({
     // so that a lost connection shows within seconds rather than as a read or a save that waits.
     queries: {
       networkMode: 'always',
+      // Which 'always' turns off unless asked: once the network is back, what it kept from before is
+      // read again, as a page that polls would anyway.
+      refetchOnReconnect: true,
       // One quick retry, so that a lost connection shows within seconds. A refusal stays one.
       retry: (failures, error) =>
         failures < 1 && !(error instanceof ServerResponseError && error.status < 500),

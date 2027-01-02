@@ -457,6 +457,11 @@ test('with the browser offline, the list says it couldn’t read its rows, and a
   await expect(notice).toBeVisible();
   await expect(row).toBeVisible();
 
+  // Once the network is back, the list reads its rows again by itself.
+  await page.context().setOffline(false);
+  await expect(notice).toBeHidden();
+  await page.context().setOffline(true);
+
   // A save says that it can't tell whether it saved, rather than waiting for the network, and
   // keeps what was typed.
   const added = uniqueName(testInfo, 'Saved offline');

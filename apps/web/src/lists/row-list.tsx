@@ -60,7 +60,8 @@ export function RowList({
     // A retry that goes through takes the notice away, and the button in it: a focus that was on
     // the button is left on the page, and goes to the rows. One that fails leaves the button.
     const focused = document.activeElement;
-    if (!read.failed && (focused === null || focused === document.body)) shown.current?.focus();
+    if (!read.failed && (focused === null || focused === document.body))
+      shown.current?.focus({ preventScroll: true });
   }, [read.busy, read.failed]);
 
   return (
@@ -113,7 +114,7 @@ function RefreshFailed({
     // Only the message is the alert, made anew for each failure, so that a screen reader says it
     // again: the box, and the button in it with a focus on it, stay.
     <Alert role="group" aria-labelledby={message} variant="destructive" className="space-y-3">
-      <p key={read.failures} id={message} role="alert">
+      <p key={read.failedAt} id={message} role="alert">
         {text.refreshFailed}
       </p>
       <HeldButton unavailable={read.busy} onPress={onRetry}>
