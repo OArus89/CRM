@@ -25,6 +25,13 @@ export const VEHICLE_VIN_MAX_LENGTH = 50;
 /** The longest a registration number may be. */
 export const VEHICLE_REGISTRATION_MAX_LENGTH = 20;
 
+/**
+ * The fewest letters and digits a search query needs to be looked for in VINs and registration
+ * numbers (docs/modules/vehicles.md, Search): one or two are in most of them. Words of the make and
+ * model need no minimum.
+ */
+export const VEHICLE_KEY_QUERY_MIN_LENGTH = 3;
+
 /** The longest a vehicle's colour may be. */
 export const VEHICLE_COLOR_MAX_LENGTH = 50;
 

@@ -2,6 +2,7 @@ import {
   addReadingRequest,
   createVehicleRequest,
   errorResponse,
+  IDEMPOTENCY_KEY_HEADER,
   idempotencyHeaders,
   readingHistory,
   updateVehicleRequest,
@@ -16,11 +17,86 @@ import {
 } from '@motoservice/contracts';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { ApiContext } from '../../options.ts';
+import { callerOf } from '../../platform/access.ts';
 import { ApiError } from '../../platform/errors.ts';
+import { addReading, listReadings } from './readings.ts';
+import {
+  createVehicle,
+  findVehicleDuplicates,
+  getVehicle,
+  listVehicles,
+  setVehicleArchived,
+  updateVehicle,
+  type Outcome,
+  type Refusal,
+} from './vehicles.ts';
 
-/** What a route answers until its use case lands (#112). */
-function notYet(): never {
-  throw new ApiError('NOT_IMPLEMENTED', 501, 'Not implemented yet (#112)');
+/** The error a refusal of a use case answers. */
+function refusalError(refusal: Refusal): ApiError {
+  switch (refusal.kind) {
+    case 'not-found':
+      return new ApiError('NOT_FOUND', 404, 'No such vehicle');
+    case 'vehicle-archived':
+      return new ApiError('VEHICLE_ARCHIVED', 422, 'The vehicle is archived: restore it first');
+    case 'conflict':
+      return new ApiError('CONFLICT', 409, 'The vehicle changed since it was read; read it again');
+    case 'client-not-found':
+      return new ApiError('CLIENT_NOT_FOUND', 422, 'No such client');
+    case 'client-archived':
+      return new ApiError(
+        'CLIENT_ARCHIVED',
+        422,
+        'The client is archived: restore it, or choose another',
+      );
+    case 'possible-duplicate':
+      return new ApiError(
+        'POSSIBLE_DUPLICATE',
+        409,
+        'Another vehicle has the same VIN: send confirmDuplicate to save anyway',
+      );
+    case 'blank-make':
+      return new ApiError(
+        'VALIDATION_FAILED',
+        400,
+        'make has nothing to see in it: a vehicle needs a make',
+      );
+    case 'year-too-late':
+      return new ApiError(
+        'VALIDATION_FAILED',
+        400,
+        `The model year can be ${refusal.latest} at the latest`,
+      );
+    case 'not-a-date':
+      return new ApiError('VALIDATION_FAILED', 400, 'takenOn is not a date of the calendar');
+    case 'date-too-early':
+      return new ApiError(
+        'VALIDATION_FAILED',
+        400,
+        `takenOn can be ${refusal.earliest} at the earliest`,
+      );
+    case 'date-in-future':
+      return new ApiError(
+        'READING_DATE_IN_FUTURE',
+        422,
+        `The reading is dated after today, ${refusal.today}, in the workshop's time zone`,
+      );
+    case 'forbidden':
+      return new ApiError('FORBIDDEN', 403, `Missing permission: ${refusal.permission}`);
+    case 'reason-required':
+      return new ApiError(
+        'REASON_REQUIRED',
+        422,
+        refusal.subject === 'reading'
+          ? 'The reading is lower than the one before it, or higher than the one after it: give a reason'
+          : 'The vehicle has mileage readings: changing its mileage unit needs a reason',
+      );
+  }
+}
+
+/** What a use case did, or the error its refusal answers. */
+function answer<T>(outcome: Outcome<T>): T {
+  if (outcome.kind !== 'done') throw refusalError(outcome);
+  return outcome.value;
 }
 
 /**
@@ -28,7 +104,15 @@ function notYet(): never {
  * and search, the duplicate VIN check, creating, editing, archiving and restoring a vehicle, and
  * its mileage and engine-hours history.
  */
-export const vehiclesRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
+export const vehiclesRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, clock }) => {
+  /** The Idempotency-Key of a posting, and the server's time of it. */
+  const postingOf = (request: {
+    readonly headers: { readonly [IDEMPOTENCY_KEY_HEADER]: string };
+  }) => ({
+    key: request.headers[IDEMPOTENCY_KEY_HEADER],
+    now: clock(),
+  });
+
   app.route({
     method: 'GET',
     url: '/vehicles',
@@ -42,7 +126,7 @@ export const vehiclesRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       querystring: vehicleListQuery,
       response: { 200: vehiclePage, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request) => listVehicles(db, callerOf(request), request.query),
   });
 
   app.route({
@@ -58,7 +142,9 @@ export const vehiclesRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       body: vehicleDuplicatesRequest,
       response: { 200: vehicleDuplicates, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request) => ({
+      matches: findVehicleDuplicates(db, callerOf(request), request.body),
+    }),
   });
 
   app.route({
@@ -75,7 +161,13 @@ export const vehiclesRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       body: createVehicleRequest,
       response: { 201: vehicle, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request, reply) => {
+      const created = answer(
+        createVehicle(db, callerOf(request), request.body, postingOf(request)),
+      );
+      void reply.code(201);
+      return created;
+    },
   });
 
   app.route({
@@ -90,7 +182,7 @@ export const vehiclesRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       params: vehicleParams,
       response: { 200: vehicle, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request) => answer(getVehicle(db, callerOf(request), request.params.vehicleId)),
   });
 
   app.route({
@@ -107,7 +199,8 @@ export const vehiclesRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       body: updateVehicleRequest,
       response: { 200: vehicle, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request) =>
+      answer(updateVehicle(db, callerOf(request), request.params.vehicleId, request.body, clock())),
   });
 
   app.route({
@@ -124,7 +217,16 @@ export const vehiclesRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       body: versionRequest,
       response: { 200: vehicle, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request) =>
+      answer(
+        setVehicleArchived(
+          db,
+          callerOf(request),
+          request.params.vehicleId,
+          { archive: true, version: request.body.version },
+          clock(),
+        ),
+      ),
   });
 
   app.route({
@@ -141,7 +243,16 @@ export const vehiclesRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       body: versionRequest,
       response: { 200: vehicle, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request) =>
+      answer(
+        setVehicleArchived(
+          db,
+          callerOf(request),
+          request.params.vehicleId,
+          { archive: false, version: request.body.version },
+          clock(),
+        ),
+      ),
   });
 
   app.route({
@@ -157,7 +268,7 @@ export const vehiclesRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       params: vehicleParams,
       response: { 200: readingHistory, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request) => answer(listReadings(db, callerOf(request), request.params.vehicleId)),
   });
 
   app.route({
@@ -175,7 +286,14 @@ export const vehiclesRoutes: FastifyPluginAsyncZod<ApiContext> = (app) => {
       body: addReadingRequest,
       response: { 201: vehicleReading, default: errorResponse },
     },
-    handler: notYet,
+    handler: (request, reply) => {
+      const { vehicleId } = request.params;
+      const added = answer(
+        addReading(db, callerOf(request), vehicleId, request.body, postingOf(request)),
+      );
+      void reply.code(201);
+      return added;
+    },
   });
 
   return Promise.resolve();

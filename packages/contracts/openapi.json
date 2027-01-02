@@ -673,7 +673,7 @@
           "takenOn": {
             "type": "string",
             "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
-            "description": "The date of the reading, YYYY-MM-DD, no later than today in the workshop's time zone"
+            "description": "The date of the reading, YYYY-MM-DD: from 1900-01-01 to today in the workshop's time zone"
           },
           "reason": {
             "description": "Why the reading is lower than the one before it, or higher than the one after it: needed then, with readings.lower. A blank one is none: REASON_REQUIRED",
@@ -2127,7 +2127,7 @@
         "tags": [
           "scan"
         ],
-        "description": "A workshop label names one record, a VIN may match vehicles, and a barcode may match products (architecture §11). Until those records exist, every code resolves to no matches.",
+        "description": "A workshop label names one record, a VIN may match vehicles, and a barcode may match products (architecture §11). A vehicle label, or a VIN or barcode equal to an active vehicle's VIN, resolves to that vehicle for a caller with vehicles.read; products follow in R2.",
         "requestBody": {
           "required": true,
           "content": {
@@ -2891,7 +2891,7 @@
             "in": "query",
             "name": "query",
             "required": false,
-            "description": "Finds vehicles whose VIN or registration number holds it, in any case and script, or with every word of it in their make and model"
+            "description": "Finds vehicles with every word of it in their make and model, in any order and case; or, with 3 letters and digits or more, vehicles whose VIN or registration number holds them, in any case, spacing and script"
           },
           {
             "schema": {
