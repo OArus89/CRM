@@ -1,14 +1,22 @@
-import { MILEAGE_UNITS, READING_TYPES, VEHICLE_CATEGORIES } from '@motoservice/domain';
+import {
+  ENGINE_CC_MAX,
+  ENGINE_CC_MIN,
+  MILEAGE_UNITS,
+  READING_REASON_MAX_LENGTH,
+  READING_TYPES,
+  READING_VALUE_MAX,
+  VEHICLE_CATEGORIES,
+  VEHICLE_COLOR_MAX_LENGTH,
+  VEHICLE_MAKE_MAX_LENGTH,
+  VEHICLE_MODEL_MAX_LENGTH,
+  VEHICLE_NOTES_MAX_LENGTH,
+  VEHICLE_REGISTRATION_MAX_LENGTH,
+  VEHICLE_VIN_MAX_LENGTH,
+  VEHICLE_YEAR_MAX,
+  VEHICLE_YEAR_MIN,
+} from '@motoservice/domain';
 import { z } from 'zod';
 import { archivedQuery, nextCursor, pageQuery } from './common.ts';
-
-export const VEHICLE_MAKE_MAX_LENGTH = 100;
-export const VEHICLE_MODEL_MAX_LENGTH = 100;
-export const VEHICLE_VIN_MAX_LENGTH = 50;
-export const VEHICLE_REGISTRATION_MAX_LENGTH = 20;
-export const VEHICLE_COLOR_MAX_LENGTH = 50;
-export const VEHICLE_NOTES_MAX_LENGTH = 2000;
-export const READING_REASON_MAX_LENGTH = 500;
 
 const ID = z.string().min(1).max(64);
 
@@ -35,8 +43,8 @@ const vehicleFields = {
   year: z
     .number()
     .int()
-    .min(1900)
-    .max(2100)
+    .min(VEHICLE_YEAR_MIN)
+    .max(VEHICLE_YEAR_MAX)
     .nullable()
     .optional()
     .describe(`The model year, no later than next year. Null clears it; leave it out to keep it.`),
@@ -59,8 +67,8 @@ const vehicleFields = {
   engineCc: z
     .number()
     .int()
-    .min(1)
-    .max(10_000)
+    .min(ENGINE_CC_MIN)
+    .max(ENGINE_CC_MAX)
     .nullable()
     .optional()
     .describe('Engine displacement in cm³. Null clears it; leave it out to keep it.'),
@@ -109,10 +117,11 @@ export const updateVehicleRequest = z
     reason: z
       .string()
       .trim()
-      .min(1)
       .max(READING_REASON_MAX_LENGTH)
       .optional()
-      .describe('Why the mileage unit changes, when the vehicle already has mileage readings'),
+      .describe(
+        'Why the mileage unit changes, when the vehicle already has mileage readings. A blank one is none: REASON_REQUIRED',
+      ),
     confirmDuplicate,
   })
   .meta({ id: 'UpdateVehicleRequest' });
@@ -169,6 +178,11 @@ export const vehicle = z
     lastEngineHours: vehicleReading
       .nullable()
       .describe('The newest engine-hours reading; null when there is none'),
+    hasMileageReadings: z
+      .boolean()
+      .describe(
+        'Whether the vehicle has mileage readings in any unit: changing its mileage unit then needs readings.lower and a reason. lastMileage is null after a unit change, though readings exist',
+      ),
     archivedAt: z
       .number()
       .int()
@@ -235,7 +249,7 @@ export const addReadingRequest = z
       .number()
       .int()
       .min(0)
-      .max(100_000_000)
+      .max(READING_VALUE_MAX)
       .describe(
         "Mileage in whole units of the vehicle's mileage unit; engine hours in tenths of an hour",
       ),
@@ -248,11 +262,10 @@ export const addReadingRequest = z
     reason: z
       .string()
       .trim()
-      .min(1)
       .max(READING_REASON_MAX_LENGTH)
       .optional()
       .describe(
-        'Why the reading is lower than the one before it, or higher than the one after it: needed then, with readings.lower',
+        'Why the reading is lower than the one before it, or higher than the one after it: needed then, with readings.lower. A blank one is none: REASON_REQUIRED',
       ),
   })
   .meta({ id: 'AddReadingRequest' });
