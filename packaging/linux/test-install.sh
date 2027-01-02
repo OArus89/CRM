@@ -154,14 +154,31 @@ unpack "$2" second
 v1=$(jq -r .version "$work/first/bundle/bundle.json")
 v2=$(jq -r .version "$work/second/bundle/bundle.json")
 
+echo "--- Releases for other systems are refused, before anything changes"
+other=$work/other-system
+cp -a "$work/first" "$other"
+# The release for the other architecture: x64 on arm64, and arm64 on x64 (ADR 0003).
+case $(dpkg --print-architecture) in
+  amd64) other_platform=linux-arm64 ;;
+  *) other_platform=linux-x64 ;;
+esac
+jq --arg platform "$other_platform" '.platform = $platform' "$work/first/bundle/bundle.json" \
+  >"$other/bundle/bundle.json"
+refused "a release for $other_platform" "this release is for $other_platform" "$other/install.sh"
+jq '.platform = "linux-riscv64"' "$work/first/bundle/bundle.json" >"$other/bundle/bundle.json"
+refused "a release for a platform install.sh doesn't know" \
+  "bundle.json names no platform this install.sh knows: linux-riscv64" "$other/install.sh"
+rm -rf "$other"
+
 echo "--- The production image: installed and enabled, not started"
 # A minimal Ubuntu lacks libatomic1, which the release's Node.js needs. The runner has it, so it is
 # taken away, leaving what depends on it as it is, for install.sh to put back.
+libatomic=libatomic1:$(dpkg --print-architecture)
 for _ in 1 2 3 4 5 6; do
-  removal=$(dpkg --remove --force-depends libatomic1:amd64 2>&1) && break
+  removal=$(dpkg --remove --force-depends "$libatomic" 2>&1) && break
   sleep 10
 done
-[ "$(dpkg-query -W -f="\${db:Status-Status}" libatomic1:amd64 2>/dev/null)" != installed ] ||
+[ "$(dpkg-query -W -f="\${db:Status-Status}" "$libatomic" 2>/dev/null)" != installed ] ||
   fail "libatomic1 could not be removed to test its install: $removal"
 if ! image=$("$work/first/install.sh" --no-start --channel canary); then
   echo "$image"
@@ -170,7 +187,7 @@ fi
 echo "$image"
 grep -Fq "Installing libatomic1" <<<"$image" || fail "install.sh did not install libatomic1"
 expect "libatomic1 is installed" \
-  "$(dpkg-query -W -f="\${db:Status-Status}" libatomic1:amd64)" installed
+  "$(dpkg-query -W -f="\${db:Status-Status}" "$libatomic")" installed
 expect "the service is enabled" "$(systemctl is-enabled motoservice)" enabled
 expect "the service is not running" "$(systemctl is-active motoservice || true)" inactive
 expect "nothing unique to a server exists yet" "$(ls -A /var/lib/motoservice)" state.json

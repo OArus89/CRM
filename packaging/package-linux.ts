@@ -1,4 +1,4 @@
-// `pnpm package:linux`: the release tarball dist/motoservice-<version>-linux-x64.tar.gz, from the
+// `pnpm package:linux`: the release tarball dist/motoservice-<version>-<platform>.tar.gz, from the
 // bundle and launcher that `pnpm bundle` built, with install.sh and the systemd unit. Modes and
 // owners are set here rather than taken from the disk, so a tarball built on Windows works too.
 import { execFileSync } from 'node:child_process';

@@ -52,11 +52,12 @@ Key points:
   - Tests take UI text from `@motoservice/i18n`, never as literals.
 - **Migrations** (`packages/db`): change `packages/db/src/schema.ts`, then `pnpm --filter @motoservice/db exec drizzle-kit generate --name <name>`. Add `STRICT` to each `CREATE TABLE` in the new file before committing it (a test fails otherwise), and put triggers in a custom migration (`--custom`). Never edit a migration that shipped: `pnpm check:migrations` compares them with the release tags (fetch them first).
 - `pnpm api:generate`: rewrites, from the routes, `packages/contracts/openapi.json`, the TypeScript client types (`packages/contracts/src/openapi.gen.ts`) and the Android app's Kotlin client (`apps/android/app/src/main/kotlin/ru/motoservice/crm/api/generated/`). Run it after changing a route or schema; CI fails when any of them is stale.
-- `pnpm bundle`: builds the web client, then the linux-x64 server bundle in `dist/bundle/` and the launcher in `dist/launcher/` (architecture §6).
+- `pnpm bundle`: builds the web client, then the server bundle in `dist/bundle/` and the launcher in `dist/launcher/` (architecture §6).
   - `MOTOSERVICE_VERSION` sets the version; the default is `0.0.0-dev`.
+  - `MOTOSERVICE_PLATFORM` sets the platform: `linux-x64` (the default) or `linux-arm64`. Any machine builds either; releases ship only linux-x64 so far (ADR 0003, #107).
   - `MOTOSERVICE_APK_DIR` adds the app: the output directory of the Android release build of that version (architecture §6).
   - The Node runtime is downloaded once and checked against the SHA-256 in `packaging/node-runtime.json`.
-- `pnpm package:linux`: `pnpm bundle`, then the release tarball `dist/motoservice-<version>-linux-x64.tar.gz` (and its `.sha256`), with `install.sh` and the systemd unit.
+- `pnpm package:linux`: `pnpm bundle`, then the release tarball `dist/motoservice-<version>-<platform>.tar.gz` (and its `.sha256`), with `install.sh` and the systemd unit.
   - The tarball sets its own modes and owners, so it can be built on Windows too.
   - `install.sh` and the systemd unit are checked only in CI (the package job), on a real systemd.
 
@@ -227,6 +228,7 @@ Scanned workshop labels encode `MS1:<type>:<id>`, never a URL or an IP address. 
 - **CI (GitHub Actions):**
   - Static checks (including OpenAPI freshness), API compatibility (oasdiff), migrations, web E2E, Android (lint, unit tests, emulator tests) and Linux packaging run on `ubuntu-latest`.
   - The TypeScript test suite also runs on `windows-latest`.
+  - The TypeScript tests, the Linux packaging and the update path also run on `ubuntu-24.04-arm`, for linux-arm64 (ADR 0003).
   - Jobs use path filters behind one required aggregate check, `ci-ok`, which also needs the `secrets` job: gitleaks over the whole history.
   - **Never add a self-hosted runner:** a pull request from a fork could run its code on it.
 - **Channels:**
