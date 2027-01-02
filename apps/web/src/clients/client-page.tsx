@@ -9,13 +9,14 @@ import {
   type QueryClient,
 } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { ArrowLeft, Archive, ArchiveRestore, Pencil, Phone } from 'lucide-react';
+import { ArrowLeft, Archive, ArchiveRestore, Pencil, Phone, Plus } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { isRefusal } from '../api/client.ts';
 import { CLIENTS_KEY, clientQuery, restoreClient } from '../api/clients.ts';
 import { clientVehiclesQuery } from '../api/vehicles.ts';
 import { useSignedIn } from '../auth/signed-in.ts';
 import { usePathParam } from '../routes/route-params.ts';
+import { vehicleTitle } from '../vehicles/vehicle-text.ts';
 import { ArchiveDialog, type ArchiveOutcome } from './archive-dialog.tsx';
 
 /**
@@ -178,7 +179,12 @@ function Card({
         {shown.address !== null && <Detail term={text.address}>{shown.address}</Detail>}
         {shown.notes !== null && <Detail term={text.notes}>{shown.notes}</Detail>}
       </dl>
-      {permissions.includes('vehicles.read') && <Vehicles clientId={shown.id} />}
+      {permissions.includes('vehicles.read') && (
+        <Vehicles
+          clientId={shown.id}
+          canAdd={!archived && permissions.includes('vehicles.create')}
+        />
+      )}
       <ArchiveDialog client={archiving} onClose={closeArchive} />
     </>
   );
@@ -193,15 +199,23 @@ function Detail({ term, children }: { readonly term: string; readonly children: 
   );
 }
 
-/** The client's active vehicles (CLI-003). */
-function Vehicles({ clientId }: { readonly clientId: string }) {
+/** The client's active vehicles (CLI-003), each a link to its card, and adding one. */
+function Vehicles({ clientId, canAdd }: { readonly clientId: string; readonly canAdd: boolean }) {
   const vehicles = useInfiniteQuery(clientVehiclesQuery(clientId));
   const text = ru.app.clients.card;
   return (
     <section aria-labelledby="client-vehicles" className="space-y-3">
-      <h2 id="client-vehicles" className="text-lg font-semibold">
-        {text.vehicles}
-      </h2>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 id="client-vehicles" className="text-lg font-semibold">
+          {text.vehicles}
+        </h2>
+        {canAdd && (
+          <Link to="/vehicles/new" search={{ clientId }} className={buttonClasses('outline')}>
+            <Plus aria-hidden="true" />
+            {text.addVehicle}
+          </Link>
+        )}
+      </div>
       {vehicles.data !== undefined ? (
         <VehicleRows vehicles={vehicles.data.pages.flatMap((page) => page.items)} />
       ) : vehicles.isError ? (
@@ -234,16 +248,24 @@ function VehicleRows({ vehicles }: { readonly vehicles: readonly Vehicle[] }) {
   return (
     <ul className="divide-y rounded-lg border bg-card">
       {vehicles.map((vehicle) => (
-        <li key={vehicle.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
-          <span className="min-w-0 flex-1 basis-48 font-medium break-words">
-            {[vehicle.make, vehicle.model, vehicle.year].filter((part) => part !== null).join(' ')}
-          </span>
-          {vehicle.registration !== null && (
-            <span className="text-sm text-muted-foreground">{vehicle.registration}</span>
-          )}
-          {vehicle.vin !== null && (
-            <span className="font-mono text-sm break-all text-muted-foreground">{vehicle.vin}</span>
-          )}
+        <li key={vehicle.id}>
+          <Link
+            to="/vehicles/$vehicleId"
+            params={{ vehicleId: vehicle.id }}
+            className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+          >
+            <span className="min-w-0 flex-1 basis-48 font-medium break-words">
+              {vehicleTitle(vehicle)}
+            </span>
+            {vehicle.registration !== null && (
+              <span className="text-sm text-muted-foreground">{vehicle.registration}</span>
+            )}
+            {vehicle.vin !== null && (
+              <span className="font-mono text-sm break-all text-muted-foreground">
+                {vehicle.vin}
+              </span>
+            )}
+          </Link>
         </li>
       ))}
     </ul>
