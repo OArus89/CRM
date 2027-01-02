@@ -1,0 +1,7 @@
+The classes in com/google/thirdparty/publicsuffix hold a list compiled from
+the Public Suffix List, whose source is
+https://publicsuffix.org/list/public_suffix_list.dat
+
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.

@@ -84,6 +84,7 @@ fun MotoServiceApp(viewModel: AppViewModel) {
             Screen.Pairing -> Busy(R.string.pairing_progress, modifier)
             is Screen.DeviceName -> DeviceNameScreen(screen, viewModel::onDeviceName, viewModel::goHome, modifier)
             is Screen.ScanResult -> ScanResultScreen(screen, viewModel, modifier)
+            Screen.About -> AboutScreen(viewModel::goHome, modifier)
         }
     }
 }
@@ -102,11 +103,12 @@ private fun HomeScreen(
         if (server == null) {
             Text(stringResource(R.string.home_not_paired), style = MaterialTheme.typography.headlineSmall)
             Text(stringResource(R.string.home_pair_hint), style = MaterialTheme.typography.bodyLarge)
-            WideButton(R.string.home_pair_button, viewModel::startPairing)
+            WideButton(R.string.home_pair_button, { viewModel.open(Screen.PairingScanner) })
         } else {
             PairedServerPanel(server, state, update, session, viewModel)
         }
         Spacer(Modifier.weight(1f))
+        WideButton(R.string.about_title, { viewModel.open(Screen.About) }, primary = false)
         Text(stringResource(R.string.home_version, BuildConfig.VERSION_NAME), style = MaterialTheme.typography.bodyMedium)
     }
 }
@@ -141,7 +143,7 @@ private fun PairedServerPanel(
                 account,
                 session,
                 !check.required && account.mayScan,
-                viewModel::scanCode,
+                { viewModel.open(Screen.CodeScanner) },
                 viewModel.session::signOut,
             )
         // Only until the account's state catches up with the server just read or paired.
@@ -223,7 +225,7 @@ private fun ScanResultScreen(
                 )
         }
         Spacer(Modifier.weight(1f))
-        WideButton(R.string.result_scan_again, viewModel::scanCode)
+        WideButton(R.string.result_scan_again, { viewModel.open(Screen.CodeScanner) })
         WideButton(R.string.back, viewModel::goHome, primary = false)
     }
 }

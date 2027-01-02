@@ -1,3 +1,6 @@
+import ru.motoservice.buildlogic.ThirdPartyNotices
+import ru.motoservice.buildlogic.registerThirdPartyNotices
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -83,6 +86,23 @@ dependencies {
     androidTestImplementation(libs.okhttp.mockwebserver)
     androidTestImplementation(libs.okhttp.tls)
     androidTestImplementation(libs.zxing.core)
+}
+
+// The licence texts of the libraries the app is built with, which their licences ask to go along
+// with it (#44): buildSrc writes them into its assets, for the About screen (apps/android/licences/README.md).
+androidComponents {
+    onVariants { variant ->
+        val notices =
+            registerThirdPartyNotices(
+                "${variant.name}ThirdPartyNotices",
+                variant.runtimeConfiguration,
+                rootProject.layout.projectDirectory.dir("licences"),
+                // The release build ships: its notices must be complete, and each supplied text
+                // for one of its libraries.
+                ships = variant.buildType == "release",
+            )
+        variant.sources.assets?.addGeneratedSourceDirectory(notices, ThirdPartyNotices::outputDirectory)
+    }
 }
 
 // `pnpm api:generate` writes the API client (architecture §13): its style is the generator's.
