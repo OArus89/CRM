@@ -25,8 +25,10 @@ import org.junit.runner.RunWith
 import ru.motoservice.crm.MainActivity
 import ru.motoservice.crm.R
 import ru.motoservice.crm.account.ACCOUNT_KEY_ALIAS
+import ru.motoservice.crm.account.AccountNotice
 import ru.motoservice.crm.account.DeviceSecrets
 import ru.motoservice.crm.account.KeystoreCipher
+import ru.motoservice.crm.account.PreferenceNotices
 import ru.motoservice.crm.account.PreferenceSlots
 import ru.motoservice.crm.pairing.PairedServer
 import ru.motoservice.crm.pairing.PairedServerStore
@@ -134,6 +136,25 @@ class HomeScreenTest {
         }
     }
 
+    /**
+     * What the phone learned while no screen was open, such as a revocation a worker found, shows on
+     * the next screen, and only there: the screen after says nothing of it (#168).
+     */
+    @Test
+    fun aRevocationFoundWhileNoScreenWasOpenShowsOnTheNextScreenOnce() {
+        PreferenceNotices(context).write(AccountNotice(revoked = true, droppedUploads = 2))
+        val revoked = context.getString(R.string.account_revoked_uploads, "2")
+
+        ActivityScenario.launch(MainActivity::class.java).use {
+            waitFor(revoked)
+            compose.waitUntil(TIMEOUT_MILLIS) { PreferenceNotices(context).read() == null }
+        }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            waitFor(context.getString(R.string.home_not_paired))
+            compose.onNodeWithText(revoked).assertDoesNotExist()
+        }
+    }
+
     /** Pairs the phone with a server at a name no DNS resolves, so that the phone finds no server at once. */
     private fun pairWithAServerNoOneReaches() {
         val ca =
@@ -177,6 +198,7 @@ class HomeScreenTest {
     private fun forgetAll() {
         PairedServerStore(context).clear()
         PreferenceSlots(context).clear()
+        PreferenceNotices(context).write(null)
         keyStore().deleteEntry(ACCOUNT_KEY_ALIAS)
     }
 

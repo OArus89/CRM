@@ -61,7 +61,7 @@ Related: [release-process.md](release-process.md) (Git, CI, canary and stable up
 - **TLS without settings:**
   - OkHttp trusts only the pinned workshop CA, received by scanning a pairing QR code.
   - Nothing is installed in Android settings.
-- **Uploads:** Room and WorkManager give a robust upload queue.
+- **Uploads:** WorkManager gives a robust upload queue (§13).
 - **Discovery:** DNS-SD finds the server again if its address changes.
 
 **Cost:**
@@ -656,7 +656,7 @@ Everything else stays in the web UI on PCs.
   - the generator (`packages/api/src/kotlin-client.ts`) covers what the routes' zod schemas produce, and fails on anything else rather than guess: unsupported types, bodies that aren't named objects, class names that would collide. It needs no JVM, so every TypeScript developer can run it.
 - **The account** (`ru.motoservice.crm.account`): the phone's pairing and the user signed in on it.
   - **Secrets:**
-    - The device credential and the session token are sealed with an AES-256-GCM key in the Android Keystore, with the slot's name as the associated data, so one can't stand in for the other.
+    - The device credential, the session token and the id of the user it is for are sealed with an AES-256-GCM key in the Android Keystore, with the slot's name as the associated data, so one can't stand in for the other. The user's id lets the phone show a user's unsent records after a restart, before the server names the user (below); one the Keystore fails to open reads as unknown for the moment, and never keeps the phone from starting.
     - They are kept in the app's private preferences, which backups leave out (`allowBackup="false"` and the data extraction rules).
     - A secret that will never open is forgotten, and the phone pairs or signs in again: the key is gone, the tag check fails (a changed byte, or a secret moved to another slot), or what is stored isn't Base64.
     - Any other Keystore failure may pass, as it does now and then on some budget phones (#69). A runtime error counts too, such as the `NullPointerException` of a keystore daemon that is restarting, so it never crashes the app. The phone then keeps everything: the pairing, both secrets and the local cache. Home says that the phone couldn't open its keys, and offers «Повторить», which reads them again and says so when they still don't open. Coming back to the app reads them again too, quietly. «Отключить от сервера» stays, for a failure that doesn't pass.
@@ -666,18 +666,46 @@ Everything else stays in the web UI on PCs.
   - **What the server's answer ends:**
     - `DEVICE_NOT_PAIRED`: the phone forgets the credential, the session token, the pinned server, the local cache and every user's upload queue, and says that the owner disconnected it.
     - `UNAUTHENTICATED`: the phone forgets the token and the cache, pauses that user's upload queue, and asks to sign in again.
+    - `PASSWORD_CHANGE_REQUIRED`: the phone notes it for that session, whose upload queue waits (below).
     - An answer to a request sent before the phone paired or signed in anew changes nothing.
+  - **What the phone has yet to say:** a revocation, an ended session, and how many unsent records went with the pairing, as when a worker learned it with no screen open, are kept in plain preferences (`AccountNotice`: flags and a count, nothing personal) until Home has shown them once. So the next screen says them even in a new process, and the screen after doesn't.
   - **Checks:** the app asks `GET /api/v1/auth/session` at start and whenever it comes back to the front, so a revocation or an ended session shows at once.
   - **The local cache:** the app's cache directory, wiped whenever the session ends. An update being downloaded stays. Room joins it when it arrives. The upload queue is the one thing that outlives a session (below).
   - **Signing out** ends the session on the server, and forgets it on the phone even when no server answers. The session then expires on the server.
   - **«Отключить от сервера»** forgets the server and all the phone had from it, the upload queue included, and ends the session if the server answers. With items waiting, it asks first. The phone stays in the owner's list until the owner revokes it.
 - A Room cache for lists.
-- **Upload queue:**
-  - A WorkManager queue for photo uploads and postings, each carrying an idempotency key, so retries never double-post.
-  - Each item belongs to the user who made it, and is sent only under that user's session.
-  - **The one thing that outlives a session:** at sign-out the user keeps their waiting items for their next sign-in on the phone, or deletes them. Kept items still unsent 7 days after the sign-out are deleted.
-  - Its items are encrypted with an Android Keystore key, as the device credential is, in private storage that backups leave out.
-  - Its rules (retries, refusals, a stuck item) are in the [work orders](modules/work-orders.md) feature spec, under App.
+- **Upload queue** (`ru.motoservice.crm.uploads`):
+  - A queue of API requests for photo uploads and postings, each carrying the `Idempotency-Key` made with it, so retries never double-post.
+  - **Whose:** each item belongs to the user who made it, and is sent only under that user's session, once the server has named the user: after a restart the queue asks `GET /api/v1/auth/session` first. Another user signed in on the phone neither sees nor sends it.
+  - **Order:** the items of one group, such as a work order, go in the order made. Other groups, and items of no group, don't wait for them.
+  - **The one thing that outlives a session:** at sign-out the user keeps their waiting items for their next sign-in on the phone, or deletes them. Kept items still unsent 7 days after the sign-out are deleted, by a WorkManager work set for that time or at the next start, and that user's next sign-in says so.
+  - **Storage:** one JSON file in the app's `noBackupFilesDir`, which backups leave out, written whole to a file beside it, synced, that then takes its place, and the directory is synced too, so the file always holds the queue as it was before a change or after it, even when the phone loses power.
+    - Whose an item is and where it stands are in the clear, so the queue can be ordered and counted without opening anything.
+    - What an item sends, its key and its label are sealed with AES-256-GCM in the Android Keystore, with the item's id, owner, group and kind as the associated data.
+    - The file carries its format. One of an older format is upgraded as it is read; one of a newer format, as after a downgrade, is refused and left as it is; a file that isn't a queue at all is set aside as `queue.json.unreadable`, and the queue starts empty. No record is ever dropped unseen: only unpairing deletes them all.
+    - Room isn't used for it: it would bring an annotation processor for one small table, while the file needs none, and the queue's rules run in JVM unit tests.
+  - **Its own Keystore key** (`UPLOAD_KEY_ALIAS`), apart from the account's, which goes whenever the phone forgets its secrets. Dropping the queue deletes its key too, so a key that no longer works gives way to a new one. An item is sealed under the queue's lock, and joins the queue only if no drop came since it was made, so none is ever kept sealed with a key a drop deleted.
+  - **Dropped with the pairing:** a phone paired again starts with an empty queue, as a new device, so that a new pairing, maybe with another server, never sends what was queued under the old one. The server itself would refuse an old key from a new device (`IDEMPOTENCY_KEY_REUSED`) rather than post it twice, since it ties a key to the device that sent it: dropping is a choice, not what keeps a posting single. So every user's items go:
+    - on a revocation;
+    - on «Отключить от сервера»;
+    - on pairing anew, which isn't kept when the old queue can't be deleted;
+    - at a start that finds the pairing unreadable or incomplete.
+
+    The revocation's message, and the one after such a start, say how many items went.
+  - **While the Keystore fails to open the account's secrets** for the moment (#69), the queue stays as it is, and nothing is sent until they open.
+  - **Sending:**
+    - WorkManager runs one sending at a time. It runs again with exponential backoff from 30 seconds while something waits, and at once when an item is queued or retried, someone signs in, or a network comes back.
+    - It waits for any network: from Android 9 on, a network request without the internet and validated capabilities, and without NOT_VPN (`Constraints.Builder.setRequiredNetworkRequest`, WorkManager 2.12), so that the workshop's Wi-Fi without internet access counts, and WorkManager starts the sending once the phone has a network even when the app's process ended. Android 8 can only wait for a validated network, which that Wi-Fi may never be: there the sending waits for none. While the process lives, the phone's network callback starts it at once when a network comes back; where the phone refuses that callback, the backoff alone does. Without any network, nothing is tried and no try counts.
+    - The item being sent is marked as on its way: signing out with «Удалить и выйти» waits for it, up to two minutes, and starts no other meanwhile, so that nothing deleted is sent afterwards.
+  - **What the server's answer does:**
+    - 5xx, 408 and 429 are failed tries, and so is the phone failing to open an item: whatever the Keystore throws, a key that reads as gone included, since on Android 8–11 a passing failure can read so (#151). After each, the item waits its own backoff, from 30 seconds and twice as long after each next one, up to 5 hours, or the `Retry-After` when that is longer, so that no sending started at once, as a new item starts one, counts a second try sooner. After 10, an item is stuck until the user retries it, with the same key; one whose key is truly gone so ends as «Не удаётся отправить», and the user deletes it.
+    - A try that reaches no server, as off the workshop's network, isn't a failed try: no host answering (no route, refused, a timeout, a name that doesn't resolve) or an answer lost on its way counts nothing, the sending ends, and the item waits as if there were no network.
+    - An item that opens, but as nothing this app writes, or isn't Base64, is refused as unreadable.
+    - Any other 4xx refuses the item, with its code.
+    - 401 `UNAUTHENTICATED` ends the session, and the user's items wait for their next sign-in.
+    - 403 `PASSWORD_CHANGE_REQUIRED` pauses them until the user signs in again, or changes the password in the app, whose screen (#155) is to call `UploadSessions.resume()`. The account notes it for the session that was answered, never a later one. It is kept in memory only: after a restart the queue tries once more, and the server says so again.
+  - **On screen:** Home offers «Неотправленные записи: 3» while the user has any. The list shows each item as «Ждёт отправки», «Не удаётся отправить» or «Не отправлено», with «Повторить» for a stuck one and «Удалить» for a stuck or refused one. The list, its count, «Повторить», «Удалить» and the sign-out question go by the user id the phone keeps with the session, so that after a restart they work before the server names the user, off the workshop's network too; sending still waits for the server to name the user. Signing out counts and deletes only what will still be sent: waiting and stuck items.
+  - Its rules and texts are in the [work orders](modules/work-orders.md) feature spec, under App.
   - Apart from this queue, nothing is created offline in v1 (spec §1.3).
 
 **Look and language**

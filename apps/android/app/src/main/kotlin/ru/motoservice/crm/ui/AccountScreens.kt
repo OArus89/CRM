@@ -1,12 +1,15 @@
 package ru.motoservice.crm.ui
 
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -128,6 +131,82 @@ fun SecretsUnavailablePanel(
     Text(stringResource(R.string.account_secrets_unavailable), style = MaterialTheme.typography.titleMedium)
     Progress(session.working, session.notice)
     WideButton(R.string.retry, onRetry, enabled = !session.working)
+}
+
+/**
+ * What signing out asks while the user's unsent records wait on the phone: keep them until their
+ * next sign-in, or delete them, which it asks once more (docs/modules/work-orders.md, App).
+ */
+@Composable
+fun SignOutDialog(
+    confirm: SignOutConfirm?,
+    onKeep: () -> Unit,
+    onDelete: () -> Unit,
+    onConfirmDelete: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val count = confirm?.count?.toLong() ?: 0
+    when (confirm) {
+        null -> Unit
+        is SignOutConfirm.Keep ->
+            AlertDialog(
+                onDismissRequest = onCancel,
+                text = { Text(stringResource(R.string.sign_out_uploads, russianNumber(count))) },
+                confirmButton = { TextButton(onClick = onKeep) { Text(stringResource(R.string.sign_out_keep)) } },
+                dismissButton = {
+                    Row {
+                        TextButton(onClick = onDelete) { Text(stringResource(R.string.sign_out_delete)) }
+                        TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) }
+                    }
+                },
+            )
+        is SignOutConfirm.Delete ->
+            AlertDialog(
+                onDismissRequest = onCancel,
+                text = {
+                    // The singular pronoun for exactly one record: 21 take the singular noun, and a plural pronoun.
+                    val text =
+                        if (count == 1L) {
+                            stringResource(R.string.sign_out_delete_confirm_one)
+                        } else {
+                            russianPluralString(R.plurals.sign_out_delete_confirm, count, russianNumber(count))
+                        }
+                    Text(text)
+                },
+                confirmButton = { TextButton(onClick = onConfirmDelete) { Text(stringResource(R.string.uploads_delete)) } },
+                dismissButton = { TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) } },
+            )
+    }
+}
+
+/**
+ * Asks before the phone forgets its server, and with it every user's unsent records, which it
+ * counts, and says when some are someone else's (docs/modules/work-orders.md, App).
+ */
+@Composable
+fun ForgetDialog(
+    uploads: UploadsState,
+    onForget: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val count = russianNumber(uploads.onPhone.toLong())
+    val text =
+        when {
+            uploads.onPhone == 0 -> stringResource(R.string.forget_text)
+            uploads.others -> stringResource(R.string.forget_text_uploads_others, count)
+            else -> stringResource(R.string.forget_text_uploads, count)
+        }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text(stringResource(R.string.forget_title)) },
+        text = { Text(text) },
+        confirmButton = {
+            TextButton(onClick = onForget) {
+                Text(stringResource(if (uploads.onPhone == 0) R.string.forget_confirm else R.string.forget_confirm_uploads))
+            }
+        },
+        dismissButton = { TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) } },
+    )
 }
 
 /** A request under way, while [working], or what the last one ended with: [notice]. */

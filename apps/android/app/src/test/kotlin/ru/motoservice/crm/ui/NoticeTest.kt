@@ -86,6 +86,26 @@ class NoticeTest {
     }
 
     @Test
+    fun `with the pairing went every user's unsent records, which Home counts`() {
+        val revoked = AccountState.Unpaired(revoked = true, droppedUploads = 1_250)
+        val lost = AccountState.Unpaired(droppedUploads = 2)
+
+        assertEquals(Notice.Text(R.string.account_revoked_uploads, "1\u00A0250"), accountNotice(revoked))
+        assertEquals(Notice.Text(R.string.account_unpaired_uploads, "2"), accountNotice(lost))
+        assertEquals(Screen.Home, UiState(loaded = true, screen = Screen.Uploads, account = signedIn).withAccount(lost).screen)
+        // Disconnected by its user, who was asked first, the phone says nothing.
+        assertNull(accountNotice(AccountState.Unpaired()))
+    }
+
+    @Test
+    fun `the list of unsent records ends with the session`() {
+        val uploads = UiState(loaded = true, screen = Screen.Uploads, account = signedIn, server = server)
+
+        assertEquals(Screen.Home, uploads.withAccount(AccountState.SignedOut()).screen)
+        assertEquals(Screen.Uploads, uploads.withAccount(signedIn).screen)
+    }
+
+    @Test
     fun `an ended session shows Home, which says so, and keeps the server`() {
         val scanning = UiState(loaded = true, screen = Screen.CodeScanner, account = signedIn, server = server)
 
@@ -126,6 +146,6 @@ class NoticeTest {
     }
 
     private companion object {
-        val signedIn = AccountState.SignedIn(SignedInUser("Anna Petrova", setOf("scan.resolve")))
+        val signedIn = AccountState.SignedIn(SignedInUser("u1", "Anna Petrova", setOf("scan.resolve")))
     }
 }

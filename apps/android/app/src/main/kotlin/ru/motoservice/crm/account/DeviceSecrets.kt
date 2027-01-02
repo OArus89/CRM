@@ -59,7 +59,8 @@ const val ACCOUNT_KEY_ALIAS = "device_secrets"
 /**
  * The phone's device credential and session token, sealed by [cipher] (CLAUDE.md, Android app):
  * - the credential comes from pairing, and goes when the phone is revoked or forgets its server;
- * - the session token comes from signing in, and goes when the session ends.
+ * - the session token comes from signing in, with the id of the user whose it is, and both go when
+ *   the session ends.
  *
  * A secret that will never open reads as none and is removed, and the phone then pairs or signs in
  * again: its key is gone, its tag check fails, or what is stored isn't Base64. Any other failure of
@@ -78,13 +79,37 @@ class DeviceSecrets(
     /** @throws GeneralSecurityException when the Keystore fails to open it for now; it stays. */
     val sessionToken: String? get() = read(SESSION)
 
+    /**
+     * The id of the user whose session token the phone keeps, so that it knows whose records are
+     * whose after a restart, before the server says who is signed in (#168). None for a session
+     * kept before the phone kept it.
+     *
+     * @throws GeneralSecurityException when the Keystore fails to open it for now; it stays.
+     */
+    val sessionUser: String? get() = read(SESSION_USER)
+
     /** @throws IOException or [GeneralSecurityException] when it can't keep it. */
     fun saveCredential(credential: String) = write(CREDENTIAL, credential)
 
-    /** @throws IOException or [GeneralSecurityException] when it can't keep it. */
-    fun saveSessionToken(token: String) = write(SESSION, token)
+    /**
+     * Keeps the session [token] of the user [userId]: the user first, since the token alone decides
+     * that someone is signed in, so that a token is never kept without its user.
+     *
+     * @throws IOException or [GeneralSecurityException] when it can't keep them.
+     */
+    fun saveSession(
+        token: String,
+        userId: String,
+    ) {
+        write(SESSION_USER, userId)
+        write(SESSION, token)
+    }
 
-    fun forgetSession() = slots.write(SESSION, null)
+    /** Forgets the session token, then whose it was. */
+    fun forgetSession() {
+        slots.write(SESSION, null)
+        slots.write(SESSION_USER, null)
+    }
 
     /**
      * Removes every slot, and deletes the key as far as the Keystore lets it, so that the next secret
@@ -172,5 +197,6 @@ class DeviceSecrets(
     private companion object {
         const val CREDENTIAL = "device_credential"
         const val SESSION = "session_token"
+        const val SESSION_USER = "session_user"
     }
 }

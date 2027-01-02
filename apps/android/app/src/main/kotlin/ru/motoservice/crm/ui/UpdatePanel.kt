@@ -1,10 +1,12 @@
 package ru.motoservice.crm.ui
 
+import android.content.ActivityNotFoundException
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -13,6 +15,31 @@ import ru.motoservice.crm.update.AppUpdates
 import ru.motoservice.crm.update.UpdateCheck
 import ru.motoservice.crm.update.UpdateState
 import ru.motoservice.crm.update.openInstallPermissionSettings
+
+/**
+ * Android's confirmation for an update, opened once [update] asks for it, whichever screen shows;
+ * [onConfirmation] learns whether it showed.
+ */
+@Composable
+internal fun UpdateConfirmation(
+    update: UpdateState,
+    onConfirmation: (shown: Boolean) -> Unit,
+) {
+    val confirmation = (update as? UpdateState.Confirming)?.confirmation
+    if (confirmation != null) {
+        val context = LocalContext.current
+        LaunchedEffect(confirmation) {
+            val shown =
+                try {
+                    context.startActivity(confirmation)
+                    true
+                } catch (ignored: ActivityNotFoundException) {
+                    false
+                }
+            onConfirmation(shown)
+        }
+    }
+}
 
 /** A newer app from the server (architecture §8, Clients), and where installing it stands. */
 @Composable

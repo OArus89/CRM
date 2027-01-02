@@ -18,16 +18,29 @@ class DeviceSecretsTest {
     private val secrets = DeviceSecrets(slots, cipher)
 
     @Test
-    fun `keeps the credential and the session token sealed, never as they came`() {
+    fun `keeps the credential, the session token and whose it is sealed, never as they came`() {
         secrets.saveCredential(CREDENTIAL)
-        secrets.saveSessionToken(TOKEN)
+        secrets.saveSession(TOKEN, USER)
 
         assertEquals(CREDENTIAL, secrets.credential)
         assertEquals(TOKEN, secrets.sessionToken)
-        assertEquals(2, slots.values.size)
+        assertEquals(USER, secrets.sessionUser)
+        assertEquals(3, slots.values.size)
         slots.values.values.forEach { stored ->
-            assertFalse(stored, stored.contains(CREDENTIAL) || stored.contains(TOKEN))
+            assertFalse(stored, stored.contains(CREDENTIAL) || stored.contains(TOKEN) || stored.contains(USER))
         }
+    }
+
+    @Test
+    fun `a session the phone can't keep whole keeps no token without its user`() {
+        secrets.saveCredential(CREDENTIAL)
+        // The user's slot is written first: the token's write fails.
+        cipher.onSeal = { slot -> if (slot == "session_token") cipher.sealFailure = { ProviderException("The Keystore is busy") } }
+
+        assertThrows(GeneralSecurityException::class.java) { secrets.saveSession(TOKEN, USER) }
+
+        assertNull(secrets.sessionToken)
+        assertEquals(USER, secrets.sessionUser)
     }
 
     @Test
@@ -52,18 +65,19 @@ class DeviceSecretsTest {
     @Test
     fun `once the key is gone, every secret reads as none, and goes`() {
         secrets.saveCredential(CREDENTIAL)
-        secrets.saveSessionToken(TOKEN)
+        secrets.saveSession(TOKEN, USER)
         cipher.lostKey = true
 
         assertNull(secrets.credential)
         assertNull(secrets.sessionToken)
+        assertNull(secrets.sessionUser)
         assertEquals(emptyMap<String, String>(), slots.values)
     }
 
     @Test
     fun `a Keystore that fails for a moment keeps the secret, which opens at the next read`() {
         secrets.saveCredential(CREDENTIAL)
-        secrets.saveSessionToken(TOKEN)
+        secrets.saveSession(TOKEN, USER)
         val stored = slots.values.toMap()
 
         for (failure in PASSING_FAILURES) {
@@ -72,9 +86,11 @@ class DeviceSecretsTest {
 
             assertThrows("$failure", GeneralSecurityException::class.java) { secrets.credential }
             assertThrows("$failure", GeneralSecurityException::class.java) { secrets.sessionToken }
+            assertThrows("$failure", GeneralSecurityException::class.java) { secrets.sessionUser }
             assertEquals("$failure", stored, slots.values)
             assertEquals("$failure", CREDENTIAL, secrets.credential)
             assertEquals("$failure", TOKEN, secrets.sessionToken)
+            assertEquals("$failure", USER, secrets.sessionUser)
         }
     }
 
@@ -94,10 +110,11 @@ class DeviceSecretsTest {
     @Test
     fun `forgetting the session keeps the credential and the key, and forgetting all keeps neither`() {
         secrets.saveCredential(CREDENTIAL)
-        secrets.saveSessionToken(TOKEN)
+        secrets.saveSession(TOKEN, USER)
 
         secrets.forgetSession()
         assertNull(secrets.sessionToken)
+        assertNull(secrets.sessionUser)
         assertEquals(CREDENTIAL, secrets.credential)
         assertEquals(0, cipher.keyDeletions)
 
@@ -113,7 +130,7 @@ class DeviceSecretsTest {
             listOf(KeyStoreException("Failed to delete entry"), ProviderException("Keystore operation failed"), DAEMON_RESTARTING)
         for (failure in failures) {
             secrets.saveCredential(CREDENTIAL)
-            secrets.saveSessionToken(TOKEN)
+            secrets.saveSession(TOKEN, USER)
             cipher.deleteFailure = { failure }
 
             secrets.forgetAll()
@@ -128,7 +145,7 @@ class DeviceSecretsTest {
             cipher.sealFailure = { failure }
 
             assertThrows("$failure", GeneralSecurityException::class.java) { secrets.saveCredential(CREDENTIAL) }
-            assertThrows("$failure", GeneralSecurityException::class.java) { secrets.saveSessionToken(TOKEN) }
+            assertThrows("$failure", GeneralSecurityException::class.java) { secrets.saveSession(TOKEN, USER) }
             assertEquals("$failure", emptyMap<String, String>(), slots.values)
         }
     }
@@ -136,6 +153,9 @@ class DeviceSecretsTest {
     private companion object {
         const val CREDENTIAL = "device-credential-1"
         const val TOKEN = "session-token-1"
+
+        // A dash, which no Base64 holds: it never shows in what is stored by chance.
+        const val USER = "user-1"
 
         /** What Android's Keystore throws while its daemon restarts and the daemon's binder is null. */
         val DAEMON_RESTARTING =

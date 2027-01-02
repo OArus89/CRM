@@ -92,6 +92,6 @@ class ScanResultTest {
                 load = 3,
             )
 
-        fun signedIn(permissions: Set<String>) = AccountState.SignedIn(SignedInUser("Anna Petrova", permissions))
+        fun signedIn(permissions: Set<String>) = AccountState.SignedIn(SignedInUser("u1", "Anna Petrova", permissions))
     }
 }

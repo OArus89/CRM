@@ -1,6 +1,5 @@
 package ru.motoservice.crm.ui
 
-import android.content.ActivityNotFoundException
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,14 +12,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,6 +44,8 @@ import ru.motoservice.crm.scan.VEHICLE
 import ru.motoservice.crm.scan.formatName
 import ru.motoservice.crm.scan.noMatchText
 import ru.motoservice.crm.update.UpdateState
+import ru.motoservice.crm.uploads.UploadsButton
+import ru.motoservice.crm.uploads.UploadsScreen
 import ru.motoservice.crm.vehicles.VehicleCardScreen
 import ru.motoservice.crm.vehicles.dial
 
@@ -65,21 +64,7 @@ fun MotoServiceApp(viewModel: AppViewModel) {
         viewModel.session.readSecretsAgain(quietly = true)
         onPauseOrDispose { }
     }
-    // Android's confirmation for an update, opened once, whichever screen shows.
-    val confirmation = (update as? UpdateState.Confirming)?.confirmation
-    if (confirmation != null) {
-        val context = LocalContext.current
-        LaunchedEffect(confirmation) {
-            val shown =
-                try {
-                    context.startActivity(confirmation)
-                    true
-                } catch (ignored: ActivityNotFoundException) {
-                    false
-                }
-            viewModel.updates.onConfirmation(shown)
-        }
-    }
+    UpdateConfirmation(update, viewModel.updates::onConfirmation)
     Scaffold { innerPadding ->
         val modifier = Modifier.fillMaxSize().padding(innerPadding)
         when (val screen = state.screen) {
@@ -112,6 +97,7 @@ fun MotoServiceApp(viewModel: AppViewModel) {
                 )
             }
             Screen.About -> AboutScreen(viewModel::goHome, modifier)
+            Screen.Uploads -> UploadsScreen(viewModel.uploads, viewModel::goHome, modifier)
         }
     }
 }
@@ -125,7 +111,11 @@ private fun HomeScreen(
     modifier: Modifier,
 ) {
     Page(modifier) {
-        state.notice?.let { Text(noticeText(it), style = MaterialTheme.typography.titleMedium) }
+        state.notice?.let { notice ->
+            Text(noticeText(notice), style = MaterialTheme.typography.titleMedium)
+            // Shown while the person can see it: the account needn't say it again.
+            LaunchedEffect(notice) { viewModel.noticeShown(notice) }
+        }
         val server = state.server
         if (server == null) {
             Text(stringResource(R.string.home_not_paired), style = MaterialTheme.typography.headlineSmall)
@@ -148,6 +138,7 @@ private fun PairedServerPanel(
     session: SessionState,
     viewModel: AppViewModel,
 ) {
+    val uploads by viewModel.uploads.state.collectAsStateWithLifecycle()
     var confirmForget by rememberSaveable { mutableStateOf(false) }
     val status = state.status
     val check = state.updateCheck
@@ -165,7 +156,7 @@ private fun PairedServerPanel(
     // Below the server's minimum version the app blocks work until it is updated; signing out stays.
     when (val account = state.account) {
         is AccountState.SignedOut -> if (!check.required) SignInForm(session, viewModel.session::signIn)
-        is AccountState.SignedIn ->
+        is AccountState.SignedIn -> {
             SignedInPanel(
                 account,
                 session,
@@ -173,6 +164,15 @@ private fun PairedServerPanel(
                 { viewModel.open(Screen.CodeScanner) },
                 viewModel.session::signOut,
             )
+            UploadsButton(uploads.mine.size) { viewModel.open(Screen.Uploads) }
+            SignOutDialog(
+                session.confirm,
+                viewModel.session::keepAndSignOut,
+                viewModel.session::deleteAndSignOut,
+                viewModel.session::confirmDelete,
+                viewModel.session::cancelSignOut,
+            )
+        }
         // Retrying, or coming back to the app, reads the secrets again. Disconnecting, below, deletes
         // the key with them, for a failure that doesn't pass.
         AccountState.SecretsUnavailable -> SecretsUnavailablePanel(session, viewModel.session::readSecretsAgain)
@@ -181,17 +181,13 @@ private fun PairedServerPanel(
     }
     WideButton(R.string.home_forget, { confirmForget = true }, primary = false)
     if (confirmForget) {
-        AlertDialog(
-            onDismissRequest = { confirmForget = false },
-            title = { Text(stringResource(R.string.forget_title)) },
-            text = { Text(stringResource(R.string.forget_text)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmForget = false
-                    viewModel.forgetServer()
-                }) { Text(stringResource(R.string.forget_confirm)) }
+        ForgetDialog(
+            uploads,
+            onForget = {
+                confirmForget = false
+                viewModel.forgetServer()
             },
-            dismissButton = { TextButton(onClick = { confirmForget = false }) { Text(stringResource(R.string.cancel)) } },
+            onCancel = { confirmForget = false },
         )
     }
 }
@@ -320,11 +316,20 @@ internal fun WideButton(
     onClick: () -> Unit,
     primary: Boolean = true,
     enabled: Boolean = true,
+) = WideButton(stringResource(text), onClick, primary, enabled)
+
+/** A full-width button, tall enough for gloved hands, with [text] as formatted. */
+@Composable
+internal fun WideButton(
+    text: String,
+    onClick: () -> Unit,
+    primary: Boolean = true,
+    enabled: Boolean = true,
 ) {
     val modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
     if (primary) {
-        Button(onClick = onClick, modifier = modifier, enabled = enabled) { Text(stringResource(text)) }
+        Button(onClick = onClick, modifier = modifier, enabled = enabled) { Text(text) }
     } else {
-        OutlinedButton(onClick = onClick, modifier = modifier, enabled = enabled) { Text(stringResource(text)) }
+        OutlinedButton(onClick = onClick, modifier = modifier, enabled = enabled) { Text(text) }
     }
 }
