@@ -771,9 +771,9 @@ export interface components {
         CreateServiceRequestInput: {
             /** @description The name, on one line. Two active services in one category never have the same name, whatever its case and spacing: SERVICE_NAME_TAKEN */
             name: string;
-            /** @description Free text on one line, such as a kind of work. When another service, active or archived, has the same category in another case or spacing, the category keeps that service's spelling. An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            /** @description Free text on one line, such as a kind of work. When another service, active or archived, has the same category in another case or spacing, the category keeps that service's spelling. A blank string or null clears it. In an edit, leave it out to keep it as it is. */
             category?: string | null;
-            /** @description An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            /** @description A blank string or null clears it. In an edit, leave it out to keep it as it is. */
             description?: string | null;
             /** @description The base price, in minor units of the workshop's currency (kopecks for RUB): a whole number from 0 to 9999999999. A work order line copies it and may change it. 0 means the price is agreed for each order, on its line */
             price: number;
@@ -788,9 +788,9 @@ export interface components {
             version: number;
             /** @description The name, on one line. Two active services in one category never have the same name, whatever its case and spacing: SERVICE_NAME_TAKEN */
             name?: string;
-            /** @description Free text on one line, such as a kind of work. When another service, active or archived, has the same category in another case or spacing, the category keeps that service's spelling. An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            /** @description Free text on one line, such as a kind of work. When another service, active or archived, has the same category in another case or spacing, the category keeps that service's spelling. A blank string or null clears it. In an edit, leave it out to keep it as it is. */
             category?: string | null;
-            /** @description An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            /** @description A blank string or null clears it. In an edit, leave it out to keep it as it is. */
             description?: string | null;
             /** @description The base price, in minor units of the workshop's currency (kopecks for RUB): a whole number from 0 to 9999999999. A work order line copies it and may change it. 0 means the price is agreed for each order, on its line */
             price?: number;

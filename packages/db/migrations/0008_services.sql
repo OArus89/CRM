@@ -14,7 +14,8 @@ CREATE TABLE `services` (
 	`updated_at` integer NOT NULL,
 	FOREIGN KEY (`workshop_id`) REFERENCES `workshops`(`id`) ON UPDATE no action ON DELETE no action,
 	CONSTRAINT "services_name" CHECK(name <> ''),
-	CONSTRAINT "services_price" CHECK(price >= 0)
+	CONSTRAINT "services_price" CHECK(price >= 0),
+	CONSTRAINT "services_category" CHECK((category IS NULL) = (category_key = ''))
 ) STRICT;
 --> statement-breakpoint
 CREATE INDEX `services_name_key` ON `services` (`workshop_id`,`name_key`,`id`);--> statement-breakpoint

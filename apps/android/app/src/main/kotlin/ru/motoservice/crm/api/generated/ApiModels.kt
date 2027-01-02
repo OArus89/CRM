@@ -238,12 +238,12 @@ data class CreateServiceRequestInput(
     val name: String,
     /**
      * Free text on one line, such as a kind of work. When another service, active or archived, has
-     * the same category in another case or spacing, the category keeps that service's spelling. An
-     * empty string or null clears it. In an edit, leave it out to keep it as it is.
+     * the same category in another case or spacing, the category keeps that service's spelling. A
+     * blank string or null clears it. In an edit, leave it out to keep it as it is.
      */
     val category: String? = null,
     /**
-     * An empty string or null clears it. In an edit, leave it out to keep it as it is.
+     * A blank string or null clears it. In an edit, leave it out to keep it as it is.
      */
     val description: String? = null,
     /**
@@ -939,12 +939,12 @@ data class UpdateServiceRequestInput(
     val name: String? = null,
     /**
      * Free text on one line, such as a kind of work. When another service, active or archived, has
-     * the same category in another case or spacing, the category keeps that service's spelling. An
-     * empty string or null clears it. In an edit, leave it out to keep it as it is.
+     * the same category in another case or spacing, the category keeps that service's spelling. A
+     * blank string or null clears it. In an edit, leave it out to keep it as it is.
      */
     val category: String? = null,
     /**
-     * An empty string or null clears it. In an edit, leave it out to keep it as it is.
+     * A blank string or null clears it. In an edit, leave it out to keep it as it is.
      */
     val description: String? = null,
     /**

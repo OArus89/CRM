@@ -174,10 +174,12 @@ describe('services', () => {
       count += 1;
       const id = `s${count}`;
       db.prepare(
-        "INSERT INTO services (id, workshop_id, name, name_key, category_key, price, unit, archived_at, created_at, updated_at) VALUES (?, ?, 'Oil change', 'oil change', ?, 150000, 'service', ?, 0, 0)",
+        "INSERT INTO services (id, workshop_id, name, name_key, category, category_key, price, unit, archived_at, created_at, updated_at) VALUES (?, ?, 'Oil change', 'oil change', ?, ?, 150000, 'service', ?, 0, 0)",
       ).run(
         id,
         service.workshop ?? workshopId,
+        // The key spelled as it is: a category comes with its key.
+        service.categoryKey ?? null,
         service.categoryKey ?? '',
         service.archivedAt ?? null,
       );
@@ -216,6 +218,26 @@ describe('services', () => {
       "INSERT INTO services (id, workshop_id, name, name_key, price, unit, created_at, updated_at) VALUES ('s1', ?, 'Diagnostics', 'diagnostics', 0, 'service', 0, 0)",
     ).run(workshopId);
 
+    expect(db.prepare('SELECT category, category_key FROM services').get()).toEqual({
+      category: null,
+      category_key: '',
+    });
+  });
+
+  it("tie a category to its key: none to '', and never a category of ''", () => {
+    const { db, addService } = withServices();
+    addService({ categoryKey: 'maintenance' });
+
+    for (const change of [
+      'category = NULL',
+      "category_key = ''",
+      "category = '', category_key = ''",
+    ]) {
+      expect(() => db.prepare(`UPDATE services SET ${change}`).run()).toThrow(
+        /CHECK constraint failed: services_category/,
+      );
+    }
+    db.prepare("UPDATE services SET category = NULL, category_key = ''").run();
     expect(db.prepare('SELECT category, category_key FROM services').get()).toEqual({
       category: null,
       category_key: '',
