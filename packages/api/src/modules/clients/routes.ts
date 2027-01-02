@@ -43,6 +43,11 @@ function possibleDuplicate(): ApiError {
   );
 }
 
+/** A field that the schema let through, but that the use case can't keep as it came. */
+function invalid(message: string): ApiError {
+  return new ApiError('VALIDATION_FAILED', 400, message);
+}
+
 /** The client an archive or a restore answers with, or why it can't. */
 function archivingAnswer(result: Archiving) {
   switch (result.kind) {
@@ -117,6 +122,7 @@ export const clientsRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, cloc
         clock(),
       );
       if (result.kind === 'possible-duplicate') throw possibleDuplicate();
+      if (result.kind === 'invalid') throw invalid(result.message);
       void reply.code(201);
       return result.client;
     },
@@ -179,6 +185,8 @@ export const clientsRoutes: FastifyPluginAsyncZod<ApiContext> = (app, { db, cloc
           throw conflict();
         case 'possible-duplicate':
           throw possibleDuplicate();
+        case 'invalid':
+          throw invalid(result.message);
       }
     },
   });

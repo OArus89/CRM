@@ -18,6 +18,7 @@ import {
   TEST_NOW,
   type TestApi,
 } from '../../testing.ts';
+import { encodeCursor } from '../../platform/paging.ts';
 
 // Cyrillic text, escaped: code holds no Cyrillic (CLAUDE.md, Language rules).
 /** "Pyotr Ivanov", with the capital and small io. */
@@ -33,6 +34,11 @@ const PYOTR_IVANOV_SPACED = '\u043f\u0451\u0442\u0440  \u0438\u0432\u0430\u043d\
 
 const PHONE = '+7 926 123-45-67';
 const SAME_PHONE = '8 (926) 123-45-67';
+
+/** A zero-width space, as a name copied from a web page may hold. */
+const ZERO_WIDTH_SPACE = '\u200b';
+/** A soft hyphen, which shows as nothing too. */
+const SOFT_HYPHEN = '\u00ad';
 
 let api: TestApi;
 /** A receptionist, who holds every permission on clients. */
@@ -366,6 +372,46 @@ describe('creating a client', () => {
     expect(clientCount()).toBe(1);
   });
 
+  it('keeps the name, phone and email on one line, without what shows as nothing', async () => {
+    const client = await created({
+      type: 'individual',
+      name: `An${ZERO_WIDTH_SPACE}na\tSmirnova`,
+      phone: `+7 926${ZERO_WIDTH_SPACE} 123-45-67`,
+      email: `anna${SOFT_HYPHEN}@example.com`,
+    });
+
+    expect(client).toMatchObject({
+      name: 'Anna Smirnova',
+      phone: PHONE,
+      email: 'anna@example.com',
+    });
+    expect(await found({ query: 'anna smirnova' })).toEqual([client.id]);
+    expect((await matches({ name: 'Anna Smirnova' })).map((match) => match.id)).toEqual([
+      client.id,
+    ]);
+    const edited = await edit(client.id, { version: 1, name: `Anna${SOFT_HYPHEN} Petrova` });
+    expect(edited.json()).toMatchObject({ name: 'Anna Petrova', version: 2 });
+    expect(await found({ query: 'anna petrova' })).toEqual([client.id]);
+  });
+
+  it('refuses a name that shows nothing, or an email that a control character breaks', async () => {
+    const blank = await create({ type: 'individual', name: `${ZERO_WIDTH_SPACE}${SOFT_HYPHEN}` });
+    const broken = await create({
+      type: 'individual',
+      name: 'Anna Smirnova',
+      email: 'anna\u0001x@example.com',
+    });
+    const anna = addClient(api.db, api.workshopId, { name: 'Anna Smirnova' });
+    const blanked = await edit(anna, { version: 1, name: ZERO_WIDTH_SPACE });
+
+    for (const response of [blank, broken, blanked]) {
+      expect(response.statusCode).toBe(400);
+      expect(code(response)).toBe('VALIDATION_FAILED');
+    }
+    expect(clientCount()).toBe(1);
+    expect((await card(anna)).json()).toMatchObject({ name: 'Anna Smirnova', version: 1 });
+  });
+
   it('never counts two clients without a phone as duplicates', async () => {
     addClient(api.db, api.workshopId, { name: 'Anna Smirnova' });
     const unsure = addClient(api.db, api.workshopId, {
@@ -514,12 +560,27 @@ describe('the list', () => {
     }
     const first = await list({ limit: '1', query: 'client' });
     const cursor = cursorOf(first);
+    // It is bound to the list's name as well as to the search, so no other list's cursor fits.
+    expect(
+      encodeCursor(
+        { key: 'client 0', id: first.items[0]?.id ?? '' },
+        { list: 'clients', query: 'client', archived: false },
+      ),
+    ).toBe(cursor);
 
     const others: Record<string, string>[] = [
       { cursor },
       { cursor, query: 'client 1' },
       { cursor, query: 'client', archived: 'true' },
       { cursor: 'not a cursor', query: 'client' },
+      // Another list's cursor, made for the same search.
+      {
+        cursor: encodeCursor(
+          { key: 'client 0', id: first.items[0]?.id ?? '' },
+          { list: 'vehicles', query: 'client', archived: false },
+        ),
+        query: 'client',
+      },
     ];
     for (const query of others) {
       const response = await api.app.inject({

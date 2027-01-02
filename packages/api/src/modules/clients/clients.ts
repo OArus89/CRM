@@ -17,7 +17,7 @@ import {
   updateVersioned,
   type Sqlite,
 } from '@motoservice/db';
-import { nameKey, phoneKey, phoneQueryKeys, searchWords } from '@motoservice/domain';
+import { nameKey, phoneKey, phoneQueryKeys, searchWords, singleLine } from '@motoservice/domain';
 import { and, eq, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { Caller } from '../../platform/auth/caller.ts';
 import { decodeCursor, pageLimit, pageOf } from '../../platform/paging.ts';
@@ -90,11 +90,36 @@ function fieldsOfRow(row: ClientRow): ClientFields {
 }
 
 /**
- * An optional text as the client keeps it: null for none, and for one that holds only whitespace.
- * The schemas have trimmed the texts they trim (packages/contracts).
+ * A text of several lines, the other contacts, the address or the notes, as the client keeps it:
+ * as sent, but null for none, and for one that holds only whitespace.
  */
 function textOrNull(text: string | null | undefined): string | null {
   return text === undefined || text === null || text.trim() === '' ? null : text;
+}
+
+/**
+ * A one-line text, the name, phone or email, as the client keeps it: as singleLine leaves it
+ * (packages/domain), without what shows as nothing; null for none, and for blank.
+ */
+function lineOrNull(text: string | null | undefined): string | null {
+  const line = text === undefined || text === null ? '' : singleLine(text);
+  return line === '' ? null : line;
+}
+
+/** Text, one @, text, as the schema checks an email (packages/contracts). */
+const EMAIL = /^[^\s@]+@[^\s@]+$/;
+
+/**
+ * Why a NAME or EMAIL sent can't be kept, once singleLine has taken out what shows as nothing and
+ * made control characters spaces, which the schema did not: a name left blank, or an email left
+ * with a space in it. Undefined when both can, or weren't sent.
+ */
+function refusalOf(name: string | undefined, email: string | null | undefined): string | undefined {
+  if (name === '') return 'The name shows no character';
+  if (typeof email === 'string' && !EMAIL.test(email)) {
+    return 'The email is not text, one @, text';
+  }
+  return undefined;
 }
 
 function keysOf(fields: ClientFields): {
@@ -192,8 +217,12 @@ export function listClients(db: Sqlite, workshopId: string, query: ClientListQue
   const phones = phoneQueryKeys(query.query ?? '');
   const archived = query.archived === 'true';
   // The search as the words make it, so that a cursor fits the same search typed in another case
-  // or spacing, and a blank query is none.
-  const filters = { query: words.length === 0 ? undefined : words.join(' '), archived };
+  // or spacing, and a blank query is none; and the list, so that no other list's cursor fits.
+  const filters = {
+    list: 'clients',
+    query: words.length === 0 ? undefined : words.join(' '),
+    archived,
+  };
   const after = decodeCursor(query.cursor, filters);
   const limit = pageLimit(query.limit);
   // instr, not LIKE: the words need no escaping of % and _.
@@ -278,12 +307,15 @@ class PossibleDuplicate extends Error {
 }
 
 export type Creation =
-  { readonly kind: 'created'; readonly client: Client } | { readonly kind: 'possible-duplicate' };
+  | { readonly kind: 'created'; readonly client: Client }
+  | { readonly kind: 'possible-duplicate' }
+  | { readonly kind: 'invalid'; readonly message: string };
 
 /**
  * Creates a client for CALLER (CLI-001), once per Idempotency-Key KEY: a retry gets the client as
  * it is now. Unless REQUEST confirms it, a possible duplicate (CLI-005) saves nothing, and stores
- * nothing for KEY either, so that the confirmed request may use it.
+ * nothing for KEY either, so that the confirmed request may use it. The name, phone and email are
+ * kept as one line each, without what shows as nothing.
  */
 export function createClient(
   db: Sqlite,
@@ -296,13 +328,15 @@ export function createClient(
   const { confirmDuplicate, ...sent } = request;
   const fields: ClientFields = {
     type: sent.type,
-    name: sent.name,
-    phone: textOrNull(sent.phone),
+    name: singleLine(sent.name),
+    phone: lineOrNull(sent.phone),
     contacts: textOrNull(sent.contacts),
-    email: textOrNull(sent.email),
+    email: lineOrNull(sent.email),
     address: textOrNull(sent.address),
     notes: textOrNull(sent.notes),
   };
+  const refusal = refusalOf(fields.name, fields.email);
+  if (refusal !== undefined) return { kind: 'invalid', message: refusal };
   const keys = keysOf(fields);
   try {
     const created = postOnce(
@@ -353,13 +387,15 @@ export type Update =
   | { readonly kind: 'not-found' }
   | { readonly kind: 'archived' }
   | { readonly kind: 'conflict' }
-  | { readonly kind: 'possible-duplicate' };
+  | { readonly kind: 'possible-duplicate' }
+  | { readonly kind: 'invalid'; readonly message: string };
 
 /**
  * Changes the fields REQUEST sends of the client CLIENT_ID, as of the version it read (CLI-001).
  * An archived client is restored first. A name or phone changed so that it matches another client
  * is a possible duplicate (CLI-005) unless REQUEST confirms it; a name or phone left as it was,
- * however it is written, is not checked again. An edit that changes nothing keeps the version.
+ * however it is written, is not checked again. An edit that changes nothing keeps the version. The
+ * name, phone and email are kept as on a create.
  */
 export function updateClient(
   db: Sqlite,
@@ -369,6 +405,11 @@ export function updateClient(
   now: number,
 ): Update {
   const { workshopId } = caller;
+  const name = request.name === undefined ? undefined : singleLine(request.name);
+  const phone = request.phone === undefined ? undefined : lineOrNull(request.phone);
+  const email = request.email === undefined ? undefined : lineOrNull(request.email);
+  const refusal = refusalOf(name, email);
+  if (refusal !== undefined) return { kind: 'invalid', message: refusal };
   return transaction(db, (): Update => {
     const row = rowOf(db, workshopId, clientId);
     if (row === undefined) return { kind: 'not-found' };
@@ -379,10 +420,10 @@ export function updateClient(
       sent === undefined ? current : textOrNull(sent);
     const after: ClientFields = {
       type: request.type ?? before.type,
-      name: request.name ?? before.name,
-      phone: kept(request.phone, before.phone),
+      name: name ?? before.name,
+      phone: phone === undefined ? before.phone : phone,
       contacts: kept(request.contacts, before.contacts),
-      email: kept(request.email, before.email),
+      email: email === undefined ? before.email : email,
       address: kept(request.address, before.address),
       notes: kept(request.notes, before.notes),
     };
