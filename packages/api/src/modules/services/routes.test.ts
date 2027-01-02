@@ -496,7 +496,8 @@ describe('categories (criterion 4)', () => {
   it('are those of the active services, each once, with its spelling, in key order', async () => {
     addService(api.db, api.workshopId, { name: OIL_CHANGE, category: MAINTENANCE });
     addService(api.db, api.workshopId, { name: 'Brake check', category: MAINTENANCE });
-    addService(api.db, api.workshopId, { name: CHAIN_REPLACEMENT, category: ENGINE });
+    // In lower case, so that key order and the order of the spellings differ.
+    addService(api.db, api.workshopId, { name: CHAIN_REPLACEMENT, category: ENGINE_TYPED });
     addService(api.db, api.workshopId, { name: 'Diagnostics' });
     addService(api.db, api.workshopId, {
       name: 'Exhaust',
@@ -504,7 +505,7 @@ describe('categories (criterion 4)', () => {
       archivedAt: TEST_NOW,
     });
 
-    expect(await categories()).toEqual([ENGINE, MAINTENANCE]);
+    expect(await categories()).toEqual([ENGINE_TYPED, MAINTENANCE]);
   });
 
   it('give a new service the spelling of the category it joins, of an archived service too', async () => {
@@ -773,6 +774,12 @@ describe('editing a service', () => {
     });
     expect(await found({ query: SEARCH_OIL })).toEqual([]);
     expect(await found({ query: CHANGE })).toEqual([oil]);
+
+    // A price of 0 is a price, not a field left out.
+    const free = await edit(oil, { version: 3, price: 0 });
+
+    expect(free.json()).toMatchObject({ price: 0, version: 4 });
+    expect(serviceAudit().at(-1)?.changes).toEqual({ price: [180_000, 0] });
   });
 
   it('changes nothing for an edit that sends each field as the service stores it (criterion 8)', async () => {
@@ -968,11 +975,16 @@ describe('archiving and restoring (criterion 9)', () => {
 
 describe('paging (criterion 12)', () => {
   it('reads 120 services 50 at a time, each once, in name order', async () => {
-    // Forty names, each in three categories, so that pages part between services of one name.
-    for (const category of ['Scooters', 'Motorcycles', 'ATVs']) {
+    // Forty names, each in three categories, so that pages part between services of one name;
+    // in both cases, so that the order of the names themselves differs from the order of their keys.
+    for (const [category, word] of [
+      ['Scooters', 'service'],
+      ['Motorcycles', 'Service'],
+      ['ATVs', 'SERVICE'],
+    ] as const) {
       for (let index = 39; index >= 0; index -= 1) {
         addService(api.db, api.workshopId, {
-          name: `Service ${String(index).padStart(2, '0')}`,
+          name: `${word} ${String(index).padStart(2, '0')}`,
           category,
         });
       }
