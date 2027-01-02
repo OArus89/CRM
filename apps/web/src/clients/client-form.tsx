@@ -1,13 +1,14 @@
+import type { Client, ClientDuplicatesRequest } from '@motoservice/contracts';
 import {
   CLIENT_EMAIL_MAX_LENGTH,
   CLIENT_NAME_MAX_LENGTH,
   CLIENT_PHONE_MAX_LENGTH,
   CLIENT_TEXT_MAX_LENGTH,
   CLIENT_TYPES,
-  type Client,
-  type ClientDuplicatesRequest,
-} from '@motoservice/contracts';
-import { nameKey, phoneKey } from '@motoservice/domain';
+  nameKey,
+  phoneKey,
+  type ClientType,
+} from '@motoservice/domain';
 import { ru } from '@motoservice/i18n';
 import { Alert, Button, Field, Input, Radio, Textarea } from '@motoservice/ui';
 import { useMutation } from '@tanstack/react-query';
@@ -16,8 +17,6 @@ import { isRefusal, ServerUnreachableError } from '../api/client.ts';
 import { createClient, findClientDuplicates, updateClient } from '../api/clients.ts';
 import { useSignedIn } from '../auth/signed-in.ts';
 import { DuplicatesDialog, type FoundDuplicates } from './duplicates-dialog.tsx';
-
-type ClientType = (typeof CLIENT_TYPES)[number];
 
 /** What the form's fields hold, as typed. */
 interface Values {

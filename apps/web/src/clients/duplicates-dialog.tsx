@@ -12,8 +12,8 @@ export interface FoundDuplicates {
 }
 
 /**
- * «Похоже, такой клиент уже есть»: the matches, each of which the user may open, and saving
- * anyway, since a family may share a phone.
+ * The possible duplicates of the client being saved: the matches, each of which the user may
+ * open, and saving anyway, since a family may share a phone.
  */
 export function DuplicatesDialog({
   found,

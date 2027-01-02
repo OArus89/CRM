@@ -29,8 +29,8 @@ export function clientsSearch(search: Record<string, unknown>): ClientsSearch {
 }
 
 /**
- * «Клиенты» (docs/modules/clients.md, Web): the list, with its search by name or phone, the
- * archive switch and «Новый клиент». The server allows the list only with clients.read.
+ * The clients section (docs/modules/clients.md, Web): the list, with its search by name or phone,
+ * the archive switch and the new-client button. The server allows the list only with clients.read.
  */
 export function ClientsPage() {
   const { session } = useSignedIn();

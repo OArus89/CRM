@@ -26,7 +26,7 @@ function FormPage({
   );
 }
 
-/** «Новый клиент»: the form, then the new client's card once the server has saved it. */
+/** A new client: the form, then the new client's card once the server has saved it. */
 export function NewClientPage() {
   const { session } = useSignedIn();
   const navigate = useNavigate();
