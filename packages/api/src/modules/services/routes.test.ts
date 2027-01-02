@@ -275,11 +275,13 @@ describe('creating a service (criterion 1)', () => {
       description: 'Drain the oil.\nFit a new filter.',
       unit: 'hour',
     });
-    const blank = await created({
+    // Only characters that show as nothing, and only spaces.
+    const invisible = await created({
       name: 'Diagnostics',
-      category: `${ZERO_WIDTH_SPACE} `,
-      description: `  ${SOFT_HYPHEN}\n`,
+      category: `${ZERO_WIDTH_SPACE}${SOFT_HYPHEN}`,
+      description: `${SOFT_HYPHEN}\n`,
     });
+    const spaces = await created({ name: 'Inspection', category: '   ', description: ' \t ' });
 
     // Spacing inside stays as typed: only the keys fold it.
     expect(chain).toMatchObject({
@@ -288,7 +290,9 @@ describe('creating a service (criterion 1)', () => {
       description: 'Drain the oil.\nFit a new filter.',
       unit: 'hour',
     });
-    expect(blank).toMatchObject({ category: null, description: null });
+    for (const blank of [invisible, spaces]) {
+      expect(blank).toMatchObject({ category: null, description: null });
+    }
     expect(ormOf(api.db).select().from(schema.services).all()).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -296,10 +300,12 @@ describe('creating a service (criterion 1)', () => {
           nameKey: 'chain replacement',
           categoryKey: 'engine work',
         }),
-        expect.objectContaining({ id: blank.id, nameKey: 'diagnostics', categoryKey: '' }),
+        expect.objectContaining({ id: invisible.id, category: null, categoryKey: '' }),
+        expect.objectContaining({ id: spaces.id, category: null, categoryKey: '' }),
       ]),
     );
     expect(await found({ query: 'chain replacement' })).toEqual([chain.id]);
+    expect(await categories()).toEqual(['Engine work']);
   });
 
   it('refuses a name that shows nothing, and keeps nothing for its key', async () => {
@@ -838,6 +844,28 @@ describe('editing a service', () => {
     expect(code(late)).toBe('CONFLICT');
     expect(await card(oil)).toMatchObject({ price: 160_000, version: 4 });
     expect(serviceAudit()).toHaveLength(1);
+  });
+
+  it('clears the category and the description with null, a blank string, or one that shows nothing', async () => {
+    for (const blank of [null, '', '   ', `${ZERO_WIDTH_SPACE}${SOFT_HYPHEN}`]) {
+      const serviceId = addService(api.db, api.workshopId, {
+        category: MAINTENANCE,
+        description: 'Engine oil and filter',
+      });
+
+      const response = await edit(serviceId, { version: 1, category: blank, description: blank });
+
+      expect(response.statusCode, JSON.stringify(blank)).toBe(200);
+      expect(response.json()).toMatchObject({ category: null, description: null, version: 2 });
+      expect(
+        ormOf(api.db).select().from(schema.services).where(eq(schema.services.id, serviceId)).get(),
+      ).toMatchObject({ category: null, categoryKey: '', description: null });
+      expect(serviceAudit().at(-1)?.changes).toEqual({
+        category: [MAINTENANCE, null],
+        description: ['Engine oil and filter', null],
+      });
+    }
+    expect(await categories()).toEqual([]);
   });
 
   it('refuses an archived service whatever the version, and an unknown one (criterion 9)', async () => {
