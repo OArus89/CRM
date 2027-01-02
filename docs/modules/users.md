@@ -2,9 +2,9 @@
 
 The feature spec for spec §9.1 ([spec/modules/auth.md](../spec/modules/auth.md)) in release R1, with the users and permission sets of spec §2. Agent-workflow §3 says what a feature spec covers; the owner may revise any choice here, and the PR that changes one updates this file.
 
-Where the choice is the owner's, the rule here is the recommended default, marked "(decision N)". [Decisions for the owner](#decisions-for-the-owner) lists them with their options.
+Where the choice was the owner's, the rule here is the owner's decision, marked "(decision N)": on 2027-01-02 the owner took every recommended default. [Decisions for the owner](#decisions-for-the-owner) lists them with their options.
 
-[Work orders](work-orders.md) (draft PR #132) assign a responsible person and performers, and show mechanics their own orders. But a server holds only the owner its setup made, so nobody can create a mechanic. This module lets the owner add staff, give them permission sets, reset their passwords and deactivate them. The build order puts it in R0 (agent-workflow §7, Phase 1), and spec §16 in R1.
+[Work orders](work-orders.md) assign a responsible person and performers, and show mechanics their own orders. But a server holds only the owner its setup made, so nobody can create a mechanic. This module lets the owner add staff, give them permission sets, reset their passwords and deactivate them. The build order puts it in R0 (agent-workflow §7, Phase 1), and spec §16 in R1.
 
 ## Scope
 
@@ -304,7 +304,7 @@ With decision 1:
   - Reused: `WRONG_PASSWORD` (403), `RATE_LIMITED` (429), `CONFLICT`, `NOT_FOUND`, `VALIDATION_FAILED`, `IDEMPOTENCY_KEY_REUSED` and `PASSWORD_CHANGE_REQUIRED`.
 - **Additive only:** sign-in, sign-out, the session and the setup keep their shapes, and the setup keeps answering `CONFLICT` for a login taken.
   - `Session.passwordChangeRequired` and the message of `PASSWORD_CHANGE_REQUIRED` describe staff with a temporary password too, and name `POST /auth/change-password`. oasdiff accepts a new description.
-  - The routes of decision 1 join the contract only once the owner decides, since a route in `/api/v1` can never leave it. So does `callerPassword`: with decision 4 (a), it stays out.
+  - The routes of decision 1 join the contract with issue 5, together with their server, since a route in `/api/v1` can never leave it. `callerPassword` (decision 4) joins it with issue 1.
 - **No user enumeration:**
   - Sign-in answers an unknown login, a deactivated user and a wrong password alike (R0).
   - Changing a password concerns only the caller's own account.
@@ -552,39 +552,39 @@ The owner's codes, `devices.manage`, `backups.manage`, `backups.restore` and `us
 
 ## Decisions for the owner
 
-Each changes data or a flow. The rules above follow the recommended default until the owner decides.
+Each changes data or a flow. The owner took every recommended default on 2027-01-02, and the rules above follow them.
 
 1. **Permission sets the workshop makes.**
    - **Options:**
      - (a) in R1, as this module's last issues, after the ones work orders need: named sets of chosen codes, given alongside the presets, never with the owner's codes (decision 6);
      - (b) after R1;
      - (c) never: presets only.
-   - **Recommended:** (a). [Vehicles](vehicles.md) keeps `readings.lower` for the owner, and tells a workshop that finds this too strict to give the receptionist a set with it. [Services](services.md) leaves price changes to the owner, and [work orders](work-orders.md) keep `work_orders.prices` and `work_orders.read_all` from mechanics, whom a senior mechanic may outgrow. Without sets of its own, a workshop can grant any of these only through the owner preset, which gives everything, staff and restores included.
+   - **Decided, as recommended:** (a). [Vehicles](vehicles.md) keeps `readings.lower` for the owner, and tells a workshop that finds this too strict to give the receptionist a set with it. [Services](services.md) leaves price changes to the owner, and [work orders](work-orders.md) keep `work_orders.prices` and `work_orders.read_all` from mechanics, whom a senior mechanic may outgrow. Without sets of its own, a workshop can grant any of these only through the owner preset, which gives everything, staff and restores included.
    - **What it costs:** the tables exist, so no migration; a Russian name for every code, which each later module adds with its codes; and one page.
 2. **The lost password of the only owner.**
    - **Options:**
      - (a) a command on the server, run with sudo, that gives a login a new temporary password and ends its sessions, with no author in the audit log;
      - (b) nothing more: the staff page urges a second owner, and otherwise someone edits the database by hand.
-   - **Recommended:** (a), as its own issue in R1 (server and packaging). With no email, it is the only way back for a workshop with one owner, and architecture §10 already names it. Whoever has root on the server box can read and change the database anyway (architecture §10, threat model), so the command gives nobody a new power.
+   - **Decided, as recommended:** (a), as its own issue in R1 (server and packaging). With no email, it is the only way back for a workshop with one owner, and architecture §10 already names it. Whoever has root on the server box can read and change the database anyway (architecture §10, threat model), so the command gives nobody a new power.
 3. **PIN, fingerprint and switching users on a shared phone.** Agent-workflow §7 lists them in the app shell.
    - **Options:** (a) a feature spec of their own for the app shell, later in R1; (b) in this module.
-   - **Recommended:** (a). A shared phone works today: sign out, sign in, and the cache goes with the session. A PIN needs its own design: where it is kept and checked, how many tries it gets, what it unlocks, and when the app locks. And it blocks nothing in work orders.
+   - **Decided, as recommended:** (a). A shared phone works today: sign out, sign in, and the cache goes with the session. A PIN needs its own design: where it is kept and checked, how many tries it gets, what it unlocks, and when the app locks. And it blocks nothing in work orders.
 4. **Confirming changes to owners with one's own password.**
    - **Options:** (a) no confirmation: the audit log records who did it; (b) the caller's password for a change to who the active owners are, or to an owner's password or login, as for a restore.
-   - **Recommended:** (b). Otherwise someone at an owner's unattended PC can give themselves the owner preset, then deactivate the owner. It costs a field in the rare forms that touch owners.
+   - **Decided, as recommended:** (b). Otherwise someone at an owner's unattended PC can give themselves the owner preset, then deactivate the owner. It costs a field in the rare forms that touch owners.
 5. **A restore that would leave no owner able to sign in.**
    - **Options:** (a) refuse it with 409 `RESTORE_LEAVES_NO_OWNER`, so that the owner chooses a newer backup; (b) bring the backup's owners back, active and with the owner preset.
-   - **Recommended:** (a). Under (b), an owner who was let go and deactivated by an owner added since comes back as the only active owner, with the password they know, while the owner who restored can't sign in. Only a change made after the request can still leave no owner; the backup's owners then stay active, and the notice says so.
+   - **Decided, as recommended:** (a). Under (b), an owner who was let go and deactivated by an owner added since comes back as the only active owner, with the password they know, while the owner who restored can't sign in. Only a change made after the request can still leave no owner; the backup's owners then stay active, and the notice says so.
 6. **The owner's codes in sets the workshop makes.**
    - **Options:** (a) never: `users.manage`, `devices.manage`, `backups.manage` and `backups.restore` stay with the owner preset, and a set holding one answers 400 `VALIDATION_FAILED`; (b) any but `users.manage`, where giving a user a set that holds one, or editing a set to hold one, needs decision 4's confirmation.
-   - **Recommended:** (a). A backup holds every client's personal data and every staff password hash, a paired phone is a way in, and a restore wipes what was written since: each is worth as much as the owner preset, which decision 4 guards.
+   - **Decided, as recommended:** (a). A backup holds every client's personal data and every staff password hash, a paired phone is a way in, and a restore wipes what was written since: each is worth as much as the owner preset, which decision 4 guards.
 7. **Former staff's personal data.**
    - **Options:** (a) not erased in R1: a former employee's name stays in the history, as a client's does; (b) erased on request.
-   - **Recommended:** (a). Spec §12 leaves retention and deletion to a legal review before launch, and [clients](clients.md) leaves erasing a client's data open for the same reason. If that review asks for it, erasing would come after R1, together with the clients', as one feature: the name and login of a deactivated user blanked, and the row kept, so that the history keeps its author.
+   - **Decided, as recommended:** (a). Spec §12 leaves retention and deletion to a legal review before launch, and [clients](clients.md) leaves erasing a client's data open for the same reason. If that review asks for it, erasing would come after R1, together with the clients', as one feature: the name and login of a deactivated user blanked, and the row kept, so that the history keeps its author.
 
 ## Issues
 
-1. **Contracts: users.** The zod schemas, the route stubs with their permission codes, answering 501, and the new error codes. The `Idempotency-Key` of changing a password. The new descriptions of `passwordChangeRequired`, `PASSWORD_CHANGE_REQUIRED` and `POST /backups/{name}/restore`, which gains `RESTORE_LEAVES_NO_OWNER`. The regenerated `openapi.json` and TypeScript and Kotlin clients, and test factories for users. No migration. Without decision 1's routes, and, with decision 4 (a), without `callerPassword`.
+1. **Contracts: users.** The zod schemas, the route stubs with their permission codes, answering 501, and the new error codes. The `Idempotency-Key` of changing a password. The new descriptions of `passwordChangeRequired`, `PASSWORD_CHANGE_REQUIRED` and `POST /backups/{name}/restore`, which gains `RESTORE_LEAVES_NO_OWNER`. The regenerated `openapi.json` and TypeScript and Kotlin clients, and test factories for users. No migration. With `callerPassword` (decision 4), and without decision 1's routes, which issue 5 adds.
 2. **Server: users** (after 1):
    - the use cases and routes, with the caller checked again, the last-owner rule and the confirmation;
    - the one password limit: the backups' throttle (`packages/api/src/modules/backups/routes.ts`) moves to the platform, shared by changing one's own password, decision 4's confirmation and a restore's;
