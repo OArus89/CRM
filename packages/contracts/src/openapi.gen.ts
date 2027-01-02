@@ -789,7 +789,7 @@ export interface components {
             type: "mileage" | "engine_hours";
             /** @description Mileage in whole units of the vehicle's mileage unit; engine hours in tenths of an hour */
             value: number;
-            /** @description The date of the reading, YYYY-MM-DD, no later than today in the workshop's time zone */
+            /** @description The date of the reading, YYYY-MM-DD: from 1900-01-01 to today in the workshop's time zone */
             takenOn: string;
             /** @description Why the reading is lower than the one before it, or higher than the one after it: needed then, with readings.lower. A blank one is none: REASON_REQUIRED */
             reason?: string;

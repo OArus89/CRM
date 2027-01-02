@@ -258,7 +258,7 @@ export const addReadingRequest = z
       .string()
       .regex(/^\d{4}-\d{2}-\d{2}$/)
       .describe(
-        "The date of the reading, YYYY-MM-DD, no later than today in the workshop's time zone",
+        `The date of the reading, YYYY-MM-DD: from ${VEHICLE_YEAR_MIN}-01-01 to today in the workshop's time zone`,
       ),
     reason: z
       .string()
