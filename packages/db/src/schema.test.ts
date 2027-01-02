@@ -65,3 +65,96 @@ describe('the committed migrations', () => {
     ]);
   });
 });
+
+describe('clients, vehicles and readings', () => {
+  /** A database with a client, a vehicle and a user in the test workshop, and another workshop. */
+  function withVehicle() {
+    const { db, workshopId } = migratedDatabase();
+    const other = '0194b3a0-0000-7000-8000-000000000002';
+    db.prepare(
+      "INSERT INTO workshops (id, name, timezone, currency, created_at, updated_at) VALUES (?, 'Other workshop', 'Europe/Moscow', 'RUB', 0, 0)",
+    ).run(other);
+    for (const [id, workshop] of [
+      ['c1', workshopId],
+      ['c2', other],
+    ]) {
+      db.prepare(
+        "INSERT INTO clients (id, workshop_id, type, name, name_key, created_at, updated_at) VALUES (?, ?, 'individual', 'Test client', 'test client', 0, 0)",
+      ).run(id, workshop);
+    }
+    db.prepare(
+      "INSERT INTO vehicles (id, workshop_id, client_id, category, make, title_key, created_at, updated_at) VALUES ('v1', ?, 'c1', 'motorcycle', 'Honda', 'honda', 0, 0)",
+    ).run(workshopId);
+    db.prepare(
+      "INSERT INTO users (id, workshop_id, login, display_name, password_hash, created_at, updated_at) VALUES ('u1', ?, 'owner', 'Owner', 'x', 0, 0)",
+    ).run(workshopId);
+    const addReading = (id: string, type: string, unit: string, takenOn = '2026-12-01') =>
+      db
+        .prepare(
+          "INSERT INTO vehicle_readings (id, workshop_id, vehicle_id, type, value, unit, taken_on, source_type, author_id, created_at) VALUES (?, ?, 'v1', ?, 100, ?, ?, 'manual', 'u1', 0)",
+        )
+        .run(id, workshopId, type, unit, takenOn);
+    return { db, workshopId, other, addReading };
+  }
+
+  it("refuse a vehicle that names another workshop's client", () => {
+    const { db, workshopId } = withVehicle();
+
+    expect(() =>
+      db
+        .prepare(
+          "INSERT INTO vehicles (id, workshop_id, client_id, category, title_key, created_at, updated_at) VALUES ('v2', ?, 'c2', 'motorcycle', '', 0, 0)",
+        )
+        .run(workshopId),
+    ).toThrow(/FOREIGN KEY constraint failed/);
+  });
+
+  it("refuse a client type and a mileage unit they don't know", () => {
+    const { db } = withVehicle();
+
+    expect(() => db.prepare("UPDATE clients SET type = 'robot'").run()).toThrow(
+      /CHECK constraint failed: clients_type/,
+    );
+    expect(() => db.prepare("UPDATE vehicles SET mileage_unit = 'versta'").run()).toThrow(
+      /CHECK constraint failed: vehicles_mileage_unit/,
+    );
+  });
+
+  it("take a category they don't know, so that a release can add one without a rebuild", () => {
+    const { db } = withVehicle();
+
+    db.prepare("UPDATE vehicles SET category = 'jet_ski'").run();
+
+    expect(db.prepare('SELECT category FROM vehicles').get()).toEqual({ category: 'jet_ski' });
+  });
+
+  it("keep a reading's unit to its type, and its date to YYYY-MM-DD", () => {
+    const { addReading } = withVehicle();
+
+    addReading('r1', 'mileage', 'km');
+    addReading('r2', 'mileage', 'mi');
+    addReading('r3', 'engine_hours', 'h');
+    expect(() => addReading('r4', 'mileage', 'h')).toThrow(
+      /CHECK constraint failed: vehicle_readings_unit/,
+    );
+    expect(() => addReading('r5', 'engine_hours', 'km')).toThrow(
+      /CHECK constraint failed: vehicle_readings_unit/,
+    );
+    expect(() => addReading('r6', 'mileage', 'km', '01.12.2026')).toThrow(
+      /CHECK constraint failed: vehicle_readings_taken_on/,
+    );
+  });
+
+  it('keep vehicle_readings append-only: a reading is never changed or removed', () => {
+    const { db, addReading } = withVehicle();
+    addReading('r1', 'mileage', 'km');
+
+    expect(() => db.prepare('UPDATE vehicle_readings SET value = 1').run()).toThrow(
+      'vehicle_readings is append-only: readings are never changed',
+    );
+    expect(() => db.prepare('DELETE FROM vehicle_readings').run()).toThrow(
+      'vehicle_readings is append-only: readings are never removed',
+    );
+    expect(db.prepare('SELECT value FROM vehicle_readings').all()).toEqual([{ value: 100 }]);
+  });
+});

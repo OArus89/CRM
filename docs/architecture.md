@@ -566,9 +566,12 @@ Rules:
   - **Never `await` inside a transaction.** better-sqlite3 transactions are synchronous, so async work started inside one finishes after the commit.
   - File IO goes before or after the transaction. The transaction helper's type rejects functions that return a Promise.
 - **Idempotent postings:**
-  - Posting operations (sales, payments, stock receipts, returns, closing an order) take an `Idempotency-Key` header.
+  - Posting operations (sales, payments, stock receipts, returns, closing an order), creates and readings take an `Idempotency-Key` header: required, 1 to 100 letters, digits, `-` and `_`, such as a UUID (`idempotencyHeaders` in `packages/contracts`).
   - The key and the result are stored in `operations` inside the same transaction, and a repeated call returns the stored result. The app's upload queue retries safely.
-  - A key belongs to the device that sent it. The same key with another request, or from another device, is refused, and never answered with a result meant for someone else.
+  - A result that holds personal data, such as a new client, is stored as the new record's id, and a retry answers with the record as it is now.
+  - A key belongs to the device that sent it. The same key with another request, or from another device, is refused with `IDEMPOTENCY_KEY_REUSED`, and never answered with a result meant for someone else.
+- **Paged lists:** a list that can grow without bound answers `{ items, nextCursor }`, a page at a time (`limit`, at most 200). The cursor is opaque and holds the last row's sort key and id, with the filters it was made for; a cursor sent with other filters is `BAD_REQUEST`.
+- **Possible duplicates:** a form asks a check route (such as `POST /clients/duplicates`) before saving and shows the matches. The save answers `POSSIBLE_DUPLICATE`, with no list, unless the request confirms, so that the `Error` response keeps its shape.
 - **Server-side totals:** `packages/domain` computes all totals on the server. Clients never send totals.
 - **Change events:**
   - `GET /api/v1/events` (SSE) publishes `{ entity, id }` after each commit, and clients invalidate their cached data.

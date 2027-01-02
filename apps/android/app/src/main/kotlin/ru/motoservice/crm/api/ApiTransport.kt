@@ -22,7 +22,8 @@ import kotlin.coroutines.resumeWithException
  * Sends the requests of the generated client, [ru.motoservice.crm.api.generated.MotoServiceApi],
  * as JSON over [client], which trusts only the workshop CA (architecture §13).
  *
- * - Every request carries [headers], such as the device credential and the session token.
+ * - Every request carries [headers], such as the device credential and the session token, and an
+ *   operation may add its own, such as an Idempotency-Key. A null value is left out.
  * - An answer other than 2xx becomes an [ApiException]. A network failure stays an [IOException],
  *   so the UI never takes it for a saved change.
  * - Properties the app doesn't know are ignored, so a newer server can add some.
@@ -37,21 +38,26 @@ class ApiTransport(
     // defaults to null, only when it has a value (encodeDefaults stays false).
     private val json = Json { ignoreUnknownKeys = true }
 
+    // The generated client names every argument, and most have defaults: an object around them
+    // would say no more.
+    @Suppress("LongParameterList")
     suspend fun <R> call(
         method: String,
         path: List<String>,
         query: List<Pair<String, String?>> = emptyList(),
+        requestHeaders: List<Pair<String, String?>> = emptyList(),
         body: ApiBody<*>? = null,
         response: DeserializationStrategy<R>,
-    ): R = decode(execute(method, path, query, body), response)
+    ): R = decode(execute(method, path, query, requestHeaders, body), response)
 
     suspend fun send(
         method: String,
         path: List<String>,
         query: List<Pair<String, String?>> = emptyList(),
+        requestHeaders: List<Pair<String, String?>> = emptyList(),
         body: ApiBody<*>? = null,
     ) {
-        execute(method, path, query, body)
+        execute(method, path, query, requestHeaders, body)
     }
 
     private fun <R> decode(
@@ -74,6 +80,7 @@ class ApiTransport(
         method: String,
         path: List<String>,
         query: List<Pair<String, String?>>,
+        requestHeaders: List<Pair<String, String?>>,
         body: ApiBody<*>?,
     ): String {
         val url =
@@ -89,6 +96,7 @@ class ApiTransport(
                 .url(url)
                 .header("Accept", "application/json")
                 .apply { headers.forEach { (name, value) -> header(name, value) } }
+                .apply { requestHeaders.forEach { (name, value) -> if (value != null) header(name, value) } }
                 .method(method, body?.let { it.encode(json).toRequestBody(JSON) } ?: emptyBodyFor(method))
                 .build()
         val reply = client.newCall(request).await()

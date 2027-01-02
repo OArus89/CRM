@@ -11,6 +11,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
+import ru.motoservice.crm.api.generated.CreateClientRequestInput
 import ru.motoservice.crm.api.generated.Meta
 import ru.motoservice.crm.api.generated.MotoServiceApi
 import ru.motoservice.crm.api.generated.ScanResolveRequestInput
@@ -101,6 +102,35 @@ class MotoServiceApiTest {
         assertEquals("/api/v1/scan/resolve", request.url.encodedPath)
         assertEquals("""{"code":"MS1:work_order:7"}""", request.body?.utf8())
         assertEquals("application/json; charset=utf-8", request.headers["Content-Type"])
+    }
+
+    @Test
+    fun `sends the Idempotency-Key of a posting as a header`() {
+        answer(
+            201,
+            """{"id":"c1","type":"individual","name":"Test Client","phone":null,"contacts":null,""" +
+                """"email":null,"address":null,"notes":null,"vehicleCount":0,"archivedAt":null,""" +
+                """"version":1,"createdAt":1,"updatedAt":1}""",
+        )
+
+        val created =
+            runBlocking { api.createClient("key-1", CreateClientRequestInput(type = "individual", name = "Test Client")) }
+
+        assertEquals("c1", created.id)
+        val request = server.takeRequest()
+        assertEquals("key-1", request.headers["Idempotency-Key"])
+        assertEquals("""{"type":"individual","name":"Test Client"}""", request.body?.utf8())
+    }
+
+    @Test
+    fun `leaves out a header without a value`() {
+        answer(200, "{}")
+
+        runBlocking {
+            transport.send(method = "POST", path = listOf("notes"), requestHeaders = listOf("x-trace" to null))
+        }
+
+        assertNull(server.takeRequest().headers["X-Trace"])
     }
 
     @Serializable

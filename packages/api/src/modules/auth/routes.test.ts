@@ -1,5 +1,6 @@
 import { deviceList, errorResponse, session, signInResult } from '@motoservice/contracts';
 import { ormOf, schema } from '@motoservice/db';
+import { PERMISSIONS, presetPermissions } from '@motoservice/domain';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
   addDevice,
@@ -65,7 +66,7 @@ describe('POST /api/v1/auth/sign-in', { timeout: 30_000 }, () => {
     const result = signInResult.parse(response.json());
     expect(result).toMatchObject({
       user: { login: 'petr', displayName: 'Petr' },
-      permissions: ['scan.resolve'],
+      permissions: [...presetPermissions('receptionist')].sort(),
     });
     expect(response.headers['set-cookie']).toBeUndefined();
 
@@ -452,13 +453,7 @@ describe('GET /api/v1/auth/session', () => {
 
     expect(session.parse(response.json())).toMatchObject({
       user: { login: 'anna', displayName: 'Anna' },
-      permissions: [
-        'backups.manage',
-        'backups.restore',
-        'devices.manage',
-        'scan.resolve',
-        'users.manage',
-      ],
+      permissions: [...PERMISSIONS].sort(),
     });
   });
 });

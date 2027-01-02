@@ -318,4 +318,272 @@ class MotoServiceApi(
             body = ApiBody(body, RestoreBackupRequestInput.serializer()),
             response = RestoreStarted.serializer(),
         )
+
+    /**
+     * The clients, a page at a time, in name order
+     *
+     * Without query, every active client, or every archived one with archived=true. A query finds
+     * clients by every word of their name, in any order and case, or by 3 digits or more of their
+     * phone, with 8 read as 7 at the start.
+     *
+     * `GET /api/v1/clients`
+     */
+    suspend fun listClients(query: String? = null, archived: String? = null, limit: Long? = null, cursor: String? = null): ClientPage =
+        transport.call(
+            method = "GET",
+            path = listOf("api", "v1", "clients"),
+            query = listOf("query" to query, "archived" to archived, "limit" to limit?.toString(), "cursor" to cursor),
+            response = ClientPage.serializer(),
+        )
+
+    /**
+     * Creates a client
+     *
+     * Posts once per Idempotency-Key. A possible duplicate gets POSSIBLE_DUPLICATE, and nothing is
+     * saved, unless confirmDuplicate is true.
+     *
+     * `POST /api/v1/clients`
+     */
+    suspend fun createClient(idempotencyKey: String, body: CreateClientRequestInput): Client =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "clients"),
+            requestHeaders = listOf("idempotency-key" to idempotencyKey),
+            body = ApiBody(body, CreateClientRequestInput.serializer()),
+            response = Client.serializer(),
+        )
+
+    /**
+     * The possible duplicates of a new client, or of an edit
+     *
+     * The clients, active or archived, with the same name, whatever its case and spacing, or the
+     * same phone, however it is written. A form asks before saving, and shows the matches. It reads
+     * nothing else, though it is a POST: names and phones stay out of URLs and logs.
+     *
+     * `POST /api/v1/clients/duplicates`
+     */
+    suspend fun findClientDuplicates(body: ClientDuplicatesRequestInput): ClientDuplicates =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "clients", "duplicates"),
+            body = ApiBody(body, ClientDuplicatesRequestInput.serializer()),
+            response = ClientDuplicates.serializer(),
+        )
+
+    /**
+     * A client
+     *
+     * An archived client too. Its vehicles are listed by GET /vehicles?clientId=, for a caller with
+     * vehicles.read. Another workshop's client is NOT_FOUND.
+     *
+     * `GET /api/v1/clients/{clientId}`
+     */
+    suspend fun getClient(clientId: String): Client =
+        transport.call(
+            method = "GET",
+            path = listOf("api", "v1", "clients", clientId),
+            response = Client.serializer(),
+        )
+
+    /**
+     * Changes the fields sent of a client
+     *
+     * The version must be the one the client read, or the answer is CONFLICT. A changed name or
+     * phone that matches another client gets POSSIBLE_DUPLICATE unless confirmDuplicate is true. An
+     * archived client is CLIENT_ARCHIVED: restore it first.
+     *
+     * `PATCH /api/v1/clients/{clientId}`
+     */
+    suspend fun updateClient(clientId: String, body: UpdateClientRequestInput): Client =
+        transport.call(
+            method = "PATCH",
+            path = listOf("api", "v1", "clients", clientId),
+            body = ApiBody(body, UpdateClientRequestInput.serializer()),
+            response = Client.serializer(),
+        )
+
+    /**
+     * Archives a client
+     *
+     * It drops out of the list, search and pickers; its vehicles and history stay. The version must
+     * be the one the client read, or the answer is CONFLICT; a client archived already is answered
+     * as it is, whatever the version, so that a retry after a lost answer succeeds.
+     *
+     * `POST /api/v1/clients/{clientId}/archive`
+     */
+    suspend fun archiveClient(clientId: String, body: VersionRequestInput): Client =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "clients", clientId, "archive"),
+            body = ApiBody(body, VersionRequestInput.serializer()),
+            response = Client.serializer(),
+        )
+
+    /**
+     * Restores a client from the archive
+     *
+     * The version must be the one the client read, or the answer is CONFLICT; an active client is
+     * answered as it is, whatever the version.
+     *
+     * `POST /api/v1/clients/{clientId}/restore`
+     */
+    suspend fun restoreClient(clientId: String, body: VersionRequestInput): Client =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "clients", clientId, "restore"),
+            body = ApiBody(body, VersionRequestInput.serializer()),
+            response = Client.serializer(),
+        )
+
+    /**
+     * The vehicles, a page at a time, in make and model order
+     *
+     * Without query, every active vehicle, or every archived one with archived=true; clientId lists
+     * one client's. A query finds vehicles whose VIN or registration number holds it, whatever its
+     * case, spacing and script, or with every word of it in their make and model.
+     *
+     * `GET /api/v1/vehicles`
+     */
+    suspend fun listVehicles(query: String? = null, clientId: String? = null, archived: String? = null, limit: Long? = null, cursor: String? = null): VehiclePage =
+        transport.call(
+            method = "GET",
+            path = listOf("api", "v1", "vehicles"),
+            query = listOf("query" to query, "clientId" to clientId, "archived" to archived, "limit" to limit?.toString(), "cursor" to cursor),
+            response = VehiclePage.serializer(),
+        )
+
+    /**
+     * Creates a vehicle for a client
+     *
+     * Posts once per Idempotency-Key. The client must be active: CLIENT_NOT_FOUND or
+     * CLIENT_ARCHIVED otherwise. A VIN another vehicle has gets POSSIBLE_DUPLICATE, and nothing is
+     * saved, unless confirmDuplicate is true.
+     *
+     * `POST /api/v1/vehicles`
+     */
+    suspend fun createVehicle(idempotencyKey: String, body: CreateVehicleRequestInput): Vehicle =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "vehicles"),
+            requestHeaders = listOf("idempotency-key" to idempotencyKey),
+            body = ApiBody(body, CreateVehicleRequestInput.serializer()),
+            response = Vehicle.serializer(),
+        )
+
+    /**
+     * The vehicles with a VIN
+     *
+     * The vehicles, active or archived, with the same VIN or frame number, whatever its case,
+     * spacing and script. A form asks before saving, and shows the matches: a duplicate VIN is a
+     * warning, not an error.
+     *
+     * `POST /api/v1/vehicles/duplicates`
+     */
+    suspend fun findVehicleDuplicates(body: VehicleDuplicatesRequestInput): VehicleDuplicates =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "vehicles", "duplicates"),
+            body = ApiBody(body, VehicleDuplicatesRequestInput.serializer()),
+            response = VehicleDuplicates.serializer(),
+        )
+
+    /**
+     * A vehicle, with its newest readings
+     *
+     * An archived vehicle too. Another workshop's vehicle is NOT_FOUND.
+     *
+     * `GET /api/v1/vehicles/{vehicleId}`
+     */
+    suspend fun getVehicle(vehicleId: String): Vehicle =
+        transport.call(
+            method = "GET",
+            path = listOf("api", "v1", "vehicles", vehicleId),
+            response = Vehicle.serializer(),
+        )
+
+    /**
+     * Changes the fields sent of a vehicle
+     *
+     * The version must be the one the client read, or the answer is CONFLICT. A new client must be
+     * active. A changed VIN that another vehicle has gets POSSIBLE_DUPLICATE unless
+     * confirmDuplicate is true. Changing the mileage unit after mileage readings needs
+     * readings.lower (FORBIDDEN) and a reason (REASON_REQUIRED). An archived vehicle is
+     * VEHICLE_ARCHIVED: restore it first.
+     *
+     * `PATCH /api/v1/vehicles/{vehicleId}`
+     */
+    suspend fun updateVehicle(vehicleId: String, body: UpdateVehicleRequestInput): Vehicle =
+        transport.call(
+            method = "PATCH",
+            path = listOf("api", "v1", "vehicles", vehicleId),
+            body = ApiBody(body, UpdateVehicleRequestInput.serializer()),
+            response = Vehicle.serializer(),
+        )
+
+    /**
+     * Archives a vehicle
+     *
+     * It drops out of the list, search, scanning and pickers; its history stays. The version must
+     * be the one the client read, or the answer is CONFLICT; a vehicle archived already is answered
+     * as it is, whatever the version.
+     *
+     * `POST /api/v1/vehicles/{vehicleId}/archive`
+     */
+    suspend fun archiveVehicle(vehicleId: String, body: VersionRequestInput): Vehicle =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "vehicles", vehicleId, "archive"),
+            body = ApiBody(body, VersionRequestInput.serializer()),
+            response = Vehicle.serializer(),
+        )
+
+    /**
+     * Restores a vehicle from the archive
+     *
+     * The version must be the one the client read, or the answer is CONFLICT; an active vehicle is
+     * answered as it is, whatever the version.
+     *
+     * `POST /api/v1/vehicles/{vehicleId}/restore`
+     */
+    suspend fun restoreVehicle(vehicleId: String, body: VersionRequestInput): Vehicle =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "vehicles", vehicleId, "restore"),
+            body = ApiBody(body, VersionRequestInput.serializer()),
+            response = Vehicle.serializer(),
+        )
+
+    /**
+     * A vehicle's mileage and engine-hours history
+     *
+     * Every reading, newest first: by date, and by entry within a date. Readings are never changed
+     * or removed.
+     *
+     * `GET /api/v1/vehicles/{vehicleId}/readings`
+     */
+    suspend fun listVehicleReadings(vehicleId: String): ReadingHistory =
+        transport.call(
+            method = "GET",
+            path = listOf("api", "v1", "vehicles", vehicleId, "readings"),
+            response = ReadingHistory.serializer(),
+        )
+
+    /**
+     * Adds a mileage or engine-hours reading
+     *
+     * Posts once per Idempotency-Key. A reading lower than the one before it, or higher than the
+     * one after it, by date, needs readings.lower (FORBIDDEN) and a reason (REASON_REQUIRED). A
+     * date after today in the workshop's time zone is READING_DATE_IN_FUTURE; an archived vehicle
+     * is VEHICLE_ARCHIVED. Mileage takes the vehicle's current unit.
+     *
+     * `POST /api/v1/vehicles/{vehicleId}/readings`
+     */
+    suspend fun addVehicleReading(vehicleId: String, idempotencyKey: String, body: AddReadingRequestInput): VehicleReading =
+        transport.call(
+            method = "POST",
+            path = listOf("api", "v1", "vehicles", vehicleId, "readings"),
+            requestHeaders = listOf("idempotency-key" to idempotencyKey),
+            body = ApiBody(body, AddReadingRequestInput.serializer()),
+            response = VehicleReading.serializer(),
+        )
 }

@@ -11,7 +11,7 @@ import {
   TEST_PASSWORD,
   type TestDevice,
 } from '../../testing.ts';
-import { PERMISSIONS } from '@motoservice/domain';
+import { PERMISSIONS, presetPermissions } from '@motoservice/domain';
 import {
   authenticate,
   DEFAULT_AUTH_SETTINGS,
@@ -72,7 +72,7 @@ describe('authenticate', () => {
       device: { id: device.id, kind: 'pc' },
       user: { id: userId, login: 'ivan', displayName: 'Ivan' },
     });
-    expect([...caller.permissions]).toEqual(['scan.resolve']);
+    expect([...caller.permissions].sort()).toEqual([...presetPermissions('mechanic')].sort());
   });
 
   it('knows no device for a missing, unknown or revoked credential', async () => {
@@ -168,10 +168,9 @@ describe('permissionsOf', () => {
     });
 
     expect([...permissionsOf(db, workshopId, owner)].sort()).toEqual([...PERMISSIONS].sort());
-    expect([...permissionsOf(db, workshopId, both)].sort()).toEqual([
-      'devices.manage',
-      'scan.resolve',
-    ]);
+    expect([...permissionsOf(db, workshopId, both)].sort()).toEqual(
+      [...presetPermissions('mechanic'), 'devices.manage'].sort(),
+    );
   });
 
   it('grants nothing for a preset or a permission this release does not know', async () => {

@@ -4,6 +4,27 @@ package ru.motoservice.crm.api.generated
 import kotlinx.serialization.Serializable
 
 @Serializable
+data class AddReadingRequestInput(
+    /**
+     * Mileage or engine hours: separate histories
+     */
+    val type: String,
+    /**
+     * Mileage in whole units of the vehicle's mileage unit; engine hours in tenths of an hour
+     */
+    val value: Long,
+    /**
+     * The date of the reading, YYYY-MM-DD, no later than today in the workshop's time zone
+     */
+    val takenOn: String,
+    /**
+     * Why the reading is lower than the one before it, or higher than the one after it: needed
+     * then, with readings.lower
+     */
+    val reason: String? = null,
+)
+
+@Serializable
 data class Backup(
     /**
      * Its file name, which names it in a download, such as
@@ -93,6 +114,180 @@ data class BackupRestore(
 )
 
 @Serializable
+data class Client(
+    val id: String,
+    /**
+     * individual or organization
+     */
+    val type: String,
+    val name: String,
+    val phone: String?,
+    val contacts: String?,
+    val email: String?,
+    val address: String?,
+    val notes: String?,
+    /**
+     * How many active vehicles the client has
+     */
+    val vehicleCount: Long,
+    /**
+     * When the client was archived, in epoch milliseconds; null while active
+     */
+    val archivedAt: Long?,
+    /**
+     * The version to send back with a change
+     */
+    val version: Long,
+    val createdAt: Long,
+    val updatedAt: Long,
+)
+
+@Serializable
+data class ClientDuplicate(
+    val id: String,
+    val name: String,
+    val phone: String?,
+    /**
+     * Whether it is in the archive, from which it can be restored
+     */
+    val archived: Boolean,
+)
+
+@Serializable
+data class ClientDuplicates(
+    /**
+     * The clients, active or archived, with the same name or the same phone
+     */
+    val matches: List<ClientDuplicate>,
+)
+
+@Serializable
+data class ClientDuplicatesRequestInput(
+    /**
+     * A name to look for: an edit sends it only if it changed the name
+     */
+    val name: String? = null,
+    /**
+     * A phone to look for: an edit sends it only if it changed the phone
+     */
+    val phone: String? = null,
+    /**
+     * The client being edited, which is no duplicate
+     */
+    val exceptClientId: String? = null,
+)
+
+@Serializable
+data class ClientPage(
+    /**
+     * The clients of this page, in name order
+     */
+    val items: List<Client>,
+    /**
+     * The next page's cursor, to send back as cursor; null on the last page
+     */
+    val nextCursor: String?,
+)
+
+@Serializable
+data class CreateClientRequestInput(
+    /**
+     * A person or an organization
+     */
+    val type: String,
+    /**
+     * A person's full name or an organization's name: the one field a client needs
+     */
+    val name: String,
+    /**
+     * The main phone, as typed. An empty string or null clears it. In an edit, leave it out to keep
+     * it as it is.
+     */
+    val phone: String? = null,
+    /**
+     * Other phones, messengers or a contact person, as free text. An empty string or null clears
+     * it. In an edit, leave it out to keep it as it is.
+     */
+    val contacts: String? = null,
+    /**
+     * An email address. An empty string or null clears it. In an edit, leave it out to keep it as
+     * it is.
+     */
+    val email: String? = null,
+    /**
+     * An empty string or null clears it. In an edit, leave it out to keep it as it is.
+     */
+    val address: String? = null,
+    /**
+     * An empty string or null clears it. In an edit, leave it out to keep it as it is.
+     */
+    val notes: String? = null,
+    /**
+     * Save even though the server finds a possible duplicate, as the user chose after the duplicate
+     * check. Without it, a possible duplicate gets POSSIBLE_DUPLICATE, and nothing is saved.
+     */
+    val confirmDuplicate: Boolean? = null,
+)
+
+@Serializable
+data class CreateVehicleRequestInput(
+    /**
+     * The active client the vehicle belongs to
+     */
+    val clientId: String,
+    /**
+     * The kind of vehicle. A later release may add categories
+     */
+    val category: String,
+    /**
+     * The make, such as Honda. A vehicle needs one (spec §19 Q15 is open)
+     */
+    val make: String,
+    /**
+     * The model, such as CB500X. An empty string or null clears it. In an edit, leave it out to
+     * keep it as it is.
+     */
+    val model: String? = null,
+    /**
+     * The model year, no later than next year. Null clears it; leave it out to keep it.
+     */
+    val year: Long? = null,
+    /**
+     * The VIN or frame number, in any case: the server keeps it in capitals. Another vehicle with
+     * the same one is a possible duplicate. An empty string or null clears it. In an edit, leave it
+     * out to keep it as it is.
+     */
+    val vin: String? = null,
+    /**
+     * The registration number, in any case and script. An empty string or null clears it. In an
+     * edit, leave it out to keep it as it is.
+     */
+    val registration: String? = null,
+    /**
+     * Engine displacement in cm³. Null clears it; leave it out to keep it.
+     */
+    val engineCc: Long? = null,
+    /**
+     * An empty string or null clears it. In an edit, leave it out to keep it as it is.
+     */
+    val color: String? = null,
+    /**
+     * The unit of the vehicle's odometer, which new mileage readings take: km unless given. After
+     * mileage readings, a change needs readings.lower and a reason
+     */
+    val mileageUnit: String? = null,
+    /**
+     * An empty string or null clears it. In an edit, leave it out to keep it as it is.
+     */
+    val notes: String? = null,
+    /**
+     * Save even though another vehicle has the same VIN, as the user chose after the duplicate
+     * check. Without it, such a VIN gets POSSIBLE_DUPLICATE, and nothing is saved.
+     */
+    val confirmDuplicate: Boolean? = null,
+)
+
+@Serializable
 data class Device(
     val id: String,
     /**
@@ -142,7 +337,8 @@ data class ApiError(
          * WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, SAFE_MODE, NOT_FOUND,
          * CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED,
          * BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_EXISTS, WRONG_PASSWORD,
-         * INTERNAL
+         * POSSIBLE_DUPLICATE, IDEMPOTENCY_KEY_REUSED, CLIENT_NOT_FOUND, CLIENT_ARCHIVED,
+         * VEHICLE_ARCHIVED, REASON_REQUIRED, READING_DATE_IN_FUTURE, NOT_IMPLEMENTED, INTERNAL
          */
         val code: String,
         /**
@@ -251,6 +447,15 @@ data class PairingCodeRequestInput(
      * What the code is to pair: a PC or a phone
      */
     val kind: String,
+)
+
+@Serializable
+data class ReadingHistory(
+    /**
+     * Every reading of the vehicle, newest first: by date, and by entry within a date, each with
+     * its unit
+     */
+    val readings: List<VehicleReading>,
 )
 
 @Serializable
@@ -579,10 +784,264 @@ data class SignInResult(
 }
 
 @Serializable
+data class UpdateClientRequestInput(
+    /**
+     * The version of the client as the client read it: an older one gets CONFLICT
+     */
+    val version: Long,
+    /**
+     * A person or an organization
+     */
+    val type: String? = null,
+    /**
+     * A person's full name or an organization's name: the one field a client needs
+     */
+    val name: String? = null,
+    /**
+     * The main phone, as typed. An empty string or null clears it. In an edit, leave it out to keep
+     * it as it is.
+     */
+    val phone: String? = null,
+    /**
+     * Other phones, messengers or a contact person, as free text. An empty string or null clears
+     * it. In an edit, leave it out to keep it as it is.
+     */
+    val contacts: String? = null,
+    /**
+     * An email address. An empty string or null clears it. In an edit, leave it out to keep it as
+     * it is.
+     */
+    val email: String? = null,
+    /**
+     * An empty string or null clears it. In an edit, leave it out to keep it as it is.
+     */
+    val address: String? = null,
+    /**
+     * An empty string or null clears it. In an edit, leave it out to keep it as it is.
+     */
+    val notes: String? = null,
+    /**
+     * Save even though the server finds a possible duplicate, as the user chose after the duplicate
+     * check. Without it, a possible duplicate gets POSSIBLE_DUPLICATE, and nothing is saved.
+     */
+    val confirmDuplicate: Boolean? = null,
+)
+
+@Serializable
+data class UpdateVehicleRequestInput(
+    /**
+     * The version of the vehicle as the client read it: an older one gets CONFLICT
+     */
+    val version: Long,
+    /**
+     * Moves the vehicle to another active client
+     */
+    val clientId: String? = null,
+    /**
+     * The kind of vehicle. A later release may add categories
+     */
+    val category: String? = null,
+    /**
+     * The make, such as Honda. A vehicle needs one (spec §19 Q15 is open)
+     */
+    val make: String? = null,
+    /**
+     * The model, such as CB500X. An empty string or null clears it. In an edit, leave it out to
+     * keep it as it is.
+     */
+    val model: String? = null,
+    /**
+     * The model year, no later than next year. Null clears it; leave it out to keep it.
+     */
+    val year: Long? = null,
+    /**
+     * The VIN or frame number, in any case: the server keeps it in capitals. Another vehicle with
+     * the same one is a possible duplicate. An empty string or null clears it. In an edit, leave it
+     * out to keep it as it is.
+     */
+    val vin: String? = null,
+    /**
+     * The registration number, in any case and script. An empty string or null clears it. In an
+     * edit, leave it out to keep it as it is.
+     */
+    val registration: String? = null,
+    /**
+     * Engine displacement in cm³. Null clears it; leave it out to keep it.
+     */
+    val engineCc: Long? = null,
+    /**
+     * An empty string or null clears it. In an edit, leave it out to keep it as it is.
+     */
+    val color: String? = null,
+    /**
+     * The unit of the vehicle's odometer, which new mileage readings take: km unless given. After
+     * mileage readings, a change needs readings.lower and a reason
+     */
+    val mileageUnit: String? = null,
+    /**
+     * An empty string or null clears it. In an edit, leave it out to keep it as it is.
+     */
+    val notes: String? = null,
+    /**
+     * Why the mileage unit changes, when the vehicle already has mileage readings
+     */
+    val reason: String? = null,
+    /**
+     * Save even though another vehicle has the same VIN, as the user chose after the duplicate
+     * check. Without it, such a VIN gets POSSIBLE_DUPLICATE, and nothing is saved.
+     */
+    val confirmDuplicate: Boolean? = null,
+)
+
+@Serializable
 data class UploadedBackup(
     /**
      * The backup the server took in, which GET /setup/backups now lists, under the name the server
      * that made it gave it
      */
     val backup: Backup,
+)
+
+@Serializable
+data class Vehicle(
+    val id: String,
+    /**
+     * The current client
+     */
+    val clientId: String,
+    /**
+     * The current client's name; null for a caller without clients.read
+     */
+    val clientName: String?,
+    /**
+     * Such as motorcycle, scooter, atv, snowmobile, other. A client shows a category it doesn't
+     * know as other
+     */
+    val category: String,
+    val make: String?,
+    val model: String?,
+    val year: Long?,
+    val vin: String?,
+    val registration: String?,
+    val engineCc: Long?,
+    val color: String?,
+    /**
+     * km or mi
+     */
+    val mileageUnit: String,
+    val notes: String?,
+    /**
+     * The newest mileage reading in the current unit; null when there is none
+     */
+    val lastMileage: VehicleReading?,
+    /**
+     * The newest engine-hours reading; null when there is none
+     */
+    val lastEngineHours: VehicleReading?,
+    /**
+     * When the vehicle was archived, in epoch milliseconds; null while active
+     */
+    val archivedAt: Long?,
+    /**
+     * The version to send back with a change
+     */
+    val version: Long,
+    val createdAt: Long,
+    val updatedAt: Long,
+)
+
+@Serializable
+data class VehicleDuplicate(
+    val id: String,
+    /**
+     * The make, model and year
+     */
+    val title: String,
+    val vin: String?,
+    /**
+     * Whether it is in the archive
+     */
+    val archived: Boolean,
+    /**
+     * Its client's name; null for a caller without clients.read
+     */
+    val clientName: String?,
+)
+
+@Serializable
+data class VehicleDuplicates(
+    /**
+     * The vehicles, active or archived, with the same VIN or frame number
+     */
+    val matches: List<VehicleDuplicate>,
+)
+
+@Serializable
+data class VehicleDuplicatesRequestInput(
+    /**
+     * A VIN or frame number
+     */
+    val vin: String,
+    /**
+     * The vehicle being edited, which is no duplicate
+     */
+    val exceptVehicleId: String? = null,
+)
+
+@Serializable
+data class VehiclePage(
+    /**
+     * The vehicles of this page, in make and model order
+     */
+    val items: List<Vehicle>,
+    /**
+     * The next page's cursor, to send back as cursor; null on the last page
+     */
+    val nextCursor: String?,
+)
+
+@Serializable
+data class VehicleReading(
+    val id: String,
+    /**
+     * mileage or engine_hours
+     */
+    val type: String,
+    /**
+     * Mileage in whole units of unit; engine hours in tenths of an hour (1234 is 123.4 h)
+     */
+    val value: Long,
+    /**
+     * km or mi for mileage, h for engine hours
+     */
+    val unit: String,
+    /**
+     * The date of the reading, YYYY-MM-DD, in the workshop's time zone
+     */
+    val takenOn: String,
+    /**
+     * Why the reading breaks the order of its history; null when it keeps it
+     */
+    val reason: String?,
+    /**
+     * The user who entered it
+     */
+    val authorId: String,
+    /**
+     * That user's display name
+     */
+    val authorName: String,
+    /**
+     * When it was entered, in epoch milliseconds
+     */
+    val createdAt: Long,
+)
+
+@Serializable
+data class VersionRequestInput(
+    /**
+     * The version of the record as the client read it: an older one gets CONFLICT, and changes
+     * nothing
+     */
+    val version: Long,
 )

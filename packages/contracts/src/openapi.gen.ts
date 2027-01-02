@@ -325,6 +325,246 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/clients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The clients, a page at a time, in name order
+         * @description Without query, every active client, or every archived one with archived=true. A query finds clients by every word of their name, in any order and case, or by 3 digits or more of their phone, with 8 read as 7 at the start.
+         */
+        get: operations["listClients"];
+        put?: never;
+        /**
+         * Creates a client
+         * @description Posts once per Idempotency-Key. A possible duplicate gets POSSIBLE_DUPLICATE, and nothing is saved, unless confirmDuplicate is true.
+         */
+        post: operations["createClient"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/clients/duplicates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The possible duplicates of a new client, or of an edit
+         * @description The clients, active or archived, with the same name, whatever its case and spacing, or the same phone, however it is written. A form asks before saving, and shows the matches. It reads nothing else, though it is a POST: names and phones stay out of URLs and logs.
+         */
+        post: operations["findClientDuplicates"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/clients/{clientId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A client
+         * @description An archived client too. Its vehicles are listed by GET /vehicles?clientId=, for a caller with vehicles.read. Another workshop's client is NOT_FOUND.
+         */
+        get: operations["getClient"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Changes the fields sent of a client
+         * @description The version must be the one the client read, or the answer is CONFLICT. A changed name or phone that matches another client gets POSSIBLE_DUPLICATE unless confirmDuplicate is true. An archived client is CLIENT_ARCHIVED: restore it first.
+         */
+        patch: operations["updateClient"];
+        trace?: never;
+    };
+    "/api/v1/clients/{clientId}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archives a client
+         * @description It drops out of the list, search and pickers; its vehicles and history stay. The version must be the one the client read, or the answer is CONFLICT; a client archived already is answered as it is, whatever the version, so that a retry after a lost answer succeeds.
+         */
+        post: operations["archiveClient"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/clients/{clientId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restores a client from the archive
+         * @description The version must be the one the client read, or the answer is CONFLICT; an active client is answered as it is, whatever the version.
+         */
+        post: operations["restoreClient"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vehicles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The vehicles, a page at a time, in make and model order
+         * @description Without query, every active vehicle, or every archived one with archived=true; clientId lists one client's. A query finds vehicles whose VIN or registration number holds it, whatever its case, spacing and script, or with every word of it in their make and model.
+         */
+        get: operations["listVehicles"];
+        put?: never;
+        /**
+         * Creates a vehicle for a client
+         * @description Posts once per Idempotency-Key. The client must be active: CLIENT_NOT_FOUND or CLIENT_ARCHIVED otherwise. A VIN another vehicle has gets POSSIBLE_DUPLICATE, and nothing is saved, unless confirmDuplicate is true.
+         */
+        post: operations["createVehicle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vehicles/duplicates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The vehicles with a VIN
+         * @description The vehicles, active or archived, with the same VIN or frame number, whatever its case, spacing and script. A form asks before saving, and shows the matches: a duplicate VIN is a warning, not an error.
+         */
+        post: operations["findVehicleDuplicates"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vehicles/{vehicleId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A vehicle, with its newest readings
+         * @description An archived vehicle too. Another workshop's vehicle is NOT_FOUND.
+         */
+        get: operations["getVehicle"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Changes the fields sent of a vehicle
+         * @description The version must be the one the client read, or the answer is CONFLICT. A new client must be active. A changed VIN that another vehicle has gets POSSIBLE_DUPLICATE unless confirmDuplicate is true. Changing the mileage unit after mileage readings needs readings.lower (FORBIDDEN) and a reason (REASON_REQUIRED). An archived vehicle is VEHICLE_ARCHIVED: restore it first.
+         */
+        patch: operations["updateVehicle"];
+        trace?: never;
+    };
+    "/api/v1/vehicles/{vehicleId}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archives a vehicle
+         * @description It drops out of the list, search, scanning and pickers; its history stays. The version must be the one the client read, or the answer is CONFLICT; a vehicle archived already is answered as it is, whatever the version.
+         */
+        post: operations["archiveVehicle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vehicles/{vehicleId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restores a vehicle from the archive
+         * @description The version must be the one the client read, or the answer is CONFLICT; an active vehicle is answered as it is, whatever the version.
+         */
+        post: operations["restoreVehicle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vehicles/{vehicleId}/readings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A vehicle's mileage and engine-hours history
+         * @description Every reading, newest first: by date, and by entry within a date. Readings are never changed or removed.
+         */
+        get: operations["listVehicleReadings"];
+        put?: never;
+        /**
+         * Adds a mileage or engine-hours reading
+         * @description Posts once per Idempotency-Key. A reading lower than the one before it, or higher than the one after it, by date, needs readings.lower (FORBIDDEN) and a reason (REASON_REQUIRED). A date after today in the workshop's time zone is READING_DATE_IN_FUTURE; an archived vehicle is VEHICLE_ARCHIVED. Mileage takes the vehicle's current unit.
+         */
+        post: operations["addVehicleReading"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -337,6 +577,62 @@ export interface components {
         RestoreBackupRequestInput: {
             /** @description The caller's own password, which confirms that all data since the backup goes */
             password: string;
+        };
+        VersionRequestInput: {
+            /** @description The version of the record as the client read it: an older one gets CONFLICT, and changes nothing */
+            version: number;
+        };
+        CreateClientRequestInput: {
+            /**
+             * @description A person or an organization
+             * @enum {string}
+             */
+            type: "individual" | "organization";
+            /** @description A person's full name or an organization's name: the one field a client needs */
+            name: string;
+            /** @description The main phone, as typed. An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            phone?: string | null;
+            /** @description Other phones, messengers or a contact person, as free text. An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            contacts?: string | null;
+            /** @description An email address. An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            email?: string | null;
+            /** @description An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            address?: string | null;
+            /** @description An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            notes?: string | null;
+            /** @description Save even though the server finds a possible duplicate, as the user chose after the duplicate check. Without it, a possible duplicate gets POSSIBLE_DUPLICATE, and nothing is saved. */
+            confirmDuplicate?: boolean;
+        };
+        UpdateClientRequestInput: {
+            /** @description The version of the client as the client read it: an older one gets CONFLICT */
+            version: number;
+            /**
+             * @description A person or an organization
+             * @enum {string}
+             */
+            type?: "individual" | "organization";
+            /** @description A person's full name or an organization's name: the one field a client needs */
+            name?: string;
+            /** @description The main phone, as typed. An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            phone?: string | null;
+            /** @description Other phones, messengers or a contact person, as free text. An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            contacts?: string | null;
+            /** @description An email address. An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            email?: string | null;
+            /** @description An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            address?: string | null;
+            /** @description An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            notes?: string | null;
+            /** @description Save even though the server finds a possible duplicate, as the user chose after the duplicate check. Without it, a possible duplicate gets POSSIBLE_DUPLICATE, and nothing is saved. */
+            confirmDuplicate?: boolean;
+        };
+        ClientDuplicatesRequestInput: {
+            /** @description A name to look for: an edit sends it only if it changed the name */
+            name?: string;
+            /** @description A phone to look for: an edit sends it only if it changed the phone */
+            phone?: string;
+            /** @description The client being edited, which is no duplicate */
+            exceptClientId?: string;
         };
         PairingCodeRequestInput: {
             /**
@@ -410,6 +706,93 @@ export interface components {
             /** @description The backup's name, as the list gives it */
             backup: string;
             device?: components["schemas"]["SetupRestoreDeviceInput"];
+        };
+        CreateVehicleRequestInput: {
+            /** @description The active client the vehicle belongs to */
+            clientId: string;
+            /**
+             * @description The kind of vehicle. A later release may add categories
+             * @enum {string}
+             */
+            category: "motorcycle" | "scooter" | "atv" | "snowmobile" | "other";
+            /** @description The make, such as Honda. A vehicle needs one (spec §19 Q15 is open) */
+            make: string;
+            /** @description The model, such as CB500X. An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            model?: string | null;
+            /** @description The model year, no later than next year. Null clears it; leave it out to keep it. */
+            year?: number | null;
+            /** @description The VIN or frame number, in any case: the server keeps it in capitals. Another vehicle with the same one is a possible duplicate. An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            vin?: string | null;
+            /** @description The registration number, in any case and script. An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            registration?: string | null;
+            /** @description Engine displacement in cm³. Null clears it; leave it out to keep it. */
+            engineCc?: number | null;
+            /** @description An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            color?: string | null;
+            /**
+             * @description The unit of the vehicle's odometer, which new mileage readings take: km unless given. After mileage readings, a change needs readings.lower and a reason
+             * @enum {string}
+             */
+            mileageUnit?: "km" | "mi";
+            /** @description An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            notes?: string | null;
+            /** @description Save even though another vehicle has the same VIN, as the user chose after the duplicate check. Without it, such a VIN gets POSSIBLE_DUPLICATE, and nothing is saved. */
+            confirmDuplicate?: boolean;
+        };
+        UpdateVehicleRequestInput: {
+            /** @description The version of the vehicle as the client read it: an older one gets CONFLICT */
+            version: number;
+            /** @description Moves the vehicle to another active client */
+            clientId?: string;
+            /**
+             * @description The kind of vehicle. A later release may add categories
+             * @enum {string}
+             */
+            category?: "motorcycle" | "scooter" | "atv" | "snowmobile" | "other";
+            /** @description The make, such as Honda. A vehicle needs one (spec §19 Q15 is open) */
+            make?: string;
+            /** @description The model, such as CB500X. An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            model?: string | null;
+            /** @description The model year, no later than next year. Null clears it; leave it out to keep it. */
+            year?: number | null;
+            /** @description The VIN or frame number, in any case: the server keeps it in capitals. Another vehicle with the same one is a possible duplicate. An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            vin?: string | null;
+            /** @description The registration number, in any case and script. An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            registration?: string | null;
+            /** @description Engine displacement in cm³. Null clears it; leave it out to keep it. */
+            engineCc?: number | null;
+            /** @description An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            color?: string | null;
+            /**
+             * @description The unit of the vehicle's odometer, which new mileage readings take: km unless given. After mileage readings, a change needs readings.lower and a reason
+             * @enum {string}
+             */
+            mileageUnit?: "km" | "mi";
+            /** @description An empty string or null clears it. In an edit, leave it out to keep it as it is. */
+            notes?: string | null;
+            /** @description Why the mileage unit changes, when the vehicle already has mileage readings */
+            reason?: string;
+            /** @description Save even though another vehicle has the same VIN, as the user chose after the duplicate check. Without it, such a VIN gets POSSIBLE_DUPLICATE, and nothing is saved. */
+            confirmDuplicate?: boolean;
+        };
+        VehicleDuplicatesRequestInput: {
+            /** @description A VIN or frame number */
+            vin: string;
+            /** @description The vehicle being edited, which is no duplicate */
+            exceptVehicleId?: string;
+        };
+        AddReadingRequestInput: {
+            /**
+             * @description Mileage or engine hours: separate histories
+             * @enum {string}
+             */
+            type: "mileage" | "engine_hours";
+            /** @description Mileage in whole units of the vehicle's mileage unit; engine hours in tenths of an hour */
+            value: number;
+            /** @description The date of the reading, YYYY-MM-DD, no later than today in the workshop's time zone */
+            takenOn: string;
+            /** @description Why the reading is lower than the one before it, or higher than the one after it: needed then, with readings.lower */
+            reason?: string;
         };
         SessionWorkshop: {
             name: string;
@@ -499,6 +882,42 @@ export interface components {
              */
             restarting: true;
         };
+        Client: {
+            id: string;
+            /** @description individual or organization */
+            type: string;
+            name: string;
+            phone: string | null;
+            contacts: string | null;
+            email: string | null;
+            address: string | null;
+            notes: string | null;
+            /** @description How many active vehicles the client has */
+            vehicleCount: number;
+            /** @description When the client was archived, in epoch milliseconds; null while active */
+            archivedAt: number | null;
+            /** @description The version to send back with a change */
+            version: number;
+            createdAt: number;
+            updatedAt: number;
+        };
+        ClientPage: {
+            /** @description The clients of this page, in name order */
+            items: components["schemas"]["Client"][];
+            /** @description The next page's cursor, to send back as cursor; null on the last page */
+            nextCursor: string | null;
+        };
+        ClientDuplicate: {
+            id: string;
+            name: string;
+            phone: string | null;
+            /** @description Whether it is in the archive, from which it can be restored */
+            archived: boolean;
+        };
+        ClientDuplicates: {
+            /** @description The clients, active or archived, with the same name or the same phone */
+            matches: components["schemas"]["ClientDuplicate"][];
+        };
         PairingCode: {
             /** @description The one-time code, such as 7KQ4-M2XD. It pairs one device of its kind, until expiresAt. */
             code: string;
@@ -540,7 +959,7 @@ export interface components {
         };
         Error: {
             error: {
-                /** @description A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, PASSWORD_CHANGE_REQUIRED, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, SAFE_MODE, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_EXISTS, WRONG_PASSWORD, INTERNAL */
+                /** @description A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, PASSWORD_CHANGE_REQUIRED, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, SAFE_MODE, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_EXISTS, WRONG_PASSWORD, POSSIBLE_DUPLICATE, IDEMPOTENCY_KEY_REUSED, CLIENT_NOT_FOUND, CLIENT_ARCHIVED, VEHICLE_ARCHIVED, REASON_REQUIRED, READING_DATE_IN_FUTURE, NOT_IMPLEMENTED, INTERNAL */
                 code: string;
                 /** @description An English description for developers. Clients never show it as UI text. */
                 message: string;
@@ -612,6 +1031,78 @@ export interface components {
             passwordChangeRequired?: boolean;
             /** @description The owner's recovery code, such as 7KQ4-M2XD-9H3B-0PWE-5RNA. Servers no longer set up with POST /setup, so no answer carries one. */
             recoveryCode: string;
+        };
+        VehicleReading: {
+            id: string;
+            /** @description mileage or engine_hours */
+            type: string;
+            /** @description Mileage in whole units of unit; engine hours in tenths of an hour (1234 is 123.4 h) */
+            value: number;
+            /** @description km or mi for mileage, h for engine hours */
+            unit: string;
+            /** @description The date of the reading, YYYY-MM-DD, in the workshop's time zone */
+            takenOn: string;
+            /** @description Why the reading breaks the order of its history; null when it keeps it */
+            reason: string | null;
+            /** @description The user who entered it */
+            authorId: string;
+            /** @description That user's display name */
+            authorName: string;
+            /** @description When it was entered, in epoch milliseconds */
+            createdAt: number;
+        };
+        Vehicle: {
+            id: string;
+            /** @description The current client */
+            clientId: string;
+            /** @description The current client's name; null for a caller without clients.read */
+            clientName: string | null;
+            /** @description Such as motorcycle, scooter, atv, snowmobile, other. A client shows a category it doesn't know as other */
+            category: string;
+            make: string | null;
+            model: string | null;
+            year: number | null;
+            vin: string | null;
+            registration: string | null;
+            engineCc: number | null;
+            color: string | null;
+            /** @description km or mi */
+            mileageUnit: string;
+            notes: string | null;
+            /** @description The newest mileage reading in the current unit; null when there is none */
+            lastMileage: components["schemas"]["VehicleReading"] | null;
+            /** @description The newest engine-hours reading; null when there is none */
+            lastEngineHours: components["schemas"]["VehicleReading"] | null;
+            /** @description When the vehicle was archived, in epoch milliseconds; null while active */
+            archivedAt: number | null;
+            /** @description The version to send back with a change */
+            version: number;
+            createdAt: number;
+            updatedAt: number;
+        };
+        VehiclePage: {
+            /** @description The vehicles of this page, in make and model order */
+            items: components["schemas"]["Vehicle"][];
+            /** @description The next page's cursor, to send back as cursor; null on the last page */
+            nextCursor: string | null;
+        };
+        VehicleDuplicate: {
+            id: string;
+            /** @description The make, model and year */
+            title: string;
+            vin: string | null;
+            /** @description Whether it is in the archive */
+            archived: boolean;
+            /** @description Its client's name; null for a caller without clients.read */
+            clientName: string | null;
+        };
+        VehicleDuplicates: {
+            /** @description The vehicles, active or archived, with the same VIN or frame number */
+            matches: components["schemas"]["VehicleDuplicate"][];
+        };
+        ReadingHistory: {
+            /** @description Every reading of the vehicle, newest first: by date, and by entry within a date, each with its unit */
+            readings: components["schemas"]["VehicleReading"][];
         };
     };
     responses: never;
@@ -1209,6 +1700,563 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RestoreStarted"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listClients: {
+        parameters: {
+            query?: {
+                /** @description Finds clients with every word of it in their name, in any order and case, with the Cyrillic letter io read as ie; or, with 3 digits or more, clients whose phone holds those digits */
+                query?: string;
+                /** @description true lists the archive alone; false, the default, leaves it out */
+                archived?: "true" | "false";
+                /** @description How many items the page holds: 50 unless given */
+                limit?: number;
+                /** @description The previous page's nextCursor, to read the page after it, with the same filters. A cursor sent with other filters gets BAD_REQUEST: start again from the first page. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientPage"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createClient: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A new key for each new posting, such as a UUID: 1 to 100 letters, digits, - and _. Send the same key again only to retry the same request, as after a lost answer: the retry gets the first answer, and nothing is posted twice. The same key with another request, or from another device, gets IDEMPOTENCY_KEY_REUSED. */
+                "idempotency-key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateClientRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Client"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    findClientDuplicates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClientDuplicatesRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientDuplicates"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Client"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateClientRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Client"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    archiveClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VersionRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Client"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    restoreClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VersionRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Client"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listVehicles: {
+        parameters: {
+            query?: {
+                /** @description Finds vehicles whose VIN or registration number holds it, in any case and script, or with every word of it in their make and model */
+                query?: string;
+                /** @description Lists only this client's vehicles */
+                clientId?: string;
+                /** @description true lists the archive alone; false, the default, leaves it out */
+                archived?: "true" | "false";
+                /** @description How many items the page holds: 50 unless given */
+                limit?: number;
+                /** @description The previous page's nextCursor, to read the page after it, with the same filters. A cursor sent with other filters gets BAD_REQUEST: start again from the first page. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VehiclePage"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createVehicle: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A new key for each new posting, such as a UUID: 1 to 100 letters, digits, - and _. Send the same key again only to retry the same request, as after a lost answer: the retry gets the first answer, and nothing is posted twice. The same key with another request, or from another device, gets IDEMPOTENCY_KEY_REUSED. */
+                "idempotency-key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateVehicleRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Vehicle"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    findVehicleDuplicates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VehicleDuplicatesRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VehicleDuplicates"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getVehicle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vehicleId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Vehicle"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateVehicle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vehicleId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateVehicleRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Vehicle"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    archiveVehicle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vehicleId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VersionRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Vehicle"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    restoreVehicle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vehicleId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VersionRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Vehicle"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listVehicleReadings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vehicleId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadingHistory"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    addVehicleReading: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A new key for each new posting, such as a UUID: 1 to 100 letters, digits, - and _. Send the same key again only to retry the same request, as after a lost answer: the retry gets the first answer, and nothing is posted twice. The same key with another request, or from another device, gets IDEMPOTENCY_KEY_REUSED. */
+                "idempotency-key": string;
+            };
+            path: {
+                vehicleId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddReadingRequestInput"];
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VehicleReading"];
                 };
             };
             /** @description Default Response */

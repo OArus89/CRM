@@ -41,6 +41,162 @@
           "password"
         ]
       },
+      "VersionRequestInput": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The version of the record as the client read it: an older one gets CONFLICT, and changes nothing"
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
+      "CreateClientRequestInput": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "individual",
+              "organization"
+            ],
+            "description": "A person or an organization"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "A person's full name or an organization's name: the one field a client needs"
+          },
+          "phone": {
+            "description": "The main phone, as typed. An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 100
+          },
+          "contacts": {
+            "description": "Other phones, messengers or a contact person, as free text. An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 2000
+          },
+          "email": {
+            "description": "An email address. An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 100,
+            "pattern": "^(?:[^\\s@]+@[^\\s@]+)?$"
+          },
+          "address": {
+            "description": "An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 2000
+          },
+          "notes": {
+            "description": "An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 2000
+          },
+          "confirmDuplicate": {
+            "description": "Save even though the server finds a possible duplicate, as the user chose after the duplicate check. Without it, a possible duplicate gets POSSIBLE_DUPLICATE, and nothing is saved.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "type",
+          "name"
+        ]
+      },
+      "UpdateClientRequestInput": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The version of the client as the client read it: an older one gets CONFLICT"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "individual",
+              "organization"
+            ],
+            "description": "A person or an organization"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "A person's full name or an organization's name: the one field a client needs"
+          },
+          "phone": {
+            "description": "The main phone, as typed. An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 100
+          },
+          "contacts": {
+            "description": "Other phones, messengers or a contact person, as free text. An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 2000
+          },
+          "email": {
+            "description": "An email address. An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 100,
+            "pattern": "^(?:[^\\s@]+@[^\\s@]+)?$"
+          },
+          "address": {
+            "description": "An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 2000
+          },
+          "notes": {
+            "description": "An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 2000
+          },
+          "confirmDuplicate": {
+            "description": "Save even though the server finds a possible duplicate, as the user chose after the duplicate check. Without it, a possible duplicate gets POSSIBLE_DUPLICATE, and nothing is saved.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
+      "ClientDuplicatesRequestInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "A name to look for: an edit sends it only if it changed the name",
+            "type": "string",
+            "maxLength": 200
+          },
+          "phone": {
+            "description": "A phone to look for: an edit sends it only if it changed the phone",
+            "type": "string",
+            "maxLength": 100
+          },
+          "exceptClientId": {
+            "description": "The client being edited, which is no duplicate",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        }
+      },
       "PairingCodeRequestInput": {
         "type": "object",
         "properties": {
@@ -288,6 +444,249 @@
         },
         "required": [
           "backup"
+        ]
+      },
+      "CreateVehicleRequestInput": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "The active client the vehicle belongs to"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "motorcycle",
+              "scooter",
+              "atv",
+              "snowmobile",
+              "other"
+            ],
+            "description": "The kind of vehicle. A later release may add categories"
+          },
+          "make": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "The make, such as Honda. A vehicle needs one (spec §19 Q15 is open)"
+          },
+          "model": {
+            "description": "The model, such as CB500X. An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 100
+          },
+          "year": {
+            "description": "The model year, no later than next year. Null clears it; leave it out to keep it.",
+            "nullable": true,
+            "type": "integer",
+            "minimum": 1900,
+            "maximum": 2100
+          },
+          "vin": {
+            "description": "The VIN or frame number, in any case: the server keeps it in capitals. Another vehicle with the same one is a possible duplicate. An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 50
+          },
+          "registration": {
+            "description": "The registration number, in any case and script. An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 20
+          },
+          "engineCc": {
+            "description": "Engine displacement in cm³. Null clears it; leave it out to keep it.",
+            "nullable": true,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "color": {
+            "description": "An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 50
+          },
+          "mileageUnit": {
+            "description": "The unit of the vehicle's odometer, which new mileage readings take: km unless given. After mileage readings, a change needs readings.lower and a reason",
+            "type": "string",
+            "enum": [
+              "km",
+              "mi"
+            ]
+          },
+          "notes": {
+            "description": "An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 2000
+          },
+          "confirmDuplicate": {
+            "description": "Save even though another vehicle has the same VIN, as the user chose after the duplicate check. Without it, such a VIN gets POSSIBLE_DUPLICATE, and nothing is saved.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "clientId",
+          "category",
+          "make"
+        ]
+      },
+      "UpdateVehicleRequestInput": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The version of the vehicle as the client read it: an older one gets CONFLICT"
+          },
+          "clientId": {
+            "description": "Moves the vehicle to another active client",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "motorcycle",
+              "scooter",
+              "atv",
+              "snowmobile",
+              "other"
+            ],
+            "description": "The kind of vehicle. A later release may add categories"
+          },
+          "make": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "The make, such as Honda. A vehicle needs one (spec §19 Q15 is open)"
+          },
+          "model": {
+            "description": "The model, such as CB500X. An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 100
+          },
+          "year": {
+            "description": "The model year, no later than next year. Null clears it; leave it out to keep it.",
+            "nullable": true,
+            "type": "integer",
+            "minimum": 1900,
+            "maximum": 2100
+          },
+          "vin": {
+            "description": "The VIN or frame number, in any case: the server keeps it in capitals. Another vehicle with the same one is a possible duplicate. An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 50
+          },
+          "registration": {
+            "description": "The registration number, in any case and script. An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 20
+          },
+          "engineCc": {
+            "description": "Engine displacement in cm³. Null clears it; leave it out to keep it.",
+            "nullable": true,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "color": {
+            "description": "An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 50
+          },
+          "mileageUnit": {
+            "description": "The unit of the vehicle's odometer, which new mileage readings take: km unless given. After mileage readings, a change needs readings.lower and a reason",
+            "type": "string",
+            "enum": [
+              "km",
+              "mi"
+            ]
+          },
+          "notes": {
+            "description": "An empty string or null clears it. In an edit, leave it out to keep it as it is.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 2000
+          },
+          "reason": {
+            "description": "Why the mileage unit changes, when the vehicle already has mileage readings",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "confirmDuplicate": {
+            "description": "Save even though another vehicle has the same VIN, as the user chose after the duplicate check. Without it, such a VIN gets POSSIBLE_DUPLICATE, and nothing is saved.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
+      "VehicleDuplicatesRequestInput": {
+        "type": "object",
+        "properties": {
+          "vin": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50,
+            "description": "A VIN or frame number"
+          },
+          "exceptVehicleId": {
+            "description": "The vehicle being edited, which is no duplicate",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "vin"
+        ]
+      },
+      "AddReadingRequestInput": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "mileage",
+              "engine_hours"
+            ],
+            "description": "Mileage or engine hours: separate histories"
+          },
+          "value": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000000,
+            "description": "Mileage in whole units of the vehicle's mileage unit; engine hours in tenths of an hour"
+          },
+          "takenOn": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "The date of the reading, YYYY-MM-DD, no later than today in the workshop's time zone"
+          },
+          "reason": {
+            "description": "Why the reading is lower than the one before it, or higher than the one after it: needed then, with readings.lower",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "type",
+          "value",
+          "takenOn"
         ]
       },
       "SessionWorkshop": {
@@ -582,6 +981,146 @@
           "restarting"
         ]
       },
+      "Client": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "description": "individual or organization"
+          },
+          "name": {
+            "type": "string"
+          },
+          "phone": {
+            "nullable": true,
+            "type": "string"
+          },
+          "contacts": {
+            "nullable": true,
+            "type": "string"
+          },
+          "email": {
+            "nullable": true,
+            "type": "string"
+          },
+          "address": {
+            "nullable": true,
+            "type": "string"
+          },
+          "notes": {
+            "nullable": true,
+            "type": "string"
+          },
+          "vehicleCount": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "How many active vehicles the client has"
+          },
+          "archivedAt": {
+            "nullable": true,
+            "description": "When the client was archived, in epoch milliseconds; null while active",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The version to send back with a change"
+          },
+          "createdAt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "updatedAt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "name",
+          "phone",
+          "contacts",
+          "email",
+          "address",
+          "notes",
+          "vehicleCount",
+          "archivedAt",
+          "version",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "ClientPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Client"
+            },
+            "description": "The clients of this page, in name order"
+          },
+          "nextCursor": {
+            "nullable": true,
+            "description": "The next page's cursor, to send back as cursor; null on the last page",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ]
+      },
+      "ClientDuplicate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "phone": {
+            "nullable": true,
+            "type": "string"
+          },
+          "archived": {
+            "type": "boolean",
+            "description": "Whether it is in the archive, from which it can be restored"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "phone",
+          "archived"
+        ]
+      },
+      "ClientDuplicates": {
+        "type": "object",
+        "properties": {
+          "matches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClientDuplicate"
+            },
+            "description": "The clients, active or archived, with the same name or the same phone"
+          }
+        },
+        "required": [
+          "matches"
+        ]
+      },
       "PairingCode": {
         "type": "object",
         "properties": {
@@ -716,7 +1255,7 @@
             "properties": {
               "code": {
                 "type": "string",
-                "description": "A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, PASSWORD_CHANGE_REQUIRED, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, SAFE_MODE, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_EXISTS, WRONG_PASSWORD, INTERNAL"
+                "description": "A machine-readable code, such as BAD_REQUEST, VALIDATION_FAILED, UNAUTHENTICATED, DEVICE_NOT_PAIRED, INVALID_CREDENTIALS, PASSWORD_CHANGE_REQUIRED, INVALID_PAIRING_CODE, WRONG_DEVICE_KIND, FORBIDDEN, ALREADY_SET_UP, SETUP_IN_PROGRESS, SAFE_MODE, NOT_FOUND, CONFLICT, OWN_DEVICE, RATE_LIMITED, BACKUP_NO_SPACE, BACKUP_CHECK_FAILED, BACKUP_FAILED, BACKUP_DAMAGED, BACKUP_BEFORE_SETUP, BACKUP_TOO_NEW, BACKUP_EXISTS, WRONG_PASSWORD, POSSIBLE_DUPLICATE, IDEMPOTENCY_KEY_REUSED, CLIENT_NOT_FOUND, CLIENT_ARCHIVED, VEHICLE_ARCHIVED, REASON_REQUIRED, READING_DATE_IN_FUTURE, NOT_IMPLEMENTED, INTERNAL"
               },
               "message": {
                 "type": "string",
@@ -941,6 +1480,268 @@
           "permissions",
           "expiresAt",
           "recoveryCode"
+        ]
+      },
+      "VehicleReading": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "description": "mileage or engine_hours"
+          },
+          "value": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Mileage in whole units of unit; engine hours in tenths of an hour (1234 is 123.4 h)"
+          },
+          "unit": {
+            "type": "string",
+            "description": "km or mi for mileage, h for engine hours"
+          },
+          "takenOn": {
+            "type": "string",
+            "description": "The date of the reading, YYYY-MM-DD, in the workshop's time zone"
+          },
+          "reason": {
+            "nullable": true,
+            "description": "Why the reading breaks the order of its history; null when it keeps it",
+            "type": "string"
+          },
+          "authorId": {
+            "type": "string",
+            "description": "The user who entered it"
+          },
+          "authorName": {
+            "type": "string",
+            "description": "That user's display name"
+          },
+          "createdAt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "When it was entered, in epoch milliseconds"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "value",
+          "unit",
+          "takenOn",
+          "reason",
+          "authorId",
+          "authorName",
+          "createdAt"
+        ]
+      },
+      "Vehicle": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "clientId": {
+            "type": "string",
+            "description": "The current client"
+          },
+          "clientName": {
+            "nullable": true,
+            "description": "The current client's name; null for a caller without clients.read",
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "description": "Such as motorcycle, scooter, atv, snowmobile, other. A client shows a category it doesn't know as other"
+          },
+          "make": {
+            "nullable": true,
+            "type": "string"
+          },
+          "model": {
+            "nullable": true,
+            "type": "string"
+          },
+          "year": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "vin": {
+            "nullable": true,
+            "type": "string"
+          },
+          "registration": {
+            "nullable": true,
+            "type": "string"
+          },
+          "engineCc": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "color": {
+            "nullable": true,
+            "type": "string"
+          },
+          "mileageUnit": {
+            "type": "string",
+            "description": "km or mi"
+          },
+          "notes": {
+            "nullable": true,
+            "type": "string"
+          },
+          "lastMileage": {
+            "nullable": true,
+            "description": "The newest mileage reading in the current unit; null when there is none",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/VehicleReading"
+              }
+            ]
+          },
+          "lastEngineHours": {
+            "nullable": true,
+            "description": "The newest engine-hours reading; null when there is none",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/VehicleReading"
+              }
+            ]
+          },
+          "archivedAt": {
+            "nullable": true,
+            "description": "When the vehicle was archived, in epoch milliseconds; null while active",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The version to send back with a change"
+          },
+          "createdAt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "updatedAt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "id",
+          "clientId",
+          "clientName",
+          "category",
+          "make",
+          "model",
+          "year",
+          "vin",
+          "registration",
+          "engineCc",
+          "color",
+          "mileageUnit",
+          "notes",
+          "lastMileage",
+          "lastEngineHours",
+          "archivedAt",
+          "version",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "VehiclePage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Vehicle"
+            },
+            "description": "The vehicles of this page, in make and model order"
+          },
+          "nextCursor": {
+            "nullable": true,
+            "description": "The next page's cursor, to send back as cursor; null on the last page",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ]
+      },
+      "VehicleDuplicate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "description": "The make, model and year"
+          },
+          "vin": {
+            "nullable": true,
+            "type": "string"
+          },
+          "archived": {
+            "type": "boolean",
+            "description": "Whether it is in the archive"
+          },
+          "clientName": {
+            "nullable": true,
+            "description": "Its client's name; null for a caller without clients.read",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "vin",
+          "archived",
+          "clientName"
+        ]
+      },
+      "VehicleDuplicates": {
+        "type": "object",
+        "properties": {
+          "matches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VehicleDuplicate"
+            },
+            "description": "The vehicles, active or archived, with the same VIN or frame number"
+          }
+        },
+        "required": [
+          "matches"
+        ]
+      },
+      "ReadingHistory": {
+        "type": "object",
+        "properties": {
+          "readings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VehicleReading"
+            },
+            "description": "Every reading of the vehicle, newest first: by date, and by entry within a date, each with its unit"
+          }
+        },
+        "required": [
+          "readings"
         ]
       }
     }
@@ -1676,6 +2477,877 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RestoreStarted"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/clients": {
+      "get": {
+        "operationId": "listClients",
+        "summary": "The clients, a page at a time, in name order",
+        "tags": [
+          "clients"
+        ],
+        "description": "Without query, every active client, or every archived one with archived=true. A query finds clients by every word of their name, in any order and case, or by 3 digits or more of their phone, with 8 read as 7 at the start.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "in": "query",
+            "name": "query",
+            "required": false,
+            "description": "Finds clients with every word of it in their name, in any order and case, with the Cyrillic letter io read as ie; or, with 3 digits or more, clients whose phone holds those digits"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "in": "query",
+            "name": "archived",
+            "required": false,
+            "description": "true lists the archive alone; false, the default, leaves it out"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "description": "How many items the page holds: 50 unless given"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "description": "The previous page's nextCursor, to read the page after it, with the same filters. A cursor sent with other filters gets BAD_REQUEST: start again from the first page."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createClient",
+        "summary": "Creates a client",
+        "tags": [
+          "clients"
+        ],
+        "description": "Posts once per Idempotency-Key. A possible duplicate gets POSSIBLE_DUPLICATE, and nothing is saved, unless confirmDuplicate is true.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateClientRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,100}$"
+            },
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "description": "A new key for each new posting, such as a UUID: 1 to 100 letters, digits, - and _. Send the same key again only to retry the same request, as after a lost answer: the retry gets the first answer, and nothing is posted twice. The same key with another request, or from another device, gets IDEMPOTENCY_KEY_REUSED."
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Client"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/clients/duplicates": {
+      "post": {
+        "operationId": "findClientDuplicates",
+        "summary": "The possible duplicates of a new client, or of an edit",
+        "tags": [
+          "clients"
+        ],
+        "description": "The clients, active or archived, with the same name, whatever its case and spacing, or the same phone, however it is written. A form asks before saving, and shows the matches. It reads nothing else, though it is a POST: names and phones stay out of URLs and logs.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientDuplicatesRequestInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientDuplicates"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/clients/{clientId}": {
+      "get": {
+        "operationId": "getClient",
+        "summary": "A client",
+        "tags": [
+          "clients"
+        ],
+        "description": "An archived client too. Its vehicles are listed by GET /vehicles?clientId=, for a caller with vehicles.read. Another workshop's client is NOT_FOUND.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "clientId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Client"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateClient",
+        "summary": "Changes the fields sent of a client",
+        "tags": [
+          "clients"
+        ],
+        "description": "The version must be the one the client read, or the answer is CONFLICT. A changed name or phone that matches another client gets POSSIBLE_DUPLICATE unless confirmDuplicate is true. An archived client is CLIENT_ARCHIVED: restore it first.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateClientRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "clientId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Client"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/clients/{clientId}/archive": {
+      "post": {
+        "operationId": "archiveClient",
+        "summary": "Archives a client",
+        "tags": [
+          "clients"
+        ],
+        "description": "It drops out of the list, search and pickers; its vehicles and history stay. The version must be the one the client read, or the answer is CONFLICT; a client archived already is answered as it is, whatever the version, so that a retry after a lost answer succeeds.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VersionRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "clientId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Client"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/clients/{clientId}/restore": {
+      "post": {
+        "operationId": "restoreClient",
+        "summary": "Restores a client from the archive",
+        "tags": [
+          "clients"
+        ],
+        "description": "The version must be the one the client read, or the answer is CONFLICT; an active client is answered as it is, whatever the version.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VersionRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "clientId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Client"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/vehicles": {
+      "get": {
+        "operationId": "listVehicles",
+        "summary": "The vehicles, a page at a time, in make and model order",
+        "tags": [
+          "vehicles"
+        ],
+        "description": "Without query, every active vehicle, or every archived one with archived=true; clientId lists one client's. A query finds vehicles whose VIN or registration number holds it, whatever its case, spacing and script, or with every word of it in their make and model.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "in": "query",
+            "name": "query",
+            "required": false,
+            "description": "Finds vehicles whose VIN or registration number holds it, in any case and script, or with every word of it in their make and model"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "query",
+            "name": "clientId",
+            "required": false,
+            "description": "Lists only this client's vehicles"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "in": "query",
+            "name": "archived",
+            "required": false,
+            "description": "true lists the archive alone; false, the default, leaves it out"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "description": "How many items the page holds: 50 unless given"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "description": "The previous page's nextCursor, to read the page after it, with the same filters. A cursor sent with other filters gets BAD_REQUEST: start again from the first page."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VehiclePage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createVehicle",
+        "summary": "Creates a vehicle for a client",
+        "tags": [
+          "vehicles"
+        ],
+        "description": "Posts once per Idempotency-Key. The client must be active: CLIENT_NOT_FOUND or CLIENT_ARCHIVED otherwise. A VIN another vehicle has gets POSSIBLE_DUPLICATE, and nothing is saved, unless confirmDuplicate is true.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateVehicleRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,100}$"
+            },
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "description": "A new key for each new posting, such as a UUID: 1 to 100 letters, digits, - and _. Send the same key again only to retry the same request, as after a lost answer: the retry gets the first answer, and nothing is posted twice. The same key with another request, or from another device, gets IDEMPOTENCY_KEY_REUSED."
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Vehicle"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/vehicles/duplicates": {
+      "post": {
+        "operationId": "findVehicleDuplicates",
+        "summary": "The vehicles with a VIN",
+        "tags": [
+          "vehicles"
+        ],
+        "description": "The vehicles, active or archived, with the same VIN or frame number, whatever its case, spacing and script. A form asks before saving, and shows the matches: a duplicate VIN is a warning, not an error.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VehicleDuplicatesRequestInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VehicleDuplicates"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/vehicles/{vehicleId}": {
+      "get": {
+        "operationId": "getVehicle",
+        "summary": "A vehicle, with its newest readings",
+        "tags": [
+          "vehicles"
+        ],
+        "description": "An archived vehicle too. Another workshop's vehicle is NOT_FOUND.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "vehicleId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Vehicle"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateVehicle",
+        "summary": "Changes the fields sent of a vehicle",
+        "tags": [
+          "vehicles"
+        ],
+        "description": "The version must be the one the client read, or the answer is CONFLICT. A new client must be active. A changed VIN that another vehicle has gets POSSIBLE_DUPLICATE unless confirmDuplicate is true. Changing the mileage unit after mileage readings needs readings.lower (FORBIDDEN) and a reason (REASON_REQUIRED). An archived vehicle is VEHICLE_ARCHIVED: restore it first.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateVehicleRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "vehicleId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Vehicle"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/vehicles/{vehicleId}/archive": {
+      "post": {
+        "operationId": "archiveVehicle",
+        "summary": "Archives a vehicle",
+        "tags": [
+          "vehicles"
+        ],
+        "description": "It drops out of the list, search, scanning and pickers; its history stays. The version must be the one the client read, or the answer is CONFLICT; a vehicle archived already is answered as it is, whatever the version.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VersionRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "vehicleId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Vehicle"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/vehicles/{vehicleId}/restore": {
+      "post": {
+        "operationId": "restoreVehicle",
+        "summary": "Restores a vehicle from the archive",
+        "tags": [
+          "vehicles"
+        ],
+        "description": "The version must be the one the client read, or the answer is CONFLICT; an active vehicle is answered as it is, whatever the version.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VersionRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "vehicleId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Vehicle"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/vehicles/{vehicleId}/readings": {
+      "get": {
+        "operationId": "listVehicleReadings",
+        "summary": "A vehicle's mileage and engine-hours history",
+        "tags": [
+          "vehicles"
+        ],
+        "description": "Every reading, newest first: by date, and by entry within a date. Readings are never changed or removed.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "vehicleId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadingHistory"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "addVehicleReading",
+        "summary": "Adds a mileage or engine-hours reading",
+        "tags": [
+          "vehicles"
+        ],
+        "description": "Posts once per Idempotency-Key. A reading lower than the one before it, or higher than the one after it, by date, needs readings.lower (FORBIDDEN) and a reason (REASON_REQUIRED). A date after today in the workshop's time zone is READING_DATE_IN_FUTURE; an archived vehicle is VEHICLE_ARCHIVED. Mileage takes the vehicle's current unit.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddReadingRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "vehicleId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,100}$"
+            },
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "description": "A new key for each new posting, such as a UUID: 1 to 100 letters, digits, - and _. Send the same key again only to retry the same request, as after a lost answer: the retry gets the first answer, and nothing is posted twice. The same key with another request, or from another device, gets IDEMPOTENCY_KEY_REUSED."
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VehicleReading"
                 }
               }
             }

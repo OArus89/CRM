@@ -22,9 +22,18 @@ import { DEVICE_HEADER, SESSION_HEADER } from './platform/auth/credentials.ts';
 import { hashPassword, hashToken, newToken } from './platform/auth/secrets.ts';
 import {
   DEFAULT_OWNER,
+  ENGINE_HOURS_UNIT,
+  nameKey,
   normalizeLogin,
+  phoneKey,
+  registrationKey,
+  titleKey,
+  vinKey,
+  type MileageUnit,
   type PermissionCode,
   type Preset,
+  type ReadingType,
+  type VehicleCategory,
 } from '@motoservice/domain';
 
 export const TEST_SERVER_VERSION = '1.4.0-canary.7';
@@ -91,6 +100,130 @@ export function addDevice(
     })
     .run();
   return { id, credential };
+}
+
+/** What a test client may set; the rest gets synthetic values. */
+export interface TestClient {
+  readonly type?: 'individual' | 'organization';
+  readonly name?: string;
+  readonly phone?: string | null;
+  readonly email?: string | null;
+  readonly notes?: string | null;
+  readonly archivedAt?: number | null;
+  readonly createdAt?: number;
+}
+
+/** Adds a client, with the keys the server would compute, and returns its ID. */
+export function addClient(db: Sqlite, workshopId: string, client: TestClient = {}): string {
+  const id = newId(client.createdAt ?? TEST_NOW);
+  const name = client.name ?? 'Test Client';
+  const phone = client.phone ?? null;
+  ormOf(db)
+    .insert(schema.clients)
+    .values({
+      id,
+      workshopId,
+      type: client.type ?? 'individual',
+      name,
+      nameKey: nameKey(name),
+      phone,
+      phoneKey: phone === null ? null : phoneKey(phone),
+      email: client.email ?? null,
+      notes: client.notes ?? null,
+      archivedAt: client.archivedAt ?? null,
+      createdAt: client.createdAt ?? TEST_NOW,
+      updatedAt: client.createdAt ?? TEST_NOW,
+    })
+    .run();
+  return id;
+}
+
+/** What a test vehicle may set; the rest gets synthetic values. */
+export interface TestVehicle {
+  readonly category?: VehicleCategory;
+  readonly make?: string | null;
+  readonly model?: string | null;
+  readonly year?: number | null;
+  readonly vin?: string | null;
+  readonly registration?: string | null;
+  readonly mileageUnit?: MileageUnit;
+  readonly archivedAt?: number | null;
+  readonly createdAt?: number;
+}
+
+/** Adds a vehicle of a client, with the keys the server would compute, and returns its ID. */
+export function addVehicle(
+  db: Sqlite,
+  workshopId: string,
+  clientId: string,
+  vehicle: TestVehicle = {},
+): string {
+  const id = newId(vehicle.createdAt ?? TEST_NOW);
+  const make = vehicle.make === undefined ? 'Honda' : vehicle.make;
+  const model = vehicle.model === undefined ? 'CB500X' : vehicle.model;
+  const vin = vehicle.vin?.toUpperCase() ?? null;
+  const registration = vehicle.registration?.toUpperCase() ?? null;
+  ormOf(db)
+    .insert(schema.vehicles)
+    .values({
+      id,
+      workshopId,
+      clientId,
+      category: vehicle.category ?? 'motorcycle',
+      make,
+      model,
+      titleKey: titleKey(make, model),
+      year: vehicle.year ?? null,
+      vin,
+      vinKey: vin === null ? null : vinKey(vin),
+      registration,
+      registrationKey: registration === null ? null : registrationKey(registration),
+      mileageUnit: vehicle.mileageUnit ?? 'km',
+      archivedAt: vehicle.archivedAt ?? null,
+      createdAt: vehicle.createdAt ?? TEST_NOW,
+      updatedAt: vehicle.createdAt ?? TEST_NOW,
+    })
+    .run();
+  return id;
+}
+
+/** What a test reading may set; a mileage reading in km unless given. */
+export interface TestReading {
+  readonly type?: ReadingType;
+  readonly value: number;
+  readonly unit?: 'km' | 'mi' | typeof ENGINE_HOURS_UNIT;
+  readonly takenOn: string;
+  readonly reason?: string | null;
+  readonly createdAt?: number;
+}
+
+/** Adds a reading of a vehicle, entered by a user, and returns its ID. */
+export function addReading(
+  db: Sqlite,
+  workshopId: string,
+  vehicleId: string,
+  authorId: string,
+  reading: TestReading,
+): string {
+  const type = reading.type ?? 'mileage';
+  const id = newId(reading.createdAt ?? TEST_NOW);
+  ormOf(db)
+    .insert(schema.vehicleReadings)
+    .values({
+      id,
+      workshopId,
+      vehicleId,
+      type,
+      value: reading.value,
+      unit: reading.unit ?? (type === 'mileage' ? 'km' : ENGINE_HOURS_UNIT),
+      takenOn: reading.takenOn,
+      sourceType: 'manual',
+      reason: reading.reason ?? null,
+      authorId,
+      createdAt: reading.createdAt ?? TEST_NOW,
+    })
+    .run();
+  return id;
 }
 
 /** scrypt is slow on purpose, so the test password is hashed once. */
