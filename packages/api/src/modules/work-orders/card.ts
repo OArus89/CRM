@@ -224,6 +224,15 @@ export function decisionOf(
 }
 
 /**
+ * DECISION as a caller sees it: on an order they see only as a vehicle's history, without its
+ * comment, which can name the previous owner or give their phone, as the order's client is hidden
+ * from them (decision 15).
+ */
+function seenDecision(decision: WorkOrderDecision | null, full: boolean): WorkOrderDecision | null {
+  return decision === null || full ? decision : { ...decision, comment: null };
+}
+
+/**
  * A version's lines, as `work_order_approvals.items` keeps them: as the approvals route gives them
  * (WorkOrderApprovalItem), of which the card needs each line's id and its amount then.
  */
@@ -394,6 +403,7 @@ export function cardOf(db: Sqlite, caller: Caller, orderId: string, now: number)
   const { workshopId } = caller;
   const found = findOrder(db, caller, eq(workOrders.id, orderId)) ?? refuse({ kind: 'not-found' });
   const { order, client, vehicle } = found;
+  const full = found.full === 1;
   const newest = newestReadings(db, workshopId, [order.vehicleId]).get(order.vehicleId) ?? [];
   const decisions = decisionsOf(db, workshopId, order.id);
   const lines = linesOf(db, workshopId, order.id, decisions.approvedAmounts);
@@ -404,15 +414,14 @@ export function cardOf(db: Sqlite, caller: Caller, orderId: string, now: number)
     status: order.status,
     heldFrom: order.heldFrom,
     lastStatusChange: lastStatusChange(db, workshopId, order.id),
-    client:
-      found.full === 1
-        ? {
-            id: order.clientId,
-            name: client.name,
-            phone: client.phone,
-            archived: client.archivedAt !== null,
-          }
-        : null,
+    client: full
+      ? {
+          id: order.clientId,
+          name: client.name,
+          phone: client.phone,
+          archived: client.archivedAt !== null,
+        }
+      : null,
     vehicle: {
       id: order.vehicleId,
       make: vehicle.make,
@@ -446,8 +455,8 @@ export function cardOf(db: Sqlite, caller: Caller, orderId: string, now: number)
     total: order.total,
     unpricedCount: lines.unpricedCount,
     currency: order.currency,
-    approvedEstimate: decisions.approved,
-    lastDecision: decisions.last,
+    approvedEstimate: seenDecision(decisions.approved, full),
+    lastDecision: seenDecision(decisions.last, full),
     responsible: responsibleOf(found),
     performers: performersOf(db, workshopId, order.id),
     nextStatuses: [...nextStatuses(order, caller.permissions)],

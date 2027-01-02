@@ -81,7 +81,11 @@ async function card(orderId: string, headers: Record<string, string> = owner): P
 function addDecision(
   orderId: string,
   decision: 'approved' | 'declined',
-  { at = TEST_NOW, version }: { at?: number; version: number },
+  {
+    at = TEST_NOW,
+    version,
+    comment = null,
+  }: { at?: number; version: number; comment?: string | null },
 ): void {
   const lines = api.db
     .prepare<
@@ -112,7 +116,7 @@ function addDecision(
       items: JSON.stringify(lines),
       decision,
       method: 'phone',
-      comment: null,
+      comment,
       recordedBy: ownerId,
       createdAt: at,
     })
@@ -447,6 +451,43 @@ describe('the scope (decisions 5 and 15, criterion 21)', () => {
 
     expect((await card(theirs, creator)).client?.id).toBe(clientId);
     expect((await getCard(history, creator)).statusCode).toBe(404);
+  });
+
+  it("hides the comments of the estimate decisions on an order seen only as a vehicle's history", async () => {
+    const history = addOrder({
+      status: 'ready',
+      items: [{ name: 'Diagnostics', price: 1_000_000 }],
+    });
+    addDecision(history, 'approved', {
+      version: 1,
+      comment: 'Agreed by phone with Anna Test, +7 926 125-45-67',
+    });
+    addDecision(history, 'declined', {
+      version: 2,
+      at: TEST_NOW + 1,
+      comment: 'Anna Test declined the extra work',
+    });
+    // Closed once its decisions are in: the database freezes them then.
+    api.db
+      .prepare("UPDATE work_orders SET status = 'closed', closed_at = ? WHERE id = ?")
+      .run(TEST_NOW + 2, history);
+    addOrder({ performerIds: [mechanicId] });
+
+    const seen = await card(history, mechanic);
+    const full = await card(history);
+
+    expect(seen.client).toBeNull();
+    expect(seen.approvedEstimate).toMatchObject({
+      estimateVersion: 1,
+      decision: 'approved',
+      amount: 1_000_000,
+      comment: null,
+    });
+    expect(seen.lastDecision).toMatchObject({ estimateVersion: 2, comment: null });
+    expect([full.approvedEstimate?.comment, full.lastDecision?.comment]).toEqual([
+      'Agreed by phone with Anna Test, +7 926 125-45-67',
+      'Anna Test declined the extra work',
+    ]);
   });
 
   it('lets a user who holds work_orders.read_all read every order, with its client', async () => {
