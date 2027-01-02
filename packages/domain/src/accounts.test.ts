@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { isValidLogin, LOGIN_MAX_LENGTH, normalizeLogin } from './accounts.ts';
+import {
+  isValidLogin,
+  LOGIN_MAX_LENGTH,
+  normalizeLogin,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_READ_MAX_LENGTH,
+} from './accounts.ts';
 
 // A Cyrillic login, as staff of a Russian workshop may choose: "Ivan" and "ivan".
 const IVAN = '\u0418\u0432\u0430\u043d';
@@ -54,5 +60,11 @@ describe('isValidLogin', () => {
     expect(isValidLogin('a'.repeat(LOGIN_MAX_LENGTH))).toBe(true);
     expect(isValidLogin('a'.repeat(LOGIN_MAX_LENGTH + 1))).toBe(false);
     expect(isValidLogin(ivan.repeat(LOGIN_MAX_LENGTH / 4))).toBe(true);
+  });
+});
+
+describe('PASSWORD_READ_MAX_LENGTH', () => {
+  it('reads any password an account may have, so never falls below the longest a new one may be', () => {
+    expect(PASSWORD_READ_MAX_LENGTH).toBeGreaterThanOrEqual(PASSWORD_MAX_LENGTH);
   });
 });

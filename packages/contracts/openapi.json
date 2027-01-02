@@ -592,9 +592,8 @@
             "description": "A temporary password, of 8 to 1024 characters: the user signs in with it, and must then choose their own (POST /auth/change-password). No answer carries it"
           },
           "callerPassword": {
-            "description": "The caller's own password, which confirms a change to who the active owners are, or to an owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't need it ignores it",
+            "description": "The caller's own password, which confirms a change to who the active owners are, or to an owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't need it ignores it, and an empty one counts as none",
             "type": "string",
-            "minLength": 1,
             "maxLength": 1024
           }
         },
@@ -638,9 +637,8 @@
             "description": "The permission sets the user holds, as GET /permission-sets lists them: 1 to 10, without repeats, or VALIDATION_FAILED. The user may do whatever any of them allows. An id that names none of the workshop's sets gets PERMISSION_SET_NOT_FOUND"
           },
           "callerPassword": {
-            "description": "The caller's own password, which confirms a change to who the active owners are, or to an owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't need it ignores it",
+            "description": "The caller's own password, which confirms a change to who the active owners are, or to an owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't need it ignores it, and an empty one counts as none",
             "type": "string",
-            "minLength": 1,
             "maxLength": 1024
           }
         },
@@ -664,9 +662,8 @@
             "description": "A temporary password, of 8 to 1024 characters: the user signs in with it, and must then choose their own (POST /auth/change-password). No answer carries it"
           },
           "callerPassword": {
-            "description": "The caller's own password, which confirms a change to who the active owners are, or to an owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't need it ignores it",
+            "description": "The caller's own password, which confirms a change to who the active owners are, or to an owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't need it ignores it, and an empty one counts as none",
             "type": "string",
-            "minLength": 1,
             "maxLength": 1024
           }
         },
@@ -685,9 +682,8 @@
             "description": "The version of the user as the client read it: an older one gets CONFLICT"
           },
           "callerPassword": {
-            "description": "The caller's own password, which confirms a change to who the active owners are, or to an owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't need it ignores it",
+            "description": "The caller's own password, which confirms a change to who the active owners are, or to an owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't need it ignores it, and an empty one counts as none",
             "type": "string",
-            "minLength": 1,
             "maxLength": 1024
           }
         },
@@ -1992,7 +1988,7 @@
             "items": {
               "$ref": "#/components/schemas/UserSession"
             },
-            "description": "The user's live sessions, the newest first: those not ended, within their time limits"
+            "description": "The user's live sessions, the newest first by signedInAt: those not ended, within their time limits"
           },
           "createdAt": {
             "type": "integer",

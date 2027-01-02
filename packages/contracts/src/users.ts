@@ -3,6 +3,7 @@ import {
   NAME_MAX_LENGTH,
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
+  PASSWORD_READ_MAX_LENGTH,
   PRESETS,
   USER_PERMISSION_SETS_MAX,
   USER_STATUSES,
@@ -18,11 +19,10 @@ const ID = z.string().min(1).max(64);
  */
 const callerPassword = z
   .string()
-  .min(1)
-  .max(1024)
+  .max(PASSWORD_READ_MAX_LENGTH)
   .optional()
   .describe(
-    "The caller's own password, which confirms a change to who the active owners are, or to an owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't need it ignores it",
+    "The caller's own password, which confirms a change to who the active owners are, or to an owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't need it ignores it, and an empty one counts as none",
   );
 
 const version = z
@@ -169,7 +169,7 @@ export const user = z
     sessions: z
       .array(userSession)
       .describe(
-        "The user's live sessions, the newest first: those not ended, within their time limits",
+        "The user's live sessions, the newest first by signedInAt: those not ended, within their time limits",
       ),
     createdAt: z.number().int().describe('When the user was added, in epoch milliseconds'),
     updatedAt: z.number().int().describe('When they last changed, in epoch milliseconds'),

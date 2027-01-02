@@ -1,10 +1,14 @@
-import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from '@motoservice/domain';
+import {
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_READ_MAX_LENGTH,
+} from '@motoservice/domain';
 import { z } from 'zod';
 
 export const signInRequest = z
   .object({
     login: z.string().min(1).max(128).describe('The login, in any case'),
-    password: z.string().min(1).max(1024),
+    password: z.string().min(1).max(PASSWORD_READ_MAX_LENGTH),
   })
   .meta({ id: 'SignInRequest' });
 
@@ -81,7 +85,7 @@ export const changePasswordRequest = z
     currentPassword: z
       .string()
       .min(1)
-      .max(1024)
+      .max(PASSWORD_READ_MAX_LENGTH)
       .describe(
         "The caller's password as it is, such as the temporary one: WRONG_PASSWORD otherwise, and RATE_LIMITED after too many wrong ones",
       ),

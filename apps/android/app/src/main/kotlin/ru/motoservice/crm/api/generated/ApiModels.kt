@@ -301,7 +301,7 @@ data class CreateUserRequestInput(
      * The caller's own password, which confirms a change to who the active owners are, or to an
      * owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a
      * wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't
-     * need it ignores it
+     * need it ignores it, and an empty one counts as none
      */
     val callerPassword: String? = null,
 )
@@ -602,7 +602,7 @@ data class ResetPasswordRequestInput(
      * The caller's own password, which confirms a change to who the active owners are, or to an
      * owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a
      * wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't
-     * need it ignores it
+     * need it ignores it, and an empty one counts as none
      */
     val callerPassword: String? = null,
 )
@@ -1094,7 +1094,7 @@ data class UpdateUserRequestInput(
      * The caller's own password, which confirms a change to who the active owners are, or to an
      * owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a
      * wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't
-     * need it ignores it
+     * need it ignores it, and an empty one counts as none
      */
     val callerPassword: String? = null,
 )
@@ -1212,7 +1212,8 @@ data class User(
      */
     val lastSeenAt: Long?,
     /**
-     * The user's live sessions, the newest first: those not ended, within their time limits
+     * The user's live sessions, the newest first by signedInAt: those not ended, within their time
+     * limits
      */
     val sessions: List<UserSession>,
     /**
@@ -1290,7 +1291,7 @@ data class UserStatusRequestInput(
      * The caller's own password, which confirms a change to who the active owners are, or to an
      * owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a
      * wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't
-     * need it ignores it
+     * need it ignores it, and an empty one counts as none
      */
     val callerPassword: String? = null,
 )

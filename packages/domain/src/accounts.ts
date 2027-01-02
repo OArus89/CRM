@@ -10,6 +10,13 @@ export const LOGIN_MAX_LENGTH = 64;
 export const PASSWORD_MIN_LENGTH = 8;
 export const PASSWORD_MAX_LENGTH = 1024;
 
+/**
+ * The longest password the server reads where it checks one rather than sets it: signing in, and
+ * confirming with one's own. Never below PASSWORD_MAX_LENGTH, so that any password an account may
+ * have still opens it, whatever the rule for new ones becomes.
+ */
+export const PASSWORD_READ_MAX_LENGTH = 1024;
+
 /** The longest name of a workshop or a person. */
 export const NAME_MAX_LENGTH = 120;
 

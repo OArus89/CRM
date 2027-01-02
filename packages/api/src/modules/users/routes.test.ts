@@ -209,18 +209,22 @@ describe('the routes of users', () => {
     }
   });
 
-  it('refuse a password to confirm, or the current one, that is empty', async () => {
+  it('take an empty password to confirm as none, as a form with the field hidden sends it', async () => {
     for (const response of [
       await send('POST', `/api/v1/users/${mechanicId}/deactivate`, {
         version: 1,
         callerPassword: '',
       }),
       await create(newUser({ callerPassword: '' })),
-      await changeOwn({ currentPassword: '', newPassword: 'New password 2027' }),
     ]) {
-      expect(response.statusCode).toBe(400);
-      expect(code(response)).toBe('VALIDATION_FAILED');
+      expect(response.statusCode).toBe(501);
     }
+  });
+
+  it('refuse an empty current password', async () => {
+    const response = await changeOwn({ currentPassword: '', newPassword: 'New password 2027' });
+    expect(response.statusCode).toBe(400);
+    expect(code(response)).toBe('VALIDATION_FAILED');
   });
 
   it('list the active users or the deactivated ones, and nothing else', async () => {

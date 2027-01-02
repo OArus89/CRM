@@ -1030,7 +1030,7 @@ export interface components {
             permissionSetIds: string[];
             /** @description A temporary password, of 8 to 1024 characters: the user signs in with it, and must then choose their own (POST /auth/change-password). No answer carries it */
             password: string;
-            /** @description The caller's own password, which confirms a change to who the active owners are, or to an owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't need it ignores it */
+            /** @description The caller's own password, which confirms a change to who the active owners are, or to an owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't need it ignores it, and an empty one counts as none */
             callerPassword?: string;
         };
         UpdateUserRequestInput: {
@@ -1042,7 +1042,7 @@ export interface components {
             login?: string;
             /** @description The permission sets the user holds, as GET /permission-sets lists them: 1 to 10, without repeats, or VALIDATION_FAILED. The user may do whatever any of them allows. An id that names none of the workshop's sets gets PERMISSION_SET_NOT_FOUND */
             permissionSetIds?: string[];
-            /** @description The caller's own password, which confirms a change to who the active owners are, or to an owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't need it ignores it */
+            /** @description The caller's own password, which confirms a change to who the active owners are, or to an owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't need it ignores it, and an empty one counts as none */
             callerPassword?: string;
         };
         ResetPasswordRequestInput: {
@@ -1050,13 +1050,13 @@ export interface components {
             version: number;
             /** @description A temporary password, of 8 to 1024 characters: the user signs in with it, and must then choose their own (POST /auth/change-password). No answer carries it */
             password: string;
-            /** @description The caller's own password, which confirms a change to who the active owners are, or to an owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't need it ignores it */
+            /** @description The caller's own password, which confirms a change to who the active owners are, or to an owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't need it ignores it, and an empty one counts as none */
             callerPassword?: string;
         };
         UserStatusRequestInput: {
             /** @description The version of the user as the client read it: an older one gets CONFLICT */
             version: number;
-            /** @description The caller's own password, which confirms a change to who the active owners are, or to an owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't need it ignores it */
+            /** @description The caller's own password, which confirms a change to who the active owners are, or to an owner's password or login: without it such a change gets PASSWORD_CONFIRMATION_REQUIRED, a wrong one gets WRONG_PASSWORD, and too many wrong ones RATE_LIMITED. A change that doesn't need it ignores it, and an empty one counts as none */
             callerPassword?: string;
         };
         CreateVehicleRequestInput: {
@@ -1465,7 +1465,7 @@ export interface components {
             version: number;
             /** @description When the user last used MotoService, in epoch milliseconds, to the minute or so; null until they first sign in */
             lastSeenAt: number | null;
-            /** @description The user's live sessions, the newest first: those not ended, within their time limits */
+            /** @description The user's live sessions, the newest first by signedInAt: those not ended, within their time limits */
             sessions: components["schemas"]["UserSession"][];
             /** @description When the user was added, in epoch milliseconds */
             createdAt: number;

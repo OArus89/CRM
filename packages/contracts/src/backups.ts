@@ -1,3 +1,4 @@
+import { PASSWORD_READ_MAX_LENGTH } from '@motoservice/domain';
 import { z } from 'zod';
 
 /**
@@ -113,7 +114,7 @@ export const restoreBackupRequest = z
     password: z
       .string()
       .min(1)
-      .max(1024)
+      .max(PASSWORD_READ_MAX_LENGTH)
       .describe("The caller's own password, which confirms that all data since the backup goes"),
   })
   .meta({ id: 'RestoreBackupRequest' });

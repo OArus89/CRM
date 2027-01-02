@@ -324,7 +324,7 @@ export interface TestUser {
 }
 
 /**
- * Adds a user, as the server would store them, who holds the given presets, a set the workshop made
+ * Adds a user, normalized as the server stores them, who holds the given presets, a set the workshop made
  * with the given permissions, if any, and the other sets given. Returns their ID.
  */
 export async function addUser(db: Sqlite, workshopId: string, user: TestUser): Promise<string> {
